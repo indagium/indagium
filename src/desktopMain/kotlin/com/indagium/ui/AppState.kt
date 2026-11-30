@@ -49,6 +49,9 @@ import com.indagium.capture.ScriptLogReceiptTiming
 import com.indagium.capture.ScriptLogReceiptWriter
 import com.indagium.capture.ScriptVideoCapture
 import com.indagium.capture.ScriptVideoConfiguration
+import com.indagium.capture.StreamCaptureKind
+import com.indagium.capture.StreamCaptureManifest
+import com.indagium.capture.StreamCaptureState
 import com.indagium.capture.adaptedToNativeMedia
 import com.indagium.capture.captureClockReference
 import com.indagium.capture.clockDeltaMs
@@ -313,6 +316,7 @@ private const val MAX_CUSTOM_LOG_FORMAT_PROFILES = 200
 private const val PINNED_PROFILE_SNAPSHOT_CACHE_ENTRIES = 32
 private const val RESET_STDERR_PREVIEW_CHARS = 1_000
 private const val VIDEO_STORAGE_POLL_MS = 500L
+private const val STREAM_CAPTURE_MANIFEST_CACHE_LIMIT = 64
 private const val STREAM_CAPTURE_STOP_WAIT_SECONDS = 2L
 private const val VIDEO_STOP_WAIT_MARGIN_SECONDS = 3L
 private const val PROFILE_PREVIEW_SAMPLE_CHARS = 512 * 1024
@@ -5933,8 +5937,8 @@ class AppState(
         val directory = File(effectiveCaptureSessionsDir(), "dlt")
         val limits = settings.captureSettings
         val plan = StreamCapturePlan(
-            sourceId = "dlt", title = "DLT — $cleanHost", profile = builtinProfileFor(LogFormat.DLT),
-            output = StreamCaptureOutput.DECODED, reset = dltResetAction(cleanHost, port), stop = receiver::close,
+            sourceId = "dlt", title = "DLT — $cleanHost", kind = StreamCaptureKind.DLT_TCP, endpoint = "$cleanHost:$port",
+            profile = builtinProfileFor(LogFormat.DLT), output = StreamCaptureOutput.DECODED, reset = dltResetAction(cleanHost, port), stop = receiver::close,
             isStopping = { receiver.isStopping }, limits = limits,
         ) { started, rows, _ -> receiver.record(cleanHost, port, directory, limits, started, rows) }
         val tabId = startStreamCapture(plan) ?: run {
@@ -6008,7 +6012,7 @@ class AppState(
         val limits = settings.captureSettings
         val receiver = ScriptLogCapture()
         val plan = StreamCapturePlan(
-            sourceId = id, title = configuration.name, profile = profile,
+            sourceId = id, title = configuration.name, kind = StreamCaptureKind.SCRIPT, endpoint = null, profile = profile,
             output = if (profile.engine in setOf(LogFormatEngine.DLT, LogFormatEngine.METADATA_JSON)) {
                 StreamCaptureOutput.COMPLETE_FILE
             } else {
@@ -6030,6 +6034,8 @@ class AppState(
     private class StreamCapturePlan(
         val sourceId: String,
         val title: String,
+        val kind: StreamCaptureKind,
+        val endpoint: String?,
         val profile: LogFormatProfile,
         val output: StreamCaptureOutput,
         val reset: CaptureResetAction?,
@@ -6092,7 +6098,7 @@ class AppState(
         fun run() {
             var transportMessage: String? = null
             try {
-                transportMessage = plan.record(::onStarted, ::onRows, if (capture.video == null) null else ::onOutput)
+                transportMessage = plan.record(::onStarted, ::onRows, if (needsOutputCallback()) ::onOutput else null)
             } catch (failure: IOException) {
                 if (!plan.isStopping()) {
                     val operation = if (recording == null) "Could not start ${plan.title}" else "Capture interrupted"
@@ -6105,9 +6111,14 @@ class AppState(
             }
         }
 
+        /** Live text keeps receipt times for every capture; a video also needs the first output time. */
+        private fun needsOutputCallback() = capture.video != null || plan.output == StreamCaptureOutput.LIVE_TEXT
+
         private fun onStarted(file: File) {
             publishStreamCapture(capture, file, originLauncherId, originGroupId)
             recording = file
+            writeRecordingManifest(file)
+            if (plan.output == StreamCaptureOutput.LIVE_TEXT) receiptWriter = openReceiptWriter(file)
             val configuration = capture.video
             if (configuration != null && !plan.isStopping()) startVideo(configuration, file)
             if (plan.output == StreamCaptureOutput.LIVE_TEXT) {
@@ -6161,10 +6172,6 @@ class AppState(
                 videoStartFailure(failure)
             }
             videoMessage = message
-            // Receipts give a text log the video's host clock. Logcat rows carry no source line to key them by.
-            if (video != null && plan.output == StreamCaptureOutput.LIVE_TEXT && plan.profile.engine != LogFormatEngine.LOGCAT) {
-                receiptWriter = openReceiptWriter(file)
-            }
             updateStatus { "$it · $message" }
         }
 
@@ -6190,6 +6197,54 @@ class AppState(
             }
         }
 
+        private val profileJson: String by lazy { logFormatProfileJson(plan.profile) }
+
+        private fun writeRecordingManifest(file: File) = writeManifest(file) { it }
+
+        /**
+         * Writes the manifest beside [file]. Disk state only: it runs whether or not the app is closed, and a
+         * failure is logged and never fails or changes the capture.
+         */
+        private fun writeManifest(file: File, complete: (StreamCaptureManifest) -> StreamCaptureManifest) {
+            try {
+                val recordingManifest = StreamCaptureManifest(
+                    kind = plan.kind, title = plan.title, endpoint = plan.endpoint, profileJson = profileJson,
+                    recordingFileName = file.name, startedEpochMs = startedEpochMs,
+                )
+                complete(recordingManifest).write(StreamCaptureManifest.fileFor(file))
+            } catch (failure: IOException) {
+                AppLogger.warn("capture", "Could not write the capture manifest", failure)
+            } catch (failure: IllegalArgumentException) {
+                AppLogger.warn("capture", "Could not write the capture manifest", failure)
+            }
+        }
+
+        /** Completes the manifest and keeps the receipt file with a kept recording; removes both without one. */
+        private fun finishRecordingFiles(file: File?, timingFile: File?, endedEpochMs: Long, videoResult: ScriptVideoCapture.Result?) {
+            if (file == null) {
+                timingFile?.delete()
+                recording?.let(::deleteManifest)
+                return
+            }
+            val savedVideo = videoResult?.takeIf { it.video != null }
+            writeManifest(file) {
+                it.copy(
+                    endedEpochMs = endedEpochMs,
+                    state = StreamCaptureState.STOPPED,
+                    lineTimingFileName = timingFile?.takeIf { timing -> timing.isFile && timing.length() > 0 }?.name,
+                    videoFileName = savedVideo?.video?.name,
+                    videoStartEpochMs = savedVideo?.videoStartEpochMs,
+                )
+            }
+        }
+
+        private fun deleteManifest(recording: File) {
+            val manifest = StreamCaptureManifest.fileFor(recording)
+            if (manifest.exists() && !manifest.delete()) {
+                AppLogger.warn("capture", "Could not delete the capture manifest")
+            }
+        }
+
         private fun finish(transportMessage: String?) {
             plan.stop()
             videoStorageMonitor?.cancel()
@@ -6198,12 +6253,12 @@ class AppState(
             val timingFile = closeReceiptWriter()
             val file = recording?.takeIf { it.isFile && it.length() > 0 }
             var message = finalMessage ?: if (file != null) "Recording saved" else "No log rows received"
-            var keepTimingFile = false
+            var videoResult: ScriptVideoCapture.Result? = null
             try {
-                val videoResult = finishVideo()
+                videoResult = finishVideo()
                 val parseError = finishStreamCaptureOutput(capture, file)
                 if (videoResult?.video != null && videoResult.videoStartEpochMs != null) {
-                    keepTimingFile = attachStreamCaptureVideo(
+                    attachStreamCaptureVideo(
                         capture.tabId, videoResult.video, videoResult.videoStartEpochMs, timingFile?.let(ScriptLogReceiptTiming::read),
                         startedEpochMs..endedEpochMs, firstLogOutputEpochMs,
                     )
@@ -6212,7 +6267,7 @@ class AppState(
             } catch (failure: IOException) {
                 message = "The recording was saved. ${failure.message.orEmpty()}".trimEnd()
             } finally {
-                if (!keepTimingFile) timingFile?.delete()
+                finishRecordingFiles(file, timingFile, endedEpochMs, videoResult)
                 completeStreamCapture(capture, recording != null, file, listOfNotNull(message, videoMessage).joinToString(" · "), finalMessage)
             }
         }
@@ -6267,8 +6322,8 @@ class AppState(
         receiptTiming: ScriptLogReceiptTiming?,
         captureWindow: LongRange,
         firstLogOutputEpochMs: Long?,
-    ): Boolean {
-        val tab = tab(tabId) ?: return false
+    ) {
+        val tab = tab(tabId) ?: return
         val receiptAnchor = receiptTiming?.let { timing ->
             streamCaptureAnchor(tab.logData, videoStartEpochMs) { entry ->
                 entry.sourceStartLine?.let(timing::epochMillis)
@@ -6285,7 +6340,7 @@ class AppState(
         }
         val source = VideoSource.LocalFile(file.absolutePath)
         val timing = receiptTiming.takeIf { receiptAnchor != null }
-        return attachVideo(tabId, source, source.annotationDisplayLabel(), anchor, timing) != null && timing != null
+        attachVideo(tabId, source, source.annotationDisplayLabel(), anchor, timing)
     }
 
     private fun streamCaptureAnchor(
@@ -6375,6 +6430,32 @@ class AppState(
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
+    }
+
+    private class CachedStreamCaptureManifest(val lastModified: Long, val length: Long, val manifest: StreamCaptureManifest?)
+
+    private val streamCaptureManifests = ConcurrentHashMap<String, CachedStreamCaptureManifest>()
+
+    /**
+     * The manifest beside the tab's recording, or null for a tab with no recording on disk (no source path, or
+     * a path inside an archive) and for a recording without a valid manifest. Re-read only when the manifest
+     * file's modification time or size changes.
+     */
+    internal fun streamCaptureManifestFor(tab: LogTab): StreamCaptureManifest? {
+        val path = tab.sourcePath?.takeIf { '!' !in it } ?: return null
+        val file = StreamCaptureManifest.fileFor(File(path))
+        val key = file.absolutePath
+        val lastModified = file.lastModified()
+        val length = file.length()
+        if (!file.isFile) {
+            streamCaptureManifests.remove(key)
+            return null
+        }
+        streamCaptureManifests[key]?.takeIf { it.lastModified == lastModified && it.length == length }?.let { return it.manifest }
+        val manifest = StreamCaptureManifest.read(file)
+        if (streamCaptureManifests.size >= STREAM_CAPTURE_MANIFEST_CACHE_LIMIT) streamCaptureManifests.clear()
+        streamCaptureManifests[key] = CachedStreamCaptureManifest(lastModified, length, manifest)
+        return manifest
     }
 
     internal fun stopStreamCaptureTab(tabId: String) {
