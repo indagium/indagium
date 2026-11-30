@@ -14836,7 +14836,7 @@ class AppState(
                 showOpenError(
                     title = "No log files found",
                     path = path,
-                    message = "This archive does not contain readable .log, .txt, .dlt, or ANR trace entries.",
+                    message = "No readable text logs, DLT captures, or ANR traces were found in this archive.",
                 )
             }
         }

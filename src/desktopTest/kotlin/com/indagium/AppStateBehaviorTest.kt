@@ -3031,6 +3031,37 @@ class AppStateBehaviorTest {
     }
 
     @Test
+    fun droppingTextFilesOpensTheSameContentsWithOrWithoutAnArchive() {
+        val dir = createTempDirectory("openlog-archive-picker-text").toFile()
+        val entries = mapOf(
+            "out.testing.case1.attempt3.final" to "Test finished",
+            "worker.startup.check.retry.Diagnostic" to "Worker started",
+            "run.step.42" to "Step completed",
+            "stderr" to "Command failed",
+        )
+        val looseFiles = entries.map { (name, text) -> File(dir, name).apply { writeText("$text\n") } }
+        val zip = buildZipFixture(dir, "results.zip", entries.mapKeys { (name, _) -> "results/$name" }.mapValues { (_, text) -> "$text\n" })
+        val state = AppState(autosaveFile = File(dir, "state.cache"))
+        try {
+            state.openDroppedFiles(looseFiles)
+            waitUntil { state.tabs.size == entries.size && !state.isLoading }
+            val looseContents = state.tabs.associate { tab -> tab.filename to tab.logData.single().msg }
+            assertEquals(entries, looseContents)
+
+            state.openDroppedFiles(listOf(zip))
+            val picker = requireNotNull(state.pendingZipPicker)
+            assertEquals(entries.keys.map { "results/$it" }.toSet(), picker.candidates.map { it.entryPath }.toSet())
+            val tabIds = state.openZipEntries(picker.zipFile, picker.candidates)
+            assertEquals(entries.size, tabIds.size)
+            waitUntil { tabIds.all { state.tab(it) != null } && !state.isLoading }
+            val archivedContents = tabIds.map { requireNotNull(state.tab(it)) }.associate { tab -> tab.filename to tab.logData.single().msg }
+            assertEquals(looseContents, archivedContents)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun openArchiveAddsArchivePathToRecentFiles() {
         val dir = createTempDirectory("openlog-archive-recent").toFile()
         val zip = buildZipFixture(

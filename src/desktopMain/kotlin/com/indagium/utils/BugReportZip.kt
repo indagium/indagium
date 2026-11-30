@@ -13,6 +13,8 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 
@@ -90,6 +92,14 @@ private val ANR_EXTENSIONS = setOf("", "txt", "trace", "traces")
 // log/txt/ANR name rules. See candidateKindFromContent below.
 private val SNIFF_GATED_EXTENSIONS = setOf("dlt", "bin", "raw", "csv")
 
+// Preserve the archive picker's treatment of known non-log assets and metadata. Only unfamiliar
+// suffixes (including a missing suffix) get the readable-text fallback.
+private val ARCHIVE_NON_LOG_EXTENSIONS = setOf(
+    "zip", "7z", "tar", "ar", "gz", "bz2", "xz", "lzma", "zst", "rar", "apk", "jar",
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "heic", "pdf",
+    "so", "dylib", "dll", "exe", "class", "dex", "db", "sqlite", "sqlite3", "proto", "pb", "hprof", "json",
+)
+
 internal enum class CandidateContent { DLT, TEXT, OTHER }
 
 /**
@@ -98,11 +108,22 @@ internal enum class CandidateContent { DLT, TEXT, OTHER }
  * once opened. [fileName], when known, only affects an ambiguous headerless v2 frame (see
  * [classifyLogContent]'s doc).
  */
-internal fun sniffLogContentKind(stream: InputStream, fileName: String? = null): LogContentKind {
+internal fun sniffLogContentKind(stream: InputStream, fileName: String? = null, requireReadableText: Boolean = false): LogContentKind {
     val sample = runCatching { stream.readNBytes(CONTENT_SNIFF_BYTES) }.onFailure(::rethrowArchiveCancellation)
         .getOrElse { return LogContentKind.OTHER }
     val atEof = sample.size < CONTENT_SNIFF_BYTES
+    if (requireReadableText && !isReadableArchiveText(sample, atEof)) return LogContentKind.OTHER
     return classifyLogContent(sample, atEof, fileName)
+}
+
+private fun isReadableArchiveText(sample: ByteArray, atEof: Boolean): Boolean {
+    val decoded = CharBuffer.allocate(sample.size)
+    val decoder = detectLogTextEncoding(sample).charset.newDecoder()
+    // A bounded prefix can end halfway through a UTF-8 sequence or UTF-16 surrogate pair.
+    if (decoder.decode(ByteBuffer.wrap(sample), decoded, atEof).isError) return false
+    decoded.flip()
+    return decoded.any { !it.isWhitespace() && it != '\uFEFF' && !it.isISOControl() } &&
+        decoded.all { !it.isISOControl() || it == '\t' || it == '\r' || it == '\n' || it == '\u001B' }
 }
 
 /** Coarse view of [sniffLogContentKind] for callers that only need DLT/TEXT/OTHER. */
@@ -131,11 +152,8 @@ fun isSupportedArchiveFile(file: File): Boolean = when (detectArchiveFormat(file
     else -> false
 }
 
-// Candidate filter: entries named like logs/ANR traces remain eligible, and every readable .txt
-// entry is eligible even when its name says nothing about logs. The entry's own content must
-// still sniff as text — a bug-report zip bundles binary buffers
-// (bugreport-*.txt is itself text, but nested traces/heap dumps aren't) alongside the logcat
-// buffers we actually want.
+// A bounded content sample lets the picker offer logs, ANR traces, and other readable text
+// such as captured stdout saved with a custom suffix.
 fun listLogcatCandidates(zipFile: File, maxEntries: Int = MAX_ARCHIVE_ENTRIES_SCANNED): List<ZipLogCandidate> =
     listArchiveLogCandidates(zipFile, maxEntries)
 
@@ -177,12 +195,13 @@ private fun scanZip(zipFile: File, budget: ScanBudget, logs: MutableList<ZipLogC
                 if (budget.remaining <= 0) break
                 if (entry.isDirectory) continue
                 budget.remaining--
+                if (entry.isUnixSymlink) continue
                 if (isNestedTarContainer(entry.name)) {
                     scanNestedTar(entry.name, zf.getInputStream(entry), budget, logs, videos)
                 } else {
                     // Fresh per-entry stream: close it here (see classifyEntry's doc).
-                    classifyEntry(entry.name, entry.size, logs, videos) {
-                        zf.getInputStream(entry).use { sniffLogContentKind(it, entry.name.substringAfterLast('/')) }
+                    classifyEntry(entry.name, entry.size, logs, videos) { fallback ->
+                        zf.getInputStream(entry).use { sniffLogContentKind(it, entry.name.substringAfterLast('/'), requireReadableText = fallback) }
                     }
                 }
             }
@@ -202,8 +221,8 @@ private fun scanSevenZ(archiveFile: File, budget: ScanBudget, logs: MutableList<
                     scanNestedTar(entry.name, sevenZ.getInputStream(entry), budget, logs, videos)
                 } else {
                     // Fresh per-entry stream: close it here (see classifyEntry's doc).
-                    classifyEntry(entry.name, entry.size, logs, videos) {
-                        sevenZ.getInputStream(entry).use { sniffLogContentKind(it, entry.name.substringAfterLast('/')) }
+                    classifyEntry(entry.name, entry.size, logs, videos) { fallback ->
+                        sevenZ.getInputStream(entry).use { sniffLogContentKind(it, entry.name.substringAfterLast('/'), requireReadableText = fallback) }
                     }
                 }
             }
@@ -224,7 +243,9 @@ private fun scanSequential(
     // sniff left unread. The visit return value isn't needed; logs/videos are filled by side effect.
     forEachSequentialEntry(file, format, maxEntries) { name, size, isDirectory, stream ->
         if (!isDirectory) {
-            classifyEntry(name, size, logs, videos) { sniffLogContentKind(stream, name.substringAfterLast('/')) }
+            classifyEntry(name, size, logs, videos) { fallback ->
+                sniffLogContentKind(stream, name.substringAfterLast('/'), requireReadableText = fallback)
+            }
         }
         null
     }
@@ -257,7 +278,9 @@ private fun scanNestedTar(
         val nestedPath = "$outerEntryPath!${entry.name}"
         // Borrowed, exactly like scanSequential — `tar` is the single stream for this nested
         // archive and closing it would end the walk at its first entry.
-        classifyEntry(nestedPath, entry.size, logs, videos) { sniffLogContentKind(tar, entry.name.substringAfterLast('/')) }
+        classifyEntry(nestedPath, entry.size, logs, videos) { fallback ->
+            sniffLogContentKind(tar, entry.name.substringAfterLast('/'), requireReadableText = fallback)
+        }
     }
 }
 
@@ -272,7 +295,7 @@ private fun splitNestedEntryPath(entryPath: String): Pair<String, String>? {
     return entryPath.substring(0, idx) to entryPath.substring(idx + 1)
 }
 
-// [sniffText] rather than a `() -> InputStream`, because the two archive families disagree about
+// A sniff callback rather than a stream factory, because the two archive families disagree about
 // who closes the entry stream and only the caller knows which rule applies. A random-access format
 // hands out a FRESH stream per entry that the caller must close — leaving 20k of them (see
 // MAX_ARCHIVE_ENTRIES_SCANNED) open until ZipFile.close() pins an inflater, and its native zlib
@@ -284,14 +307,14 @@ private fun classifyEntry(
     size: Long,
     logs: MutableList<ZipLogCandidate>,
     videos: MutableList<ZipLogCandidate>,
-    sniffContent: () -> LogContentKind,
+    sniffContent: (requireReadableText: Boolean) -> LogContentKind,
 ) {
     val name = entryPath.substringAfterLast('/')
     if (isVideoEntryName(name)) {
         videos += ZipLogCandidate(entryPath, name, size, ZipLogCandidateKind.VIDEO)
         return
     }
-    val kind = candidateKindFromContent(entryPath, sniffContent) ?: return
+    val kind = candidateKindFromContent(entryPath, allowUnfamiliarText = true, sniffContent) ?: return
     logs += ZipLogCandidate(entryPath, name, size, kind)
 }
 
@@ -303,16 +326,15 @@ private fun sevenZFile(file: File): SevenZFile = SevenZFile.builder().setFile(fi
 private fun openCommonsZip(file: File): ZipFile = ZipFile.builder().setFile(file).get()
 
 /**
- * Content-aware candidate classification shared by archive scanning (via [classifyEntry]) and
- * FolderScan.kt's folder walk (internal, not private, for that reuse), so the two can never drift
- * apart from each other. Name-gates BEFORE sniffing: [sniff] is invoked only for an entry whose
- * name already suggests it's worth reading — an ordinary binary (image, shared library, protobuf,
- * nested zip, ...) is rejected on its name alone, without ever touching its bytes. This is also
- * what keeps a multi-GB 7z's unlikely entries from each paying for a decompression + classification
- * pass.
+ * Shared name and content rules for archive and folder scanning. Archive scans also look for
+ * readable text with unfamiliar suffixes and ask [sniff] to validate its encoding and characters.
  */
 @Suppress("CyclomaticComplexMethod") // Retains the explicit legacy filename rules alongside content routing.
-internal fun candidateKindFromContent(entryPath: String, sniff: () -> LogContentKind): ZipLogCandidateKind? {
+internal fun candidateKindFromContent(
+    entryPath: String,
+    allowUnfamiliarText: Boolean = false,
+    sniff: (requireReadableText: Boolean) -> LogContentKind,
+): ZipLogCandidateKind? {
     val name = entryPath.substringAfterLast('/')
     val lowerPath = entryPath.lowercase()
     val lowerName = name.lowercase()
@@ -325,23 +347,22 @@ internal fun candidateKindFromContent(entryPath: String, sniff: () -> LogContent
         lowerName.contains("anr") && (ext.isEmpty() || ext in ANR_EXTENSIONS)
     val looksLikeAnr = (inAnrDir || looksLikeAnrTrace) && (ext.isEmpty() || ext in ANR_EXTENSIONS)
 
-    if (looksLikeLog || looksLikeAnr || isTextFile) {
-        val kind = runCatching(sniff).onFailure(::rethrowArchiveCancellation).getOrDefault(LogContentKind.OTHER)
-        return when {
-            kind.isDlt() -> ZipLogCandidateKind.DLT
-            kind != LogContentKind.TEXT -> null
-            looksLikeLog || isTextFile -> ZipLogCandidateKind.LOGCAT
-            looksLikeAnr -> ZipLogCandidateKind.ANR_TEXT
+    val knownText = looksLikeLog || looksLikeAnr || isTextFile
+    val requireReadableText = !knownText && ext !in SNIFF_GATED_EXTENSIONS
+    if (requireReadableText && (!allowUnfamiliarText || ext in ARCHIVE_NON_LOG_EXTENSIONS)) return null
+    val kind = runCatching { sniff(requireReadableText) }.onFailure(::rethrowArchiveCancellation).getOrDefault(LogContentKind.OTHER)
+    return when {
+        kind == LogContentKind.OTHER -> null
+        requireReadableText -> when (kind) {
+            LogContentKind.TEXT -> ZipLogCandidateKind.LOGCAT
+            LogContentKind.DLT_VIEWER_TEXT, LogContentKind.DLT_VIEWER_CSV -> ZipLogCandidateKind.DLT
             else -> null
         }
-    }
-
-    if (ext !in SNIFF_GATED_EXTENSIONS) return null
-    val kind = runCatching(sniff).onFailure(::rethrowArchiveCancellation).getOrDefault(LogContentKind.OTHER)
-    return if (ext == "csv") {
-        if (kind == LogContentKind.DLT_VIEWER_CSV) ZipLogCandidateKind.DLT else null
-    } else {
-        if (kind.isDlt()) ZipLogCandidateKind.DLT else null
+        ext == "csv" -> if (kind == LogContentKind.DLT_VIEWER_CSV) ZipLogCandidateKind.DLT else null
+        kind.isDlt() -> ZipLogCandidateKind.DLT
+        looksLikeLog || isTextFile -> ZipLogCandidateKind.LOGCAT
+        looksLikeAnr -> ZipLogCandidateKind.ANR_TEXT
+        else -> null
     }
 }
 

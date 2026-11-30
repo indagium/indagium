@@ -53,10 +53,8 @@ private class ScanState(
 }
 
 /**
- * Scans [root] for log/ANR-text and video candidates, shaped exactly like [scanArchiveCandidates]
- * (BugReportZip.kt) does for an archive — reusing [candidateKindFromContent] and [isVideoEntryName] verbatim
- * so a folder of unpacked logs and an archive containing the same logs classify identically and
- * can never quietly drift apart from each other.
+ * Scans [root] for log/ANR-text and video candidates using the same named-log and video rules as
+ * [scanArchiveCandidates]. Folder discovery keeps the filename filter for unfamiliar suffixes.
  *
  * Deliberately an iterative BFS over an explicit [ArrayDeque] work queue, NOT `File.walk()`/
  * `Files.walk()` — a bounded, cancellable, cycle-safe traversal needs to inspect and discard

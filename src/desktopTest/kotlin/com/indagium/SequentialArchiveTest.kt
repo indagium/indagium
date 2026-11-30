@@ -95,22 +95,22 @@ class SequentialArchiveTest {
     fun listArchiveLogCandidatesFindsLogEntriesInATarAndRejectsBinaryOnesWithoutTruncatingTheScan() {
         val dir = createTempDirectory("sequential-archive").toFile()
         val binary = byteArrayOf(0, 1, 2, 3, 0x89.toByte(), 'H'.code.toByte(), 'E'.code.toByte(), 'A'.code.toByte())
-        // Deliberately ordered so a stray `.use {}` on the shared tar stream while classifying
-        // "a.log" (which DOES read from its stream, via candidateKindFromContent's content sniff) or
-        // "bad.log" (same — read, then rejected for containing NUL bytes) would truncate the scan
-        // before ever reaching "c.log". Finding "c.log" is the regression guard.
+        // The readable .final entry follows both binary entries to check that sniffing leaves
+        // the shared tar stream open and positioned for the next entry.
         val tar = buildTar(
             dir, "diag.tar",
             linkedMapOf(
                 "a.log" to "06-26 10:00:00.000  100  100 I App: one\n".toByteArray(),
                 "bad.log" to binary,
-                "c.log" to "06-26 10:00:00.000  100  100 I App: three\n".toByteArray(),
+                "bad.final" to byteArrayOf(0xFF.toByte(), 1, 2),
+                "out.testing.case1.attempt3.final" to "06-26 10:00:00.000  100  100 I App: three\n".toByteArray(),
             ),
         )
 
         val candidates = listArchiveLogCandidates(tar)
 
-        assertEquals(setOf("a.log", "c.log"), candidates.map { it.entryPath }.toSet())
+        assertEquals(setOf("a.log", "out.testing.case1.attempt3.final"), candidates.map { it.entryPath }.toSet())
+        assertEquals("three", extractCandidate(tar, candidates.last()).single().msg)
     }
 
     @Test
@@ -210,12 +210,12 @@ class SequentialArchiveTest {
         val dir = createTempDirectory("sequential-archive").toFile()
         val archive = buildTarNestedInSevenZ(
             dir, "bugreport.7z", "payload.tar",
-            mapOf("logs/main.log" to "06-26 10:00:00.000  100  100 I App: nested\n"),
+            mapOf("logs/out.testing.case1.attempt3.final" to "06-26 10:00:00.000  100  100 I App: nested\n"),
         )
 
         val scan = scanArchiveCandidates(archive)
 
-        assertEquals(listOf("payload.tar!logs/main.log"), scan.logCandidates.map { it.entryPath })
+        assertEquals(listOf("payload.tar!logs/out.testing.case1.attempt3.final"), scan.logCandidates.map { it.entryPath })
         val entries = extractCandidate(archive, scan.logCandidates.single())
         assertEquals("nested", entries.single().msg)
     }

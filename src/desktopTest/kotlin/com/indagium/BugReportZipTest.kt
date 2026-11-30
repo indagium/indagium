@@ -2,6 +2,7 @@ package com.indagium
 
 import com.indagium.model.LogLevel
 import com.indagium.utils.ArchiveBudgetExceededException
+import com.indagium.utils.CONTENT_SNIFF_BYTES
 import com.indagium.utils.LogContentKind
 import com.indagium.utils.ZipLogCandidateKind
 import com.indagium.utils.candidateKindFromContent
@@ -144,6 +145,34 @@ class BugReportZipTest {
     }
 
     @Test
+    fun zipAndSevenZListAndOpenTextWithUnfamiliarSuffixes() {
+        val dir = createTempDirectory("openlog-archive-unfamiliar-text").toFile()
+        val path = "results/out.testing.case1.attempt3.final"
+        val text = "Attempt completed\nRésumé saved\n"
+        val acrossSampleBoundary = "x".repeat(CONTENT_SNIFF_BYTES - 1) + "é\n"
+        val entries = mapOf(
+            path to text.toByteArray(),
+            "results/stdout" to "extensionless output\n".toByteArray(),
+            "results/run.previous.worker.17" to acrossSampleBoundary.toByteArray(),
+            "results/probe.stderr.session.complete" to "\uFEFFAttempt completed\n".toByteArray(StandardCharsets.UTF_16BE),
+            "results/binary.final" to byteArrayOf(0xFF.toByte(), 1, 2, 3),
+            "results/empty.final" to byteArrayOf(),
+        )
+
+        for (archive in listOf(buildZip(dir, "results.zip", entries), buildSevenZBytes(dir, "results.7z", entries))) {
+            val candidates = listArchiveLogCandidates(archive)
+            assertEquals(
+                setOf(path, "results/stdout", "results/run.previous.worker.17", "results/probe.stderr.session.complete"),
+                candidates.map { it.entryPath }.toSet(),
+                archive.name,
+            )
+            val candidate = candidates.single { it.entryPath == path }
+            assertEquals("out.testing.case1.attempt3.final", candidate.displayName)
+            assertEquals(listOf("Attempt completed", "Résumé saved"), extractCandidate(archive, candidate).map { it.msg })
+        }
+    }
+
+    @Test
     fun binaryDltCandidateIsDetectedByContentWithoutExtensionAndPreservesMetadataOnExtraction() {
         val dir = createTempDirectory("openlog-dlt-zip").toFile()
         val zip = buildZip(dir, "bugreport.zip", mapOf("capture.bin" to dltTestFrame("from zip", ecu = "ECU1")))
@@ -211,13 +240,13 @@ class BugReportZipTest {
     }
 
     @Test
-    fun sniffIsNeverInvokedForEntriesWhoseNameDoesNotAlreadySuggestALogOrDlt() {
+    fun archiveFallbackDoesNotSniffKnownBinaryAssets() {
         var calls = 0
-        val sniff = { calls++; LogContentKind.OTHER }
+        val sniff: (Boolean) -> LogContentKind = { calls++; LogContentKind.OTHER }
 
-        assertEquals(null, candidateKindFromContent("photos/image.png", sniff))
-        assertEquals(null, candidateKindFromContent("libs/x.so", sniff))
-        assertEquals(null, candidateKindFromContent("proto/a.proto", sniff))
+        assertEquals(null, candidateKindFromContent("photos/image.png", allowUnfamiliarText = true, sniff))
+        assertEquals(null, candidateKindFromContent("libs/x.so", allowUnfamiliarText = true, sniff))
+        assertEquals(null, candidateKindFromContent("proto/a.proto", allowUnfamiliarText = true, sniff))
 
         assertEquals(0, calls, "the sniff lambda must not run for names that are name-gated out")
     }
