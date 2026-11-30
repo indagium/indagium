@@ -1347,9 +1347,9 @@ class CaptureArchiveTest {
             if (name == CAPTURE_DESCRIPTOR_NAME) {
                 // v3 writes "version", not the old "formatVersion" key (still read for a v1/v2
                 // archive) — parseDescriptor accepts 1..CAPTURE_ARCHIVE_VERSION, so "future" here
-                // must be one past whatever that is.
+                // must be one past whatever that is. A Logcat export writes CAPTURE_LOGCAT_ARCHIVE_VERSION.
                 bytes.toString(Charsets.UTF_8)
-                    .replace("\"version\":${com.indagium.capture.CAPTURE_ARCHIVE_VERSION}", "\"version\":99")
+                    .replace("\"version\":${com.indagium.capture.CAPTURE_LOGCAT_ARCHIVE_VERSION}", "\"version\":99")
                     .toByteArray()
             } else {
                 bytes

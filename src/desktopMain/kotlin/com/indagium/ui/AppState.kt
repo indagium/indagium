@@ -6324,6 +6324,26 @@ class AppState(
         firstLogOutputEpochMs: Long?,
     ) {
         val tab = tab(tabId) ?: return
+        val link = streamVideoLink(tab, videoStartEpochMs, receiptTiming, captureWindow, firstLogOutputEpochMs)
+        val source = VideoSource.LocalFile(file.absolutePath)
+        attachVideo(tabId, source, source.annotationDisplayLabel(), link.anchor, link.receiptTiming)
+    }
+
+    /** Where a stream capture's video meets its rows, and the receipt clock that anchor came from (null when it did not). */
+    private class StreamVideoLink(val anchor: VideoAnchor?, val receiptTiming: ScriptLogReceiptTiming?)
+
+    /**
+     * The video anchor of a stream capture on the host clock, shared by capture stop and the archive import. Order: the
+     * first row with a receipt time (then [receiptTiming] is kept as the tab's clock), else the first row whose parsed time
+     * lies inside [captureWindow], else the first timed row at [firstLogOutputEpochMs] (or at the video start).
+     */
+    private fun streamVideoLink(
+        tab: LogTab,
+        videoStartEpochMs: Long,
+        receiptTiming: ScriptLogReceiptTiming?,
+        captureWindow: LongRange,
+        firstLogOutputEpochMs: Long?,
+    ): StreamVideoLink {
         val receiptAnchor = receiptTiming?.let { timing ->
             streamCaptureAnchor(tab.logData, videoStartEpochMs) { entry ->
                 entry.sourceStartLine?.let(timing::epochMillis)
@@ -6338,9 +6358,7 @@ class AppState(
                 VideoAnchor((firstLogOutputEpochMs ?: videoStartEpochMs) - videoStartEpochMs, logId)
             }
         }
-        val source = VideoSource.LocalFile(file.absolutePath)
-        val timing = receiptTiming.takeIf { receiptAnchor != null }
-        attachVideo(tabId, source, source.annotationDisplayLabel(), anchor, timing)
+        return StreamVideoLink(anchor, receiptTiming.takeIf { receiptAnchor != null })
     }
 
     private fun streamCaptureAnchor(
@@ -15131,6 +15149,9 @@ class AppState(
             try {
                 val imported = com.indagium.capture.CaptureArchiveReader.open(file, File(archiveCacheDir, "captures"))
                 openedImported = imported
+                if (imported.descriptor.kind == com.indagium.capture.CaptureArchiveKind.STREAM) {
+                    return@launch openStreamCaptureArchive(tabId, file, imported, originLauncherId, originGroupId, legacyPreferences) { published = true }
+                }
                 val logData = parseLogcat(imported.logFile)
                 ensureActive()
                 val retained = retainedCaptureSessionForArchive(imported, file)
@@ -15239,6 +15260,118 @@ class AppState(
     }
 
     /**
+     * Opens a v6 stream archive (a DLT or script recording) as a tab. The Logcat open path does not apply: the log may be
+     * binary DLT, rows come from the archive's pinned profile, and the video sits on the host clock (receive time), not on a
+     * capture timeline. The archive's profile is pinned on the tab as a snapshot and never added to the user's profile list.
+     * Runs on the opener's IO coroutine; [onPublished] is called once the tab is visible, so a later failure is not reported
+     * as an unopened archive.
+     */
+    private fun CoroutineScope.openStreamCaptureArchive(
+        tabId: String,
+        file: File,
+        imported: com.indagium.capture.ImportedCapture,
+        originLauncherId: String?,
+        originGroupId: String?,
+        legacyPreferences: LegacyLogRefPreferences,
+        onPublished: () -> Unit,
+    ) {
+        val descriptor = imported.descriptor
+        val archiveProfile = requireNotNull(imported.logProfile) { "The capture's log format profile is missing" }
+        val parsed = parseFileWithFormatProfile(imported.logFile, archiveProfile)
+        ensureActive()
+        val rows = parsed.entries
+        val profile = parsed.profile ?: archiveProfile
+        val sourcePath = if (file.name == com.indagium.capture.CAPTURE_DESCRIPTOR_NAME) {
+            imported.logFile.absolutePath
+        } else {
+            "${file.absolutePath}!${descriptor.log.path}"
+        }
+        var streamTab = mkTab(
+            tabId, captureArchiveTitle(file), rows,
+            analysis = pendingAnalysis(rows, parsed.format, profile),
+            processNameMode = newTabProcessNameMode(),
+            logFormat = parsed.format,
+            profile = profile,
+            parsedLog = parsed,
+            sourceLookupSupported = sourceLookupConfigured(),
+        ).copy(
+            sourcePath = sourcePath,
+            captureTimeline = null,
+            captureSourceSessionId = descriptor.sessionId,
+            captureArchivePath = file.absolutePath,
+            largeFileMode = imported.logFile.length() >= LARGE_FILE_MODE_BYTES,
+            showUnfiltered = settings.openNewFilesWithUnfiltered,
+            logFormatDiagnostics = parsed.diagnostics,
+            logSections = parsed.sections.map { it.description() },
+            selectedLogSectionId = parsed.selectedSectionId,
+            logFormatCandidateIds = parsed.candidateProfileIds,
+            profileSourceLineCount = parsed.sourceLineCount,
+        )
+        val link = streamArchiveVideoLink(streamTab, imported)
+        val video = link?.let { streamArchiveVideoAttachment(file, imported, it) }
+        streamTab = streamTab.copy(attachedVideo = video, scriptLogReceiptTiming = link?.receiptTiming)
+        // No marker re-anchoring yet (stream archives carry no markers); the call still detaches unverified citation sources.
+        val importedNotes = imported.notes?.let { notes ->
+            com.indagium.capture.repointPortableVideoFrames(
+                com.indagium.capture.reanchorImportedCaptureNotes(notes, descriptor.markers, rows),
+                video?.source,
+            )
+        }
+        if (importedNotes != null) {
+            streamTab = streamTab.copy(
+                annotations = importedNotes,
+                pendingLegacyLogRefPreferences = legacyPreferences.takeIf {
+                    importedNotes.blocks.any { block -> block is AnnBlock.LogRef && block.presentation == null }
+                },
+            )
+        }
+        synchronized(stateLock) {
+            ensureActive()
+            publishOpenedTab(streamTab, originLauncherId, originGroupId)
+            rememberLogSectionIndex(tabId, parsed.metadataSectionIndex)
+            if (video != null) videoPanelVisible = true
+        }
+        rememberRecentFile(file)
+        markActiveLoadFinished(tabId)
+        onPublished()
+        val publishedRows = tab(tabId)?.logData
+        val analysis = logAnalysisBuilder(rows, settings.customIssueRules, parsed.format, profile)
+        ensureActive()
+        applyAnalysisIfRowsUnchanged(tabId, publishedRows, analysis)
+    }
+
+    /** The anchor window of a stream archive: its receive-time coverage, or every time when it does not say. */
+    private fun streamArchiveWindow(descriptor: com.indagium.capture.CaptureArchiveDescriptor): LongRange {
+        val start = descriptor.logStartEpochMs
+        val end = descriptor.logEndEpochMs
+        return if (start != null && end != null) start..end else Long.MIN_VALUE..Long.MAX_VALUE
+    }
+
+    /** The video link of [tab]'s stream archive; null when the archive has no video or does not say when it started. */
+    private fun streamArchiveVideoLink(tab: LogTab, imported: com.indagium.capture.ImportedCapture): StreamVideoLink? {
+        val videoStart = imported.descriptor.videoStartEpochMs ?: return null
+        if (imported.videoFile == null) return null
+        return streamVideoLink(tab, videoStart, imported.lineTiming, streamArchiveWindow(imported.descriptor), null)
+    }
+
+    private fun streamArchiveVideoAttachment(file: File, imported: com.indagium.capture.ImportedCapture, link: StreamVideoLink): VideoAttachment {
+        val localVideo = requireNotNull(imported.videoFile)
+        val source = if (file.name == com.indagium.capture.CAPTURE_DESCRIPTOR_NAME) {
+            VideoSource.LocalFile(localVideo.absolutePath)
+        } else {
+            VideoSource.ArchiveEntry(file.absolutePath, requireNotNull(imported.descriptor.video).path, localVideo.name)
+        }
+        return VideoAttachment(
+            source = source,
+            sourceLabel = "${file.name}/${localVideo.name}",
+            captureSourcePath = file.absolutePath,
+            doubleClickSeekEnabled = settings.enableDoubleClickVideoSeekOnLink,
+            anchor = link.anchor,
+            usesScriptLogReceiptTiming = link.receiptTiming != null,
+        )
+    }
+
+    /**
      * Phase 4 (snapshot archive + import): the `existing != null` branch above just switches to the
      * already-open tab without rereading the archive at all. Two cases are worth the reparse: when
      * [existing] already has its OWN notes (built up live via Mark issue, or typed by hand) and the
@@ -15298,6 +15431,10 @@ class AppState(
             val imported = alreadyOpened ?: com.indagium.capture.CaptureArchiveReader.open(File(path), File(archiveCacheDir, "captures"))
                 .also { openedHere = it }
             val loaded = tab(tabId) ?: return
+            if (imported.descriptor.kind == com.indagium.capture.CaptureArchiveKind.STREAM) {
+                restoreStreamCaptureLink(tabId, path, initial, loaded, imported)
+                return
+            }
             // The restored source could have been replaced separately from its descriptor.
             require(parseLogcat(imported.logFile) == loaded.logData) { "Restored logs no longer match the capture" }
             val retained = retainedCaptureSessionForArchive(imported, File(path))
@@ -15367,6 +15504,43 @@ class AppState(
                 "${error.message}. The log remains open; automatic video linking is disabled.")
         } finally {
             openedHere?.close()
+        }
+    }
+
+    /**
+     * [restoreCaptureLink] for a stream archive: the rows must still parse to what the tab holds (with the tab's own pinned
+     * profile), there is no snapshot session or capture timeline, and the video keeps its restored anchor, else gets one from
+     * the host clock again. The archive's line timing is the receipt clock when the attachment was linked through it.
+     */
+    private fun restoreStreamCaptureLink(
+        tabId: String,
+        path: String,
+        initial: LogTab,
+        loaded: LogTab,
+        imported: com.indagium.capture.ImportedCapture,
+    ) {
+        val profile = pinnedLogFormatProfile(loaded) ?: imported.logProfile
+        // The restored source could have been replaced separately from its descriptor.
+        require(parseFileWithFormatProfile(imported.logFile, profile).entries == loaded.logData) {
+            "Restored logs no longer match the capture"
+        }
+        val video = loaded.attachedVideo
+        val recomputed = if (video != null && video.anchor == null && !video.linkCleared) streamArchiveVideoLink(loaded, imported) else null
+        upTab(tabId) { current ->
+            val currentVideo = current.attachedVideo
+            if (current.sourcePath != initial.sourcePath ||
+                current.captureArchivePath != initial.captureArchivePath ||
+                currentVideo?.captureSourcePath != initial.attachedVideo?.captureSourcePath
+            ) return@upTab current
+            val linked = current.copy(captureTimeline = null, captureSourceSessionId = imported.descriptor.sessionId, captureArchivePath = path)
+            when {
+                currentVideo == null || currentVideo.linkCleared -> linked
+                recomputed != null -> linked.copy(
+                    attachedVideo = currentVideo.copy(anchor = recomputed.anchor, usesScriptLogReceiptTiming = recomputed.receiptTiming != null),
+                    scriptLogReceiptTiming = recomputed.receiptTiming,
+                )
+                else -> linked.copy(scriptLogReceiptTiming = imported.lineTiming.takeIf { currentVideo.usesScriptLogReceiptTiming })
+            }
         }
     }
 
@@ -20059,14 +20233,15 @@ class AppState(
 
     /** The result owns [imported]'s extraction claim (its consumer closes it); a failed parse gives it back here. */
     private fun loadedImportedCapture(imported: com.indagium.capture.ImportedCapture, profile: LogFormatProfile?): RestoredTabLoadResult.Loaded = try {
-        val parsed = parseFileWithFormatProfile(imported.logFile, profile)
+        // A stream archive carries its own profile for a tab that has none pinned (a Logcat one never does).
+        val parsed = parseFileWithFormatProfile(imported.logFile, profile ?: imported.logProfile)
         RestoredTabLoadResult.Loaded(
             logData = parsed.entries,
             archiveCandidate = null,
             largeFileMode = imported.logFile.length() >= LARGE_FILE_MODE_BYTES,
             captureArchive = imported,
             logFormat = parsed.format,
-            profile = parsed.profile ?: profile,
+            profile = parsed.profile ?: profile ?: imported.logProfile,
             diagnostics = parsed.diagnostics,
             profileClockSignature = parsed.profileClockSignature,
             sourceLineCount = parsed.sourceLineCount,

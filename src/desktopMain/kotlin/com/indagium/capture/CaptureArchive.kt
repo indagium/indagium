@@ -4,6 +4,7 @@ import com.github.luben.zstd.ZstdOutputStream
 import com.indagium.generated.BuildInfo
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
+import com.indagium.model.LogFormatProfile
 import com.indagium.model.VideoSource
 import com.indagium.ui.annotationsFromToken
 import com.indagium.ui.annotationsToken
@@ -68,12 +69,24 @@ const val CAPTURED_WITH_INDAGIUM_NAME = "captured_with_indagium.txt"
 // backward-incompatible WRITER change (not on every new optional field) is what makes an old build
 // fail with an honest "unsupported/newer archive version" instead of a confusing "unreferenced
 // file" error.
-const val CAPTURE_ARCHIVE_VERSION = 5
+//
+// This is the READER's maximum. Writers choose their own version: Logcat exports keep writing
+// [CAPTURE_LOGCAT_ARCHIVE_VERSION] so every older Indagium still opens them, and stream (DLT and
+// script) exports write [CAPTURE_STREAM_ARCHIVE_VERSION], which an older build rejects with its
+// own "Unsupported capture archive version" message.
+const val CAPTURE_ARCHIVE_VERSION = 6
+
+/** The version every Logcat export writes (sparse v5 layout). Unchanged by the stream kind, so Logcat archives stay byte-identical. */
+const val CAPTURE_LOGCAT_ARCHIVE_VERSION = 5
+
+/** The version of a stream-kind archive (DLT TCP and script captures). */
+const val CAPTURE_STREAM_ARCHIVE_VERSION = 6
 
 private const val MAX_DESCRIPTOR_BYTES = 1024 * 1024L
 private const val MAX_MAPPING_BYTES = MAX_ARCHIVE_ENTRY_BYTES
 private const val MAX_MAPPING_ROWS = 10_000_000
 private const val MAX_TIMELINE_BYTES = 1024L * 1024L * 1024L
+internal const val MAX_PROFILE_BYTES = 1024L * 1024L
 private const val MAX_MAPPING_LINE_BYTES = 64 * 1024
 private const val MAX_SCREENSHOT_BYTES = 100 * 1024 * 1024L
 private const val MAX_SCREENSHOTS_BYTES = 500 * 1024 * 1024L
@@ -184,7 +197,28 @@ data class CaptureArchiveDescriptor(
     val blocks: CaptureArchiveAsset? = null,
     /** v5 checksummed anchor/segment metadata. */
     val sparseSync: CaptureArchiveAsset? = null,
+    /** v6: [CaptureArchiveKind.STREAM] for a DLT or script capture; every older archive is [CaptureArchiveKind.LOGCAT]. */
+    val kind: CaptureArchiveKind = CaptureArchiveKind.LOGCAT,
+    /** v6 stream only: `profile.json`, the pinned log format profile (`logFormatProfileJson`). */
+    val logProfile: CaptureArchiveAsset? = null,
+    /** v6 stream text sources only: `timing/lines.bin`, the `.line-timing` format with line numbers local to the cut. */
+    val lineTiming: CaptureArchiveAsset? = null,
+    /** v6 stream only: what was captured. Never a script path, interpreter, parameter or environment value. */
+    val streamSource: CaptureArchiveStreamSource? = null,
+    /** v6 stream only: host epoch milliseconds of the clip's first frame. */
+    val videoStartEpochMs: Long? = null,
+    /** v6 stream only: records in the cut. */
+    val recordCount: Int? = null,
+    /** v6 stream only: host receive time of the cut's first and last record. */
+    val logStartEpochMs: Long? = null,
+    val logEndEpochMs: Long? = null,
 )
+
+/** What an archive holds: a Logcat capture session (v1-v5) or a DLT/script stream recording (v6). */
+enum class CaptureArchiveKind { LOGCAT, STREAM }
+
+/** The origin of a stream archive: [endpoint] (`host:port`) only for [StreamCaptureKind.DLT_TCP]. */
+data class CaptureArchiveStreamSource(val type: StreamCaptureKind, val title: String, val endpoint: String? = null)
 
 /**
  * One marker's EXPORT-LOCAL ordinal window — the numbering `forEachSelectedRecord` assigns this
@@ -245,6 +279,10 @@ data class ImportedCapture(
      * it: a consumer that outlives the opener (a tab's imported snapshot) takes its own [CaptureExtractionUse.retain].
      */
     val extractionUse: CaptureExtractionUse? = null,
+    /** The decoded `profile.json` of a stream archive; null for a Logcat archive. Appended last. */
+    val logProfile: LogFormatProfile? = null,
+    /** The cut's `.line-timing` clock of a stream text archive; null otherwise. Appended last. */
+    val lineTiming: ScriptLogReceiptTiming? = null,
 ) : AutoCloseable {
     /** Releases [extractionUse]; safe to call more than once. */
     override fun close() {
@@ -527,7 +565,7 @@ class CaptureArchiveExporter(
                 null
             }
             val descriptor = CaptureArchiveDescriptor(
-                formatVersion = CAPTURE_ARCHIVE_VERSION,
+                formatVersion = CAPTURE_LOGCAT_ARCHIVE_VERSION,
                 app = "Indagium ${BuildInfo.APP_VERSION}",
                 sessionId = session.id,
                 device = CaptureArchiveDevice(session.device.serial, session.device.state, session.device.model, session.device.emulator),
@@ -1220,7 +1258,7 @@ class CaptureArchiveExporter(
                 val screenshotAssets = stagedScreenshots.map { (path, file) -> asset(path, file) }
                 val descriptorBase = Math.addExact(sourceMetadata.timelineBaseElapsedMs, timelineBaseLocalMs)
                 val descriptor = CaptureArchiveDescriptor(
-                    formatVersion = CAPTURE_ARCHIVE_VERSION,
+                    formatVersion = CAPTURE_LOGCAT_ARCHIVE_VERSION,
                     app = "Indagium ${BuildInfo.APP_VERSION}",
                     sessionId = session.id,
                     device = CaptureArchiveDevice(session.device.serial, session.device.state, session.device.model, session.device.emulator),
@@ -1748,6 +1786,7 @@ object CaptureArchiveReader {
     }
 
     private fun validateImported(root: File, descriptor: CaptureArchiveDescriptor, source: File): ImportedCapture {
+        if (descriptor.kind == CaptureArchiveKind.STREAM) return validateImportedStream(root, descriptor, source)
         val logFile = resolveSafe(root, descriptor.log.path)
         val videoFile = descriptor.video?.let { resolveSafe(root, it.path) }
         val parsedLogCount = logFile.inputStream().use { input ->
@@ -3560,14 +3599,15 @@ internal fun CaptureArchiveDescriptor.toJson(): String = buildJsonObject {
             })
         }
     })
+    if (kind == CaptureArchiveKind.STREAM) putStreamFields(this@toJson)
     put("sha256", buildJsonObject { assets().forEach { put(it.path, it.sha256) } })
 }.toString()
 
-private fun kotlinx.serialization.json.JsonObjectBuilder.nullableLong(name: String, value: Long?) {
+internal fun kotlinx.serialization.json.JsonObjectBuilder.nullableLong(name: String, value: Long?) {
     if (value == null) put(name, JsonNull) else put(name, value)
 }
 
-private fun kotlinx.serialization.json.JsonObjectBuilder.nullableString(name: String, value: String?) {
+internal fun kotlinx.serialization.json.JsonObjectBuilder.nullableString(name: String, value: String?) {
     if (value == null) put(name, JsonNull) else put(name, value)
 }
 
@@ -3589,7 +3629,11 @@ internal fun parseDescriptor(raw: String): CaptureArchiveDescriptor {
         // 1..CAPTURE_ARCHIVE_VERSION, not an exact match — see CAPTURE_ARCHIVE_VERSION's own doc
         // comment for why an older archive (missing keys a later version added) still opens here.
         require(version in 1..CAPTURE_ARCHIVE_VERSION) { "Unsupported capture archive version: $version" }
-        val descriptor = if (version >= 3) parseDescriptorV3(root, version) else parseDescriptorLegacy(root, version)
+        val descriptor = when {
+            version >= CAPTURE_STREAM_ARCHIVE_VERSION -> parseDescriptorV3(root, version).withStreamFields(root)
+            version >= 3 -> parseDescriptorV3(root, version)
+            else -> parseDescriptorLegacy(root, version)
+        }
         validateParsedDescriptor(descriptor)
         return descriptor
     } catch (e: CaptureArchiveException) {
@@ -3732,6 +3776,7 @@ private fun JsonObject.toLegacyMarker(): CaptureArchiveMarker = CaptureArchiveMa
 
 @Suppress("CyclomaticComplexMethod") // Keep the archive's cross-field and version-specific invariants together at the trust boundary.
 private fun validateParsedDescriptor(descriptor: CaptureArchiveDescriptor) {
+    validateArchiveKind(descriptor)
     require(descriptor.sessionId.isNotBlank()) { "Capture session id is blank" }
     require(descriptor.logEndMs >= descriptor.logStartMs) { "Capture log coverage is invalid" }
     descriptor.assets().forEach { asset ->
@@ -3764,10 +3809,10 @@ private fun validateParsedDescriptor(descriptor: CaptureArchiveDescriptor) {
     require(descriptor.formatVersion != 4 || descriptor.timeline != null) {
         "Capture archive v4 is missing its timeline asset"
     }
-    require(descriptor.formatVersion < 5 || descriptor.blocks != null && descriptor.sparseSync != null) {
+    require(!descriptor.isSparseLogcat || descriptor.blocks != null && descriptor.sparseSync != null) {
         "Capture archive v5 is missing its sparse metadata assets"
     }
-    require(descriptor.formatVersion < 5 || descriptor.timeline == null && descriptor.syncAnchor == null) {
+    require(!descriptor.isSparseLogcat || descriptor.timeline == null && descriptor.syncAnchor == null) {
         "Capture archive v5 cannot contain a legacy row timeline or sync anchor"
     }
     require(descriptor.timelineBaseElapsedMs >= 0L) { "Capture timeline has an invalid base time" }
@@ -3801,13 +3846,16 @@ private fun validateParsedDescriptor(descriptor: CaptureArchiveDescriptor) {
     require(descriptor.syncAnchor == null || descriptor.syncAnchor.videoMs >= 0) {
         "Capture sync anchor has a negative video position"
     }
-    require(descriptor.formatVersion < 5 || descriptor.blocks?.path == "mapping/blocks.jsonl") {
+    require(!descriptor.isSparseLogcat || descriptor.blocks?.path == "mapping/blocks.jsonl") {
         "Capture archive v5 has an invalid sparse block asset path"
     }
-    require(descriptor.formatVersion < 5 || descriptor.sparseSync?.path == "timeline/sync.json") {
+    require(!descriptor.isSparseLogcat || descriptor.sparseSync?.path == "timeline/sync.json") {
         "Capture archive v5 has an invalid sparse sync asset path"
     }
 }
+
+/** A Logcat archive of the sparse v5 layout (the only one with block and sync assets). */
+private val CaptureArchiveDescriptor.isSparseLogcat: Boolean get() = kind == CaptureArchiveKind.LOGCAT && formatVersion >= 5
 
 internal fun CaptureArchiveDescriptor.assets(): List<CaptureArchiveAsset> =
     buildList {
@@ -3819,18 +3867,20 @@ internal fun CaptureArchiveDescriptor.assets(): List<CaptureArchiveAsset> =
         timeline?.let(::add)
         blocks?.let(::add)
         sparseSync?.let(::add)
+        logProfile?.let(::add)
+        lineTiming?.let(::add)
     }
 
 private fun JsonObject.requiredObject(key: String): JsonObject = this[key] as? JsonObject
     ?: error("Capture descriptor is missing $key")
 
-private fun JsonObject.requiredString(key: String): String = string(key)
+internal fun JsonObject.requiredString(key: String): String = string(key)
     ?: error("Capture descriptor is missing $key")
 
 private fun JsonObject.requiredLong(key: String): Long = long(key)
     ?: error("Capture descriptor is missing $key")
 
-private fun JsonObject.nullableLong(key: String): Long? {
+internal fun JsonObject.nullableLong(key: String): Long? {
     val value = this[key] ?: return null
     return if (value is JsonNull) null else (value as? JsonPrimitive)?.content?.toLongOrNull()
         ?: error("Capture descriptor has invalid $key")
@@ -4024,6 +4074,8 @@ private fun assetLimit(descriptor: CaptureArchiveDescriptor, asset: CaptureArchi
     descriptor.timeline -> MAX_TIMELINE_BYTES
     descriptor.blocks -> MAX_MAPPING_BYTES
     descriptor.sparseSync -> MAX_TIMELINE_BYTES
+    descriptor.logProfile -> MAX_PROFILE_BYTES
+    descriptor.lineTiming -> MAX_TIMELINE_BYTES
     descriptor.video -> MAX_VIDEO_BYTES
     descriptor.notes -> MAX_NOTES_BYTES
     else -> MAX_SCREENSHOT_BYTES
