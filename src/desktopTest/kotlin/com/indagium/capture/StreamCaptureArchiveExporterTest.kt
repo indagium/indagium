@@ -183,6 +183,26 @@ class StreamCaptureArchiveExporterTest {
     }
 
     @Test
+    fun theWholeRecordingIsSavedWithoutItsVideoWhenVideoIsLeftOut() {
+        val root = files.newFolder()
+        val recording = File(root, "script-capture.log").apply { writeText("alpha\nbeta\n") }
+        val video = File(root, "script-capture-video.mkv").apply { writeBytes(videoFixture()) }
+        val manifest = manifest(StreamCaptureKind.SCRIPT, recording, plainProfile(), video = video.name, videoStart = BASE_EPOCH_MS)
+        val notes = Annotations(blocks = listOf(AnnBlock.Image("ours", "frame", "from video", "png", byteArrayOf(1), localFrame(video))))
+        val index = TextRecordScanner.scan(recording, null, BASE_EPOCH_MS, includeUnterminatedLastLine = true)
+        val destination = File(root, "no-video.zip")
+
+        exporter.export(request(recording, manifest, plainProfile(), index, destination, notes).copy(includeVideo = false))
+
+        CaptureArchiveReader.open(destination, File(root, "cache")).use { imported ->
+            assertNull(imported.videoFile)
+            assertNull(imported.descriptor.videoStartEpochMs)
+            assertNull(requireNotNull(imported.notes).blocks.filterIsInstance<AnnBlock.Image>().single().videoFrame)
+        }
+        assertFalse(entryNames(destination).any { it.startsWith("video/") })
+    }
+
+    @Test
     fun anExistingDestinationFailsWithoutTouchingItOrLeavingTemporaryFiles() {
         val root = files.newFolder()
         val recording = File(root, "dlt-capture.dlt").apply { writeBytes(streamDltBytes(Instant.ofEpochMilli(BASE_EPOCH_MS), 0L to "one")) }

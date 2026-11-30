@@ -20,12 +20,17 @@ class ScriptLogReceiptTiming private constructor(
     companion object {
         internal fun fileFor(logFile: File): File = logFile.resolveSibling("${logFile.name}.line-timing")
 
-        internal fun read(file: File): ScriptLogReceiptTiming? {
-            val size = file.length()
-            val eventSize = 2 * Long.SIZE_BYTES
-            if (size == 0L || size % eventSize != 0L || size / eventSize > Int.MAX_VALUE) return null
+        /**
+         * The receipts in [file], or null when it is empty, unreadable or inconsistent. With [allowPartialTail] a size that is
+         * not a whole number of events is floored to the last complete event instead of rejected: the file of a capture that
+         * is still running may be mid-write.
+         */
+        internal fun read(file: File, allowPartialTail: Boolean = false): ScriptLogReceiptTiming? {
+            val fileSize = file.length()
+            val size = if (allowPartialTail) fileSize - fileSize % EVENT_BYTES else fileSize
+            if (size == 0L || size % EVENT_BYTES != 0L || size / EVENT_BYTES > Int.MAX_VALUE) return null
             return try {
-                val lines = LongArray((size / eventSize).toInt())
+                val lines = LongArray((size / EVENT_BYTES).toInt())
                 val times = LongArray(lines.size)
                 DataInputStream(file.inputStream().buffered()).use { input ->
                     for (i in lines.indices) {
@@ -38,6 +43,30 @@ class ScriptLogReceiptTiming private constructor(
             } catch (_: IOException) {
                 null
             }
+        }
+    }
+}
+
+private const val EVENT_BYTES = 2L * Long.SIZE_BYTES
+
+/**
+ * Writes receipts in the `.line-timing` format to [file], for a cut of a recording whose lines were renumbered. [throughLines]
+ * must be strictly increasing and at least 1, [epochTimes] non-decreasing, both the same non-zero size, or the file could not
+ * be read back. The caller stages [file]; it is replaced if it exists.
+ */
+internal fun writeLineTiming(file: File, throughLines: LongArray, epochTimes: LongArray) {
+    require(throughLines.size == epochTimes.size) { "Line timing needs one time per line" }
+    require(throughLines.isNotEmpty()) { "Line timing needs at least one event" }
+    for (index in throughLines.indices) {
+        val previousLine = if (index == 0) 0L else throughLines[index - 1]
+        val previousTime = if (index == 0) Long.MIN_VALUE else epochTimes[index - 1]
+        require(throughLines[index] > previousLine) { "Line timing lines must be strictly increasing and at least 1" }
+        require(epochTimes[index] >= previousTime) { "Line timing times must not decrease" }
+    }
+    DataOutputStream(file.outputStream().buffered()).use { output ->
+        for (index in throughLines.indices) {
+            output.writeLong(throughLines[index])
+            output.writeLong(epochTimes[index])
         }
     }
 }
@@ -64,6 +93,8 @@ internal class ScriptLogReceiptWriter(val file: File) : AutoCloseable {
         lastRecordedTime = maxOf(lastRecordedTime, epochMillis)
         output.writeLong(throughLine)
         output.writeLong(lastRecordedTime)
+        // A snapshot of a running capture reads this file: every event is on disk as soon as it is recorded.
+        output.flush()
     }
 
     override fun close() = output.close()

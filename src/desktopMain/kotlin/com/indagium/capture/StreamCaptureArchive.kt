@@ -14,9 +14,11 @@ import java.nio.file.Files
 import java.util.UUID
 
 /*
- * Saving a DLT or script recording as a v6 "stream" capture archive (see CaptureArchiveStream.kt for the format). This phase
- * saves the whole recording as a ZIP: the recording, its `.line-timing` file and its video are copied verbatim, so there is no
- * cut, no line renumbering and no remux. The record index only supplies the coverage fields of the descriptor.
+ * Saving a DLT or script recording as a v6 "stream" capture archive (see CaptureArchiveStream.kt for the format), as a ZIP.
+ * Without a record range the whole recording is saved: the recording, its `.line-timing` file and its video are copied
+ * verbatim, with no cut, no line renumbering and no remux, and the record index only supplies the coverage fields. With a
+ * record range ([StreamArchiveRequest.records]) the archive is a cut at record boundaries (StreamCaptureCut.kt): the selected
+ * records' bytes, renumbered line timing and a remuxed video clip.
  */
 
 private const val STREAM_LOG_ENTRY_STEM = "logs/capture"
@@ -34,43 +36,60 @@ private const val EXPORT_RESERVE_BYTES = 64L * 1024L * 1024L
 private val VIDEO_EXTENSIONS = setOf("mkv", "mp4")
 private val LOG_EXTENSION = Regex("[A-Za-z0-9]{1,$MAX_LOG_EXTENSION_LENGTH}")
 
-/** What to save. [index] is built by the caller over [recording]; only its record count and coverage are read here. */
+/** What to save. [index] is built by the caller over [recording] (and over the length it had then, for a recording still growing). */
 data class StreamArchiveRequest(
     val recording: File,
     val manifest: StreamCaptureManifest,
-    /** The profile the recording was captured with; cuts (a later phase) use it, an "All" save writes the manifest's own JSON. */
+    /** The profile the recording was captured with; a cut reads its header line count, the archive carries the manifest's own JSON. */
     val profile: LogFormatProfile,
     val index: StreamRecordIndex,
     val destination: File,
     /** Already prepared for saving by the caller. */
     val notes: Annotations? = null,
     val format: CaptureExportFormat = CaptureExportFormat.ZIP,
+    /** Written into the descriptor; without [records] it must be [CaptureRange.ALL]. */
     val range: CaptureRange = CaptureRange.ALL,
+    /** The 0-based record indices to save; null saves the whole recording verbatim (a stopped capture's "All"). */
+    val records: IntRange? = null,
+    /** The recording is still being written: a cut only, video snapshots the growing file, and an MP4 is not cut yet. */
+    val live: Boolean = false,
+    val includeVideo: Boolean = true,
+    val videoExporter: CaptureVideoExporter = FfmpegCaptureVideoExporter(),
 )
 
 /** Writes a stream recording to a v6 archive. Blocking and interruptible: run it on an IO thread. */
 class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::currentTimeMillis) {
     /**
-     * Saves the whole recording as a ZIP at [StreamArchiveRequest.destination], which must not exist. The archive is built in a
-     * hidden staging folder beside the destination and moved into place only when complete, so a failure or an interrupt leaves
-     * neither the destination nor temporary files behind.
+     * Saves the recording, or the [StreamArchiveRequest.records] cut of it, as a ZIP at [StreamArchiveRequest.destination], which
+     * must not exist. The archive is built in a hidden staging folder beside the destination and moved into place only when
+     * complete, so a failure or an interrupt leaves neither the destination nor temporary files behind.
      */
     fun export(request: StreamArchiveRequest, onStatus: ((String) -> Unit)? = null): CaptureExportResult {
-        require(request.range == CaptureRange.ALL && request.format == CaptureExportFormat.ZIP) {
-            "Only Save ZIP of the whole recording is available; ranges and Compact come in a later phase"
+        require(request.format == CaptureExportFormat.ZIP) { "Only Save ZIP is available; Compact comes in a later phase" }
+        val records = request.records
+        if (records == null) {
+            require(request.range == CaptureRange.ALL && !request.live) { "A range or a live recording is saved as a cut of its records" }
+        } else {
+            requireCuttable(request.index, records)
         }
         val destination = request.destination.absoluteFile
         require(!destination.exists()) { "Capture destination already exists: $destination" }
         require(request.recording.isFile) { "The recording is no longer on disk: ${request.recording.name}" }
-        val inputs = StreamExportInputs.of(request.recording, request.manifest)
+        val inputs = StreamExportInputs.of(request.recording, request.manifest, request.live)
+        val span = records?.let { request.index.spanOf(it) }
         val parent = destination.parentFile ?: throw IOException("The capture destination has no folder: $destination")
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create the folder $parent")
-        requireFreeSpace(parent, inputs.payloadBytes(request.recording))
+        requireFreeSpace(parent, inputs.payloadBytes(span?.byteCount ?: request.recording.length(), request.includeVideo))
         val staging = File(parent, "$STAGING_PREFIX${UUID.randomUUID()}")
         Files.createDirectory(staging.toPath())
         try {
             val work = File(staging, "work").also { it.mkdirs() }
-            val descriptor = stage(request, inputs, work, onStatus)
+            val staged = if (records != null && span != null) {
+                stageCut(request, inputs, records, span, work, onStatus)
+            } else {
+                stageWhole(request, inputs, work, onStatus)
+            }
+            val descriptor = describe(request, staged)
             File(work, CAPTURE_DESCRIPTOR_NAME).writeText(descriptor.toJson(), Charsets.UTF_8)
             writeCapturedWithIndagiumBlurb(work)
             onStatus?.invoke("Writing ZIP…")
@@ -80,11 +99,21 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
             publish(temp, destination)
             return CaptureExportResult(
                 file = destination, logCoveredEndMs = descriptor.logEndMs, videoCoveredEndMs = null, videoActualStartMs = null,
-                message = "Saved ${destination.name}",
+                message = resultMessage(destination, records, staged.notices),
             )
         } finally {
             staging.deleteRecursively()
         }
+    }
+
+    private fun resultMessage(destination: File, records: IntRange?, notices: List<String>): String {
+        val saved = if (records == null) {
+            "Saved ${destination.name}"
+        } else {
+            val count = records.count()
+            "Saved ${destination.name} · $count ${if (count == 1) "record" else "records"}"
+        }
+        return (listOf(saved) + notices).joinToString(" · ")
     }
 
     private fun publish(temp: File, destination: File) {
@@ -95,21 +124,73 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
         }
     }
 
-    /** Copies every asset into [work] and describes them; the descriptor itself is written by the caller. */
-    private fun stage(request: StreamArchiveRequest, inputs: StreamExportInputs, work: File, onStatus: ((String) -> Unit)?): CaptureArchiveDescriptor {
-        val manifest = request.manifest
+    /** The whole recording, its timing and its video copied verbatim. */
+    private fun stageWhole(request: StreamArchiveRequest, inputs: StreamExportInputs, work: File, onStatus: ((String) -> Unit)?): StagedStream {
         onStatus?.invoke("Copying the recording…")
         val log = copyAsset(request.recording, work, "$STREAM_LOG_ENTRY_STEM.${logExtension(request.recording)}")
-        val profile = writeProfile(manifest, work)
+        val profile = writeProfile(request.manifest, work)
         val timing = inputs.timing?.let { copyAsset(it, work, STREAM_TIMING_ENTRY) }
-        val videoEntry = inputs.video?.let { "$STREAM_VIDEO_ENTRY_STEM.${videoExtension(it)}" }
-        val video = inputs.video?.let { source ->
+        val videoSource = inputs.video?.takeIf { request.includeVideo }
+        val videoEntry = videoSource?.let { "$STREAM_VIDEO_ENTRY_STEM.${videoExtension(it)}" }
+        val video = videoSource?.let { source ->
             onStatus?.invoke("Copying the video…")
             copyAsset(source, work, requireNotNull(videoEntry))
         }
-        val notes = writeNotes(request.notes, inputs, videoEntry, work)
-        val coverage = StreamCoverage.of(request.index)
-        val videoStartEpochMs = manifest.videoStartEpochMs.takeIf { video != null }
+        val notes = writeNotes(request.notes, inputs, videoEntry, if (videoEntry == null) null else 0L..Long.MAX_VALUE, 0L, work)
+        return StagedStream(
+            log = log, profile = profile, timing = timing, video = video, notes = notes, recordCount = request.index.size,
+            coverage = StreamCoverage.of(request.index), videoStartEpochMs = request.manifest.videoStartEpochMs.takeIf { video != null },
+            videoDurationMs = null, notices = emptyList(),
+        )
+    }
+
+    /** Only the selected [records]: their bytes, their renumbered timing, and the video clip that covers them. */
+    private fun stageCut(
+        request: StreamArchiveRequest,
+        inputs: StreamExportInputs,
+        records: IntRange,
+        span: StreamCutSpan,
+        work: File,
+        onStatus: ((String) -> Unit)?,
+    ): StagedStream {
+        val manifest = request.manifest
+        onStatus?.invoke("Copying the selected records…")
+        val logEntry = "$STREAM_LOG_ENTRY_STEM.${logExtension(request.recording)}"
+        val logTarget = resolveSafe(work, logEntry)
+        copyCutLog(request.recording, request.index, records, logTarget)
+        val log = asset(logEntry, logTarget)
+        val profile = writeProfile(manifest, work)
+        val timing = if (inputs.timing == null) null else writeCutTiming(request, records, work)
+        val videoEntry = inputs.video?.takeIf { request.includeVideo }?.let { "$STREAM_VIDEO_ENTRY_STEM.${videoExtension(it)}" }
+        var videoCut = StreamVideoCut(null, null)
+        val videoSource = inputs.video
+        val videoStart = manifest.videoStartEpochMs
+        if (videoEntry != null && videoSource != null && videoStart != null) {
+            onStatus?.invoke("Cutting the video…")
+            videoCut = cutVideo(request.videoExporter, videoSource, resolveSafe(work, videoEntry), videoStart, span, request.live)
+        }
+        val clip = videoCut.clip
+        val video = if (clip != null && videoEntry != null) asset(videoEntry, resolveSafe(work, videoEntry)) else null
+        val notes = writeNotes(
+            request.notes, inputs, videoEntry.takeIf { video != null }, clip?.let { it.actualStartMs..it.coveredEndMs }, clip?.actualStartMs ?: 0L, work,
+        )
+        return StagedStream(
+            log = log, profile = profile, timing = timing, video = video, notes = notes, recordCount = records.count(),
+            coverage = StreamCoverage(span.startEpochMs, span.endEpochMs),
+            videoStartEpochMs = if (clip != null && videoStart != null) videoStart + clip.actualStartMs else null,
+            videoDurationMs = clip?.durationMs, notices = listOfNotNull(videoCut.note),
+        )
+    }
+
+    private fun writeCutTiming(request: StreamArchiveRequest, records: IntRange, work: File): CaptureArchiveAsset? {
+        val target = resolveSafe(work, STREAM_TIMING_ENTRY)
+        return if (writeCutLineTiming(request.index, records, streamHeaderLines(request.profile), target)) asset(STREAM_TIMING_ENTRY, target) else null
+    }
+
+    private fun describe(request: StreamArchiveRequest, staged: StagedStream): CaptureArchiveDescriptor {
+        val manifest = request.manifest
+        val coverage = staged.coverage
+        val videoStartMs = staged.videoStartEpochMs?.let { it - manifest.startedEpochMs }
         return CaptureArchiveDescriptor(
             formatVersion = CAPTURE_STREAM_ARCHIVE_VERSION,
             app = "Indagium ${BuildInfo.APP_VERSION}",
@@ -117,25 +198,25 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
             device = CaptureArchiveDevice(serial = manifest.endpoint ?: manifest.title, state = STREAM_DEVICE_STATE, model = manifest.title, emulator = false),
             sessionStartedEpochMs = manifest.startedEpochMs,
             exportedEpochMs = nowEpochMs(),
-            range = CaptureRange.ALL,
+            range = request.range,
             manualOffsetMs = 0L,
             interruptions = emptyList(),
-            log = log,
+            log = staged.log,
             logStartMs = coverage.startOffsetMs(manifest.startedEpochMs),
             logEndMs = coverage.endOffsetMs(manifest.startedEpochMs),
             mapping = null,
-            video = video,
-            videoStartMs = videoStartEpochMs?.let { it - manifest.startedEpochMs },
-            videoEndMs = null,
+            video = staged.video,
+            videoStartMs = videoStartMs,
+            videoEndMs = videoStartMs?.let { start -> staged.videoDurationMs?.let { start + it } },
             screenshots = emptyList(),
-            notes = notes,
+            notes = staged.notes,
             markers = emptyList(),
             kind = CaptureArchiveKind.STREAM,
-            logProfile = profile,
-            lineTiming = timing,
+            logProfile = staged.profile,
+            lineTiming = staged.timing,
             streamSource = CaptureArchiveStreamSource(manifest.kind, manifest.title, manifest.endpoint),
-            videoStartEpochMs = videoStartEpochMs,
-            recordCount = request.index.size,
+            videoStartEpochMs = staged.videoStartEpochMs,
+            recordCount = staged.recordCount,
             logStartEpochMs = coverage.startEpochMs,
             logEndEpochMs = coverage.endEpochMs,
         )
@@ -157,11 +238,20 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
         return asset(STREAM_PROFILE_ENTRY, target)
     }
 
-    private fun writeNotes(notes: Annotations?, inputs: StreamExportInputs, videoEntry: String?, work: File): CaptureArchiveAsset? {
+    /**
+     * `notes.ann`, with every frame of the recording's own video pointed at [videoEntry] (positions moved by [startOffsetMs], the
+     * clip's start) when it lies inside [window], and detached otherwise; no asset for empty notes.
+     */
+    private fun writeNotes(
+        notes: Annotations?,
+        inputs: StreamExportInputs,
+        videoEntry: String?,
+        window: LongRange?,
+        startOffsetMs: Long,
+        work: File,
+    ): CaptureArchiveAsset? {
         if (notes == null || notes.isEmpty()) return null
-        val rewritten = rewriteVideoFramesToArchiveEntry(
-            notes, inputs.videoSources, if (videoEntry == null) null else 0L..Long.MAX_VALUE, 0L, videoEntry,
-        )
+        val rewritten = rewriteVideoFramesToArchiveEntry(notes, inputs.videoSources, window, startOffsetMs, videoEntry)
         val target = File(work, STREAM_NOTES_ENTRY)
         target.writeText(rewritten.annotationsToken(), Charsets.UTF_8)
         return asset(STREAM_NOTES_ENTRY, target)
@@ -174,6 +264,23 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
     }
 }
 
+/** Everything the descriptor needs to know about what was staged. */
+private class StagedStream(
+    val log: CaptureArchiveAsset,
+    val profile: CaptureArchiveAsset,
+    val timing: CaptureArchiveAsset?,
+    val video: CaptureArchiveAsset?,
+    val notes: CaptureArchiveAsset?,
+    val recordCount: Int,
+    val coverage: StreamCoverage,
+    /** Host epoch ms of the archived video's first frame. */
+    val videoStartEpochMs: Long?,
+    /** The clip's length when it was cut; null for the whole video, whose end the descriptor does not state. */
+    val videoDurationMs: Long?,
+    /** Appended to the result message: why the archive has no video. */
+    val notices: List<String>,
+)
+
 private fun Annotations.isEmpty(): Boolean =
     blocks.isEmpty() && prefix.isBlank() && suffix.isBlank() && issueDescription.isBlank()
 
@@ -185,14 +292,17 @@ private fun videoExtension(video: File): String = video.extension.lowercase().ta
 
 /** The files a recording's manifest names beside it, resolved once and only when they are usable. */
 private class StreamExportInputs(val timing: File?, val video: File?, val videoSources: Set<VideoSource>) {
-    fun payloadBytes(recording: File): Long =
-        listOfNotNull(recording, timing, video).fold(0L) { total, file ->
+    /** An upper bound of what the archive holds: [logBytes] of log, the timing, and the whole video unless it is left out. */
+    fun payloadBytes(logBytes: Long, includeVideo: Boolean): Long =
+        listOfNotNull(timing, video.takeIf { includeVideo }).fold(logBytes) { total, file ->
             if (Long.MAX_VALUE - total < file.length()) Long.MAX_VALUE else total + file.length()
         }
 
     companion object {
-        fun of(recording: File, manifest: StreamCaptureManifest): StreamExportInputs {
-            val timing = siblingNamed(recording, manifest.lineTimingFileName)?.takeIf { it.isFile && ScriptLogReceiptTiming.read(it) != null }
+        /** [live]: the recording is still written, so its receipt file may end in a half-written event. */
+        fun of(recording: File, manifest: StreamCaptureManifest, live: Boolean): StreamExportInputs {
+            val timing = siblingNamed(recording, manifest.lineTimingFileName)
+                ?.takeIf { it.isFile && ScriptLogReceiptTiming.read(it, allowPartialTail = live) != null }
             val namedVideo = siblingNamed(recording, manifest.videoFileName)
             // A video without its host start time cannot be linked to the rows on open, so it is not worth shipping.
             val video = namedVideo?.takeIf { it.isFile && it.length() > 0 && manifest.videoStartEpochMs != null }

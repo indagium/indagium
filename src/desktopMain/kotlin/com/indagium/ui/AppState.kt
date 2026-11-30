@@ -51,6 +51,7 @@ import com.indagium.capture.ScriptVideoCapture
 import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
+import com.indagium.capture.StreamCaptureManifestStore
 import com.indagium.capture.StreamCaptureState
 import com.indagium.capture.adaptedToNativeMedia
 import com.indagium.capture.captureClockReference
@@ -6281,19 +6282,23 @@ class AppState(
 
         private val profileJson: String by lazy { logFormatProfileJson(plan.profile) }
 
-        private fun writeRecordingManifest(file: File) = writeManifest(file) { it }
+        private fun writeRecordingManifest(file: File) = writeManifest(file, update = false) { it }
 
         /**
-         * Writes the manifest beside [file]. Disk state only: it runs whether or not the app is closed, and a
-         * failure is logged and never fails or changes the capture.
+         * Writes the manifest beside [file]: a fresh one passed through [complete], or, with [update], the current one
+         * under the manifest's lock so a field a live snapshot changed (the save cursor, the export counter) survives;
+         * a fresh one only when the current one cannot be read. Disk state only: it runs whether or not the app is
+         * closed, and a failure is logged and never fails or changes the capture.
          */
-        private fun writeManifest(file: File, complete: (StreamCaptureManifest) -> StreamCaptureManifest) {
+        private fun writeManifest(file: File, update: Boolean, complete: (StreamCaptureManifest) -> StreamCaptureManifest) {
             try {
+                val target = StreamCaptureManifest.fileFor(file)
+                if (update && StreamCaptureManifestStore.update(target, complete) != null) return
                 val recordingManifest = StreamCaptureManifest(
                     kind = plan.kind, title = plan.title, endpoint = plan.endpoint, profileJson = profileJson,
                     recordingFileName = file.name, startedEpochMs = startedEpochMs,
                 )
-                complete(recordingManifest).write(StreamCaptureManifest.fileFor(file))
+                StreamCaptureManifestStore.write(target, complete(recordingManifest))
             } catch (failure: IOException) {
                 AppLogger.warn("capture", "Could not write the capture manifest", failure)
             } catch (failure: IllegalArgumentException) {
@@ -6309,7 +6314,7 @@ class AppState(
                 return
             }
             val savedVideo = videoResult?.takeIf { it.video != null }
-            writeManifest(file) {
+            writeManifest(file, update = true) {
                 it.copy(
                     endedEpochMs = endedEpochMs,
                     state = StreamCaptureState.STOPPED,
@@ -6341,7 +6346,7 @@ class AppState(
                 val parseError = finishStreamCaptureOutput(capture, file)
                 if (videoResult?.video != null && videoResult.videoStartEpochMs != null) {
                     attachStreamCaptureVideo(
-                        capture.tabId, videoResult.video, videoResult.videoStartEpochMs, timingFile?.let(ScriptLogReceiptTiming::read),
+                        capture.tabId, videoResult.video, videoResult.videoStartEpochMs, timingFile?.let { ScriptLogReceiptTiming.read(it) },
                         startedEpochMs..endedEpochMs, firstLogOutputEpochMs,
                     )
                 }

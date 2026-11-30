@@ -77,7 +77,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
             report.result(
                 runInterruptible {
                     report.status("Reading the recording…")
-                    val index = indexFor(recording, profile, manifest, rows)
+                    val index = streamRecordIndex(recording, profile, manifest, rows, live = false)
                     StreamCaptureArchiveExporter().export(
                         StreamArchiveRequest(recording, manifest, profile, index, destination, notes),
                         onStatus = report::status,
@@ -94,27 +94,39 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         val filename = renderCaptureFilename(settings.filenameTemplate, device, manifest.startedEpochMs, CaptureRange.ALL, 0, settings.label)
         return File(appState.effectiveCaptureZipDir(fallback = recording.absoluteFile.parentFile), filename)
     }
+}
 
-    /** The record index of the recording on disk: DLT frames, or text lines grouped into the records the tab's rows show. */
-    private fun indexFor(recording: File, profile: LogFormatProfile, manifest: StreamCaptureManifest, rows: List<LogEntry>): StreamRecordIndex {
-        if (profile.engine == LogFormatEngine.DLT) return DltRecordScanner.scan(recording)
-        val timing = manifest.lineTimingFileName?.takeIf { File(it).name == it }
-            ?.let { File(recording.absoluteFile.parentFile, it) }?.takeIf { it.isFile }
-            ?.let(ScriptLogReceiptTiming::read)
-        return TextRecordScanner.scan(
-            file = recording,
-            timing = timing,
-            fallbackEpochMs = manifest.startedEpochMs,
-            headerLines = streamHeaderLines(profile),
-            recordStartLines = recordStartLines(rows),
-            includeUnterminatedLastLine = true,
-            cutSupport = streamCutSupport(profile, recording),
-        )
-    }
+/**
+ * The record index of [recording] as it is on disk now: DLT frames, or text lines grouped into the records [rows] show. The length is
+ * snapshotted once, so a recording that keeps growing (a [live] capture) gives an index every cut stays inside; a live recording's
+ * last line may be half written, so it is left out, and its receipt file may end in half an event.
+ */
+internal fun streamRecordIndex(
+    recording: File,
+    profile: LogFormatProfile,
+    manifest: StreamCaptureManifest,
+    rows: List<LogEntry>,
+    live: Boolean,
+): StreamRecordIndex {
+    val limitBytes = recording.length()
+    if (profile.engine == LogFormatEngine.DLT) return DltRecordScanner.scan(recording, limitBytes)
+    val timing = manifest.lineTimingFileName?.takeIf { File(it).name == it }
+        ?.let { File(recording.absoluteFile.parentFile, it) }?.takeIf { it.isFile }
+        ?.let { ScriptLogReceiptTiming.read(it, allowPartialTail = live) }
+    return TextRecordScanner.scan(
+        file = recording,
+        timing = timing,
+        fallbackEpochMs = manifest.startedEpochMs,
+        headerLines = streamHeaderLines(profile),
+        recordStartLines = recordStartLines(rows),
+        includeUnterminatedLastLine = !live,
+        cutSupport = streamCutSupport(profile, recording),
+        limitBytes = limitBytes,
+    )
+}
 
-    /** The sorted, distinct source lines the rows start at; null when no row says (Logcat-profile rows), so every line is a record. */
-    private fun recordStartLines(rows: List<LogEntry>): LongArray? {
-        val starts = rows.mapNotNull { it.sourceStartLine }.distinct().sorted()
-        return if (starts.isEmpty()) null else starts.toLongArray()
-    }
+/** The sorted, distinct source lines the rows start at; null when no row says (Logcat-profile rows), so every line is a record. */
+private fun recordStartLines(rows: List<LogEntry>): LongArray? {
+    val starts = rows.mapNotNull { it.sourceStartLine }.distinct().sorted()
+    return if (starts.isEmpty()) null else starts.toLongArray()
 }
