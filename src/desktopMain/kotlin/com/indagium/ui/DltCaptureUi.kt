@@ -2,20 +2,17 @@
 
 package com.indagium.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -24,9 +21,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.capture.isValidTcpPort
-import com.indagium.model.LogTab
-import com.indagium.update.revealInFileManager
-import java.io.File
 
 @Composable
 internal fun DltCaptureControls(state: AppState, onReclaimFocus: () -> Unit) {
@@ -87,25 +81,5 @@ internal fun DltCaptureControls(state: AppState, onReclaimFocus: () -> Unit) {
         )
         blocked?.let { AppText(it, color = tc().td, fontSize = 10.sp, maxLines = Int.MAX_VALUE, modifier = Modifier.testTag("capture-start-hint")) }
         state.streamCaptureError("dlt")?.let { AppText(it, color = DANGER_RED, fontSize = 11.sp, maxLines = Int.MAX_VALUE) }
-    }
-}
-
-@Composable
-internal fun StreamCaptureStrip(state: AppState, tab: LogTab, onReturnFocus: () -> Unit) {
-    val status = tab.streamCaptureStatus ?: return
-    Column(Modifier.fillMaxWidth().background(tc().p).padding(horizontal = 10.dp, vertical = 5.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppText(status, modifier = Modifier.weight(1f), color = tc().ts, fontSize = 11.sp, maxLines = Int.MAX_VALUE)
-            if (tab.tailing) {
-                state.activeCaptureResetAction(tab.id)?.let { CaptureResetButton(state, it) }
-                AppButton("Stop", {
-                    state.stopStreamCaptureTab(tab.id)
-                    onReturnFocus()
-                }, modifier = Modifier.testTag("capture-stream-stop"))
-            } else {
-                tab.sourcePath?.let { path -> AppButton("Show file", { revealInFileManager(File(path)) }) }
-            }
-        }
-        CaptureResetFeedback(state)
     }
 }

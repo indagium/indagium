@@ -3544,6 +3544,10 @@ class AppState(
     // each is started on ioScope.
     private val tailCoordinator = TailCoordinator(this, ioScope)
 
+    // Saving a stopped DLT or script recording as a v6 stream archive; see StreamCaptureSaves.kt. The export state machine it
+    // shares with the Logcat saves is launchCaptureExportJob below.
+    private val streamCaptureSaves = StreamCaptureSaves(this)
+
     // Where captures lived before save folders became configurable (Application Support/Indagium/
     // captures) — still scanned by CaptureService alongside the new, configurable sessions folder
     // so a session recorded before a user ever touched this setting stays listed and deletable.
@@ -5643,6 +5647,84 @@ class AppState(
             }
         }
     }
+
+    /** What a [launchCaptureExportJob] body reports through, so the shared export fields stay private to this class. */
+    internal inner class CaptureExportReport {
+        fun status(message: String) {
+            captureExportBusyMessage = message
+        }
+
+        fun result(value: CaptureExportResult) {
+            captureExportResult = value
+        }
+
+        fun warning(value: CaptureExportWarning) {
+            captureExportWarning = value
+        }
+
+        fun error(message: String) {
+            captureExportError = message
+        }
+    }
+
+    /**
+     * The busy, result, error, warning and cancel state machine of [saveRetainedCapture], for an export owned by [ownerId]
+     * that is not a Logcat session (a stream recording save). One export runs at a time across both kinds: a second call while
+     * busy does nothing. [work] runs on [ioScope] and reports through [CaptureExportReport]; a failure it throws becomes the
+     * error line (its message, else [failureMessage]) and [cancelCaptureSnapshot] cancels it quietly.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    internal fun launchCaptureExportJob(
+        ownerId: String,
+        busyMessage: String,
+        trimReason: String,
+        failureMessage: String,
+        work: suspend (CaptureExportReport) -> Unit,
+    ) {
+        if (captureExportBusy) return
+        captureExportBusy = true
+        captureExportBusyMessage = busyMessage
+        captureExportOwner = ownerId
+        captureExportSessionId = ownerId
+        captureExportResult = null
+        captureExportError = null
+        captureExportCancelled = false
+        captureExportWarning = null
+        captureExportJob = ioScope.launch {
+            try {
+                work(CaptureExportReport())
+            } catch (cancelled: CancellationException) {
+                if (captureExportCancelled) {
+                    captureExportError = null
+                    captureExportResult = null
+                }
+                throw cancelled
+            } catch (failure: Throwable) {
+                if (captureExportCancelled) {
+                    captureExportError = null
+                    captureExportResult = null
+                } else {
+                    captureExportError = failure.message ?: failureMessage
+                }
+            } finally {
+                captureExportBusy = false
+                captureExportBusyMessage = null
+                captureExportJob = null
+                requestHeapTrim(trimReason)
+            }
+        }
+    }
+
+    /** Whether the tab's DLT or script recording can be saved now: [manifest] is its manifest and nothing is recording into it. */
+    internal fun canSaveStreamCapture(tab: LogTab, manifest: StreamCaptureManifest?): Boolean =
+        streamCaptureSaves.canSave(tab, manifest)
+
+    /** The owner id this tab's stream save shows its status under (see [captureExportOwner]); null without a recording manifest. */
+    internal fun streamCaptureExportOwner(tab: LogTab, manifest: StreamCaptureManifest?): String? =
+        streamCaptureSaves.exportOwnerFor(tab, manifest)
+
+    /** Saves the whole recording behind [tabId] as a ZIP archive in the Save ZIP folder; progress and result go through the export status. */
+    internal fun saveStreamCaptureZip(tabId: String) = streamCaptureSaves.saveZip(tabId)
 
     /** The opened archive's decoded files "Extract from this archive" copies from; null for a tab not opened from one. */
     internal fun captureExtractSourceFor(tabId: String): CaptureExtractSource? = observedImportedSnapshot(tabId)?.extractSource

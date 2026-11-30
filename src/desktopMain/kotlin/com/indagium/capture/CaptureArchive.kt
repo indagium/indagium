@@ -2800,28 +2800,9 @@ private fun rewriteExportedVideoFrames(
         add(VideoSource.LocalFile(session.videoFile.absolutePath))
         session.snapshotVideoSource?.let(::add)
     }
-    var changed = false
-    val rewrittenBlocks = notes.blocks.map { block ->
-        if (block !is AnnBlock.Image) return@map block
-        val frame = block.videoFrame ?: return@map block
-        if (frame.source !in sessionVideoSources) return@map block
-        changed = true
-        val inClip = clip != null && frame.positionMs in clip.actualStartMs..clip.coveredEndMs
-        if (videoEntryName == null || clip == null || !inClip) {
-            block.copy(
-                videoFrame = null,
-                provenance = "${frame.sourceLabel} (video not included in this export)",
-            )
-        } else {
-            val rewrittenFrame = frame.copy(
-                source = VideoSource.ArchiveEntry(archivePath = "", entryPath = videoEntryName, displayName = videoEntryName),
-                sourceLabel = "$CAPTURE_DESCRIPTOR_NAME/$videoEntryName",
-                positionMs = frame.positionMs - clip.actualStartMs,
-            )
-            block.copy(videoFrame = rewrittenFrame, provenance = rewrittenFrame.provenanceLabel)
-        }
-    }
-    return if (changed) notes.copy(blocks = rewrittenBlocks) else notes
+    return rewriteVideoFramesToArchiveEntry(
+        notes, sessionVideoSources, clip?.let { it.actualStartMs..it.coveredEndMs }, clip?.actualStartMs ?: 0L, videoEntryName,
+    )
 }
 
 /**
@@ -3886,7 +3867,7 @@ internal fun JsonObject.nullableLong(key: String): Long? {
         ?: error("Capture descriptor has invalid $key")
 }
 
-private fun asset(path: String, file: File): CaptureArchiveAsset =
+internal fun asset(path: String, file: File): CaptureArchiveAsset =
     CaptureArchiveAsset(path, file.length(), sha256(file))
 
 private fun sha256(file: File): String {
@@ -3990,7 +3971,7 @@ internal object CaptureArchiveZipWriter {
  *  (e.g. a bug tracker's inline zip preview). Not a tracked/hashed asset (see [scanZipEntries] and
  *  [CaptureArchiveDescriptor.assets] — it's deliberately absent from both), just a fixed courtesy
  *  file every export writes and [scanZipEntries]/`openZip` allow through unreferenced. */
-private fun writeCapturedWithIndagiumBlurb(work: File, compact: Boolean = false, zstdLog: Boolean = false) {
+internal fun writeCapturedWithIndagiumBlurb(work: File, compact: Boolean = false, zstdLog: Boolean = false) {
     val extension = if (compact) ".ind" else ".zip"
     val zstdNote = if (zstdLog) {
         "logcat.log is compressed with zstd (ZIP method 93), so some unzip tools cannot extract it; " +
@@ -4139,7 +4120,7 @@ private fun forEachCompleteLine(
     require(!rejectTrailingPartial || line.size() == 0) { "Capture mapping ends with an incomplete line" }
 }
 
-private fun copyInterruptibly(input: InputStream, output: OutputStream): Long {
+internal fun copyInterruptibly(input: InputStream, output: OutputStream): Long {
     val buffer = ByteArray(COPY_BUFFER_BYTES)
     var total = 0L
     while (true) {
@@ -4198,7 +4179,7 @@ private fun deleteTree(root: File) {
     root.walkBottomUp().forEach { it.delete() }
 }
 
-private fun checkNotInterrupted() {
+internal fun checkNotInterrupted() {
     if (Thread.currentThread().isInterrupted) throw InterruptedException("Capture export cancelled")
 }
 

@@ -1,0 +1,120 @@
+package com.indagium.ui
+
+import com.indagium.capture.CaptureDevice
+import com.indagium.capture.CaptureRange
+import com.indagium.capture.DltRecordScanner
+import com.indagium.capture.ScriptLogReceiptTiming
+import com.indagium.capture.StreamArchiveRequest
+import com.indagium.capture.StreamCaptureArchiveExporter
+import com.indagium.capture.StreamCaptureManifest
+import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.StreamRecordIndex
+import com.indagium.capture.TextRecordScanner
+import com.indagium.capture.renderCaptureFilename
+import com.indagium.capture.streamCutSupport
+import com.indagium.capture.streamHeaderLines
+import com.indagium.model.LogEntry
+import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogFormatProfile
+import com.indagium.model.LogTab
+import com.indagium.utils.logFormatProfileFromJson
+import kotlinx.coroutines.runInterruptible
+import java.io.File
+
+private const val OWNER_PREFIX = "stream:"
+private const val STREAM_DEVICE_STATE = "stream"
+
+/**
+ * Saves of DLT and script recordings (the "stream" captures), owned by one [AppState] like `TailCoordinator`. The save runs
+ * through [AppState.launchCaptureExportJob], so it shares the Logcat saves' busy, result, error, "Already saved" and cancel
+ * state and the one-export-at-a-time rule; everything here is the stream-specific part: what may be saved, where it goes, and
+ * the record index the archive's coverage comes from.
+ */
+internal class StreamCaptureSaves(private val appState: AppState) {
+    /** The id this tab's save reports its status under; null for a tab without a recording manifest. */
+    fun exportOwnerFor(tab: LogTab, manifest: StreamCaptureManifest? = appState.streamCaptureManifestFor(tab)): String? {
+        if (manifest == null) return null
+        return tab.sourcePath?.let { OWNER_PREFIX + File(it).absolutePath }
+    }
+
+    /**
+     * True when the tab has a manifest and is not the capture being recorded. A STOPPED recording can always be saved; one still
+     * marked RECORDING is an interrupted recording (the app quit or crashed), saved as it stands, but only while no capture is
+     * running at all, so the file being written is never mistaken for an interrupted one.
+     */
+    fun canSave(tab: LogTab, manifest: StreamCaptureManifest? = appState.streamCaptureManifestFor(tab)): Boolean {
+        if (manifest == null || tab.tailing) return false
+        val activeTabId = appState.manualCaptureTabId
+        return when (manifest.state) {
+            StreamCaptureState.STOPPED -> activeTabId != tab.id
+            StreamCaptureState.RECORDING -> activeTabId == null
+        }
+    }
+
+    /** Saves the whole recording behind [tabId] as a ZIP. A click that finds nothing to save, or another export running, does nothing. */
+    fun saveZip(tabId: String) {
+        val tab = appState.tab(tabId) ?: return
+        val manifest = appState.streamCaptureManifestFor(tab)
+        if (!canSave(tab, manifest) || manifest == null) return
+        val owner = exportOwnerFor(tab, manifest) ?: return
+        val recording = File(tab.sourcePath ?: return)
+        // Taken at click time, like Logcat: the notes as the user sees them now, whatever happens to the tab during the save.
+        val notes = appState.laneTabNotes(tabId)
+        val rows = tab.logData
+        val pinned = appState.pinnedLogFormatProfile(tabId)
+        appState.launchCaptureExportJob(owner, "Saving ZIP…", "stream capture export", "Stream capture export failed") { report ->
+            val profile = pinned ?: logFormatProfileFromJson(manifest.profileJson)
+            if (profile == null) {
+                report.error("The recording's log format profile could not be read")
+                return@launchCaptureExportJob
+            }
+            val destination = destinationFor(recording, manifest)
+            if (destination.exists()) {
+                report.warning(CaptureExportWarning("Already saved: ${destination.name}", destination))
+                return@launchCaptureExportJob
+            }
+            // The index scan and the copy both block on disk: interruptible so Cancel stops them and the exporter cleans up.
+            report.result(
+                runInterruptible {
+                    report.status("Reading the recording…")
+                    val index = indexFor(recording, profile, manifest, rows)
+                    StreamCaptureArchiveExporter().export(
+                        StreamArchiveRequest(recording, manifest, profile, index, destination, notes),
+                        onStatus = report::status,
+                    )
+                },
+            )
+        }
+    }
+
+    /** The Save ZIP folder (or, when none is configured, the recording's own folder) and the file name the capture settings render. */
+    private fun destinationFor(recording: File, manifest: StreamCaptureManifest): File {
+        val settings = appState.settings.captureSettings
+        val device = CaptureDevice(serial = manifest.endpoint ?: manifest.title, state = STREAM_DEVICE_STATE, model = manifest.title)
+        val filename = renderCaptureFilename(settings.filenameTemplate, device, manifest.startedEpochMs, CaptureRange.ALL, 0, settings.label)
+        return File(appState.effectiveCaptureZipDir(fallback = recording.absoluteFile.parentFile), filename)
+    }
+
+    /** The record index of the recording on disk: DLT frames, or text lines grouped into the records the tab's rows show. */
+    private fun indexFor(recording: File, profile: LogFormatProfile, manifest: StreamCaptureManifest, rows: List<LogEntry>): StreamRecordIndex {
+        if (profile.engine == LogFormatEngine.DLT) return DltRecordScanner.scan(recording)
+        val timing = manifest.lineTimingFileName?.takeIf { File(it).name == it }
+            ?.let { File(recording.absoluteFile.parentFile, it) }?.takeIf { it.isFile }
+            ?.let(ScriptLogReceiptTiming::read)
+        return TextRecordScanner.scan(
+            file = recording,
+            timing = timing,
+            fallbackEpochMs = manifest.startedEpochMs,
+            headerLines = streamHeaderLines(profile),
+            recordStartLines = recordStartLines(rows),
+            includeUnterminatedLastLine = true,
+            cutSupport = streamCutSupport(profile, recording),
+        )
+    }
+
+    /** The sorted, distinct source lines the rows start at; null when no row says (Logcat-profile rows), so every line is a record. */
+    private fun recordStartLines(rows: List<LogEntry>): LongArray? {
+        val starts = rows.mapNotNull { it.sourceStartLine }.distinct().sorted()
+        return if (starts.isEmpty()) null else starts.toLongArray()
+    }
+}
