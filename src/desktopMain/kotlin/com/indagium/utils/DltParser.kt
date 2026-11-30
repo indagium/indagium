@@ -525,6 +525,22 @@ private fun minimumFrameLength(htyp: Int): Int =
         (if (htyp and DLT_HTYP_WTMS != 0) UINT32_SIZE else 0) +
         (if (htyp and DLT_HTYP_UEH != 0) DLT_EXTENDED_HEADER_SIZE else 0)
 
+/**
+ * Size in bytes of the storage-header frame that starts [first20Bytes] (the 16-byte storage header plus the 4-byte
+ * standard header): 16 plus the frame's declared length. Null when the magic is wrong, the version is not 1 or the
+ * length is outside the valid range, which are the same rules [decodeStorageStream] resyncs on.
+ */
+internal fun dltStorageFrameSize(first20Bytes: ByteArray): Int? {
+    if (first20Bytes.size < DLT_STORAGE_HEADER_SIZE + DLT_STANDARD_HEADER_SIZE || !isStorageMagic(first20Bytes)) return null
+    val htyp = first20Bytes[DLT_STORAGE_HEADER_SIZE + DLT_HEADER_TYPE_OFFSET].toInt() and BYTE_MASK
+    val length = unsigned16BigEndian(
+        first20Bytes[DLT_STORAGE_HEADER_SIZE + DLT_LENGTH_MSB_OFFSET],
+        first20Bytes[DLT_STORAGE_HEADER_SIZE + DLT_LENGTH_LSB_OFFSET],
+    )
+    val valid = (htyp ushr DLT_VERSION_SHIFT) == DLT_V1 && length in minimumFrameLength(htyp)..DLT_MAX_FRAME_SIZE
+    return if (valid) DLT_STORAGE_HEADER_SIZE + length else null
+}
+
 private fun isStorageMagic(window: ByteArray): Boolean =
     window[0] == DLT_STORAGE_MAGIC[0] && window[1] == DLT_STORAGE_MAGIC[1] &&
         window[2] == DLT_STORAGE_MAGIC[2] && window[3] == DLT_STORAGE_MAGIC[3]

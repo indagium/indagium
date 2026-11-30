@@ -2,6 +2,7 @@ package com.indagium
 
 import com.indagium.model.LogFormat
 import com.indagium.model.LogLevel
+import com.indagium.utils.dltStorageFrameSize
 import com.indagium.utils.parseDltContent
 import com.indagium.utils.parseLogContent
 import com.indagium.utils.parseLogFileResult
@@ -410,6 +411,23 @@ class DltParserTest {
                 file.delete()
             }
         }
+    }
+
+    @Test fun storageFrameSizeIsTheStorageHeaderPlusTheDeclaredLength() {
+        val wire = dltTestFrame("size me")
+        val probe = (storageHeader("ECU1") + wire).copyOf(20)
+        assertEquals(16 + wire.size, dltStorageFrameSize(probe))
+    }
+
+    @Test fun storageFrameSizeRejectsWhatTheDecoderResyncsOn() {
+        val wire = dltTestFrame("size me")
+        val good = (storageHeader("ECU1") + wire).copyOf(20)
+        assertNull(dltStorageFrameSize(good.copyOf(19)))
+        assertNull(dltStorageFrameSize(good.copyOf().also { it[0] = 'X'.code.toByte() }))
+        assertNull(dltStorageFrameSize(good.copyOf().also { it[16] = 0x41 })) // version 2
+        assertNull(dltStorageFrameSize(good.copyOf().also { it[18] = 0; it[19] = 3 })) // below the minimum length
+        // The same declared length is valid again once the optional header fields it needs are gone.
+        assertEquals(16 + 4, dltStorageFrameSize(good.copyOf().also { it[16] = 0x20; it[18] = 0; it[19] = 4 }))
     }
 
     private fun storageHeader(ecu: String): ByteArray =

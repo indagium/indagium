@@ -1,0 +1,294 @@
+package com.indagium.capture
+
+import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogFormatProfile
+import com.indagium.utils.dltStorageFrameSize
+import java.io.File
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+private const val SCAN_BUFFER_BYTES = 256 * 1024
+private const val DLT_MAGIC_BYTES = 4
+private const val DLT_PROBE_BYTES = 20
+private const val DLT_SECONDS_OFFSET = 4
+private const val DLT_MICROS_OFFSET = 8
+private const val MILLIS_PER_SECOND = 1_000L
+private const val MICROS_PER_MILLI = 1_000L
+private const val UINT32_MASK = 0xffffffffL
+private const val JSON_SNIFF_BYTES = 64 * 1024
+private val DLT_MAGIC = byteArrayOf('D'.code.toByte(), 'L'.code.toByte(), 'T'.code.toByte(), 1)
+
+/** Bounded forward-only window over a file: at most [limit] bytes, refilled in large blocks. */
+private class ScanWindow(private val input: InputStream, private val limit: Long) {
+    private val buffer = ByteArray(SCAN_BUFFER_BYTES)
+    private var start = 0
+    private var end = 0
+
+    /** Absolute file offset of the first buffered byte. */
+    var offset = 0L
+        private set
+
+    /** Makes at least [count] bytes available; false when the limit or the end of the file comes first. */
+    fun fill(count: Int): Boolean {
+        require(count <= buffer.size) { "Window of $count bytes exceeds the buffer" }
+        if (end - start >= count) return true
+        if (start > 0) {
+            buffer.copyInto(buffer, 0, start, end)
+            end -= start
+            start = 0
+        }
+        while (end < count) {
+            val wanted = minOf((buffer.size - end).toLong(), limit - offset - end).toInt()
+            val read = if (wanted > 0) input.read(buffer, end, wanted) else -1
+            if (read < 0) return false
+            end += read
+        }
+        return true
+    }
+
+    fun startsWithDltMagic(): Boolean = (0 until DLT_MAGIC_BYTES).all { buffer[start + it] == DLT_MAGIC[it] }
+
+    fun peek(count: Int): ByteArray = buffer.copyOfRange(start, start + count)
+
+    fun skip(count: Int) {
+        start += count
+        offset += count
+    }
+}
+
+/** Indexes a binary DLT recording written with storage headers. */
+object DltRecordScanner {
+    /**
+     * Scans the first [limitBytes] of [file] (the caller's length snapshot of a growing file) one frame at a
+     * time. Bytes that are not part of a valid frame are skipped, and a frame that does not end by the limit
+     * is not a record.
+     */
+    fun scan(file: File, limitBytes: Long = file.length()): StreamRecordIndex {
+        val limit = limitBytes.coerceIn(0L, file.length())
+        val builder = StreamRecordBuilder(withLines = false)
+        file.inputStream().use { stream ->
+            val window = ScanWindow(stream, limit)
+            while (true) {
+                val frame = nextFrame(window) ?: break
+                builder.add(frame.byteStart, frame.byteStart + frame.size, frame.receivedEpochMs, null)
+            }
+        }
+        return builder.build(0L, builder.lastEnd ?: 0L, StreamCutSupport.PARTIAL, 0L)
+    }
+
+    private class Frame(val byteStart: Long, val size: Int, val receivedEpochMs: Long)
+
+    private fun nextFrame(window: ScanWindow): Frame? {
+        while (skipToMagic(window)) {
+            if (!window.fill(DLT_PROBE_BYTES)) return null
+            val probe = window.peek(DLT_PROBE_BYTES)
+            val size = dltStorageFrameSize(probe)
+            if (size == null) {
+                // The decoder consumed the storage and standard header before it gave up, then hunts for the next magic.
+                window.skip(DLT_PROBE_BYTES)
+            } else {
+                if (!window.fill(size)) return null
+                val frame = Frame(window.offset, size, receiveTime(probe))
+                window.skip(size)
+                return frame
+            }
+        }
+        return null
+    }
+
+    private fun skipToMagic(window: ScanWindow): Boolean {
+        while (window.fill(DLT_MAGIC_BYTES)) {
+            if (window.startsWithDltMagic()) return true
+            window.skip(1)
+        }
+        return false
+    }
+
+    private fun receiveTime(probe: ByteArray): Long {
+        val header = ByteBuffer.wrap(probe).order(ByteOrder.LITTLE_ENDIAN)
+        val seconds = header.getInt(DLT_SECONDS_OFFSET).toLong() and UINT32_MASK
+        val micros = header.getInt(DLT_MICROS_OFFSET).toLong() and UINT32_MASK
+        return seconds * MILLIS_PER_SECOND + micros / MICROS_PER_MILLI
+    }
+}
+
+/** Indexes a text recording by line. Line numbers and terminators follow [ScriptLogReceiptWriter] exactly. */
+object TextRecordScanner {
+    /**
+     * Scans the first [limitBytes] of [file] in one buffered pass.
+     *
+     * - [timing] gives each record's receive time from its first line; without it (or beyond it) a record takes
+     *   the previous record's time, then [fallbackEpochMs]. Times are forced non-decreasing.
+     * - [headerLines] leading lines are the header: [StreamRecordIndex.headerBytes] ends after them.
+     * - [recordStartLines] (1-based source lines of parsed rows) make multi-line records; null makes every line
+     *   after the header one record. Lines before the first start belong to no record.
+     * - A line without a terminator, and a trailing lone CR (an LF may still follow), is part of a record only
+     *   when [includeUnterminatedLastLine] (a stopped capture) and the scan reaches the end of the file; a line
+     *   cut by [limitBytes] in the middle of the file is never a record.
+     */
+    fun scan(
+        file: File,
+        timing: ScriptLogReceiptTiming?,
+        fallbackEpochMs: Long,
+        headerLines: Int = 0,
+        recordStartLines: LongArray? = null,
+        includeUnterminatedLastLine: Boolean,
+        cutSupport: StreamCutSupport = StreamCutSupport.PARTIAL,
+        limitBytes: Long = file.length(),
+    ): StreamRecordIndex {
+        val limit = limitBytes.coerceIn(0L, file.length())
+        val collector = TextRecordCollector(headerLines, recordStartLines, timing, fallbackEpochMs)
+        // A line cut by the limit, not by the end of the file, is incomplete whatever the capture state.
+        val splitter = LineSplitter(limit, includeUnterminatedLastLine && limit >= file.length(), collector::onLine)
+        file.inputStream().use { stream ->
+            val chunk = ByteArray(SCAN_BUFFER_BYTES)
+            var position = 0L
+            while (position < limit) {
+                val read = stream.read(chunk, 0, minOf(chunk.size.toLong(), limit - position).toInt())
+                if (read < 0) break
+                splitter.feed(chunk, read, position)
+                position += read
+            }
+            splitter.finish(position)
+        }
+        return collector.build(cutSupport)
+    }
+}
+
+/** Number of leading header lines a profile's recording has: the CSV header row, else none. */
+fun streamHeaderLines(profile: LogFormatProfile): Int =
+    if (profile.engine == LogFormatEngine.CSV && profile.hasHeader) 1 else 0
+
+/**
+ * Whether [recording] can be cut at record boundaries. A metadata JSON file, and a JSON Lines file whose first
+ * non-whitespace byte opens a root array, are not valid JSON after a byte slice, so they are saved whole. Reads
+ * at most 64 KiB.
+ */
+fun streamCutSupport(profile: LogFormatProfile, recording: File): StreamCutSupport = when (profile.engine) {
+    LogFormatEngine.METADATA_JSON -> StreamCutSupport.ALL_ONLY
+    LogFormatEngine.JSON_LINES -> if (opensRootArray(recording)) StreamCutSupport.ALL_ONLY else StreamCutSupport.PARTIAL
+    else -> StreamCutSupport.PARTIAL
+}
+
+private fun opensRootArray(recording: File): Boolean {
+    val head = recording.inputStream().use { it.readNBytes(JSON_SNIFF_BYTES) }
+    val bomSize = if (head.size >= UTF8_BOM.size && head.copyOf(UTF8_BOM.size).contentEquals(UTF8_BOM)) UTF8_BOM.size else 0
+    val first = (bomSize until head.size).firstOrNull { head[it] !in JSON_WHITESPACE }
+    return first != null && head[first] == '['.code.toByte()
+}
+
+private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+private val JSON_WHITESPACE = byteArrayOf(' '.code.toByte(), '\t'.code.toByte(), '\r'.code.toByte(), '\n'.code.toByte())
+
+/** Splits a byte stream into physical lines with the receipt writer's rules: LF, CRLF and a lone CR end a line. */
+private class LineSplitter(
+    private val limit: Long,
+    private val includeUnterminated: Boolean,
+    private val onLine: (line: Long, start: Long, end: Long) -> Unit,
+) {
+    private var lineNumber = 1L
+    private var lineStart = 0L
+    private var pendingCr = false
+    private var pendingCrEnd = 0L
+
+    fun feed(bytes: ByteArray, count: Int, baseOffset: Long) {
+        for (index in 0 until count) {
+            val position = baseOffset + index
+            val byte = bytes[index]
+            val completesCrLf = pendingCr && byte == LF
+            if (pendingCr) {
+                emit(if (completesCrLf) position + 1 else pendingCrEnd)
+                pendingCr = false
+            }
+            if (!completesCrLf) startOrEnd(byte, position)
+        }
+    }
+
+    fun finish(scannedBytes: Long) {
+        if (pendingCr) {
+            if (includeUnterminated) emit(pendingCrEnd)
+        } else if (includeUnterminated && lineStart < minOf(scannedBytes, limit)) {
+            emit(minOf(scannedBytes, limit))
+        }
+    }
+
+    private fun startOrEnd(byte: Byte, position: Long) {
+        if (byte == LF) {
+            emit(position + 1)
+        } else if (byte == CR) {
+            pendingCr = true
+            pendingCrEnd = position + 1
+        }
+    }
+
+    private fun emit(end: Long) {
+        onLine(lineNumber, lineStart, end)
+        lineNumber++
+        lineStart = end
+    }
+
+    private companion object {
+        const val CR: Byte = 13
+        const val LF: Byte = 10
+    }
+}
+
+/** Turns complete lines into records: the header, then one record per line or per parsed-row start line. */
+private class TextRecordCollector(
+    private val headerLines: Int,
+    recordStartLines: LongArray?,
+    private val timing: ScriptLogReceiptTiming?,
+    private val fallbackEpochMs: Long,
+) {
+    private val starts: LongArray? = recordStartLines
+        ?.asSequence()?.filter { it > headerLines }?.distinct()?.sorted()?.toList()?.toLongArray()
+    private val records = StreamRecordBuilder(withLines = true)
+    private var nextStart = 0
+    private var headerBytes = 0L
+    private var open = false
+    private var openStart = 0L
+    private var openEnd = 0L
+    private var openFirstLine = 0L
+    private var lastCoveredLine = 0L
+
+    fun onLine(line: Long, start: Long, end: Long) {
+        if (line <= headerLines) {
+            if (line == headerLines.toLong()) headerBytes = end
+            return
+        }
+        if (beginsRecord(line)) {
+            closeRecord()
+            open = true
+            openStart = start
+            openFirstLine = line
+        }
+        if (open) {
+            openEnd = end
+            lastCoveredLine = line
+        }
+    }
+
+    fun build(cutSupport: StreamCutSupport): StreamRecordIndex {
+        closeRecord()
+        return records.build(headerBytes, records.lastEnd ?: headerBytes, cutSupport, lastCoveredLine)
+    }
+
+    private fun beginsRecord(line: Long): Boolean {
+        val list = starts ?: return true
+        while (nextStart < list.size && list[nextStart] < line) nextStart++
+        if (nextStart < list.size && list[nextStart] == line) {
+            nextStart++
+            return true
+        }
+        return false
+    }
+
+    private fun closeRecord() {
+        if (!open) return
+        open = false
+        val previous = records.lastTime
+        val raw = timing?.epochMillis(openFirstLine) ?: previous ?: fallbackEpochMs
+        records.add(openStart, openEnd, if (previous == null) raw else maxOf(raw, previous), openFirstLine)
+    }
+}
