@@ -431,7 +431,7 @@ private fun editorBehavior() = listOf(
     entry(
         SettingsPage.NotesWriting, "Personal vocabulary",
         NOTES_VOCABULARY_HINT,
-        listOf("personal", "proofread", "vocabulary", "dictionary", "spelling", "words", "ignore"),
+        listOf("personal", "proofread", "vocabulary", "dictionary", "spelling", "words", "ignore", "import", "export", "transfer"),
     ),
 )
 

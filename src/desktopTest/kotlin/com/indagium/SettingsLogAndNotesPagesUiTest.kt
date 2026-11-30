@@ -387,9 +387,12 @@ class SettingsLogAndNotesPagesUiTest {
         openPage(state, SettingsPage.NotesWriting)
         rule.onNodeWithTag(NotesPageTags.PROOFREADING).assertIsOff()
         rule.onNodeWithTag("proofreading-vocabulary-manager").assertExists()
+        rule.onNodeWithTag("proofreading-vocabulary-import").assertIsEnabled()
+        rule.onNodeWithTag("proofreading-vocabulary-export").assertIsNotEnabled()
         rule.onNodeWithTag("proofreading-vocabulary-query").performScrollTo().performTextInput("Indagium")
         click("proofreading-vocabulary-add")
         assertEquals(listOf("Indagium"), state.settings.proofreading.vocabulary)
+        rule.onNodeWithTag("proofreading-vocabulary-export").assertIsEnabled()
         rule.onNodeWithText("1 word").assertExists()
     }
 

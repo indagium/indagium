@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -45,7 +48,8 @@ internal const val NOTES_DIAGRAM_ACTION_DETAIL = "What the diagram toolbar's qui
     "linked notes in its menu."
 internal const val NOTES_PROOFREADING_HINT = "In notes and captions. Checked on this computer; nothing changes until you pick a suggestion."
 internal const val NOTES_SPELLING_HINT = "American or British English rules for the suggestions."
-internal const val NOTES_VOCABULARY_HINT = "Words the checker should accept, such as app, class or tag names. Used while English proofreading is on."
+internal const val NOTES_VOCABULARY_HINT =
+    "Words the checker should accept, such as app, class or tag names. Import or export a UTF-8 text file with one word per line."
 internal const val COPY_NOTE_FORMAT_HINT = "Used by the main Copy button. A one-time pick from the Copy menu doesn't change it."
 internal const val COPY_PID_TID_HINT = "Also in filtered exports. New annotations capture their own field choices."
 internal const val COPY_PID_AS_NAME_HINT = "Uses names learned from the log. Available only while PID and TID is on."
@@ -214,14 +218,18 @@ private fun ProofreadingVocabularyManager(state: AppState) {
                     modifier = Modifier.testTag("proofreading-vocabulary-helper"),
                 )
             }
+            ProofreadingVocabularyTransfer(state)
             if (words.isNotEmpty()) {
-                val scroll = rememberScrollState()
+                val scroll = rememberLazyListState()
                 Box(
                     Modifier.fillMaxWidth().heightIn(max = 180.dp)
                         .background(tc.p2, listShape).border(1.dp, tc.br, listShape),
                 ) {
-                    Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(end = (THIN_SCROLLBAR_DP + 2f).dp)) {
-                        visible.forEach { word ->
+                    LazyColumn(
+                        Modifier.fillMaxWidth().padding(end = (THIN_SCROLLBAR_DP + 2f).dp),
+                        state = scroll,
+                    ) {
+                        items(visible, key = { it }) { word ->
                             Row(
                                 Modifier.fillMaxWidth().height(24.dp).padding(start = 8.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -249,7 +257,14 @@ private fun ProofreadingVocabularyManager(state: AppState) {
                             }
                         }
                         if (visible.isEmpty()) {
-                            AppText("No matching words", color = tc.ts, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                            item {
+                                AppText(
+                                    "No matching words",
+                                    color = tc.ts,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                )
+                            }
                         }
                     }
                     Box(Modifier.matchParentSize()) {
