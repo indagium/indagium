@@ -20,6 +20,8 @@ private const val DEFAULT_MARKER_WINDOW_MS = 5_000L
  */
 enum class CaptureBufferMode { DEFAULT, ALL, CUSTOM }
 
+enum class CaptureLogSource(val label: String) { LOGCAT("Logcat"), DLT("DLT") }
+
 /** Where a live device display is shown while capture is running. */
 enum class CaptureMirrorMode { EMBEDDED, EXTERNAL, DISABLED }
 

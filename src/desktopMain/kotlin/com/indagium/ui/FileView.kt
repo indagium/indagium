@@ -366,6 +366,7 @@ internal fun FileView(
                     deviceEvents = captureDeviceEvents,
                 )
             }
+            StreamCaptureStrip(state, tab) { runCatching { logViewerFr.requestFocus() } }
             if (tab.contentState == TabContentState.LOADED) {
                 LogFormatChooserStrip(state, tab, onReturnFocus = { runCatching { logViewerFr.requestFocus() } })
             }

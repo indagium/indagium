@@ -871,6 +871,8 @@ data class VideoAttachment(
     // Segment-scoped user sync points for sparse v5 capture timelines, appended to preserve the
     // positional source compatibility of previously persisted attachment state.
     val captureSegmentAnchors: List<CaptureSegmentManualAnchor> = emptyList(),
+    /** The adjacent script log timing file supplies the clock for this attachment. */
+    val usesScriptLogReceiptTiming: Boolean = false,
 ) {
     constructor(
         path: String,
@@ -1068,6 +1070,10 @@ data class LogTab(
     val inspectedRecordId: Int? = null,
     /** Native DLT presentation only; the profile and canonical record remain pinned to the tab. */
     val dltSplitIdentifiers: Boolean = false,
+    /** Status of a TCP or script capture. Its recording restores as an ordinary file tab. */
+    val streamCaptureStatus: String? = null,
+    /** Restored from the script log's adjacent timing file when its linked video uses it. */
+    val scriptLogReceiptTiming: com.indagium.capture.ScriptLogReceiptTiming? = null,
     // Links this tab to a live capture recording session (ui/CaptureCoordinator.kt), if it's the
     // tab streaming one. Session-only, like tailing/search/tidMap above — deliberately ABSENT from
     // AutosaveCodec's tabToken()/tabShellFromToken()/persistedSnapshot(). A capture cannot survive
@@ -1723,6 +1729,14 @@ data class AppSettings(
     // once chosen it remains respected after restart or an edition change. JSON form ONLY.
     val suppressSupportPrompt: Boolean = false,
     val captureSettings: com.indagium.capture.CaptureSettings = com.indagium.capture.CaptureSettings(),
+    val captureLogSource: com.indagium.capture.CaptureLogSource = com.indagium.capture.CaptureLogSource.LOGCAT,
+    val dltCaptureHost: String = "localhost",
+    val dltCapturePort: Int = com.indagium.capture.DEFAULT_DLT_TCP_PORT,
+    val selectedScriptCaptureId: String? = null,
+    val scriptCaptureConfigurations: List<com.indagium.capture.ScriptCaptureConfiguration> = emptyList(),
+    val dltResetScript: com.indagium.capture.CaptureScript = com.indagium.capture.CaptureScript(),
+    val selectedScriptVideoId: String? = null,
+    val scriptVideoConfigurations: List<com.indagium.capture.ScriptVideoConfiguration> = emptyList(),
     // Grid vs. list for the home tab's Recent files section (ui/HomeScreen.kt). JSON form ONLY,
     // same rule as the other settings-JSON-only fields above — the frozen legacy positional
     // settingsFromToken decoder must never gain a field.

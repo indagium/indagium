@@ -17,6 +17,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.time.Instant
@@ -64,7 +65,7 @@ data class ParsedLog(
 private const val DLT_STORAGE_HEADER_SIZE = 16
 private const val DLT_MAX_FRAME_SIZE = 0xffff
 private const val DLT_V1 = 1
-private const val DLT_STANDARD_HEADER_SIZE = 4
+internal const val DLT_STANDARD_HEADER_SIZE = 4
 private const val DLT_EXTENDED_HEADER_SIZE = 10
 private const val DLT_ID_SIZE = 4
 private const val DLT_STORAGE_HEADER_BODY_SIZE = DLT_STORAGE_HEADER_SIZE - DLT_STANDARD_HEADER_SIZE
@@ -443,6 +444,34 @@ fun parseDltContent(stream: InputStream, startId: Int = 1): ParsedLog {
         else -> throw IllegalArgumentException("The input is not a valid DLT stream")
     }
     return ParsedLog(LogFormat.DLT, parseDltBinary(input, storage, startId))
+}
+
+internal fun dltTcpFrameBodySize(header: ByteArray): Int {
+    val type = header[DLT_HEADER_TYPE_OFFSET].toInt() and BYTE_MASK
+    val version = type ushr DLT_VERSION_SHIFT
+    require(version != 2) { "Live capture supports DLT protocol v1. This source sent DLT v2." }
+    val length = unsigned16BigEndian(header[DLT_LENGTH_MSB_OFFSET], header[DLT_LENGTH_LSB_OFFSET])
+    require(version == DLT_V1 && length in minimumFrameLength(type)..DLT_MAX_FRAME_SIZE) {
+        "The source did not send a valid DLT v1 frame. Check the host and TCP port."
+    }
+    return length - DLT_STANDARD_HEADER_SIZE
+}
+
+internal fun decodeDltTcpFrame(header: ByteArray, body: ByteArray, receivedAt: Instant, id: Int): LogEntry =
+    decodeFrameBody(
+        header[DLT_HEADER_TYPE_OFFSET].toInt() and BYTE_MASK, body, "RECV", receivedAt.epochSecond,
+        receivedAt.nano / NANOSECONDS_PER_MICROSECOND, { it },
+    ).copy(id = id)
+
+/** The daemon sends wire frames. The receiver adds this timestamp and ECU ID to make a DLT file. */
+internal fun dltTcpStorageHeader(receivedAt: Instant, ecuId: String?): ByteArray {
+    val ecu = ecuId.orEmpty().toByteArray(Charsets.US_ASCII).copyOf(DLT_ID_SIZE)
+    return ByteBuffer.allocate(DLT_STORAGE_HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+        .put(DLT_STORAGE_MAGIC)
+        .putInt(receivedAt.epochSecond.toInt())
+        .putInt((receivedAt.nano / NANOSECONDS_PER_MICROSECOND).toInt())
+        .put(ecu)
+        .array()
 }
 
 // The DLT-viewer-vs-logcat decision is made once, by classifyLogContent, before either of these

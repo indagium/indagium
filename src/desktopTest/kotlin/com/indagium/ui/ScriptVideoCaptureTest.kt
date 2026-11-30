@@ -1,0 +1,312 @@
+package com.indagium.ui
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import com.indagium.capture.CaptureLogSource
+import com.indagium.capture.CaptureScript
+import com.indagium.capture.CaptureScriptParameter
+import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.ScriptVideoConfiguration
+import com.indagium.dltTestFrame
+import com.indagium.model.VideoSource
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class ScriptVideoCaptureTest {
+    @get:Rule val rule = createComposeRule()
+
+    @get:Rule val files = TemporaryFolder()
+
+    @Test
+    fun savesVideoOptionsAndRemembersParametersAcrossSourcesAndRestarts() {
+        val autosave = files.newFile("workspace.cache")
+        val script = files.newFile("video.sh")
+        val state = AppState(autosaveFile = autosave, autoExportNotes = false)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "My logs", CaptureScript(script.path), "plain-text"))
+            state.selectBuiltInCapture(CaptureLogSource.DLT)
+            state.openHomeTab()
+            val launcher = requireNotNull(state.activeTab()).id
+            rule.setContent { HomeCaptureSection(state, launcher, {}, pollDevices = false, retainedSessions = emptyList()) }
+
+            rule.onNodeWithTag("capture-video-dropdown").assertTextEquals("No video")
+            click("capture-video-add")
+            enter("capture-video-name", "Camera")
+            enter("capture-video-command-path", script.absolutePath)
+            click("capture-video-format")
+            click("capture-video-format-option-0")
+            enter("capture-video-stop-input", "finish")
+            click("capture-video-config-add-parameter")
+            enter("capture-video-config-parameter-0", "camera")
+            click("capture-video-config-parameter-0-required")
+            click("capture-video-save")
+
+            rule.onNodeWithTag("capture-video-dropdown").assertTextEquals("Camera")
+            rule.onNodeWithTag("capture-start").assertIsNotEnabled()
+            enter("capture-video-parameter-camera", "front camera")
+            rule.onNodeWithTag("capture-start").assertIsEnabled()
+            click("capture-source-dropdown")
+            click("capture-source-logs")
+            rule.onNodeWithTag("capture-video-parameter-camera").assertTextEquals("front camera")
+            val id = requireNotNull(state.selectedScriptVideo()).id
+            click("capture-video-dropdown")
+            click("capture-video-option-none")
+            rule.onNodeWithTag("capture-video-parameter-camera").assertDoesNotExist()
+            click("capture-video-dropdown")
+            click("capture-video-option-$id")
+        } finally {
+            state.close()
+        }
+        val restored = AppState(autosaveFile = autosave, restoreOnCreate = true, autoExportNotes = false)
+        try {
+            val configuration = requireNotNull(restored.selectedScriptVideo())
+            assertEquals(CaptureVideoContainer.MP4, configuration.container)
+            assertEquals("finish", configuration.stopInput)
+            assertEquals(script.absolutePath, configuration.script.path)
+            assertEquals(CaptureScriptParameter("camera", "front camera", required = true), configuration.parameters.single())
+        } finally {
+            restored.close()
+        }
+    }
+
+    @Test
+    fun theSessionLimitStopsVideoAndAnIdleCustomLogSource() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() }
+        File(directory, "sample.mkv").writeBytes(fixture)
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'idle log source\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply {
+            writeText(
+                """
+                cp sample.mkv "${'$'}{1#--output=}" || exit 7
+                if IFS= read -r stop; then exit 8; fi
+                """.trimIndent(),
+            )
+        }
+        val state = appForRecording(directory)
+        try {
+            state.updateSettings { it.copy(captureSettings = it.captureSettings.copy(sessionLimitBytes = fixture.size.toLong())) }
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Custom logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path), stopInput = ""))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(8_000) { state.manualCaptureTabId == null }
+            val tab = requireNotNull(state.tab(tabId))
+            val recording = File(assertIs<VideoSource.LocalFile>(tab.attachedVideo?.source).path)
+            assertContentEquals(fixture, recording.readBytes())
+            assertEquals("idle log source", tab.logData.single().msg)
+            assertTrue(tab.streamCaptureStatus.orEmpty().contains("Capture reached the session storage limit."))
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun dltStaysLiveWhileTheVideoScriptRunsAndStopAttachesItsFinalizedVideo() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder("recording folder")
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() }
+        File(directory, "sample.mkv").writeBytes(fixture)
+        val script = File(directory, "capture video.sh").apply {
+            writeText(
+                """
+                [ "$1" = '--camera=front camera' ] || exit 7
+                [ "${'$'}{2#--output=}" != "$2" ] || exit 8
+                printf 'started\n' > video-started
+                printf 'video progress on stdout\n'
+                IFS= read -r stop
+                [ "${'$'}stop" = 'finish' ] || exit 9
+                cp sample.mkv "${'$'}{2#--output=}"
+                """.trimIndent(),
+            )
+        }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration(
+                "camera", "Front camera", CaptureScript(script.path),
+                listOf(CaptureScriptParameter("camera", "front camera", required = true)), stopInput = "finish",
+            ))
+            val address = InetAddress.getByName("127.0.0.1")
+            ServerSocket(0, 1, address).use { server ->
+                server.soTimeout = 5_000
+                val tabId = requireNotNull(state.startDltCaptureTab(address.hostAddress, server.localPort))
+                server.accept().use { peer ->
+                    rule.waitUntil(5_000) { File(directory, "video-started").isFile }
+                    peer.getOutputStream().write(dltTestFrame("Live DLT row"))
+                    peer.getOutputStream().flush()
+                    rule.waitUntil(5_000) { state.tab(tabId)?.logData?.singleOrNull()?.msg == "Live DLT row" }
+                    assertNull(state.tab(tabId)?.attachedVideo)
+                    state.openHomeTab()
+                    state.stopStreamCaptureTab(tabId)
+                    rule.waitUntil(8_000) { state.manualCaptureTabId == null }
+                    val tab = requireNotNull(state.tab(tabId))
+                    val video = File(assertIs<VideoSource.LocalFile>(tab.attachedVideo?.source).path)
+                    assertEquals(File(requireNotNull(tab.sourcePath)).parentFile, video.parentFile)
+                    assertEquals("mkv", video.extension)
+                    assertContentEquals(fixture, video.readBytes())
+                    assertEquals("Live DLT row", tab.logData.single().msg)
+                    assertTrue(tab.streamCaptureStatus.orEmpty().contains("Video saved"))
+                }
+            }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun quittingDuringACaptureKeepsItsVideoLinkForTheNextStart() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() }
+        File(directory, "sample.mkv").writeBytes(fixture)
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'row before quit\\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply {
+            writeText("IFS= read -r stop\ncp sample.mkv \"${'$'}{1#--output=}\"\n")
+        }
+        val autosave = File(directory, "workspace.cache")
+        val state = AppState(autosaveFile = autosave, autoExportNotes = false).apply {
+            updateSettings {
+                it.copy(captureSessionsDir = directory.absolutePath, captureSettings = it.captureSettings.copy(freeSpaceReserveBytes = 0))
+            }
+        }
+        val tabId: String
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Untimed logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(5_000) { state.tab(tabId)?.logData?.size == 1 }
+            // The window's close request, in order.
+            state.finishStreamCaptureForQuit()
+            state.autosaveNow()
+            state.close()
+            val tab = requireNotNull(state.tab(tabId))
+            assertNull(state.manualCaptureTabId)
+            assertTrue(!tab.tailing)
+            assertTrue(tab.attachedVideo?.usesScriptLogReceiptTiming == true)
+        } finally {
+            state.close()
+        }
+        val restored = AppState(autosaveFile = autosave, restoreOnCreate = true, autoExportNotes = false)
+        try {
+            restored.startPendingRestoredTabLoads()
+            rule.waitUntil(5_000) { restored.tab(tabId)?.logData?.size == 1 }
+            val tab = requireNotNull(restored.tab(tabId))
+            assertContentEquals(fixture, File(assertIs<VideoSource.LocalFile>(tab.attachedVideo?.source).path).readBytes())
+            assertTrue(tab.scriptLogReceiptTiming != null)
+            assertTrue(restored.logIdToVideoMs(tab, tab.logData.single().id) != null)
+        } finally {
+            restored.close()
+        }
+    }
+
+    @Test
+    fun anUntimedScriptLogFollowsTheVideoByReceiptTimeAndKeepsItAfterRestart() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() }
+        File(directory, "sample.mkv").writeBytes(fixture)
+        val logs = File(directory, "logs.sh").apply {
+            writeText("printf 'first untimed row\\n'\nsleep 1\nprintf 'second untimed row\\n'\nexec sleep 30\n")
+        }
+        val video = File(directory, "video.sh").apply {
+            writeText("IFS= read -r stop\ncp sample.mkv \"${'$'}{1#--output=}\"\n")
+        }
+        val autosave = File(directory, "workspace.cache")
+        val state = AppState(autosaveFile = autosave, autoExportNotes = false).apply {
+            updateSettings {
+                it.copy(captureSessionsDir = directory.absolutePath, captureSettings = it.captureSettings.copy(freeSpaceReserveBytes = 0))
+            }
+        }
+        val tabId: String
+        val firstToSecondMs: Long
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Untimed logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(5_000) { state.tab(tabId)?.logData?.size == 2 }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+            val tab = requireNotNull(state.tab(tabId))
+            assertTrue(tab.attachedVideo?.usesScriptLogReceiptTiming == true)
+            assertTrue(tab.logData.all { it.parsedTime == null }, "The fixture must have no parsed timestamps")
+            val (first, second) = tab.logData.map { it.id }
+            val firstMs = requireNotNull(state.logIdToVideoMs(tab, first))
+            firstToSecondMs = requireNotNull(state.logIdToVideoMs(tab, second)) - firstMs
+            assertTrue(firstMs >= 0, "The first row arrived after the video started: $firstMs")
+            assertTrue(firstToSecondMs in 800L..5_000L, "The rows arrived about a second apart: $firstToSecondMs")
+            assertEquals(second, state.videoMsToNearestLogId(tab, firstMs + firstToSecondMs))
+            assertTrue(File("${tab.sourcePath}.line-timing").isFile)
+            state.autosaveNow()
+        } finally {
+            state.close()
+        }
+        val restored = AppState(autosaveFile = autosave, restoreOnCreate = true, autoExportNotes = false)
+        try {
+            restored.startPendingRestoredTabLoads()
+            rule.waitUntil(5_000) { restored.tab(tabId)?.logData?.size == 2 }
+            val tab = requireNotNull(restored.tab(tabId))
+            assertTrue(tab.scriptLogReceiptTiming != null)
+            val (first, second) = tab.logData.map { it.id }
+            val restoredMs = requireNotNull(restored.logIdToVideoMs(tab, second)) - requireNotNull(restored.logIdToVideoMs(tab, first))
+            assertEquals(firstToSecondMs, restoredMs)
+        } finally {
+            restored.close()
+        }
+    }
+
+    @Test
+    fun aFailedVideoScriptLeavesTheCustomLogCaptureRunning() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'custom log row\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply {
+            writeText("printf 'Camera unavailable\n' >&2\ntouch video-exited\nexit 7\n")
+        }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Custom logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(5_000) {
+                File(directory, "video-exited").isFile && state.tab(tabId)?.logData?.singleOrNull()?.msg == "custom log row"
+            }
+            assertTrue(requireNotNull(state.tab(tabId)).tailing)
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(8_000) { state.manualCaptureTabId == null }
+            val tab = requireNotNull(state.tab(tabId))
+            assertNull(tab.attachedVideo)
+            assertEquals("custom log row\n", File(requireNotNull(tab.sourcePath)).readText())
+            assertTrue(tab.streamCaptureStatus.orEmpty().contains("Video script exited with code 7. Camera unavailable"))
+        } finally {
+            state.close()
+        }
+    }
+
+    private fun appForRecording(directory: File) = AppState(
+        autosaveFile = File(directory, "workspace.cache"), autoExportNotes = false,
+    ).apply {
+        updateSettings { it.copy(captureSessionsDir = directory.absolutePath, captureSettings = it.captureSettings.copy(freeSpaceReserveBytes = 0)) }
+    }
+
+    private fun click(tag: String) = rule.onNodeWithTag(tag).performClick()
+
+    private fun enter(tag: String, value: String) = rule.onNodeWithTag(tag).performTextReplacement(value)
+}

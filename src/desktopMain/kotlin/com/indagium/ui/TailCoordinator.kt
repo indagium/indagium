@@ -3,6 +3,7 @@ package com.indagium.ui
 import com.indagium.debug.AppLogger
 import com.indagium.model.LogAnalysis
 import com.indagium.model.LogEntry
+import com.indagium.model.LogFormatProfile
 import com.indagium.model.LogTab
 import com.indagium.model.MessageCompositionState
 import com.indagium.utils.ArchiveFormat
@@ -140,7 +141,7 @@ internal class TailCoordinator(private val appState: AppState, private val scope
         if (isUtf16LogFile(file)) return
         val unfinished = unfinishedLineToTail(profile, startOffset, file)
         // A CSV needs its header row again (line 1 is in no later batch); without it there is no tail.
-        val parser = profileParserForTail(profile, t, file, unfinished)
+        val parser = tailParser(profile, t, file, startOffset, unfinished)
         if (profile != null && engine != com.indagium.model.LogFormatEngine.LOGCAT && parser == null) return
         val tailer = FileTailer(
             file,
@@ -198,6 +199,23 @@ internal class TailCoordinator(private val appState: AppState, private val scope
     // Where the tailer starts: at the unfinished line when [parser] will treat it as a replacement, else where the caller said.
     private fun tailStartOffset(parser: IncrementalProfileParser?, unfinished: TrailingPartialLine?, startOffset: Long?): Long? =
         if (parser?.replacesLastLine == true) unfinished?.startOffset else startOffset
+
+    /**
+     * A tab that starts empty from byte 0 (a script capture's new output file) has no header on disk
+     * yet, so its parser takes the first streamed row as the CSV header. Any other tab rebuilds its
+     * parser from what it has already read.
+     */
+    private fun tailParser(
+        profile: com.indagium.model.LogFormatProfile?,
+        tab: LogTab,
+        file: File,
+        startOffset: Long?,
+        unfinished: TrailingPartialLine?,
+    ): IncrementalProfileParser? {
+        if (profile == null || profile.engine == com.indagium.model.LogFormatEngine.LOGCAT) return null
+        if (startOffset == 0L && tab.logData.isEmpty()) return IncrementalProfileParser(profile, tab.sourcePath)
+        return profileParserForTail(profile, tab, file, unfinished)
+    }
 
     private fun profileParserForTail(
         profile: com.indagium.model.LogFormatProfile?,
@@ -497,87 +515,97 @@ internal class TailCoordinator(private val appState: AppState, private val scope
                 revisedNew = changedReplacements,
                 replacementsById = replacementsById,
             )
-            val capabilityProfile = profile ?: appState.defaultLogFormatProfile(t.logFormat)
-            val currentClockSignature = t.profileClockSignature
-            val previousTimelineReason = t.logCapabilities[com.indagium.model.LogCapability.TIMELINE]?.reason.orEmpty()
-            val clockWasAlreadyIncompatible = currentClockSignature == null && t.logData.isNotEmpty() &&
-                ("mix" in previousTimelineReason.lowercase() || "source clock" in previousTimelineReason.lowercase() ||
-                    "incompatible clock" in previousTimelineReason.lowercase())
-            appState.tabs = appState.tabs.map { cur ->
-                if (cur.id == tabId) {
-                    // appendLogEntries shares logData's backing array with the previous list when
-                    // it can, so this is O(batch) instead of copying every existing row (a 5 MB
-                    // humongous array per batch at 1.3M rows). The returned list is a NEW object
-                    // each batch, so every `===` cache keyed on logData invalidates exactly as it
-                    // did with the old `cur.logData + newEntries` copy.
-                    val rows = buildTailRowsState(tabId, cur, capabilityProfile, batch, clockWasAlreadyIncompatible)
-                    val nextData = rows.data
-                    val nextCapabilities = rows.capabilities
-                    val nextClockSignature = rows.clockSignature
-                    // logData/rmap/tagCounts stay immediate — cheap, and needed right away for
-                    // correct display. The expensive crash/stack-trace scan is debounced below
-                    // instead of re-running on every single tail batch (P-04). An analysis that
-                    // already holds results (not pending) KEEPS them and records how far they
-                    // reach (analyzedThroughId), so the analysed prefix stays visible while rows
-                    // keep arriving and only the new rows read as unanalysed; a still-pending
-                    // analysis (initial load not done) stays pending, as for a freshly-opened file
-                    // (see buildLogAnalysis/pendingAnalysis).
-                    //
-                    // (PERF-6) tagCounts is updated incrementally from the existing map, not
-                    // recomputed by regrouping the whole (ever-growing) nextData — a full rescan
-                    // every ~500ms batch turned an hours-long tail session into an O(n^2) cost
-                    // over the file's total line count. merge(..., Int::plus) adds the new
-                    // batch's counts onto the running totals instead of the map `+` operator,
-                    // which would overwrite rather than sum an existing tag's count.
-                    //
-                    // messageComposition is folded in the same way, but ONLY when a histogram
-                    // already exists for this tab (Computed) — a tail flush must never trigger the
-                    // on-demand initial scan (most sessions never open the panel) and must never
-                    // wipe an existing one out. When it does exist, masking depends only on the
-                    // individual line, so scanning just the new batch and unioning counts is exact.
-                    // computeStackTraceGroups runs on the batch alone (cheap — a batch is at most a
-                    // few hundred lines), so a trace straddling this batch boundary loses member-
-                    // exclusion for its tail half until the debounced full buildLogAnalysis() below
-                    // replaces `analysis` wholesale — bounded and self-healing, not worth a
-                    // cross-batch trace-continuation scheme. buildLogAnalysis() itself no longer
-                    // touches messageComposition (it lives outside `analysis` now), so that debounced
-                    // replace can never discard what this merge just built.
-                    //
-                    // The batch is filtered by the SAME filter the existing histogram was built
-                    // for before merging. The composition describes what the current view is made
-                    // of, so folding in raw unfiltered lines would quietly mix filtered and
-                    // unfiltered counts into one number. forFilter carries through unchanged: this
-                    // merge extends an existing result, it does not answer a new question.
-                    val derived = updateTailDerivedState(cur, batch)
-                    cur.copy(
-                        logData = nextData,
-                        logCapabilities = nextCapabilities,
-                        profileClockSignature = nextClockSignature,
-                        profileSourceLineCount = parsedProfileBatch?.sourceLineCount ?: cur.profileSourceLineCount,
-                        jsonTailState = parsedProfileBatch?.jsonTailState ?: cur.jsonTailState,
-                        // The recorded length describes the parse, not what the tail has read since.
-                        profileSourceByteLength = null,
-                        profileFieldNames = derived.profileFieldNames,
-                        rmap = mkRmap(nextData),
-                        // largeFileMode is normally decided once at open time from the file's
-                        // on-disk byte length (AppState.kt's openFile, LARGE_FILE_MODE_BYTES) and
-                        // never re-evaluated — but a tail has no file-length signal to hand, and a
-                        // long-running tail (e.g. a live capture) can grow well past that threshold
-                        // in row count alone. LARGE_FILE_MODE_ROWS is the row-count analogue,
-                        // checked here on every batch. Deliberately one-way (`||`, never turns back
-                        // off) — same as the byte-based decision it mirrors.
-                        largeFileMode = cur.largeFileMode || nextData.size >= LARGE_FILE_MODE_ROWS,
-                        messageComposition = derived.messageComposition,
-                        messageCompositionRevision = derived.messageCompositionRevision,
-                        analysis = derived.analysis,
-                    )
-                } else {
-                    cur
-                }
-            }
+            applyTailBatch(t, profile, batch, parsedProfileBatch)
         }
         AppLogger.debug("tail", "Appended ${newRawLines.size} parsed diagnostic rows")
         scheduleTailAnalysisRefresh(tabId)
+    }
+
+    /** Publishes records already decoded by the capture transport. Caller holds stateLock. */
+    internal fun appendCapturedRows(tab: LogTab, rows: List<LogEntry>) {
+        applyTailBatch(tab, appState.pinnedLogFormatProfile(tab.id), TailBatch(rows, emptyList(), emptyList(), emptyMap()), null)
+        scheduleTailAnalysisRefresh(tab.id)
+    }
+
+    private fun applyTailBatch(tab: LogTab, profile: LogFormatProfile?, batch: TailBatch, parsedProfileBatch: ParsedLog?) {
+        val capabilityProfile = profile ?: appState.defaultLogFormatProfile(tab.logFormat)
+        val currentClockSignature = tab.profileClockSignature
+        val previousTimelineReason = tab.logCapabilities[com.indagium.model.LogCapability.TIMELINE]?.reason.orEmpty()
+        val clockWasAlreadyIncompatible = currentClockSignature == null && tab.logData.isNotEmpty() &&
+            ("mix" in previousTimelineReason.lowercase() || "source clock" in previousTimelineReason.lowercase() ||
+                "incompatible clock" in previousTimelineReason.lowercase())
+        appState.tabs = appState.tabs.map { cur ->
+            if (cur.id == tab.id) {
+                // appendLogEntries shares logData's backing array with the previous list when
+                // it can, so this is O(batch) instead of copying every existing row (a 5 MB
+                // humongous array per batch at 1.3M rows). The returned list is a NEW object
+                // each batch, so every `===` cache keyed on logData invalidates exactly as it
+                // did with the old `cur.logData + newEntries` copy.
+                val rows = buildTailRowsState(tab.id, cur, capabilityProfile, batch, clockWasAlreadyIncompatible)
+                val nextData = rows.data
+                val nextCapabilities = rows.capabilities
+                val nextClockSignature = rows.clockSignature
+                // logData/rmap/tagCounts stay immediate — cheap, and needed right away for
+                // correct display. The expensive crash/stack-trace scan is debounced below
+                // instead of re-running on every single tail batch (P-04). An analysis that
+                // already holds results (not pending) KEEPS them and records how far they
+                // reach (analyzedThroughId), so the analysed prefix stays visible while rows
+                // keep arriving and only the new rows read as unanalysed; a still-pending
+                // analysis (initial load not done) stays pending, as for a freshly-opened file
+                // (see buildLogAnalysis/pendingAnalysis).
+                //
+                // (PERF-6) tagCounts is updated incrementally from the existing map, not
+                // recomputed by regrouping the whole (ever-growing) nextData — a full rescan
+                // every ~500ms batch turned an hours-long tail session into an O(n^2) cost
+                // over the file's total line count. merge(..., Int::plus) adds the new
+                // batch's counts onto the running totals instead of the map `+` operator,
+                // which would overwrite rather than sum an existing tag's count.
+                //
+                // messageComposition is folded in the same way, but ONLY when a histogram
+                // already exists for this tab (Computed) — a tail flush must never trigger the
+                // on-demand initial scan (most sessions never open the panel) and must never
+                // wipe an existing one out. When it does exist, masking depends only on the
+                // individual line, so scanning just the new batch and unioning counts is exact.
+                // computeStackTraceGroups runs on the batch alone (cheap — a batch is at most a
+                // few hundred lines), so a trace straddling this batch boundary loses member-
+                // exclusion for its tail half until the debounced full buildLogAnalysis() below
+                // replaces `analysis` wholesale — bounded and self-healing, not worth a
+                // cross-batch trace-continuation scheme. buildLogAnalysis() itself no longer
+                // touches messageComposition (it lives outside `analysis` now), so that debounced
+                // replace can never discard what this merge just built.
+                //
+                // The batch is filtered by the SAME filter the existing histogram was built
+                // for before merging. The composition describes what the current view is made
+                // of, so folding in raw unfiltered lines would quietly mix filtered and
+                // unfiltered counts into one number. forFilter carries through unchanged: this
+                // merge extends an existing result, it does not answer a new question.
+                val derived = updateTailDerivedState(cur, batch)
+                cur.copy(
+                    logData = nextData,
+                    logCapabilities = nextCapabilities,
+                    profileClockSignature = nextClockSignature,
+                    profileSourceLineCount = parsedProfileBatch?.sourceLineCount ?: cur.profileSourceLineCount,
+                    jsonTailState = parsedProfileBatch?.jsonTailState ?: cur.jsonTailState,
+                    // The recorded length describes the parse, not what the tail has read since.
+                    profileSourceByteLength = null,
+                    profileFieldNames = derived.profileFieldNames,
+                    rmap = mkRmap(nextData),
+                    // largeFileMode is normally decided once at open time from the file's
+                    // on-disk byte length (AppState.kt's openFile, LARGE_FILE_MODE_BYTES) and
+                    // never re-evaluated — but a tail has no file-length signal to hand, and a
+                    // long-running tail (e.g. a live capture) can grow well past that threshold
+                    // in row count alone. LARGE_FILE_MODE_ROWS is the row-count analogue,
+                    // checked here on every batch. Deliberately one-way (`||`, never turns back
+                    // off) — same as the byte-based decision it mirrors.
+                    largeFileMode = cur.largeFileMode || nextData.size >= LARGE_FILE_MODE_ROWS,
+                    messageComposition = derived.messageComposition,
+                    messageCompositionRevision = derived.messageCompositionRevision,
+                    analysis = derived.analysis,
+                )
+            } else {
+                cur
+            }
+        }
     }
 
     // Caller holds stateLock.

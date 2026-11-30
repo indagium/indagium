@@ -26,8 +26,11 @@ import com.indagium.capture.CaptureExtractPlan
 import com.indagium.capture.CaptureExtractSource
 import com.indagium.capture.CaptureMirrorMode
 import com.indagium.capture.CaptureMirrorStartRoute
+import com.indagium.capture.CaptureResetAction
+import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureSegmentManualAnchor
 import com.indagium.capture.CaptureSession
+import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureSnapshotCheckpointLocks
 import com.indagium.capture.CaptureSyncReliability
 import com.indagium.capture.CaptureSyncSegment
@@ -36,19 +39,31 @@ import com.indagium.capture.CaptureTimelineIndex
 import com.indagium.capture.CaptureTimelineIndex.CapturePositionKind
 import com.indagium.capture.CaptureTimingResolver
 import com.indagium.capture.CaptureTools
+import com.indagium.capture.DltTcpCapture
 import com.indagium.capture.ImportedCaptureSnapshot
 import com.indagium.capture.NativeMediaSupport
+import com.indagium.capture.SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS
+import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.ScriptLogCapture
+import com.indagium.capture.ScriptLogReceiptTiming
+import com.indagium.capture.ScriptLogReceiptWriter
+import com.indagium.capture.ScriptVideoCapture
+import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.adaptedToNativeMedia
 import com.indagium.capture.captureClockReference
 import com.indagium.capture.clockDeltaMs
+import com.indagium.capture.command
 import com.indagium.capture.importedCaptureSnapshot
+import com.indagium.capture.isValidTcpPort
 import com.indagium.capture.mirror.MirrorStreamOptions
 import com.indagium.capture.mirrorStartRoute
+import com.indagium.capture.missingRequiredParameter
 import com.indagium.capture.nativeMediaAdaptationNotice
 import com.indagium.capture.parseMarkerHeader
 import com.indagium.capture.persistImportedCaptureSnapshotCursors
 import com.indagium.capture.readScreencapPng
 import com.indagium.capture.refreshImportedCaptureSnapshotCursors
+import com.indagium.capture.validationMessage
 import com.indagium.capture.withMirrorMode
 import com.indagium.cases.CaseIndexer
 import com.indagium.cases.CaseRecord
@@ -98,6 +113,8 @@ import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.recordingRefs
 import com.indagium.testing.model.withFreshId
 import com.indagium.testing.run.TestRunCoordinator
+import com.indagium.testing.script.HostCommandSpec
+import com.indagium.testing.script.ProcessBuilderHostCommandRunner
 import com.indagium.testing.store.DEFAULT_TEST_ISSUES_FOLDER_NAME
 import com.indagium.testing.store.DEFAULT_TEST_RUNS_FOLDER_NAME
 import com.indagium.testing.store.DEFAULT_TEST_SUITES_FOLDER_NAME
@@ -156,6 +173,7 @@ import com.indagium.utils.annotationImageFileName
 import com.indagium.utils.archiveVideoCacheFileName
 import com.indagium.utils.buildAnnotationsHtml
 import com.indagium.utils.buildMd
+import com.indagium.utils.canonicalDltParsedTime
 import com.indagium.utils.classifyLogContent
 import com.indagium.utils.computeCrashSites
 import com.indagium.utils.computeCustomIssueSites
@@ -250,6 +268,7 @@ import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -292,6 +311,10 @@ internal fun messageRuleVariantsForEntry(entry: LogEntry, selectedText: String? 
 internal const val MAX_NOTE_TARGET_SUFFIX = 1000
 private const val MAX_CUSTOM_LOG_FORMAT_PROFILES = 200
 private const val PINNED_PROFILE_SNAPSHOT_CACHE_ENTRIES = 32
+private const val RESET_STDERR_PREVIEW_CHARS = 1_000
+private const val VIDEO_STORAGE_POLL_MS = 500L
+private const val STREAM_CAPTURE_STOP_WAIT_SECONDS = 2L
+private const val VIDEO_STOP_WAIT_MARGIN_SECONDS = 3L
 private const val PROFILE_PREVIEW_SAMPLE_CHARS = 512 * 1024
 private const val PROFILE_PREVIEW_SAMPLE_LINES = 2000
 
@@ -3624,6 +3647,16 @@ class AppState(
     internal var captureStartInProgress by mutableStateOf(false)
         private set
 
+    private var activeStreamCapture by mutableStateOf<ActiveStreamCapture?>(null)
+    private var streamCaptureStartError by mutableStateOf<Pair<String, String>?>(null)
+    internal var captureResetRunning by mutableStateOf(false)
+        private set
+    internal var captureResetStatus by mutableStateOf<String?>(null)
+        private set
+
+    internal val manualCaptureTabId: String?
+        get() = synchronized(stateLock) { activeStreamCapture?.tabId ?: liveCaptureTabId }
+
     /** Last asynchronous screenshot result shown by the active capture tab's strip. Also reused by
      * [markIssue] — see CaptureStrip.kt's status-row comment: Screenshot and Mark issue share the
      * one truncating feedback line under the strip. */
@@ -5809,6 +5842,546 @@ class AppState(
         updateSettings { it.copy(captureSettings = transform(it.captureSettings)) }
     }
 
+    internal fun selectBuiltInCapture(source: com.indagium.capture.CaptureLogSource) {
+        updateSettings { it.copy(captureLogSource = source, selectedScriptCaptureId = null) }
+    }
+
+    internal fun saveScriptCaptureConfiguration(configuration: ScriptCaptureConfiguration) {
+        if (configuration.validationMessage() != null) return
+        updateSettings { current ->
+            val configurations = current.scriptCaptureConfigurations
+            current.copy(
+                selectedScriptCaptureId = configuration.id,
+                scriptCaptureConfigurations = if (configurations.any { it.id == configuration.id }) {
+                    configurations.map { if (it.id == configuration.id) configuration else it }
+                } else {
+                    configurations + configuration
+                },
+            )
+        }
+    }
+
+    internal fun updateScriptCaptureParameter(id: String, name: String, value: String) {
+        updateSettings { current ->
+            current.copy(scriptCaptureConfigurations = current.scriptCaptureConfigurations.map { configuration ->
+                if (configuration.id != id) configuration else configuration.copy(
+                    parameters = configuration.parameters.map { if (it.name == name) it.copy(value = value) else it },
+                )
+            })
+        }
+    }
+
+    internal fun deleteScriptCaptureConfiguration(id: String) {
+        updateSettings { current ->
+            current.copy(
+                selectedScriptCaptureId = current.selectedScriptCaptureId?.takeUnless { it == id },
+                scriptCaptureConfigurations = current.scriptCaptureConfigurations.filterNot { it.id == id },
+            )
+        }
+    }
+
+    internal fun streamCaptureError(sourceId: String): String? = streamCaptureStartError?.takeIf { it.first == sourceId }?.second
+
+    internal fun selectedScriptVideo(): ScriptVideoConfiguration? {
+        val current = settings
+        return current.scriptVideoConfigurations.firstOrNull { it.id == current.selectedScriptVideoId }
+    }
+
+    internal fun saveScriptVideoConfiguration(configuration: ScriptVideoConfiguration) {
+        if (configuration.validationMessage() != null) return
+        updateSettings { current ->
+            val configurations = current.scriptVideoConfigurations
+            current.copy(
+                selectedScriptVideoId = configuration.id,
+                scriptVideoConfigurations = if (configurations.any { it.id == configuration.id }) {
+                    configurations.map { if (it.id == configuration.id) configuration else it }
+                } else {
+                    configurations + configuration
+                },
+            )
+        }
+    }
+
+    internal fun updateScriptVideoParameter(id: String, name: String, value: String) {
+        updateSettings { current ->
+            current.copy(scriptVideoConfigurations = current.scriptVideoConfigurations.map { configuration ->
+                if (configuration.id != id) configuration else configuration.copy(
+                    parameters = configuration.parameters.map { if (it.name == name) it.copy(value = value) else it },
+                )
+            })
+        }
+    }
+
+    internal fun deleteScriptVideoConfiguration(id: String) {
+        updateSettings { current ->
+            current.copy(
+                selectedScriptVideoId = current.selectedScriptVideoId?.takeUnless { it == id },
+                scriptVideoConfigurations = current.scriptVideoConfigurations.filterNot { it.id == id },
+            )
+        }
+    }
+
+    internal fun scriptVideoStartBlock(configuration: ScriptVideoConfiguration? = selectedScriptVideo()): String? =
+        configuration?.let {
+            it.validationMessage() ?: it.parameters.missingRequiredParameter()?.let { name -> "Enter the video parameter $name to start." }
+        }
+
+    internal fun startDltCaptureTab(host: String, port: Int): String? {
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty() || !isValidTcpPort(port)) return null
+        val receiver = DltTcpCapture()
+        val directory = File(effectiveCaptureSessionsDir(), "dlt")
+        val limits = settings.captureSettings
+        val plan = StreamCapturePlan(
+            sourceId = "dlt", title = "DLT — $cleanHost", profile = builtinProfileFor(LogFormat.DLT),
+            output = StreamCaptureOutput.DECODED, reset = dltResetAction(cleanHost, port), stop = receiver::close,
+            isStopping = { receiver.isStopping }, limits = limits,
+        ) { started, rows, _ -> receiver.record(cleanHost, port, directory, limits, started, rows) }
+        val tabId = startStreamCapture(plan) ?: run {
+            receiver.close()
+            return null
+        }
+        saveDltCaptureConnection(cleanHost, port)
+        return tabId
+    }
+
+    internal fun saveDltCaptureConnection(host: String, port: Int) {
+        val cleanHost = host.trim()
+        if (cleanHost.isNotEmpty() && isValidTcpPort(port)) {
+            updateSettings { it.copy(dltCaptureHost = cleanHost, dltCapturePort = port) }
+        }
+    }
+
+    internal fun dltResetAction(host: String, port: Int): CaptureResetAction? {
+        val script = settings.dltResetScript
+        if (script.path.isBlank() || host.isBlank() || !isValidTcpPort(port)) return null
+        return CaptureResetAction("DLT — ${host.trim()}:$port", script, listOf(
+            CaptureScriptParameter("host", host.trim()), CaptureScriptParameter("port", port.toString()),
+        ))
+    }
+
+    internal fun scriptResetAction(configuration: ScriptCaptureConfiguration): CaptureResetAction? =
+        configuration.resetScript.takeIf { it.path.isNotBlank() && configuration.parameters.missingRequiredParameter() == null }
+            ?.let { CaptureResetAction(configuration.name, it, configuration.parameters) }
+
+    internal fun activeCaptureResetAction(tabId: String): CaptureResetAction? =
+        synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId }?.plan?.reset }
+
+    internal fun resetCaptureTarget(action: CaptureResetAction) {
+        synchronized(stateLock) {
+            if (closed.get() || captureResetRunning) return
+            captureResetRunning = true
+            captureResetStatus = "Resetting ${action.target}…"
+        }
+        ioScope.launch {
+            try {
+                val command = action.script.command(action.parameters)
+                val result = ProcessBuilderHostCommandRunner().run(HostCommandSpec(command.argv, command.workingDirectory))
+                captureResetStatus = when {
+                    result.timedOut -> "Reset script timed out for ${action.target}."
+                    result.exitCode != 0 -> {
+                        val detail = result.stderrText().trim().take(RESET_STDERR_PREVIEW_CHARS)
+                        "Reset script exited with code ${result.exitCode}. $detail".trimEnd()
+                    }
+                    else -> "Reset script finished for ${action.target}."
+                }
+            } catch (failure: IOException) {
+                captureResetStatus = failure.message ?: "Could not run the reset script."
+            } catch (failure: IllegalArgumentException) {
+                captureResetStatus = failure.message ?: "Could not run the reset script."
+            } finally {
+                synchronized(stateLock) { captureResetRunning = false }
+            }
+        }
+    }
+
+    internal fun startScriptCaptureTab(id: String): String? {
+        val configuration = settings.scriptCaptureConfigurations.firstOrNull { it.id == id } ?: return null
+        val error = configuration.validationMessage()
+            ?: configuration.parameters.missingRequiredParameter()?.let { "Enter $it before starting capture." }
+        val profile = logFormatProfile(configuration.logProfileId)
+        if (error != null || profile == null) {
+            streamCaptureStartError = id to (error ?: "Choose an existing log profile.")
+            return null
+        }
+        val directory = File(effectiveCaptureSessionsDir(), "scripts")
+        val limits = settings.captureSettings
+        val receiver = ScriptLogCapture()
+        val plan = StreamCapturePlan(
+            sourceId = id, title = configuration.name, profile = profile,
+            output = if (profile.engine in setOf(LogFormatEngine.DLT, LogFormatEngine.METADATA_JSON)) {
+                StreamCaptureOutput.COMPLETE_FILE
+            } else {
+                StreamCaptureOutput.LIVE_TEXT
+            },
+            reset = scriptResetAction(configuration), stop = receiver::close, isStopping = { receiver.isStopping }, limits = limits,
+        ) { started, _, onOutput ->
+            val extension = profile.detection.extensions.firstOrNull()?.trimStart('.')
+                ?.takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "log"
+            receiver.record(configuration.script.command(configuration.parameters), directory, extension, limits, started, onOutput) {
+                heapPressure == HeapPressure.CRITICAL
+            }
+        }
+        return startStreamCapture(plan)
+    }
+
+    private enum class StreamCaptureOutput { DECODED, LIVE_TEXT, COMPLETE_FILE }
+
+    private class StreamCapturePlan(
+        val sourceId: String,
+        val title: String,
+        val profile: LogFormatProfile,
+        val output: StreamCaptureOutput,
+        val reset: CaptureResetAction?,
+        val stop: () -> Unit,
+        val isStopping: () -> Boolean,
+        val limits: CaptureSettings,
+        val record: ((File) -> Unit, (List<LogEntry>) -> Unit, ((ByteArray, Int, Long) -> Unit)?) -> String?,
+    )
+
+    private class ActiveStreamCapture(val tabId: String, val plan: StreamCapturePlan, val video: ScriptVideoConfiguration?) {
+        val stopped = CountDownLatch(1)
+
+        /** Set by [finishStreamCaptureForQuit]: finish only what the final autosave needs. */
+        @Volatile var quitting = false
+    }
+
+    private fun startStreamCapture(plan: StreamCapturePlan): String? {
+        val capture = synchronized(stateLock) {
+            if (closed.get() || captureStartInProgress || captureResetRunning || manualCaptureTabId != null) return null
+            val video = selectedScriptVideo()
+            scriptVideoStartBlock(video)?.let {
+                streamCaptureStartError = plan.sourceId to it
+                return null
+            }
+            captureStartInProgress = true
+            streamCaptureStartError = null
+            ActiveStreamCapture("t${tabCounter.getAndIncrement()}", plan, video).also { activeStreamCapture = it }
+        }
+        val originLauncherId = activeLauncherTabId()
+        val originGroupId = activeStripTabGroupId()
+        ioScope.launch { runStreamCapture(capture, originLauncherId, originGroupId) }
+            .invokeOnCompletion { capture.stopped.countDown() }
+        return capture.tabId
+    }
+
+    private fun runStreamCapture(capture: ActiveStreamCapture, originLauncherId: String?, originGroupId: String?) =
+        StreamCaptureRun(capture, originLauncherId, originGroupId).run()
+
+    /**
+     * One stream capture on its recording thread: the log transport, the optional video script beside
+     * it, and the final publish. Every callback runs on that thread except the video storage monitor,
+     * which only reports through [storageLimit] and [StreamCapturePlan.stop].
+     */
+    private inner class StreamCaptureRun(
+        private val capture: ActiveStreamCapture,
+        private val originLauncherId: String?,
+        private val originGroupId: String?,
+    ) {
+        private val plan = capture.plan
+        private val startedEpochMs = System.currentTimeMillis()
+        private val storageLimit = AtomicReference<String?>()
+        private var recording: File? = null
+        private var video: ScriptVideoCapture? = null
+        private var videoMessage: String? = null
+        private var videoStorageMonitor: Job? = null
+        private var receiptWriter: ScriptLogReceiptWriter? = null
+        private var firstLogOutputEpochMs: Long? = null
+        private var memoryLimited = false
+
+        fun run() {
+            var transportMessage: String? = null
+            try {
+                transportMessage = plan.record(::onStarted, ::onRows, if (capture.video == null) null else ::onOutput)
+            } catch (failure: IOException) {
+                if (!plan.isStopping()) {
+                    val operation = if (recording == null) "Could not start ${plan.title}" else "Capture interrupted"
+                    transportMessage = "$operation. ${failure.message.orEmpty()}".trimEnd()
+                }
+            } catch (failure: IllegalArgumentException) {
+                transportMessage = failure.message ?: "Invalid capture configuration or output."
+            } finally {
+                finish(transportMessage)
+            }
+        }
+
+        private fun onStarted(file: File) {
+            publishStreamCapture(capture, file, originLauncherId, originGroupId)
+            recording = file
+            val configuration = capture.video
+            if (configuration != null && !plan.isStopping()) startVideo(configuration, file)
+            if (plan.output == StreamCaptureOutput.LIVE_TEXT) {
+                tailCoordinator.startTailing(capture.tabId, startOffset = 0L)
+                synchronized(stateLock) { if (tab(capture.tabId) == null) tailCoordinator.cancelTailingFor(capture.tabId) }
+            }
+        }
+
+        private fun onRows(rows: List<LogEntry>) {
+            synchronized(stateLock) {
+                val tab = tab(capture.tabId)
+                if (tab != null && !closed.get() && activeStreamCapture === capture) {
+                    if (heapPressure == HeapPressure.CRITICAL) memoryLimited = true else tailCoordinator.appendCapturedRows(tab, rows)
+                }
+            }
+            if (memoryLimited) plan.stop()
+        }
+
+        private fun onOutput(bytes: ByteArray, count: Int, receivedAt: Long) {
+            if (firstLogOutputEpochMs == null) firstLogOutputEpochMs = receivedAt
+            val writer = receiptWriter ?: return
+            try {
+                writer.record(bytes, count, receivedAt)
+            } catch (failure: IOException) {
+                runCatching { writer.close() }
+                writer.file.delete()
+                receiptWriter = null
+                AppLogger.warn("capture", "Could not save script log timing", failure)
+            }
+        }
+
+        private fun startVideo(configuration: ScriptVideoConfiguration, file: File) {
+            val message = try {
+                val recorder = ScriptVideoCapture.start(configuration, file)
+                video = recorder
+                videoStorageMonitor = ioScope.launch {
+                    while (isActive && !plan.isStopping()) {
+                        val reason = recorder.storageLimitMessage(file, plan.limits)
+                        if (reason != null) {
+                            storageLimit.set(reason)
+                            plan.stop()
+                            break
+                        }
+                        delay(VIDEO_STORAGE_POLL_MS)
+                    }
+                }
+                "Video script started"
+            } catch (failure: IOException) {
+                videoStartFailure(failure)
+            } catch (failure: IllegalArgumentException) {
+                videoStartFailure(failure)
+            }
+            videoMessage = message
+            // Receipts give a text log the video's host clock. Logcat rows carry no source line to key them by.
+            if (video != null && plan.output == StreamCaptureOutput.LIVE_TEXT && plan.profile.engine != LogFormatEngine.LOGCAT) {
+                receiptWriter = openReceiptWriter(file)
+            }
+            updateStatus { "$it · $message" }
+        }
+
+        private fun videoStartFailure(failure: Exception) = "Could not start video. ${failure.message.orEmpty()}".trimEnd()
+
+        private fun openReceiptWriter(file: File): ScriptLogReceiptWriter? = try {
+            ScriptLogReceiptWriter(ScriptLogReceiptTiming.fileFor(file))
+        } catch (failure: IOException) {
+            AppLogger.warn("capture", "Could not open script log timing", failure)
+            null
+        }
+
+        /** Closes the receipt file; null when there is none or it could not be completed. */
+        private fun closeReceiptWriter(): File? {
+            val writer = receiptWriter ?: return null
+            return try {
+                writer.close()
+                writer.file
+            } catch (failure: IOException) {
+                writer.file.delete()
+                AppLogger.warn("capture", "Could not finish saving script log timing", failure)
+                null
+            }
+        }
+
+        private fun finish(transportMessage: String?) {
+            plan.stop()
+            videoStorageMonitor?.cancel()
+            val finalMessage = transportMessage ?: storageLimit.get()
+            val endedEpochMs = System.currentTimeMillis()
+            val timingFile = closeReceiptWriter()
+            val file = recording?.takeIf { it.isFile && it.length() > 0 }
+            var message = finalMessage ?: if (file != null) "Recording saved" else "No log rows received"
+            var keepTimingFile = false
+            try {
+                val videoResult = finishVideo()
+                val parseError = finishStreamCaptureOutput(capture, file)
+                if (videoResult?.video != null && videoResult.videoStartEpochMs != null) {
+                    keepTimingFile = attachStreamCaptureVideo(
+                        capture.tabId, videoResult.video, videoResult.videoStartEpochMs, timingFile?.let(ScriptLogReceiptTiming::read),
+                        startedEpochMs..endedEpochMs, firstLogOutputEpochMs,
+                    )
+                }
+                message = finishedMessage(finalMessage, parseError, file)
+            } catch (failure: IOException) {
+                message = "The recording was saved. ${failure.message.orEmpty()}".trimEnd()
+            } finally {
+                if (!keepTimingFile) timingFile?.delete()
+                completeStreamCapture(capture, recording != null, file, listOfNotNull(message, videoMessage).joinToString(" · "), finalMessage)
+            }
+        }
+
+        private fun finishVideo(): ScriptVideoCapture.Result? {
+            val recorder = video ?: return null
+            updateStatus { "Finalizing video…" }
+            return recorder.finish().also { videoMessage = it.message }
+        }
+
+        private fun finishedMessage(finalMessage: String?, parseError: String?, file: File?): String = when {
+            memoryLimited -> "Capture stopped because memory is low. The full recording is saved to disk."
+            parseError != null && finalMessage != null -> "$finalMessage $parseError"
+            parseError != null -> parseError
+            finalMessage != null -> finalMessage
+            file != null -> "Recording saved"
+            else -> "No log rows received"
+        }
+
+        private fun updateStatus(status: (String?) -> String) = synchronized(stateLock) {
+            if (!closed.get()) upTab(capture.tabId) { it.copy(streamCaptureStatus = status(it.streamCaptureStatus)) }
+        }
+    }
+
+    private fun publishStreamCapture(capture: ActiveStreamCapture, file: File, originLauncherId: String?, originGroupId: String?) {
+        val plan = capture.plan
+        val format = if (plan.profile.engine == LogFormatEngine.DLT) LogFormat.DLT else LogFormat.LOGCAT
+        val tab = mkTab(
+            capture.tabId, plan.title, emptyList(), analysis = LogAnalysis(pending = false),
+            logFormat = format, profile = plan.profile, sourceLookupSupported = sourceLookupConfigured(),
+        ).copy(
+            sourcePath = file.absolutePath, tailing = true, showUnfiltered = false,
+            streamCaptureStatus = when (plan.output) {
+                StreamCaptureOutput.DECODED -> "Receiving DLT"
+                StreamCaptureOutput.LIVE_TEXT -> "Receiving script output"
+                StreamCaptureOutput.COMPLETE_FILE -> "Recording output. Rows will load when capture ends."
+            },
+        )
+        synchronized(stateLock) {
+            if (closed.get() || activeStreamCapture !== capture || plan.isStopping()) throw CancellationException("Capture start cancelled")
+            publishOpenedTab(tab, originLauncherId, originGroupId)
+            captureStartInProgress = false
+        }
+    }
+
+    /** Receipts are on the same host clock as the video. Other sources use their parsed clock
+     * when it matches this capture, or align the first timed row to the first script output. */
+    private fun attachStreamCaptureVideo(
+        tabId: String,
+        file: File,
+        videoStartEpochMs: Long,
+        receiptTiming: ScriptLogReceiptTiming?,
+        captureWindow: LongRange,
+        firstLogOutputEpochMs: Long?,
+    ): Boolean {
+        val tab = tab(tabId) ?: return false
+        val receiptAnchor = receiptTiming?.let { timing ->
+            streamCaptureAnchor(tab.logData, videoStartEpochMs) { entry ->
+                entry.sourceStartLine?.let(timing::epochMillis)
+            }
+        }
+        val anchor = receiptAnchor ?: run {
+            val elapsed = logElapsedIndex(tab)
+            streamCaptureAnchor(tab.logData, videoStartEpochMs) { entry ->
+                (entry.parsedTime ?: canonicalDltParsedTime(entry))?.epochMillis
+                    ?.takeIf { it in captureWindow && elapsed.indexOfId(entry.id) >= 0 }
+            } ?: elapsed.ids.firstOrNull()?.let { logId ->
+                VideoAnchor((firstLogOutputEpochMs ?: videoStartEpochMs) - videoStartEpochMs, logId)
+            }
+        }
+        val source = VideoSource.LocalFile(file.absolutePath)
+        val timing = receiptTiming.takeIf { receiptAnchor != null }
+        return attachVideo(tabId, source, source.annotationDisplayLabel(), anchor, timing) != null && timing != null
+    }
+
+    private fun streamCaptureAnchor(
+        rows: List<LogEntry>,
+        videoStartEpochMs: Long,
+        epochMillis: (LogEntry) -> Long?,
+    ): VideoAnchor? {
+        var previous: VideoAnchor? = null
+        for (row in rows) {
+            val position = (epochMillis(row) ?: continue) - videoStartEpochMs
+            if (position >= 0) return VideoAnchor(position, row.id)
+            if (previous == null || position > previous.videoMs) previous = VideoAnchor(position, row.id)
+        }
+        return previous
+    }
+
+    private fun finishStreamCaptureOutput(capture: ActiveStreamCapture, file: File?): String? {
+        if (closed.get() || tab(capture.tabId) == null) return null
+        if (capture.plan.output == StreamCaptureOutput.LIVE_TEXT) {
+            if (heapPressure == HeapPressure.CRITICAL) tailCoordinator.stopTailing(capture.tabId)
+            else tailCoordinator.drainAndStopTailing(capture.tabId, includeTrailingPartialLine = true)
+        }
+        // On quit the window waits for this: the tab reloads the file from disk on the next start instead.
+        if (file == null || capture.plan.output != StreamCaptureOutput.COMPLETE_FILE || capture.quitting) return null
+        if (heapPressure == HeapPressure.CRITICAL || memoryShortfallFor(estimatedHeapBytesForLog(file.length())) != null) {
+            return "Output saved to disk. Open the file when more memory is available."
+        }
+        return loadCompletedCaptureOutput(capture, file)
+    }
+
+    /** Parses a capture whose profile cannot tail (DLT, JSON metadata) once its output is complete. */
+    private fun loadCompletedCaptureOutput(capture: ActiveStreamCapture, file: File): String? {
+        val loaded = when (val result = loadRestoredTab(RestoredTabSource.FileSource(file), capture.plan.profile)) {
+            is RestoredTabLoadResult.Loaded -> result
+            is RestoredTabLoadResult.Failed -> return "Output saved, but it could not be parsed. ${result.message}"
+            else -> return "Output saved, but it could not be parsed."
+        }
+        val (rows, rmap) = releasableLogRows(loaded.logData, mkRmap(loaded.logData))
+        val analysis = buildLogAnalysis(rows, settings.customIssueRules, loaded.logFormat, profile = loaded.profile)
+        synchronized(stateLock) {
+            if (!closed.get() && tab(capture.tabId) != null) {
+                upTab(capture.tabId) { withPublishedRows(it, loaded, rows, rmap, analysis) }
+                rememberLogSectionIndex(capture.tabId, loaded.sectionIndex)
+            }
+        }
+        return null
+    }
+
+    private fun completeStreamCapture(capture: ActiveStreamCapture, published: Boolean, file: File?, message: String, startError: String?) {
+        val stillOpen = synchronized(stateLock) {
+            if (activeStreamCapture === capture) {
+                activeStreamCapture = null
+                captureStartInProgress = false
+            }
+            if (closed.get()) return@synchronized false
+            if (!published) {
+                streamCaptureStartError = startError?.let { capture.plan.sourceId to it }
+                return@synchronized false
+            }
+            val tab = tab(capture.tabId) ?: return@synchronized false
+            upTab(tab.id) { it.copy(sourcePath = file?.absolutePath, tailing = false, streamCaptureStatus = message) }
+            true
+        }
+        if (stillOpen) {
+            if (file != null) rememberRecentFile(file) else autosaveNow()
+        }
+    }
+
+    /**
+     * The quit path, before its final autosave: stops a running TCP or script capture and waits a
+     * bounded time for it to finish. With `closed` still false the run links its finalized video and
+     * receipt timing to the tab as usual, so the autosave that follows keeps them for the next start.
+     * Without this, [close] stops the capture after `closed` is set and the video is never linked.
+     * Blocks its caller (the UI thread on quit) for at most the video stop timeout plus a margin.
+     */
+    fun finishStreamCaptureForQuit() {
+        val capture = synchronized(stateLock) { activeStreamCapture } ?: return
+        capture.quitting = true
+        capture.plan.stop()
+        awaitStreamCaptureStop(capture)
+    }
+
+    private fun awaitStreamCaptureStop(capture: ActiveStreamCapture) {
+        try {
+            val seconds = if (capture.video == null) STREAM_CAPTURE_STOP_WAIT_SECONDS else SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS + VIDEO_STOP_WAIT_MARGIN_SECONDS
+            capture.stopped.await(seconds, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    internal fun stopStreamCaptureTab(tabId: String) {
+        val capture = synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId } }
+        capture?.plan?.stop?.invoke()
+    }
+
     /**
      * Starts one live capture and publishes its empty log tab before adb is launched. This method
      * is synchronous because the recorder's startup callback is the ordering boundary; callers on
@@ -5835,6 +6408,10 @@ class AppState(
             return null
         }
         synchronized(stateLock) {
+            if (activeStreamCapture != null) {
+                captureService.reportError("A capture is already running")
+                return null
+            }
             if (captureStartInProgress) {
                 captureService.reportError("A capture is already starting")
                 return null
@@ -6869,6 +7446,10 @@ class AppState(
         // Cancels every test run and waits a bounded time for its lanes to stop their recorders (on IO).
         if (testRunCoordinatorDelegate.isInitialized()) testRunCoordinator.close()
         controlServerManager.stopControlServer()
+        synchronized(stateLock) { activeStreamCapture }?.let { capture ->
+            capture.plan.stop()
+            awaitStreamCaptureStop(capture)
+        }
         stopAllLiveCaptures()
         if (captureServiceDelegate.isInitialized()) captureService.close()
         ioJob.cancel() // also cancels every active FileTailer's Job — each is started on ioScope
@@ -10889,7 +11470,13 @@ class AppState(
         )
     }
 
-    private fun attachVideo(tabId: String, source: VideoSource, sourceLabel: String): String? {
+    private fun attachVideo(
+        tabId: String,
+        source: VideoSource,
+        sourceLabel: String,
+        anchor: VideoAnchor? = null,
+        receiptTiming: ScriptLogReceiptTiming? = null,
+    ): String? {
         // Temporary diagnostic breadcrumb — see the matching openGrabber breadcrumbs in
         // VideoPlayerController.kt for why: there is no other log line marking a video attach at
         // all today, so this pins down exactly when (relative to everything else happening at
@@ -10905,7 +11492,18 @@ class AppState(
             // A fresh VideoAttachment defaults rotationDegrees to 0, so replacing the attachment
             // resets rotation implicitly — no separate clear needed now that rotation lives on it.
             // Published under the same lock as controller publication (see videoController).
-            upTab(tabId) { it.copy(attachedVideo = VideoAttachment(source = source, sourceLabel = sourceLabel)) }
+            upTab(tabId) {
+                it.copy(
+                    attachedVideo = VideoAttachment(
+                        source = source,
+                        sourceLabel = sourceLabel,
+                        anchor = anchor,
+                        doubleClickSeekEnabled = anchor != null && settings.enableDoubleClickVideoSeekOnLink,
+                        usesScriptLogReceiptTiming = receiptTiming != null,
+                    ),
+                    scriptLogReceiptTiming = receiptTiming,
+                )
+            }
             controller
         }
         previous?.close()
@@ -10925,7 +11523,7 @@ class AppState(
             videoFollowSuppressionByTab.remove(tabId)
             bumpVideoAnchorRequest(tabId)
             upTab(tabId) { tab ->
-                if (tab.attachedVideo == null) tab else tab.copy(attachedVideo = null, videoFollowLog = false)
+                if (tab.attachedVideo == null) tab else tab.copy(attachedVideo = null, videoFollowLog = false, scriptLogReceiptTiming = null)
             }
             controller
         }
@@ -11674,6 +12272,9 @@ class AppState(
      */
     private class LogElapsedIndex(
         val logDataRef: List<LogEntry>,
+        // The script receipt clock the tab offered when this was built (null: the rows' own timestamps).
+        // Part of the cache key: attaching or detaching a video swaps the clock without touching logData.
+        val receiptTimingRef: ScriptLogReceiptTiming?,
         val ids: IntArray,
         val elapsed: LongArray,
         val ascending: Boolean,
@@ -11721,8 +12322,50 @@ class AppState(
     private val elapsedIndexByTab = ConcurrentHashMap<String, LogElapsedIndex>()
 
     private fun logElapsedIndex(tab: LogTab): LogElapsedIndex {
-        elapsedIndexByTab[tab.id]?.takeIf { it.logDataRef === tab.logData }?.let { return it }
-        return buildLogElapsedIndex(tab).also { elapsedIndexByTab[tab.id] = it }
+        val receiptTiming = tab.videoReceiptTiming()
+        elapsedIndexByTab[tab.id]?.takeIf { it.logDataRef === tab.logData && it.receiptTimingRef === receiptTiming }?.let { return it }
+        val index = receiptTiming?.let { buildReceiptElapsedIndex(tab, it) } ?: buildLogElapsedIndex(tab, receiptTiming)
+        return index.also { elapsedIndexByTab[tab.id] = it }
+    }
+
+    /** The script receipt clock, when the attached video was linked through it. */
+    private fun LogTab.videoReceiptTiming(): ScriptLogReceiptTiming? =
+        scriptLogReceiptTiming?.takeIf { attachedVideo?.usesScriptLogReceiptTiming == true }
+
+    /**
+     * A script capture's rows on the host clock the video shares: each row's elapsed time is when its
+     * first physical line arrived on the script's stdout. Untimed text logs get a timeline this way,
+     * and timed ones need no device-to-host clock guess. Rows without a source line or receipt are
+     * left out, as untimed rows are from the parsed timeline. Null when no row has a receipt.
+     */
+    private fun buildReceiptElapsedIndex(tab: LogTab, timing: ScriptLogReceiptTiming): LogElapsedIndex? {
+        val ids = IntArray(tab.logData.size)
+        val elapsed = LongArray(tab.logData.size)
+        var n = 0
+        var ascending = true
+        for (row in tab.logData) {
+            val value = row.sourceStartLine?.let(timing::epochMillis) ?: continue
+            if (n > 0 && value < elapsed[n - 1]) ascending = false
+            ids[n] = row.id
+            elapsed[n] = value
+            n++
+        }
+        if (n == 0) return null
+        val used = elapsed.copyOf(n)
+        return LogElapsedIndex(
+            logDataRef = tab.logData,
+            receiptTimingRef = timing,
+            ids = ids.copyOf(n),
+            elapsed = used,
+            ascending = ascending,
+            minElapsed = used.min(),
+            maxElapsed = used.max(),
+            rolloverAppliedCount = 0,
+            rolloverAppliedSamples = emptyList(),
+            rolloverSuppressedCount = 0,
+            rolloverSuppressedSamples = emptyList(),
+            dayOffsetModelValid = true,
+        )
     }
 
     // Thin adapter over com.indagium.utils.unrollLogTimeline (the day-unrolling algorithm itself,
@@ -11731,7 +12374,7 @@ class AppState(
     // for floor searches (see floorIndexOfElapsed), whether they're ascending, and the range
     // endpoints. Those three are deliberately NOT part of the extracted pure function — they exist
     // only because Follow's floor search needs them, not because unrolling a timeline requires them.
-    private fun buildLogElapsedIndex(tab: LogTab): LogElapsedIndex {
+    private fun buildLogElapsedIndex(tab: LogTab, receiptTimingRef: ScriptLogReceiptTiming? = null): LogElapsedIndex {
         val unrolled = unrollLogTimeline(tab.logData)
         val byId = unrolled.byId
         val ids = IntArray(byId.size)
@@ -11746,6 +12389,7 @@ class AppState(
         }
         return LogElapsedIndex(
             logDataRef = tab.logData,
+            receiptTimingRef = receiptTimingRef,
             ids = ids,
             elapsed = elapsed,
             ascending = ascending,
@@ -11844,6 +12488,8 @@ class AppState(
      */
     private class FollowFloorIndex(
         val logDataRef: List<LogEntry>,
+        // The elapsed index this was built from; a new one (new rows or a different clock) invalidates it.
+        val elapsedIndexRef: LogElapsedIndex,
         val visibleIdsRef: IntArray,
         val summaryVersion: Int,
         val ids: IntArray,
@@ -11884,6 +12530,7 @@ class AppState(
         followFloorIndexByTab[tab.id]
             ?.takeIf {
                 it.logDataRef === tab.logData &&
+                    it.elapsedIndexRef === elapsedIndex &&
                     it.visibleIdsRef === summaryVisibleIds &&
                     it.summaryVersion == summaryVersion
             }
@@ -11914,6 +12561,7 @@ class AppState(
         }
         return FollowFloorIndex(
             logDataRef = tab.logData,
+            elapsedIndexRef = elapsedIndex,
             visibleIdsRef = visibleIds,
             summaryVersion = summaryVersion,
             ids = ids.copyOf(n),
@@ -13453,6 +14101,7 @@ class AppState(
     }
 
     fun closeAllTabs() {
+        synchronized(stateLock) { activeStreamCapture }?.plan?.stop?.invoke()
         closeTabsById(tabs.map { it.id }.toSet(), preferredActiveId = null)
         cancelAllLoads()
     }
@@ -13603,6 +14252,8 @@ class AppState(
             stripTabsClosed(tabIds)
         }
         // Outside stateLock: updateCompareMode takes it again through upTab and autosaves.
+        val streamCaptureToClose = synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId in tabIds } }
+        streamCaptureToClose?.plan?.stop?.invoke()
         if (exitCompare) updateCompareMode(false)
         closeSnapshotsOffThread(closedSnapshots)
         stragglerMirrors.forEach { mirror -> mirror.requestClose() }
@@ -13885,7 +14536,10 @@ class AppState(
     // stateLock/A-01 rationale these forward to unchanged.
     fun startTailing(tabId: String) = tailCoordinator.startTailing(tabId)
 
-    fun stopTailing(tabId: String) = tailCoordinator.stopTailing(tabId)
+    fun stopTailing(tabId: String) {
+        val capture = synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId } }
+        if (capture != null) capture.plan.stop() else tailCoordinator.stopTailing(tabId)
+    }
 
     // See TailCoordinator.drainAndStopTailing's own doc — a synchronous final catch-up read before
     // stopping, so a caller that needs tab.logData to be fully caught up the moment tailing stops
@@ -18792,6 +19446,13 @@ class AppState(
         sharedNoteHosts = if (token.isBlank()) emptyList() else runCatching { token.sharedNoteHostsFromToken() }.getOrDefault(emptyList())
     }
 
+    /** A script capture's receipt clock is not in the token: it lives in the `.line-timing` file beside the recording. */
+    private fun LogTab.restoredScriptLogReceiptTiming(): ScriptLogReceiptTiming? {
+        if (attachedVideo?.usesScriptLogReceiptTiming != true) return null
+        val path = sourcePath ?: return null
+        return ScriptLogReceiptTiming.read(ScriptLogReceiptTiming.fileFor(File(path)))
+    }
+
     // Runs during init{}, before this instance is shared with any other thread — the stateLock
     // wrap here is defense-in-depth (A-01), not a fix for an observed race: it removes the one
     // exception to "every read-modify-write of tabs goes through stateLock" documented on upTab
@@ -18808,6 +19469,7 @@ class AppState(
                 pendingLegacyLogRefPreferences = migrationPreferences.takeIf { hasLegacyRefs },
                 // A shared note that no longer exists cannot be shown: fall back to the tab's own note.
                 notesView = shell.tab.notesView?.takeIf { view -> sharedNoteHosts.any { it.id == view } },
+                scriptLogReceiptTiming = shell.tab.restoredScriptLogReceiptTiming(),
             ).freezeDeferredLegacyLogRefsIfResolvable().pruneUnusedPrivateCitationSources()
         }
         if (tabs.none { it.id == activeTabId }) activeTabId = tabs.firstOrNull()?.id ?: ""

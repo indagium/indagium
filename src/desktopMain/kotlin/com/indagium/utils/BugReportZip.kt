@@ -190,17 +190,15 @@ private class ScanBudget(var remaining: Int)
 private fun scanZip(zipFile: File, budget: ScanBudget, logs: MutableList<ZipLogCandidate>, videos: MutableList<ZipLogCandidate>) {
     runCatching {
         openCommonsZip(zipFile).use { zf ->
-            for (entry in zf.entries.asSequence()) {
-                checkParserCancellation()
+            // Directories cost no budget; a symlink does, but is never read.
+            for (entry in zf.entries.asSequence().onEach { checkParserCancellation() }.filterNot { it.isDirectory }) {
                 if (budget.remaining <= 0) break
-                if (entry.isDirectory) continue
                 budget.remaining--
-                if (entry.isUnixSymlink) continue
-                if (isNestedTarContainer(entry.name)) {
-                    scanNestedTar(entry.name, zf.getInputStream(entry), budget, logs, videos)
-                } else {
+                when {
+                    entry.isUnixSymlink -> Unit
+                    isNestedTarContainer(entry.name) -> scanNestedTar(entry.name, zf.getInputStream(entry), budget, logs, videos)
                     // Fresh per-entry stream: close it here (see classifyEntry's doc).
-                    classifyEntry(entry.name, entry.size, logs, videos) { fallback ->
+                    else -> classifyEntry(entry.name, entry.size, logs, videos) { fallback ->
                         zf.getInputStream(entry).use { sniffLogContentKind(it, entry.name.substringAfterLast('/'), requireReadableText = fallback) }
                     }
                 }

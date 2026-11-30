@@ -83,6 +83,8 @@ class ProofreadingVocabularyTransferUiTest {
     }
 
     private fun awaitStatus(message: String) {
-        rule.waitUntil(5_000) { rule.onAllNodes(hasText(message)).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(STATUS_TIMEOUT_MS) { rule.onAllNodes(hasText(message)).fetchSemanticsNodes().isNotEmpty() }
     }
 }
+
+private const val STATUS_TIMEOUT_MS = 5_000L

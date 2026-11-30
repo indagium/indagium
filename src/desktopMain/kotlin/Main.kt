@@ -210,6 +210,8 @@ fun main(args: Array<String>) {
             // LaunchedEffect delay along with it) immediately. Flushing synchronously here first
             // guarantees the latest state — including whatever filter was just set — survives.
             onCloseRequest = {
+                // A running TCP or script capture finishes first, so its video link is in the autosave.
+                appState.finishStreamCaptureForQuit()
                 appState.autosaveNow()
                 appState.close()
                 exitApplication()

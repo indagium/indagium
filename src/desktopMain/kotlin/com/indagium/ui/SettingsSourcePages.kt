@@ -540,7 +540,9 @@ private fun SourceWrapperRuleEditor(rule: SourceWrapperRule, testTag: String, on
 
 private sealed interface WrapperArgumentOption {
     data class Position(val index: Int) : WrapperArgumentOption
+
     data object None : WrapperArgumentOption
+
     data object Custom : WrapperArgumentOption
 }
 

@@ -606,7 +606,7 @@ internal fun settingsFromToken(token: String): AppSettings? = runCatching {
 // @Serializable data classes, so this migration doesn't need a new Gradle plugin.
 internal fun AppSettings.settingsJson(): String = buildJsonObject {
     put("formatVersion", 1)
-    put("capture", Json.parseToJsonElement(com.indagium.capture.captureSettingsToJson(captureSettings)))
+    putCaptureSettings(this@settingsJson)
     put("theme", theme.name)
     put("fontSize", fontSize)
     put("interfaceScalePercent", interfaceScalePercent)
@@ -945,6 +945,16 @@ internal fun settingsFromJson(raw: String): AppSettings? = runCatching {
     AppSettings(
         captureSettings = o["capture"]?.let { com.indagium.capture.captureSettingsFromJson(it.toString()) }
             ?: com.indagium.capture.CaptureSettings(),
+        captureLogSource = com.indagium.capture.CaptureLogSource.entries.firstOrNull { it.name == o.stringOrNull("captureLogSource") }
+            ?: com.indagium.capture.CaptureLogSource.LOGCAT,
+        dltCaptureHost = o.stringOrNull("dltCaptureHost")?.takeIf(String::isNotBlank) ?: "localhost",
+        dltCapturePort = o.intOrDefault("dltCapturePort", com.indagium.capture.DEFAULT_DLT_TCP_PORT)
+            .takeIf { com.indagium.capture.isValidTcpPort(it) } ?: com.indagium.capture.DEFAULT_DLT_TCP_PORT,
+        selectedScriptCaptureId = o.stringOrNull("selectedScriptCaptureId"),
+        scriptCaptureConfigurations = o["scriptCaptureConfigurations"].scriptCaptureConfigurationsFromJson(),
+        dltResetScript = o["dltResetScript"].captureScriptFromJson(),
+        selectedScriptVideoId = o.stringOrNull("selectedScriptVideoId"),
+        scriptVideoConfigurations = o["scriptVideoConfigurations"].scriptVideoConfigurationsFromJson(),
         theme = o.stringOrNull("theme")?.let { runCatching { ThemePreset.valueOf(it) }.getOrNull() } ?: ThemePreset.LIGHT,
         fontSize = o.intOrDefault("fontSize", 12),
         interfaceScalePercent = o.intOrDefault("interfaceScalePercent", DEFAULT_INTERFACE_SCALE_PERCENT)
@@ -1877,6 +1887,7 @@ private fun VideoAttachment.attachedVideoToken(): String {
         linkCleared.toString(),
         // Field 13 (append-only): segment-local manual sync anchors for sparse v5 captures.
         encodeCaptureSegmentManualAnchors(captureSegmentAnchors),
+        usesScriptLogReceiptTiming.toString(),
     )
 }
 
@@ -1918,6 +1929,7 @@ private fun String.attachedVideoFromToken(): VideoAttachment? = runCatching {
         captureSegmentAnchors = p.getOrNull(13)?.let { raw ->
             runCatching { decodeCaptureSegmentManualAnchors(raw) }.getOrDefault(emptyList())
         }.orEmpty(),
+        usesScriptLogReceiptTiming = p.getOrNull(14)?.toBooleanStrictOrNull() ?: false,
     )
 }.getOrNull()
 

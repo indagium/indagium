@@ -50,6 +50,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.indagium.capture.AdbMdnsService
 import com.indagium.capture.CaptureDevice
 import com.indagium.capture.CaptureExportFormat
+import com.indagium.capture.CaptureLogSource
 import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStatus
@@ -137,6 +138,9 @@ internal fun HomeCaptureSection(
 ) {
     val service = state.captureService
     val draft = state.captureLaunchSettings(launcherTabId)
+    val source = state.settings.captureLogSource
+    val scriptCapture = state.settings.scriptCaptureConfigurations.firstOrNull { it.id == state.settings.selectedScriptCaptureId }
+    val useLogcat = scriptCapture == null && source == CaptureLogSource.LOGCAT
     // Local, presentation-only selection of which discovered device "Start capture" acts on — not
     // persisted, not part of AppState, and re-resolved against the live device list every
     // recomposition so a 3s background refresh (below) never silently resets it.
@@ -163,13 +167,14 @@ internal fun HomeCaptureSection(
     )
     // The probe pushes the bundled server to the device and runs it, so only an advanced codec (or the
     // explicit "Check" button) triggers it; switching the codec to H.265/AV1 re-keys this effect.
-    LaunchedEffect(service, selectedDevice?.serial, draft.videoCodec) {
+    LaunchedEffect(service, useLogcat, selectedDevice?.serial, draft.videoCodec) {
+        if (!useLogcat) return@LaunchedEffect
         selectedDevice?.takeIf { shouldAutoProbeVideoEncoders(draft.videoCodec, it) }
             ?.let { service.refreshVideoEncoderCapabilities(it.serial) }
     }
     // Polls only while this section is composed (a hidden Capture section is not composed, so it never polls).
-    LaunchedEffect(service, pollDevices) {
-        if (!pollDevices) return@LaunchedEffect
+    LaunchedEffect(service, useLogcat, pollDevices) {
+        if (!pollDevices || !useLogcat) return@LaunchedEffect
         service.refreshDevices(force = true)
         while (true) {
             delay(DEVICE_REFRESH_INTERVAL_MS)
@@ -202,6 +207,16 @@ internal fun HomeCaptureSection(
                 Modifier.fillMaxWidth().onSizeChanged { fixedControlsHeightPx = it.height }.testTag("capture-fixed-content"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                CaptureSourcePicker(state, scriptCapture)
+                if (scriptCapture != null || source == CaptureLogSource.DLT) ScriptVideoCapturePicker(state)
+                if (scriptCapture != null) {
+                    ScriptCaptureControls(state, scriptCapture, onReclaimFocus)
+                    return@Column
+                }
+                if (source == CaptureLogSource.DLT) {
+                    DltCaptureControls(state, onReclaimFocus)
+                    return@Column
+                }
                 AppText(
                     "Choose an Android device. The capture opens as a normal streaming log tab.",
                     color = tc().td,
@@ -275,7 +290,7 @@ internal fun HomeCaptureSection(
                         onReclaimFocus = onReclaimFocus,
                     )
                 }
-                val startBlockedHint = captureStartBlockedHint(selectedDevice, state.liveCaptureTabId, state.captureStartInProgress)
+                val startBlockedHint = captureStartBlockedHint(selectedDevice, state.manualCaptureTabId, state.captureStartInProgress)
                 AppButton(
                     "Start capture",
                     { selectedDevice?.let { state.startCaptureTab(it) }; onReclaimFocus() },

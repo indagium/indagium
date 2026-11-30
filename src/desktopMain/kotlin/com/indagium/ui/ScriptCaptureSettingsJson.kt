@@ -1,0 +1,112 @@
+package com.indagium.ui
+
+import com.indagium.capture.CaptureScript
+import com.indagium.capture.CaptureScriptParameter
+import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.ScriptVideoConfiguration
+import com.indagium.model.AppSettings
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+
+/** The capture keys of AppSettings.settingsJson(): recording settings, the source choice, the DLT endpoint and the scripts. */
+internal fun JsonObjectBuilder.putCaptureSettings(settings: AppSettings) {
+    put("capture", Json.parseToJsonElement(com.indagium.capture.captureSettingsToJson(settings.captureSettings)))
+    put("captureLogSource", settings.captureLogSource.name)
+    put("dltCaptureHost", settings.dltCaptureHost)
+    put("dltCapturePort", settings.dltCapturePort)
+    settings.selectedScriptCaptureId?.let { put("selectedScriptCaptureId", it) }
+    put("scriptCaptureConfigurations", settings.scriptCaptureConfigurations.toCaptureJson())
+    put("dltResetScript", settings.dltResetScript.toCaptureJson())
+    settings.selectedScriptVideoId?.let { put("selectedScriptVideoId", it) }
+    put("scriptVideoConfigurations", settings.scriptVideoConfigurations.toVideoCaptureJson())
+}
+
+internal fun CaptureScript.toCaptureJson(): JsonObject = buildJsonObject {
+    put("path", path)
+    put("interpreter", interpreter)
+}
+
+internal fun JsonElement?.captureScriptFromJson(): CaptureScript {
+    val obj = this as? JsonObject ?: return CaptureScript()
+    return CaptureScript(obj.text("path"), obj.text("interpreter"))
+}
+
+internal fun List<ScriptCaptureConfiguration>.toCaptureJson(): JsonArray = buildJsonArray {
+    for (config in this@toCaptureJson) add(buildJsonObject {
+        put("id", config.id)
+        put("name", config.name)
+        put("script", config.script.toCaptureJson())
+        put("logProfileId", config.logProfileId)
+        put("resetScript", config.resetScript.toCaptureJson())
+        put("parameters", config.parameters.toParametersJson())
+    })
+}
+
+internal fun JsonElement?.scriptCaptureConfigurationsFromJson(): List<ScriptCaptureConfiguration> =
+    (this as? JsonArray).orEmpty().mapNotNull { value ->
+        val obj = value as? JsonObject ?: return@mapNotNull null
+        val id = obj.text("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        ScriptCaptureConfiguration(
+            id = id,
+            name = obj.text("name"),
+            script = obj["script"].captureScriptFromJson(),
+            logProfileId = obj.text("logProfileId").ifBlank { "android-logcat" },
+            parameters = obj["parameters"].captureParametersFromJson(),
+            resetScript = obj["resetScript"].captureScriptFromJson(),
+        )
+    }.distinctBy(ScriptCaptureConfiguration::id)
+
+internal fun List<ScriptVideoConfiguration>.toVideoCaptureJson(): JsonArray = buildJsonArray {
+    for (config in this@toVideoCaptureJson) add(buildJsonObject {
+        put("id", config.id)
+        put("name", config.name)
+        put("script", config.script.toCaptureJson())
+        put("parameters", config.parameters.toParametersJson())
+        put("container", config.container.name)
+        put("stopInput", config.stopInput)
+    })
+}
+
+internal fun JsonElement?.scriptVideoConfigurationsFromJson(): List<ScriptVideoConfiguration> =
+    (this as? JsonArray).orEmpty().mapNotNull { value ->
+        val obj = value as? JsonObject ?: return@mapNotNull null
+        val id = obj.text("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        ScriptVideoConfiguration(
+            id = id,
+            name = obj.text("name"),
+            script = obj["script"].captureScriptFromJson(),
+            parameters = obj["parameters"].captureParametersFromJson(),
+            container = CaptureVideoContainer.entries.firstOrNull { it.name == obj.text("container") } ?: CaptureVideoContainer.MKV,
+            stopInput = (obj["stopInput"] as? JsonPrimitive)?.contentOrNull ?: "q",
+        )
+    }.distinctBy(ScriptVideoConfiguration::id)
+
+private fun List<CaptureScriptParameter>.toParametersJson(): JsonArray = buildJsonArray {
+    for (parameter in this@toParametersJson) add(buildJsonObject {
+        put("name", parameter.name)
+        put("value", parameter.value)
+        put("required", parameter.required)
+    })
+}
+
+private fun JsonElement?.captureParametersFromJson(): List<CaptureScriptParameter> =
+    (this as? JsonArray).orEmpty().mapNotNull { item ->
+        val parameter = item as? JsonObject ?: return@mapNotNull null
+        CaptureScriptParameter(
+            parameter.text("name"), parameter.text("value"),
+            (parameter["required"] as? JsonPrimitive)?.booleanOrNull ?: false,
+        )
+    }
+
+private fun JsonObject.text(key: String): String = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
