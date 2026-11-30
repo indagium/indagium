@@ -23,6 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +53,8 @@ internal const val SOURCE_DISCOVER_WRAPPERS_HINT =
     "While reindexing, follow simple wrapper methods that delegate to Log.* or Timber, one hop deep."
 internal const val SOURCE_DISCOVER_WRAPPERS_DETAIL = "While reindexing, follow simple wrapper methods that delegate to Log.* or Timber, one " +
     "interface or implementation hop deep. Runs for every registered folder; ambiguous or multi-level wrappers are skipped."
-internal const val SOURCE_LOG_CONFIGURATIONS_HINT = "Assign module-specific wrapper rules to registered source folders."
+internal const val SOURCE_LOG_CONFIGURATIONS_HINT =
+    "Teach “Show in code” to recognize your custom logging methods. Assign the configuration to a source folder, then reindex it."
 
 /** Test tags of the Issue categories and Source code controls that have no tag of their own. */
 internal object SourcePageTags {
@@ -446,48 +449,14 @@ private fun SourceLoggingConfigurationEditor(
                 onClick = { draft = draft.copy(wrapperRules = draft.wrapperRules + SourceWrapperRule("", "")) },
             )
         }
+        if (draft.wrapperRules.isNotEmpty()) SourceWrapperRuleExample()
         draft.wrapperRules.forEachIndexed { index, rule ->
-            Column(Modifier.fillMaxWidth().border(0.5.dp, tc.br, CORNER_SM).padding(6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SettingsTextField(
-                        rule.ownerType,
-                        { value -> draft = draft.replaceWrapperRule(index, rule.copy(ownerType = value)) },
-                        Modifier.weight(1f),
-                        placeholder = "Owner/type, e.g. com.example.Telemetry or Telemetry",
-                    )
-                    SettingsTextField(
-                        rule.methodName,
-                        { value -> draft = draft.replaceWrapperRule(index, rule.copy(methodName = value)) },
-                        Modifier.width(100.dp),
-                        placeholder = "Method",
-                    )
-                    SettingsButton(
-                        "Remove",
-                        onClick = { draft = draft.copy(wrapperRules = draft.wrapperRules.filterIndexed { ruleIndex, _ -> ruleIndex != index }) },
-                        isDanger = true,
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SettingsTextField(
-                        rule.tagArgumentIndex.toString(),
-                        { value -> value.toIntOrNull()?.let { draft = draft.replaceWrapperRule(index, rule.copy(tagArgumentIndex = it)) } },
-                        Modifier.weight(1f),
-                        placeholder = "Tag argument",
-                    )
-                    SettingsTextField(
-                        rule.messageArgumentIndex.toString(),
-                        { value -> value.toIntOrNull()?.let { draft = draft.replaceWrapperRule(index, rule.copy(messageArgumentIndex = it)) } },
-                        Modifier.weight(1f),
-                        placeholder = "Message argument",
-                    )
-                    SettingsTextField(
-                        rule.throwableArgumentIndex?.toString().orEmpty(),
-                        { value -> draft = draft.replaceWrapperRule(index, rule.copy(throwableArgumentIndex = value.toIntOrNull())) },
-                        Modifier.weight(1f),
-                        placeholder = "Throwable (optional)",
-                    )
-                }
-            }
+            SourceWrapperRuleEditor(
+                rule = rule,
+                testTag = "source-wrapper-rule-$index",
+                onChange = { draft = draft.replaceWrapperRule(index, it) },
+                onRemove = { draft = draft.copy(wrapperRules = draft.wrapperRules.filterIndexed { ruleIndex, _ -> ruleIndex != index }) },
+            )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             SettingsButton(
@@ -495,6 +464,158 @@ private fun SourceLoggingConfigurationEditor(
                 onClick = { state.saveSourceLogConfiguration(draft); onSaved() },
                 variant = ButtonVariant.Primary,
             )
+        }
+    }
+}
+
+@Composable
+private fun SourceWrapperRuleExample() {
+    val tc = tc()
+    Column(
+        Modifier.fillMaxWidth().background(tc.bg, CORNER_SM).padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        AppText(
+            "Use the owner type and method name from your code. Count arguments from left to right.",
+            color = tc.ts,
+            fontSize = 11.sp,
+            maxLines = Int.MAX_VALUE,
+        )
+        AppText(
+            "Telemetry.debug(\"Network\", \"Request started\")",
+            color = tc.tx,
+            fontSize = 11.sp,
+            fontFamily = MONO,
+            maxLines = Int.MAX_VALUE,
+        )
+        AppText(
+            "Owner type is Telemetry, method is debug, tag is the first argument (Network), and message is the second (Request started).",
+            color = tc.ts,
+            fontSize = 11.sp,
+            maxLines = Int.MAX_VALUE,
+        )
+    }
+}
+
+@Composable
+private fun SourceWrapperRuleEditor(rule: SourceWrapperRule, testTag: String, onChange: (SourceWrapperRule) -> Unit, onRemove: () -> Unit) {
+    val tc = tc()
+    Column(Modifier.fillMaxWidth().border(0.5.dp, tc.br, CORNER_SM).padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(2f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AppText("Owner type", color = tc.ts, fontSize = 11.sp)
+                SettingsTextField(
+                    rule.ownerType,
+                    { onChange(rule.copy(ownerType = it)) },
+                    Modifier.fillMaxWidth().semantics { contentDescription = "Owner type" },
+                    placeholder = "Telemetry or com.example.Telemetry",
+                    monospace = true,
+                    testTag = "$testTag-owner",
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AppText("Method", color = tc.ts, fontSize = 11.sp)
+                SettingsTextField(
+                    rule.methodName,
+                    { onChange(rule.copy(methodName = it)) },
+                    Modifier.fillMaxWidth().semantics { contentDescription = "Method" },
+                    placeholder = "debug",
+                    monospace = true,
+                    testTag = "$testTag-method",
+                )
+            }
+            SettingsButton("Remove", onClick = onRemove, isDanger = true)
+        }
+        SourceWrapperArgumentPicker("Tag", rule.tagArgumentIndex, "$testTag-tag") { index ->
+            index?.let { onChange(rule.copy(tagArgumentIndex = it)) }
+        }
+        SourceWrapperArgumentPicker("Message", rule.messageArgumentIndex, "$testTag-message") { index ->
+            index?.let { onChange(rule.copy(messageArgumentIndex = it)) }
+        }
+        SourceWrapperArgumentPicker("Exception (optional)", rule.throwableArgumentIndex, "$testTag-exception", optional = true) {
+            onChange(rule.copy(throwableArgumentIndex = it))
+        }
+    }
+}
+
+private sealed interface WrapperArgumentOption {
+    data class Position(val index: Int) : WrapperArgumentOption
+    data object None : WrapperArgumentOption
+    data object Custom : WrapperArgumentOption
+}
+
+private val commonWrapperPositions = (0..5).map(WrapperArgumentOption::Position)
+
+private fun wrapperArgumentLabel(option: WrapperArgumentOption): String = when (option) {
+    WrapperArgumentOption.None -> "None"
+    WrapperArgumentOption.Custom -> "Enter position…"
+    is WrapperArgumentOption.Position -> when (option.index) {
+        0 -> "First argument"
+        1 -> "Second argument"
+        2 -> "Third argument"
+        in 3..Int.MAX_VALUE -> "Argument ${option.index.toLong() + 1}"
+        else -> "Invalid position"
+    }
+}
+
+@Composable
+private fun SourceWrapperArgumentPicker(
+    label: String,
+    index: Int?,
+    testTag: String,
+    optional: Boolean = false,
+    onSelect: (Int?) -> Unit,
+) {
+    val tc = tc()
+    var customPosition by remember(index) { mutableStateOf<String?>(null) }
+    val selected = index?.let(WrapperArgumentOption::Position) ?: WrapperArgumentOption.None
+    val options = buildList {
+        if (optional) add(WrapperArgumentOption.None)
+        addAll(commonWrapperPositions)
+        if (selected is WrapperArgumentOption.Position && selected !in commonWrapperPositions) add(selected)
+        add(WrapperArgumentOption.Custom)
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppText(label, color = tc.ts, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            SettingsDropdown(
+                options = options,
+                selected = selected,
+                label = ::wrapperArgumentLabel,
+                onSelect = { option ->
+                    customPosition = null
+                    when (option) {
+                        WrapperArgumentOption.None -> onSelect(null)
+                        WrapperArgumentOption.Custom -> customPosition = index?.takeIf { it >= 0 }?.let { (it.toLong() + 1).toString() }.orEmpty()
+                        is WrapperArgumentOption.Position -> onSelect(option.index)
+                    }
+                },
+                testTag = testTag,
+                modifier = Modifier.width(170.dp).semantics { contentDescription = "$label argument position" },
+                minWidth = 0.dp,
+            )
+        }
+        customPosition?.let { text ->
+            val customIndex = text.toLongOrNull()?.minus(1)?.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
+            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                SettingsNumberField(
+                    value = text,
+                    onValueChange = { customPosition = it },
+                    unit = "Starts at 1",
+                    maxDigits = 10,
+                    invalid = text.isNotEmpty() && customIndex == null,
+                    testTag = "$testTag-custom",
+                )
+                SettingsButton(
+                    "Set position",
+                    onClick = {
+                        customIndex?.let(onSelect)
+                        customPosition = null
+                    },
+                    enabled = customIndex != null,
+                    modifier = Modifier.testTag("$testTag-set"),
+                )
+            }
         }
     }
 }

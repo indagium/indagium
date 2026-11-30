@@ -1,6 +1,7 @@
 package com.indagium
 
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -16,8 +18,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.IntSize
 import com.indagium.diagram3.DiagramExportMode
 import com.indagium.model.AnnotationCopyFormat
 import com.indagium.model.AnnotationLogBlockStyle
@@ -25,6 +30,7 @@ import com.indagium.model.AppSettings
 import com.indagium.model.CustomIssueRule
 import com.indagium.model.RecordFieldNameColor
 import com.indagium.model.RecordValueAlignment
+import com.indagium.model.SourceWrapperRule
 import com.indagium.ui.AppState
 import com.indagium.ui.LogPageTags
 import com.indagium.ui.NotesPageTags
@@ -46,8 +52,8 @@ class SettingsLogAndNotesPagesUiTest {
     @get:Rule
     val rule = createComposeRule()
 
-    private fun openPage(state: AppState, page: SettingsPage) {
-        rule.setContent { SettingsDialog(state, onDismiss = {}) }
+    private fun openPage(state: AppState, page: SettingsPage, windowSize: IntSize? = null) {
+        rule.setContent { SettingsDialog(state, onDismiss = {}, windowSize = windowSize) }
         rule.onNodeWithTag(settingsNavTag(page)).performScrollTo().performClick()
         rule.waitForIdle()
     }
@@ -343,6 +349,63 @@ class SettingsLogAndNotesPagesUiTest {
         clickOption("editor-choice-dropdown-option-0")
         assertEquals("auto", state.settings.editorChoice)
         rule.onNodeWithText("idea --line {line} {file}").assertDoesNotExist()
+    }
+
+    @Test
+    fun wrapperRuleExplainsTheCallAndSavesNamedAndCustomArgumentPositions() {
+        val state = AppState()
+        openPage(state, SettingsPage.SourceCode)
+        clickText("Add configuration")
+        clickText("Add rule")
+
+        rule.onNodeWithText("Telemetry.debug(\"Network\", \"Request started\")").assertExists()
+        val tag = "source-wrapper-rule-0-tag"
+        val message = "source-wrapper-rule-0-message"
+        val exception = "source-wrapper-rule-0-exception"
+        rule.onNodeWithTag(tag).assertTextEquals("First argument")
+        rule.onNodeWithTag(message).assertTextEquals("Second argument")
+        rule.onNodeWithTag(exception).assertTextEquals("None")
+        rule.onNodeWithTag("source-wrapper-rule-0-owner").performScrollTo().performTextInput("Telemetry")
+        rule.onNodeWithTag("source-wrapper-rule-0-method").performTextInput("debug")
+
+        click(tag)
+        clickOption("$tag-option-1")
+        click(message)
+        clickOption("$message-option-6")
+        val customPosition = rule.onNodeWithTag("$message-custom").performScrollTo()
+        customPosition.performTextClearance()
+        customPosition.performTextInput("9")
+        click("$message-set")
+        rule.onNodeWithTag(message).assertTextEquals("Argument 9")
+        click(exception)
+        clickOption("$exception-option-3")
+        clickText("Save configuration")
+        assertEquals(SourceWrapperRule("Telemetry", "debug", 1, 8, 2), state.settings.sourceLogConfigurations.single().wrapperRules.single())
+
+        click(exception)
+        clickOption("$exception-option-0")
+        clickText("Save configuration")
+        assertEquals(SourceWrapperRule("Telemetry", "debug", 1, 8), state.settings.sourceLogConfigurations.single().wrapperRules.single())
+    }
+
+    @Test
+    fun wrapperRuleExampleWrapsWithoutClippingInNarrowSettings() {
+        val state = AppState()
+        openPage(state, SettingsPage.SourceCode, windowSize = IntSize(650, 800))
+        clickText("Add configuration")
+        clickText("Add rule")
+
+        val instructions = "Use the owner type and method name from your code. Count arguments from left to right."
+        val example = "Telemetry.debug(\"Network\", \"Request started\")"
+        val explanation = "Owner type is Telemetry, method is debug, tag is the first argument (Network), and message is the second (Request started)."
+        for (text in listOf(instructions, example, explanation)) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(text).performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertFalse(layout.hasVisualOverflow, text)
+            assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true), text)
+            if (text == explanation) assertTrue(layout.lineCount > 1, "The explanation should wrap at this width.")
+        }
     }
 
     // ---- Notes & writing ----
