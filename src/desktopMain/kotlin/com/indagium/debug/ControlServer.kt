@@ -605,9 +605,10 @@ class ControlServer(
         val tabId = arguments["tabId"] as? String
         val explicitSerial = (arguments["deviceSerial"] as? String)?.trim()?.takeIf(String::isNotBlank)
         // A DLT or script capture has no Android device to bind to: its recording tools ask for approval under the capture's own name.
-        val streamLabel = if (tabId != null && name in STREAM_CAPTURE_MCP_TOOLS) appState.streamCaptureApprovalLabel(tabId) else null
-        if (streamLabel != null) {
-            return appState.executeExternalDeviceAiAction(sessionId, clientName?.takeIf(String::isNotBlank) ?: "MCP client", streamLabel) {
+        val streamApproval = if (tabId != null && name in STREAM_CAPTURE_MCP_TOOLS) appState.streamCaptureApproval(tabId) else null
+        if (streamApproval != null) {
+            val client = clientName?.takeIf(String::isNotBlank) ?: "MCP client"
+            return appState.executeExternalDeviceAiAction(sessionId, client, streamApproval.label, streamApproval.key) {
                 toolGateway.executeSuspending(name, arguments)
             }
         }
@@ -679,7 +680,7 @@ private val DEVICE_CONTROL_MCP_TOOLS = setOf(
     "device_launch_app", "device_open_url", "set_device_log_settings",
 )
 
-// The device tools that also work for a DLT or script capture tab (see AppState.streamCaptureApprovalLabel).
+// The device tools that also work for a DLT or script capture tab (see AppState.streamCaptureApproval).
 private val STREAM_CAPTURE_MCP_TOOLS = setOf("stop_device_capture", "mark_device_issue", "export_capture_snapshot")
 
 // Shared wording for every DEVICE_CONTROL_MCP_TOOLS description, so the two authorization paths

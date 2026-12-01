@@ -103,7 +103,7 @@ internal fun resolveStreamSnapshot(choice: StreamSnapshotChoice, context: Stream
     return when (choice.range) {
         SnapshotRangeChoice.ALL -> if (context.live) cut(CaptureRange.ALL, index, 0 until index.size) else StreamSnapshotPlan(CaptureRange.ALL, null)
         SnapshotRangeChoice.LAST_MINUTES -> lastMinutes(choice, context, time)
-        SnapshotRangeChoice.SINCE_SAVE -> cutBetween(CaptureRange.SINCE_SAVE, context, sinceStart(context.manifest), time.cutoffEpochMs ?: Long.MAX_VALUE)
+        SnapshotRangeChoice.SINCE_SAVE -> sinceLastSave(context, time)
         SnapshotRangeChoice.SELECTION -> selection(context)
         SnapshotRangeChoice.AROUND_PLAYHEAD, SnapshotRangeChoice.START_TO_PLAYHEAD, SnapshotRangeChoice.EXPLICIT -> explicit(choice, context, time)
     }
@@ -152,8 +152,17 @@ private fun cutBetween(range: CaptureRange, context: StreamSnapshotContext, from
     return cut(range, context.index, context.index.recordsForRange(CaptureRange.EXPLICIT, window))
 }
 
-/** Records strictly after the cursor; everything when nothing was saved yet. */
-private fun sinceStart(manifest: StreamCaptureManifest): Long = manifest.saveCursorEpochMs?.let { it + 1 } ?: Long.MIN_VALUE
+/**
+ * Everything after the last save, up to the playhead when a stopped recording's video is open. A manifest with a byte cursor resumes
+ * at the first record starting at or after it, so records that share the last saved record's receive time are not skipped; one without
+ * (an older manifest) takes the records received strictly after the time cursor. Everything when nothing was saved yet.
+ */
+private fun sinceLastSave(context: StreamSnapshotContext, time: StreamSnapshotTime): StreamSnapshotResolution {
+    val until = time.cutoffEpochMs ?: Long.MAX_VALUE
+    val byte = context.manifest.saveCursorByte
+    if (byte != null) return cut(CaptureRange.SINCE_SAVE, context.index, context.index.recordsFromByte(byte, until))
+    return cutBetween(CaptureRange.SINCE_SAVE, context, context.manifest.saveCursorEpochMs?.let { it + 1 } ?: Long.MIN_VALUE, until)
+}
 
 private fun lastMinutes(choice: StreamSnapshotChoice, context: StreamSnapshotContext, time: StreamSnapshotTime): StreamSnapshotResolution {
     val minutes = choice.customMinutes

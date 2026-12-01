@@ -298,6 +298,27 @@ class TextRecordScannerTest {
 
     private fun profile(engine: LogFormatEngine) = LogFormatProfile(id = "p", name = "p", engine = engine)
 
+    @Test
+    fun linesAfterTheLastRecordLineBelongToNoRecord() {
+        val text = "one\ntwo\nthree\nfour\n"
+        val bounded = scan(text, starts = longArrayOf(1, 2, 3), lastRecordLine = 3L)
+        assertEquals(listOf("one\n", "two\n", "three\n"), slices(bounded, text))
+        assertEquals("one\ntwo\nthree\n".length.toLong(), bounded.indexedBytes)
+        // Without the bound the last record runs to the end of the file, as before.
+        assertEquals(listOf("one\n", "two\n", "three\nfour\n"), slices(scan(text, starts = longArrayOf(1, 2, 3)), text))
+    }
+
+    @Test
+    fun theLastRecordLineKeepsAMultiLineRecordWholeAndDropsWhatFollowsIt() {
+        val text = "r1\nr2 a\nr2 b\nr3\n\"half\n"
+        val index = scan(text, starts = longArrayOf(1, 2, 4), lastRecordLine = 4L)
+        assertEquals(listOf("r1\n", "r2 a\nr2 b\n", "r3\n"), slices(index, text))
+        assertEquals("r1\nr2 a\nr2 b\nr3\n".length.toLong(), index.indexedBytes)
+        // The record that spans lines 2..3 is cut at line 3 when that is the last line the rows cover.
+        val shorter = scan(text, starts = longArrayOf(1, 2, 4), lastRecordLine = 3L)
+        assertEquals(listOf("r1\n", "r2 a\nr2 b\n"), slices(shorter, text))
+    }
+
     private fun scan(
         text: String,
         headerLines: Int = 0,
@@ -306,6 +327,7 @@ class TextRecordScannerTest {
         fallback: Long = 1_000L,
         limit: Long? = null,
         cutSupport: StreamCutSupport = StreamCutSupport.PARTIAL,
+        lastRecordLine: Long? = null,
     ): StreamRecordIndex {
         val file = files.newFile().apply { writeBytes(text.toByteArray()) }
         return TextRecordScanner.scan(
@@ -317,6 +339,7 @@ class TextRecordScannerTest {
             includeUnterminatedLastLine = includeUnterminated,
             cutSupport = cutSupport,
             limitBytes = limit ?: file.length(),
+            lastRecordLine = lastRecordLine,
         )
     }
 

@@ -42,6 +42,7 @@ class StreamCaptureManifestCodecTest {
             videoFileName = "capture-dlt-1.mkv",
             videoStartEpochMs = 1_700_000_001_000L,
             saveCursorEpochMs = 1_700_000_030_000L,
+            saveCursorByte = 4_096L,
         )
         val file = File(files.root, "full.capture.json")
         full.write(file)
@@ -56,9 +57,19 @@ class StreamCaptureManifestCodecTest {
         val text = file.readText()
         assertTrue(text.contains("\"format\":\"indagium-stream-capture\""))
         assertTrue(text.contains("\"version\":1"))
-        for (optional in listOf("endpoint", "endedEpochMs", "lineTimingFileName", "videoFileName", "videoStartEpochMs", "saveCursorEpochMs")) {
+        val optionals = listOf("endpoint", "endedEpochMs", "lineTimingFileName", "videoFileName", "videoStartEpochMs", "saveCursorEpochMs", "saveCursorByte")
+        for (optional in optionals) {
             assertFalse(text.contains("\"$optional\""), optional)
         }
+    }
+
+    @Test
+    fun aManifestWrittenBeforeTheByteCursorExistedReadsItAsNull() {
+        val file = File(files.root, "old.capture.json")
+        val full = required.copy(saveCursorEpochMs = 1_700_000_030_000L, saveCursorByte = 77L)
+        full.write(file)
+        file.writeText(file.readText().replace(",\"saveCursorByte\":77", ""))
+        assertEquals(required.copy(saveCursorEpochMs = 1_700_000_030_000L), StreamCaptureManifest.read(file))
     }
 
     @Test

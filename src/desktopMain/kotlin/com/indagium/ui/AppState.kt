@@ -1355,6 +1355,12 @@ data class PendingDuplicateFilterSave(val tabId: String, val existingId: String,
 // three ways this can resolve.
 data class PendingCaptureNotesImport(val tabId: String, val incoming: Annotations, val archiveName: String)
 
+/** The dialog text and the session-approval key of a DLT or script recording; see [AppState.streamCaptureApproval]. */
+internal data class StreamCaptureApproval(val label: String, val key: String)
+
+/** Marks an approval key as a recording, so it can never equal a device label. */
+private const val STREAM_APPROVAL_KEY_PREFIX = "stream-recording:"
+
 internal data class ExternalDeviceAiApproval(
     val requestId: String,
     val sessionId: String,
@@ -4116,10 +4122,22 @@ class AppState(
         return isStreamCaptureActive(tabId) || tab(tabId)?.let { streamCaptureManifestFor(it) } != null
     }
 
-    /** What an external MCP client's per-session approval names for [tabId]'s stream recording tools; null for a tab that is not one. */
-    internal fun streamCaptureApprovalLabel(tabId: String): String? {
+    /**
+     * What an external MCP client's per-session approval is about for [tabId]'s stream recording tools: the [StreamCaptureApproval.label]
+     * the dialog shows (title, recording file and, for DLT, the endpoint, so two recordings with the same title read differently) and the
+     * [StreamCaptureApproval.key] the approval is bound to: the recording file's path, never anything two recordings share. Null for a
+     * tab that is not a stream capture.
+     */
+    internal fun streamCaptureApproval(tabId: String): StreamCaptureApproval? {
         if (!isStreamCaptureTab(tabId)) return null
-        return "the DLT or script capture \"${tab(tabId)?.filename.orEmpty()}\""
+        val tab = tab(tabId)
+        val path = tab?.sourcePath?.takeIf { '!' !in it }
+        val recording = path?.let(::File)
+        val manifest = tab?.let { streamCaptureManifestFor(it) }
+        val details = listOfNotNull(recording?.name, manifest?.endpoint).joinToString(", ")
+        val label = "the DLT or script capture \"${tab?.filename.orEmpty()}\"" + if (details.isEmpty()) "" else " ($details)"
+        val identity = recording?.let { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) } ?: "tab:$tabId"
+        return StreamCaptureApproval(label, STREAM_APPROVAL_KEY_PREFIX + identity)
     }
 
     /** AI/MCP `export_capture_snapshot`. Mirrors the snapshot popover's range/minutes/
@@ -4372,10 +4390,19 @@ class AppState(
         )
     }.getOrElse { mapOf("error" to (it.message ?: "Could not read capture status")) }
 
-    internal suspend fun awaitExternalDeviceAiApproval(sessionId: String, clientName: String, deviceLabel: String): Boolean {
-        if (approvedExternalDeviceSessions[sessionId] == deviceLabel) return true
+    /**
+     * Waits for the user's per-session approval of [deviceLabel]. The session's approval is remembered under [approvalKey], which is
+     * the label for a device and must tell two targets apart when their labels can read the same (a recording is keyed by its file).
+     */
+    internal suspend fun awaitExternalDeviceAiApproval(
+        sessionId: String,
+        clientName: String,
+        deviceLabel: String,
+        approvalKey: String = deviceLabel,
+    ): Boolean {
+        if (approvedExternalDeviceSessions[sessionId] == approvalKey) return true
         approvedExternalDeviceSessions.remove(sessionId)
-        val requestId = "$sessionId\u0000$deviceLabel"
+        val requestId = "$sessionId\u0000$approvalKey"
         val deferred = externalDeviceApprovalDecisions.computeIfAbsent(requestId) { CompletableDeferred() }
         val item = ExternalDeviceAiApproval(requestId, sessionId, clientName, deviceLabel)
         if (externalDeviceAiApprovals.none { it.requestId == requestId }) {
@@ -4383,7 +4410,7 @@ class AppState(
         }
         return try {
             val accepted = withTimeoutOrNull(DEVICE_AI_APPROVAL_TIMEOUT_MS) { deferred.await() } ?: false
-            if (accepted) approvedExternalDeviceSessions[sessionId] = deviceLabel
+            if (accepted) approvedExternalDeviceSessions[sessionId] = approvalKey
             accepted
         } finally {
             externalDeviceApprovalDecisions.remove(requestId, deferred)
@@ -4449,11 +4476,12 @@ class AppState(
         sessionId: String,
         clientName: String,
         deviceLabel: String,
+        approvalKey: String = deviceLabel,
         action: suspend () -> Any?,
     ): Any? {
         val lock = externalDeviceSessionLocks.computeIfAbsent(sessionId) { Mutex() }
         return lock.withLock {
-            if (!awaitExternalDeviceAiApproval(sessionId, clientName, deviceLabel)) {
+            if (!awaitExternalDeviceAiApproval(sessionId, clientName, deviceLabel, approvalKey)) {
                 return@withLock mapOf("error" to "Device access was not approved for this MCP session.")
             }
             val result = runCatching { action() }
@@ -6248,6 +6276,12 @@ class AppState(
     private class ActiveStreamCapture(val tabId: String, val plan: StreamCapturePlan, val video: ScriptVideoConfiguration?) {
         val stopped = CountDownLatch(1)
 
+        /** The recording file, once it exists; what [AppState.refreshLiveVideoStart] matches a snapshot's recording against. */
+        @Volatile var recording: File? = null
+
+        /** Brings the manifest's video start up to date with what the video script has reported; null without a running video. */
+        @Volatile var refreshVideoStart: (() -> Unit)? = null
+
         /** Set by [finishStreamCaptureForQuit]: finish only what the final autosave needs. */
         @Volatile var quitting = false
     }
@@ -6295,6 +6329,9 @@ class AppState(
         private var firstLogOutputEpochMs: Long? = null
         private var memoryLimited = false
 
+        /** Set when Stop begins finishing the files: from then on only [finish] writes the manifest's video fields. */
+        private val finishing = AtomicBoolean(false)
+
         fun run() {
             var transportMessage: String? = null
             try {
@@ -6317,6 +6354,7 @@ class AppState(
         private fun onStarted(file: File) {
             publishStreamCapture(capture, file, originLauncherId, originGroupId)
             recording = file
+            capture.recording = file
             writeRecordingManifest(file)
             if (plan.output == StreamCaptureOutput.LIVE_TEXT) {
                 receiptWriter = openReceiptWriter(file)
@@ -6358,12 +6396,15 @@ class AppState(
             val message = try {
                 val recorder = ScriptVideoCapture.start(configuration, file)
                 video = recorder
-                // Provisional until Stop writes the final values: a live snapshot cuts the growing video from the manifest.
+                // Provisional until the script reports its first frame (and until Stop writes the final values): a live snapshot
+                // cuts the growing video from the manifest.
                 writeManifest(file, update = true) {
                     it.copy(videoFileName = recorder.file.name, videoStartEpochMs = recorder.launchedAtEpochMs)
                 }
+                capture.refreshVideoStart = { refreshVideoStart(recorder, file) }
                 videoStorageMonitor = ioScope.launch {
                     while (isActive && !plan.isStopping()) {
+                        if (!recorder.firstFrameReported) refreshVideoStart(recorder, file)
                         val reason = recorder.storageLimitMessage(file, plan.limits)
                         if (reason != null) {
                             storageLimit.set(reason)
@@ -6381,6 +6422,18 @@ class AppState(
             }
             videoMessage = message
             updateStatus { "$it · $message" }
+        }
+
+        /**
+         * Writes the video start the script has reported into the manifest when it differs from the one there, so a cut of the growing
+         * video uses the first-frame time, not the launch time. A no-op once Stop has begun: the final value is written then.
+         */
+        private fun refreshVideoStart(recorder: ScriptVideoCapture, file: File) {
+            if (finishing.get()) return
+            val start = recorder.currentStartEpochMs()
+            val target = StreamCaptureManifest.fileFor(file)
+            if (StreamCaptureManifest.read(target)?.videoStartEpochMs == start) return
+            writeManifest(file, update = true) { if (finishing.get()) it else it.copy(videoStartEpochMs = start) }
         }
 
         private fun videoStartFailure(failure: Exception) = "Could not start video. ${failure.message.orEmpty()}".trimEnd()
@@ -6459,6 +6512,7 @@ class AppState(
 
         private fun finish(transportMessage: String?) {
             plan.stop()
+            finishing.set(true)
             videoStorageMonitor?.cancel()
             val finalMessage = transportMessage ?: storageLimit.get()
             val endedEpochMs = System.currentTimeMillis()
@@ -6686,6 +6740,16 @@ class AppState(
         if (streamCaptureManifests.size >= STREAM_CAPTURE_MANIFEST_CACHE_LIMIT) streamCaptureManifests.clear()
         streamCaptureManifests[key] = CachedStreamCaptureManifest(lastModified, length, manifest)
         return manifest
+    }
+
+    /**
+     * Before a live snapshot, save or marker reads the manifest of [recording]: refreshes its video start from what the video script has
+     * reported, when [recording] is the capture being recorded. Blocking file work: call it off the UI thread.
+     */
+    internal fun refreshLiveVideoStart(recording: File) {
+        val capture = synchronized(stateLock) { activeStreamCapture } ?: return
+        val live = capture.recording ?: return
+        if (live.absoluteFile == recording.absoluteFile) capture.refreshVideoStart?.invoke()
     }
 
     internal fun stopStreamCaptureTab(tabId: String) {

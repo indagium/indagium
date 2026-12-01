@@ -83,6 +83,8 @@ internal class StreamSnapshotSave(
      */
     fun saveStreamSnapshot(onStatus: (String) -> Unit): CaptureExportResult {
         val manifestFile = StreamCaptureManifest.fileFor(request.recording)
+        // A live recording's video start is the launch time until the script reports its first frame: take the reported one before planning.
+        if (request.live) appState.refreshLiveVideoStart(request.recording)
         val manifest = StreamCaptureManifest.read(manifestFile)?.takeIf { request.recording.isFile }
             ?: refuse("The recording's manifest could not be read")
         val profile = request.pinnedProfile ?: logFormatProfileFromJson(manifest.profileJson)
@@ -127,19 +129,23 @@ internal class StreamSnapshotSave(
         return SnapshotResolved(index, resolveStreamSnapshot(request.choice, context))
     }
 
-    /** The latest receive time among the saved records, which "since last save" continues after; null without records. */
-    private fun savedThrough(index: StreamRecordIndex, records: IntRange?): Long? {
+    /** How far a save reached, which "since last save" continues after: the latest receive time and the end byte of the saved records. */
+    private class SavedThrough(val epochMs: Long, val byte: Long)
+
+    /** Null without records. */
+    private fun savedThrough(index: StreamRecordIndex, records: IntRange?): SavedThrough? {
         val saved = records ?: 0 until index.size
-        return if (saved.isEmpty()) null else index.spanOf(saved).endEpochMs
+        return if (saved.isEmpty()) null else SavedThrough(index.spanOf(saved).endEpochMs, index.record(saved.last).byteEnd)
     }
 
     /** A save that worked is not failed by its bookkeeping: a manifest that cannot be updated only costs the next snapshot its cursor. */
-    private fun advanceManifest(manifestFile: File, savedThroughEpochMs: Long?) {
+    private fun advanceManifest(manifestFile: File, saved: SavedThrough?) {
         try {
             StreamCaptureManifestStore.update(manifestFile) { current ->
                 current.copy(
                     exportCounter = current.exportCounter + 1,
-                    saveCursorEpochMs = listOfNotNull(current.saveCursorEpochMs, savedThroughEpochMs).maxOrNull(),
+                    saveCursorEpochMs = listOfNotNull(current.saveCursorEpochMs, saved?.epochMs).maxOrNull(),
+                    saveCursorByte = listOfNotNull(current.saveCursorByte, saved?.byte).maxOrNull(),
                 )
             }
         } catch (failure: IOException) {

@@ -54,6 +54,20 @@ class StreamRecordIndexTest {
     }
 
     @Test
+    fun recordsFromAByteStartAtTheFirstRecordBeginningThereWhateverTheirTimes() {
+        // indexAt: record i spans bytes [2i+1, 2i+2); every record below shares minute 5.
+        val shared = indexAt(5, 5, 5, 5)
+        assertEquals(0..3, shared.recordsFromByte(0, Long.MAX_VALUE))
+        assertEquals(2..3, shared.recordsFromByte(5, Long.MAX_VALUE))
+        assertEquals(2..3, shared.recordsFromByte(4, Long.MAX_VALUE))
+        assertNull(shared.recordsFromByte(8, Long.MAX_VALUE))
+        // The time bound ends the range like the playhead cut-off does.
+        assertEquals(1..2, index.recordsFromByte(3, 6 * minute))
+        assertNull(index.recordsFromByte(7, 6 * minute))
+        assertNull(StreamRecordIndex.of(emptyList()).recordsFromByte(0, Long.MAX_VALUE))
+    }
+
+    @Test
     fun sinceSaveWithoutACursorTakesEverything() {
         assertEquals(0..4, index.recordsForRange(CaptureRange.SINCE_SAVE, window))
     }

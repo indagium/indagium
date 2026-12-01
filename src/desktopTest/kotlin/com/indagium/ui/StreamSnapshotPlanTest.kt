@@ -26,10 +26,11 @@ class StreamSnapshotPlanTest {
         cursor: Long? = null,
         ended: Long? = null,
         videoStart: Long? = null,
+        cursorByte: Long? = null,
     ) = StreamCaptureManifest(
         kind = StreamCaptureKind.SCRIPT, title = "Plan", profileJson = "{}", recordingFileName = "plan.log", startedEpochMs = STARTED,
         endedEpochMs = ended, state = if (ended == null) StreamCaptureState.RECORDING else StreamCaptureState.STOPPED,
-        videoStartEpochMs = videoStart, saveCursorEpochMs = cursor,
+        videoStartEpochMs = videoStart, saveCursorEpochMs = cursor, saveCursorByte = cursorByte,
     )
 
     /** One record per entry of [secondsAfterStart], each one line long, line numbers 1, 2, 3 … */
@@ -107,6 +108,29 @@ class StreamSnapshotPlanTest {
         assertEquals(0..4, first.records)
         assertEquals(3..4, plan(choice, context(index, manifest(cursor = STARTED + 2 * SECOND), live = true)).records)
         assertEquals("Nothing to save in this range", refusal(choice, context(index, manifest(cursor = STARTED + 4 * SECOND), live = true)))
+    }
+
+    @Test
+    fun sinceLastSaveWithAByteCursorResumesAtTheNextRecordEvenWhenItSharesTheSavedRecordsTime() {
+        // Every record was received in the same millisecond; the cursor sits after the second one (record bytes are 10 per record).
+        val index = index(0, 0, 0, 0, 0)
+        val choice = StreamSnapshotChoice(SnapshotRangeChoice.SINCE_SAVE)
+        val resumed = manifest(cursor = STARTED, cursorByte = 20)
+
+        assertEquals(2..4, plan(choice, context(index, resumed, live = true)).records)
+        // Without the byte cursor the time rule skips all of them: the old behaviour a manifest from before the byte cursor keeps.
+        assertEquals("Nothing to save in this range", refusal(choice, context(index, manifest(cursor = STARTED), live = true)))
+        assertEquals("Nothing to save in this range", refusal(choice, context(index, manifest(cursor = STARTED, cursorByte = 50), live = true)))
+    }
+
+    @Test
+    fun sinceLastSaveWithAByteCursorStillStopsAtThePlayheadOfAStoppedRecording() {
+        val index = index(0, 10, 20, 30, 40, 50)
+        val stopped = manifest(ended = STARTED + 60 * SECOND, videoStart = STARTED, cursorByte = 10)
+        val choice = StreamSnapshotChoice(SnapshotRangeChoice.SINCE_SAVE)
+
+        assertEquals(1..2, plan(choice, context(index, stopped, playheadVideoMs = 25 * SECOND)).records)
+        assertEquals(1..5, plan(choice, context(index, stopped)).records)
     }
 
     @Test

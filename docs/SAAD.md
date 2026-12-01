@@ -896,7 +896,7 @@ and loses its LogRef, as in a Logcat snapshot.
   returns `tabId`, `markerId`, `noteId`, `screenshotAttached = false` and a `warning` that DLT and script captures have no device screenshot.
 - `stop_device_capture` (`AppState.stopStreamCaptureForAi`) stops the capture and waits up to 60 seconds, off the UI thread, for the run to finish, then
   returns `tabId`, `status = "stopped"` and `retained` (the recording is kept with a STOPPED manifest).
-- An external MCP client's per-session approval for these tools names the capture (`AppState.streamCaptureApprovalLabel`) instead of an Android
+- An external MCP client's per-session approval for these tools names the capture (`AppState.streamCaptureApproval`: shown with the recording file and, for DLT, the endpoint, and remembered under the recording file path, so two recordings with one title are approved separately) instead of an Android
   device, because there is none to bind (`ControlServer.executeExternalDeviceTool`).
 
 **Privacy.** The manifest and the archive descriptor carry the title (`DLT — <host>` or a script configuration's name) and the DLT `host:port`

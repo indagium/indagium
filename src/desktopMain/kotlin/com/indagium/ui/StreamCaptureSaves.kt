@@ -212,7 +212,9 @@ private fun busyMessageFor(format: CaptureExportFormat): String =
 /**
  * The record index of [recording] as it is on disk now: DLT frames, or text lines grouped into the records [rows] show. The length is
  * snapshotted once, so a recording that keeps growing (a [live] capture) gives an index every cut stays inside; a live recording's
- * last line may be half written, so it is left out, and its receipt file may end in half an event.
+ * last line may be half written, so it is left out, and its receipt file may end in half an event. A live text recording also ends
+ * its last record where the viewer's rows end: the file can be ahead of the rows, and the lines no row shows yet (a record being
+ * written, an unfinished quoted CSV record) belong to no record.
  */
 internal fun streamRecordIndex(
     recording: File,
@@ -232,6 +234,7 @@ internal fun streamRecordIndex(
         includeUnterminatedLastLine = !live,
         cutSupport = streamCutSupport(profile, recording),
         limitBytes = limitBytes,
+        lastRecordLine = if (live) lastRowLine(rows) else null,
     )
 }
 
@@ -249,3 +252,6 @@ private fun recordStartLines(rows: List<LogEntry>): LongArray? {
     val starts = rows.mapNotNull { it.sourceStartLine }.distinct().sorted()
     return if (starts.isEmpty()) null else starts.toLongArray()
 }
+
+/** The last source line any of [rows] covers; null when no row says (Logcat-profile rows), so the file is not bounded by the rows. */
+private fun lastRowLine(rows: List<LogEntry>): Long? = rows.mapNotNull { it.sourceEndLine ?: it.sourceStartLine }.maxOrNull()

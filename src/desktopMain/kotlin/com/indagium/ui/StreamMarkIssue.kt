@@ -18,6 +18,7 @@ internal class StreamMarkIssue(private val appState: AppState, private val statu
     suspend fun press(tabId: String, label: String = MARKER_DEFAULT_LABEL, noteText: String? = null): StreamMarkerContext? {
         val recording = appState.tab(tabId)?.sourcePath?.let(::File) ?: return failed("the recording is not on disk")
         val manifestFile = StreamCaptureManifest.fileFor(recording)
+        appState.refreshLiveVideoStart(recording)
         val manifest = StreamCaptureManifest.read(manifestFile) ?: return failed("the recording's manifest could not be read")
         val profile = appState.pinnedLogFormatProfile(tabId) ?: logFormatProfileFromJson(manifest.profileJson)
             ?: return failed("the recording's log format profile could not be read")

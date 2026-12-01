@@ -85,6 +85,23 @@ class StreamRecordIndex internal constructor(
         }
     }
 
+    /**
+     * The contiguous record range that starts at or after byte [fromByte] and was received no later than [untilEpochMs]; null when
+     * none qualifies. This is "since last save" with a byte cursor: records are never skipped for sharing the last saved record's
+     * receive time. A recording that is [StreamCutSupport.ALL_ONLY] answers null.
+     */
+    fun recordsFromByte(fromByte: Long, untilEpochMs: Long): IntRange? {
+        if (size == 0 || cutSupport == StreamCutSupport.ALL_ONLY) return null
+        var low = 0
+        var high = size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (byteStarts[middle] >= fromByte) high = middle else low = middle + 1
+        }
+        val last = if (ascending) partitionPoint { it > untilEpochMs } - 1 else receivedTimes.indexOfLast { it <= untilEpochMs }
+        return if (low <= last) low..last else null
+    }
+
     /** The record whose lines contain the 1-based source [line]; null for a binary index or an uncovered line. */
     fun recordIndexForLine(line: Long): Int? {
         val lines = firstLines ?: return null

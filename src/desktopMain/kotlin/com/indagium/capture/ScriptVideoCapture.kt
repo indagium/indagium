@@ -23,6 +23,18 @@ internal class ScriptVideoCapture private constructor(
         runCatching { process.errorStream.use { it.drainDiagnostic(diagnostics) } }
     }
 
+    @Volatile private var reportedFirstFrameEpochMs: Long? = null
+
+    /** True once the script has reported its first-frame time (and [currentStartEpochMs] has read it). */
+    val firstFrameReported: Boolean get() = reportedFirstFrameEpochMs != null
+
+    /**
+     * Where the video's clock starts as far as is known now: the time the script reported for its first frame, else the launch time
+     * ([launchedAtEpochMs]). A report is read once and kept, so a later call still answers it after the file is gone; a partly
+     * written file reads as a time before the launch and is ignored until it is complete. Safe from any thread.
+     */
+    fun currentStartEpochMs(): Long = reportedFirstFrameEpochMs ?: readFirstFrameEpochMs()?.also { reportedFirstFrameEpochMs = it } ?: launchedAtEpochMs
+
     data class Result(val video: File?, val message: String, val videoStartEpochMs: Long? = null)
 
     fun storageLimitMessage(logFile: File, limits: CaptureSettings): String? = when {
@@ -51,7 +63,7 @@ internal class ScriptVideoCapture private constructor(
                 return Result(null, "Video script exited with code ${process.exitValue()}. $detail".trimEnd())
             }
             if (!file.isFile || file.length() == 0L) return Result(null, "The video script produced no recording.")
-            return Result(file, "Video saved", firstFrameEpochMs() ?: launchedAtEpochMs)
+            return Result(file, "Video saved", currentStartEpochMs())
         } finally {
             stopScriptProcess(process)
             firstFrameTimeFile.delete()
@@ -59,7 +71,7 @@ internal class ScriptVideoCapture private constructor(
         }
     }
 
-    private fun firstFrameEpochMs(): Long? = try {
+    private fun readFirstFrameEpochMs(): Long? = try {
         firstFrameTimeFile.inputStream().use { it.readNBytes(32).decodeToString().trim().toLongOrNull() }
             ?.takeIf { it in launchedAtEpochMs..System.currentTimeMillis() }
     } catch (_: IOException) {

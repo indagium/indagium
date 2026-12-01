@@ -123,6 +123,8 @@ object TextRecordScanner {
      * - [headerLines] leading lines are the header: [StreamRecordIndex.headerBytes] ends after them.
      * - [recordStartLines] (1-based source lines of parsed rows) make multi-line records; null makes every line
      *   after the header one record. Lines before the first start belong to no record.
+     * - [lastRecordLine] (a live capture, where the file is ahead of the rows) is the last source line a record may cover: later lines
+     *   belong to no record, so [StreamRecordIndex.indexedBytes] ends at the end of that line. Null means no bound.
      * - A line without a terminator, and a trailing lone CR (an LF may still follow), is part of a record only
      *   when [includeUnterminatedLastLine] (a stopped capture) and the scan reaches the end of the file; a line
      *   cut by [limitBytes] in the middle of the file is never a record.
@@ -136,9 +138,10 @@ object TextRecordScanner {
         includeUnterminatedLastLine: Boolean,
         cutSupport: StreamCutSupport = StreamCutSupport.PARTIAL,
         limitBytes: Long = file.length(),
+        lastRecordLine: Long? = null,
     ): StreamRecordIndex {
         val limit = limitBytes.coerceIn(0L, file.length())
-        val collector = TextRecordCollector(headerLines, recordStartLines, timing, fallbackEpochMs)
+        val collector = TextRecordCollector(headerLines, recordStartLines, timing, fallbackEpochMs, lastRecordLine)
         // A line cut by the limit, not by the end of the file, is incomplete whatever the capture state.
         val splitter = LineSplitter(limit, includeUnterminatedLastLine && limit >= file.length(), collector::onLine)
         file.inputStream().use { stream ->
@@ -240,6 +243,7 @@ private class TextRecordCollector(
     recordStartLines: LongArray?,
     private val timing: ScriptLogReceiptTiming?,
     private val fallbackEpochMs: Long,
+    private val lastRecordLine: Long?,
 ) {
     private val starts: LongArray? = recordStartLines
         ?.asSequence()?.filter { it > headerLines }?.distinct()?.sorted()?.toList()?.toLongArray()
@@ -257,6 +261,7 @@ private class TextRecordCollector(
             if (line == headerLines.toLong()) headerBytes = end
             return
         }
+        if (lastRecordLine != null && line > lastRecordLine) return
         if (beginsRecord(line)) {
             closeRecord()
             open = true

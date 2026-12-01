@@ -50,6 +50,12 @@ data class StreamCaptureManifest(
     val saveCursorEpochMs: Long? = null,
     /** How many archives were saved from this recording; renders the filename template's counter. Omitted from the JSON when 0. */
     val exportCounter: Int = 0,
+    /**
+     * "Since last save" resume point: the byte just after the last record a snapshot saved. Records that share the saved record's
+     * receive time are told apart by this, which the time cursor cannot do. Omitted from the JSON when null (a manifest from before
+     * it existed reads as null, and "since last save" then falls back to [saveCursorEpochMs]).
+     */
+    val saveCursorByte: Long? = null,
 ) {
     /** Writes this manifest to [file] atomically. Throws [IOException] like [writeFileAtomically]. */
     fun write(file: File) = writeFileAtomically(file) { it.write(toJson().toString()) }
@@ -70,6 +76,7 @@ data class StreamCaptureManifest(
         videoStartEpochMs?.let { put("videoStartEpochMs", it) }
         saveCursorEpochMs?.let { put("saveCursorEpochMs", it) }
         if (exportCounter != 0) put("exportCounter", exportCounter.toLong())
+        saveCursorByte?.let { put("saveCursorByte", it) }
     }
 
     companion object {
@@ -110,6 +117,7 @@ data class StreamCaptureManifest(
                 videoStartEpochMs = obj.number("videoStartEpochMs"),
                 saveCursorEpochMs = obj.number("saveCursorEpochMs"),
                 exportCounter = (obj.number("exportCounter") ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+                saveCursorByte = obj.number("saveCursorByte")?.takeIf { it >= 0L },
             )
         }
 

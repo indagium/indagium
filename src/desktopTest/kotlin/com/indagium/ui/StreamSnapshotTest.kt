@@ -9,6 +9,7 @@ import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptLogReceiptTiming
+import com.indagium.capture.ScriptLogReceiptWriter
 import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
@@ -38,6 +39,7 @@ private const val RECORD_WAIT_MS = 8_000L
 private const val STOP_WAIT_MS = 10_000L
 private const val LATER_FRAME_GAP_MS = 60L
 private const val PLAYHEAD_WINDOW_MS = 300L
+private const val STARTED_AT_MS = 1_700_000_000_000L
 
 /** Saving a range of a DLT or script recording, live and stopped, without the popover: what the archive holds and what the manifest keeps. */
 @OptIn(ExperimentalTestApi::class)
@@ -146,6 +148,86 @@ class StreamSnapshotTest {
     }
 
     @Test
+    fun aLiveSnapshotStopsWhereTheViewersRowsStopEvenWhenTheFileIsAhead() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "csv.sh").apply { writeText("printf 'time,message\\n1,alpha\\n2,bravo\\n3,charlie\\n4,delta\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            val csv = LogFormatProfile(
+                id = "snapshot-csv", name = "Snapshot CSV", engine = LogFormatEngine.CSV, hasHeader = true,
+                fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+            )
+            state.updateSettings { it.copy(customLogFormatProfiles = it.customLogFormatProfiles + csv) }
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("csv", "CSV logs", CaptureScript(logs.path), csv.id))
+            val tabId = requireNotNull(state.startScriptCaptureTab("csv"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 4 }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            val tab = requireNotNull(state.tab(tabId))
+            val recording = File(requireNotNull(tab.sourcePath))
+            // The file runs ahead of the rows: a complete record the viewer has not shown yet, then a quoted record that is still being written.
+            recording.appendText("5,echo\n6,\"foxtrot,\nstill going")
+
+            val rows = tab.logData
+            val saves = StreamCaptureSaves(state)
+
+            fun snapshot(choice: StreamSnapshotChoice, selected: Set<Int>): File {
+                val request = StreamSnapshotRequest(
+                    recording = recording, choice = choice, live = true, openAfter = false, notes = null, rows = rows,
+                    selected = selected, pinnedProfile = null, playheadVideoMs = null,
+                )
+                return StreamSnapshotSave(state, saves, request).saveStreamSnapshot { }.file
+            }
+
+            val selection = snapshot(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), setOf(rows.last().id))
+            assertEquals(listOf("delta"), openAndWait(state, selection).logData.map { it.msg })
+            val everything = snapshot(StreamSnapshotChoice(SnapshotRangeChoice.ALL), emptySet())
+            assertEquals(listOf("alpha", "bravo", "charlie", "delta"), openAndWait(state, everything).logData.map { it.msg })
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun sinceLastSaveResumesFromTheBytePositionEvenWhenTheRecordsShareOneReceiveTime() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val text = "time,message\n1,alpha\n2,bravo\n3,charlie\n4,delta\n"
+        val logs = File(directory, "csv.sh").apply { writeText("printf 'time,message\\n1,alpha\\n2,bravo\\n3,charlie\\n4,delta\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            val csv = LogFormatProfile(
+                id = "snapshot-csv", name = "Snapshot CSV", engine = LogFormatEngine.CSV, hasHeader = true,
+                fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+            )
+            state.updateSettings { it.copy(customLogFormatProfiles = it.customLogFormatProfiles + csv) }
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("csv", "CSV logs", CaptureScript(logs.path), csv.id))
+            val tabId = requireNotNull(state.startScriptCaptureTab("csv"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 4 }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            // One stdout read delivered every line: all four records carry the same receive time.
+            assertEquals(text, recording.readText())
+            ScriptLogReceiptWriter(ScriptLogReceiptTiming.fileFor(recording)).use { it.record(text.toByteArray(), text.length, STARTED_AT_MS) }
+            val rows = requireNotNull(state.tab(tabId)).logData
+            state.setSelectedRows(tabId, listOf(rows[0].id, rows[1].id))
+
+            val first = save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.SELECTION)).file
+            assertEquals(listOf("alpha", "bravo"), openAndWait(state, first).logData.map { it.msg })
+            val second = save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.SINCE_SAVE)).file
+            assertEquals(listOf("charlie", "delta"), openAndWait(state, second).logData.map { it.msg })
+
+            state.saveStreamCaptureSnapshot(tabId, StreamSnapshotChoice(SnapshotRangeChoice.SINCE_SAVE), openAfter = false)
+            rule.waitUntil(SAVE_WAIT_MS) { !state.captureExportBusy && state.captureExportError != null }
+            assertEquals("Nothing to save in this range", state.captureExportError)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun aroundThePlayheadOfAStoppedRecordingWithVideoKeepsOnlyTheRowsInTheWindowAndAClip() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
@@ -200,6 +282,43 @@ class StreamSnapshotTest {
         CaptureArchiveReader.open(zip, File(zip.parentFile.parentFile, "reader-cache")).use { imported ->
             assertNotNull(imported.descriptor.video)
             assertTrue(requireNotNull(imported.videoFile).length() > 0)
+        }
+    }
+
+    @Test
+    fun aLiveSnapshotCutsTheVideoFromTheFirstFrameTimeTheScriptReportedNotTheLaunchTime() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        File(directory, "sample.mkv").writeBytes(requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() })
+        // The video exists at once, but the script reports its first frame only two seconds after it was launched: well after the test
+        // has read the provisional launch time from the manifest, so the storage monitor cannot have replaced it yet.
+        File(directory, "video.sh").writeText(
+            "cp sample.mkv \"\${1#--output=}\"\nsleep 2\n" +
+                "printf '%s' \"\$(( \$(date +%s) * 1000 ))\" > \"\$INDAGIUM_VIDEO_START_TIME_FILE\"\nIFS= read -r stop\n",
+        )
+        val logs = File(directory, "rows.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("rows", "Live rows", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(File(directory, "video.sh").path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("rows"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 1 }
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            val manifestFile = StreamCaptureManifest.fileFor(recording)
+            val launched = requireNotNull(waitForManifest(manifestFile) { it.videoStartEpochMs != null }.videoStartEpochMs)
+            val reportedFile = File(recording.parentFile, requireNotNull(StreamCaptureManifest.read(manifestFile)?.videoFileName) + ".start-time")
+            rule.waitUntil(RECORD_WAIT_MS) { reportedFile.isFile && reportedFile.readText().trim().toLongOrNull() != null }
+            val reported = reportedFile.readText().trim().toLong()
+            assertNotEquals(launched, reported, "the reported first-frame time is later than the launch time")
+
+            save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.ALL))
+
+            assertEquals(reported, StreamCaptureManifest.read(manifestFile)?.videoStartEpochMs, "the live snapshot used the reported time")
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            assertEquals(reported, StreamCaptureManifest.read(manifestFile)?.videoStartEpochMs, "and so does the stopped recording")
+        } finally {
+            state.close()
         }
     }
 
@@ -307,6 +426,11 @@ class StreamSnapshotTest {
         } finally {
             state.close()
         }
+    }
+
+    private fun waitForManifest(file: File, condition: (StreamCaptureManifest) -> Boolean): StreamCaptureManifest {
+        rule.waitUntil(RECORD_WAIT_MS) { StreamCaptureManifest.read(file)?.let(condition) == true }
+        return requireNotNull(StreamCaptureManifest.read(file))
     }
 
     private fun writeVideoScripts(directory: File, waitForStop: Boolean) {

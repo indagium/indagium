@@ -86,7 +86,10 @@ class ExternalStreamCaptureApprovalTest {
         assertFalse(response.isDone, "the call must wait for the user")
         assertTrue(zips().isEmpty(), "nothing is saved before approval")
         assertEquals("Rogue Client", approval.clientName)
-        assertEquals("the DLT or script capture \"${state.tab(tabId)?.filename}\"", approval.deviceLabel)
+        val recording = File(requireNotNull(state.tab(tabId)?.sourcePath)).name
+        assertTrue(approval.deviceLabel.startsWith("the DLT or script capture \"${state.tab(tabId)?.filename}\""), approval.deviceLabel)
+        assertTrue(approval.deviceLabel.contains(recording), "the label names the recording file: ${approval.deviceLabel}")
+        assertTrue(approval.deviceLabel.contains("127.0.0.1:"), "the label names the DLT endpoint: ${approval.deviceLabel}")
         assertNull(approval.action, "a device-style session approval, not a one-call action")
 
         state.resolveExternalDeviceAiApproval(approval.requestId, true)
@@ -107,6 +110,31 @@ class ExternalStreamCaptureApprovalTest {
         state.resolveExternalDeviceAiApproval(second.requestId, false)
         assertTrue(other.get().body().contains("Device access was not approved for this MCP session."))
         assertEquals(2, zips().size)
+    }
+
+    @Test
+    fun approvingOneRecordingDoesNotApproveAnotherWithTheSameTabTitle() {
+        val otherTab = recordStoppedDltCapture(listOf("three"))
+        assertEquals(state.tab(tabId)?.filename, state.tab(otherTab)?.filename, "both tabs read DLT — 127.0.0.1")
+        val sessionId = session()
+
+        val first = callExport(sessionId)
+        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, true)
+        assertEquals("completed", awaitOperation(operationIdOf(first.get().body())))
+        assertEquals(1, zips().size)
+
+        // The other recording has the same title and host but is not the one the session approved: it asks again, and a denial saves nothing.
+        val second = callExport(sessionId, otherTab)
+        val approval = awaitApproval()
+        assertFalse(second.isDone, "the other recording must wait for the user")
+        state.resolveExternalDeviceAiApproval(approval.requestId, false)
+        assertTrue(second.get().body().contains("Device access was not approved for this MCP session."))
+        assertEquals(1, zips().size, "the denied export saved nothing")
+
+        // The first recording was the one approved before the denial; a denial forgets the session's approval, so it is asked again too.
+        val again = callExport(sessionId)
+        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, true)
+        assertEquals("completed", awaitOperation(operationIdOf(again.get().body())))
     }
 
     @Test
@@ -159,9 +187,9 @@ class ExternalStreamCaptureApprovalTest {
         return id
     }
 
-    private fun callExport(sessionId: String): CompletableFuture<HttpResponse<String>> = post(
+    private fun callExport(sessionId: String, target: String = tabId): CompletableFuture<HttpResponse<String>> = post(
         """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"export_capture_snapshot",""" +
-            """"arguments":{"tabId":"$tabId","range":"all"}}}""",
+            """"arguments":{"tabId":"$target","range":"all"}}}""",
         sessionId,
     )
 

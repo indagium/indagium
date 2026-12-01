@@ -267,10 +267,11 @@ class StreamCaptureAiToolsTest {
     @Test
     fun anExternalClientIsAskedUnderTheCapturesNameOnlyForARealStreamTab() {
         withStoppedDltCapture(listOf(listOf("one"))) { _, state, tabId ->
-            val label = requireNotNull(state.streamCaptureApprovalLabel(tabId))
+            val approval = requireNotNull(state.streamCaptureApproval(tabId))
 
-            assertTrue(label.contains("DLT or script capture"), label)
-            assertEquals(null, state.streamCaptureApprovalLabel("missing"))
+            assertTrue(approval.label.contains("DLT or script capture"), approval.label)
+            assertTrue(approval.key.startsWith("stream-recording:"), approval.key)
+            assertEquals(null, state.streamCaptureApproval("missing"))
         }
     }
 
