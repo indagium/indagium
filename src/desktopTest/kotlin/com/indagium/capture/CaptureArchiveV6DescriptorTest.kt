@@ -104,9 +104,25 @@ class CaptureArchiveV6DescriptorTest {
     }
 
     @Test
-    fun aStreamDescriptorCannotCarryMarkersYet() = withRoot { root ->
+    fun aStreamDescriptorMayCarryMarkersWithTheirNotes() = withRoot { root ->
         val notes = CaptureArchiveAsset("notes.ann", -1L, "0".repeat(SHA_LENGTH))
-        assertRejected(root, "markers") { it.copy(notes = notes, markers = listOf(CaptureArchiveMarker("n1", 1, 1))) }
+        val text = streamDescriptorText(root) { it.copy(notes = notes, markers = listOf(CaptureArchiveMarker("n1", 1, 2))) }
+
+        val parsed = parseDescriptor(text)
+
+        assertEquals(listOf(CaptureArchiveMarker("n1", 1, 2)), parsed.markers)
+        assertEquals(text, parsed.toJson(), "writing the parsed descriptor again reproduces the file")
+    }
+
+    @Test
+    fun markersWithoutANotesAssetAreStillRejected() = withRoot { root ->
+        assertRejected(root, "markers but no notes asset") { it.copy(markers = listOf(CaptureArchiveMarker("n1", 1, 1))) }
+    }
+
+    @Test
+    fun aMarkerNeedsAValidOrdinalRange() = withRoot { root ->
+        val notes = CaptureArchiveAsset("notes.ann", -1L, "0".repeat(SHA_LENGTH))
+        assertRejected(root, "invalid ordinal range") { it.copy(notes = notes, markers = listOf(CaptureArchiveMarker("n1", 3, 2))) }
     }
 
     @Test

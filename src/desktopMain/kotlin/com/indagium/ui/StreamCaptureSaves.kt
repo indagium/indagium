@@ -14,6 +14,8 @@ import com.indagium.capture.TextRecordScanner
 import com.indagium.capture.renderCaptureFilename
 import com.indagium.capture.streamCutSupport
 import com.indagium.capture.streamHeaderLines
+import com.indagium.capture.streamMarkerWindows
+import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
@@ -64,7 +66,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         val owner = exportOwnerFor(tab, manifest) ?: return
         val recording = File(tab.sourcePath ?: return)
         // Taken at click time, like Logcat: the notes as the user sees them now, whatever happens to the tab during the save.
-        val notes = appState.laneTabNotes(tabId)
+        val notes = notesForSave(tabId)
         val rows = tab.logData
         val pinned = appState.pinnedLogFormatProfile(tabId)
         appState.launchCaptureExportJob(owner, busyMessageFor(format), "stream capture export", "Stream capture export failed") { report ->
@@ -83,8 +85,9 @@ internal class StreamCaptureSaves(private val appState: AppState) {
                 runInterruptible {
                     report.status("Reading the recording…")
                     val index = streamRecordIndex(recording, profile, manifest, rows, live = false)
+                    val markers = streamMarkerWindows(notes, rows, index, dlt = profile.engine == LogFormatEngine.DLT)
                     StreamCaptureArchiveExporter().export(
-                        StreamArchiveRequest(recording, manifest, profile, index, destination, notes, format = format),
+                        StreamArchiveRequest(recording, manifest, profile, index, destination, notes, format = format, markers = markers),
                         onStatus = report::status,
                     )
                 },
@@ -108,7 +111,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
             live = live,
             openAfter = openAfter,
             // Taken at click time, like Logcat: the notes, the rows and the selection as the user sees them now.
-            notes = appState.laneTabNotes(tabId),
+            notes = notesForSave(tabId),
             rows = tab.logData,
             selected = tab.selected,
             pinnedProfile = appState.pinnedLogFormatProfile(tabId),
@@ -118,6 +121,13 @@ internal class StreamCaptureSaves(private val appState: AppState) {
             StreamSnapshotSave(appState, this, request).run(report)
         }
     }
+
+    /**
+     * The notes a save carries: the tab's, prepared for saving. Like a Logcat snapshot, none (neither the notes nor their markers) when
+     * the capture settings keep notes out of snapshots.
+     */
+    private fun notesForSave(tabId: String): Annotations? =
+        if (appState.settings.captureSettings.markerNotesInSnapshot) appState.laneTabNotes(tabId) else null
 
     /**
      * The Save ZIP folder (or, when none is configured, the recording's own folder) and the file name the capture settings render
@@ -155,12 +165,9 @@ internal fun streamRecordIndex(
 ): StreamRecordIndex {
     val limitBytes = recording.length()
     if (profile.engine == LogFormatEngine.DLT) return DltRecordScanner.scan(recording, limitBytes)
-    val timing = manifest.lineTimingFileName?.takeIf { File(it).name == it }
-        ?.let { File(recording.absoluteFile.parentFile, it) }?.takeIf { it.isFile }
-        ?.let { ScriptLogReceiptTiming.read(it, allowPartialTail = live) }
     return TextRecordScanner.scan(
         file = recording,
-        timing = timing,
+        timing = streamLineTiming(recording, manifest, allowPartialTail = live),
         fallbackEpochMs = manifest.startedEpochMs,
         headerLines = streamHeaderLines(profile),
         recordStartLines = recordStartLines(rows),
@@ -169,6 +176,15 @@ internal fun streamRecordIndex(
         limitBytes = limitBytes,
     )
 }
+
+/**
+ * The receipt times of [recording]'s lines, from the file its manifest names; null when it names none or the file is not usable.
+ * With [allowPartialTail] a file that is still being written may end in half an event.
+ */
+internal fun streamLineTiming(recording: File, manifest: StreamCaptureManifest, allowPartialTail: Boolean): ScriptLogReceiptTiming? =
+    manifest.lineTimingFileName?.takeIf { File(it).name == it }
+        ?.let { File(recording.absoluteFile.parentFile, it) }?.takeIf { it.isFile }
+        ?.let { ScriptLogReceiptTiming.read(it, allowPartialTail = allowPartialTail) }
 
 /** The sorted, distinct source lines the rows start at; null when no row says (Logcat-profile rows), so every line is a record. */
 private fun recordStartLines(rows: List<LogEntry>): LongArray? {

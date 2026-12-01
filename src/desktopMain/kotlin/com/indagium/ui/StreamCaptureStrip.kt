@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * The strip of a DLT or script capture tab. While recording: the status, the optional reset, Save snapshot and Stop. Once stopped
+ * The strip of a DLT or script capture tab. While recording: the status, the optional reset, Mark issue, Save snapshot and Stop. Once stopped
  * (or restored after a restart, or found interrupted) with a recording manifest beside the file: the status, Save snapshot,
  * Save ZIP, Save Compact and Open folder. Under them the same saved / already saved / error / cancel line a Logcat save shows. The manifest is
  * read off the UI thread.
@@ -52,6 +52,14 @@ internal fun StreamCaptureStrip(state: AppState, tab: LogTab, onReturnFocus: () 
             AppText(status, modifier = Modifier.weight(1f), color = tc().ts, fontSize = 11.sp, maxLines = Int.MAX_VALUE)
             if (tab.tailing) {
                 state.activeCaptureResetAction(tab.id)?.let { CaptureResetButton(state, it) }
+                CaptureMarkIssueButton(
+                    enabled = true,
+                    onClick = {
+                        state.markStreamIssue(tab.id)
+                        onReturnFocus()
+                    },
+                    modifier = Modifier.testTag("capture-stream-mark-issue"),
+                )
                 StreamSnapshotButton(state, tab, snapshotOpen, { snapshotOpen = it }, enabled = tab.sourcePath != null, onReturnFocus)
                 AppButton("Stop", {
                     state.stopStreamCaptureTab(tab.id)
@@ -66,6 +74,7 @@ internal fun StreamCaptureStrip(state: AppState, tab: LogTab, onReturnFocus: () 
             }
         }
         CaptureResetFeedback(state)
+        StreamMarkerFeedback(state, tab, onReturnFocus)
         // The popover shows the same status itself while it is open.
         if (!snapshotOpen) {
             val owner = if (tab.tailing) state.streamCaptureRecordingOwner(tab) else state.streamCaptureExportOwner(tab, manifest)

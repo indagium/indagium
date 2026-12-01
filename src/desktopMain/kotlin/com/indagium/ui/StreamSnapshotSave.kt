@@ -6,6 +6,7 @@ import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureManifestStore
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.spanOf
+import com.indagium.capture.streamMarkerWindows
 import com.indagium.debug.AppLogger
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -72,11 +73,12 @@ internal class StreamSnapshotSave(
             return
         }
         val result = runInterruptible {
+            val markers = streamMarkerWindows(request.notes, request.rows, resolved.index, dlt = profile.engine == LogFormatEngine.DLT)
             StreamCaptureArchiveExporter().export(
                 StreamArchiveRequest(
                     recording = request.recording, manifest = manifest, profile = profile, index = resolved.index, destination = destination,
                     notes = request.notes, range = plan.range, records = plan.records, live = request.live,
-                    includeVideo = request.choice.includeVideo, format = request.choice.format,
+                    includeVideo = request.choice.includeVideo, format = request.choice.format, markers = markers,
                 ),
                 onStatus = report::status,
             )

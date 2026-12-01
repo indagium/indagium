@@ -5,10 +5,7 @@ import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStorageVersion
 import com.indagium.capture.captureLogEntriesForOrdinals
-import com.indagium.capture.markerHeader
-import com.indagium.capture.markerHeadingLine
 import com.indagium.capture.ordinalRangeForElapsedWindow
-import com.indagium.capture.parseMarkerHeader
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -16,7 +13,6 @@ import com.indagium.model.VideoFrameReference
 import com.indagium.utils.downscaleAndEncodeJpeg
 import kotlinx.coroutines.delay
 import java.io.File
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
 // The one implementation of a "Mark issue" press: an ordinary Note whose first line is an `indagium:marker` header (see
@@ -25,8 +21,6 @@ import java.util.concurrent.atomic.AtomicReference
 // and an AI test lane that marks a failed step all go through [CaptureMarkerWriter]; they differ only in WHERE the blocks are
 // written ([MarkerNotesTarget]: a capture tab's Notes, or the notes a tabless lane holds), what text the note carries and where
 // the screenshot comes from.
-
-private const val MARKER_MS_PER_SECOND = 1_000.0
 
 /** Everything the screenshot and trailing-window steps need that [CaptureMarkerWriter.begin] already resolved. */
 internal data class MarkerPressContext(
@@ -198,11 +192,7 @@ internal class CaptureMarkerWriter(
         }
         val session = boundary.session
         val settings = session.settings
-        // Highest existing number + 1, not the count: after a marker in the middle is deleted the count would hand out a number
-        // (id "mN", heading "Marker N") that is still in use.
-        val ordinal = target.blocks().filterIsInstance<AnnBlock.Note>()
-            .mapNotNull { parseMarkerHeader(it.text)?.id?.removePrefix("m")?.toIntOrNull() }
-            .maxOrNull().let { (it ?: 0) + 1 }
+        val ordinal = target.nextMarkerOrdinal()
         val videoStart = session.videoStartElapsedMs
         val videoMs = videoStart?.let { start -> (boundary.elapsedMs - start + session.manualOffsetMs).takeIf { it >= 0L } }
         // The leading half [t-preMs, t] is already flushed (boundary.indexLength is exactly the bound this scan must not read past),
@@ -224,11 +214,7 @@ internal class CaptureMarkerWriter(
             postMs = settings.markerPostMs,
             screenshotPath = if (settings.markerScreenshot) "screenshots/marker-$ordinal.png" else null,
         )
-        val noteId = "n${System.nanoTime()}"
-        target.updateAnnotations { annotations ->
-            val text = markerHeader(marker) + "\n" + markerHeadingLine(ordinal, marker.label) + "\n" + (noteText?.let { "$it\n" } ?: "")
-            annotations.copy(blocks = annotations.blocks + AnnBlock.Note(noteId, text))
-        }
+        val noteId = target.commitMarkerNote(marker, ordinal, noteText)
         undo?.noteAdded(noteId)
         return MarkerPressContext(noteId = noteId, ordinal = ordinal, marker = marker, session = session, settings = settings)
     }
@@ -240,7 +226,7 @@ internal class CaptureMarkerWriter(
      */
     suspend fun attachScreenshot(context: MarkerPressContext, shot: suspend () -> MarkerShot?): String {
         val taken = shot() ?: return context.noteId
-        if (!markerNoteExists(context.noteId)) {
+        if (!target.markerNoteExists(context.noteId)) {
             // Deleted while the screenshot was being taken: don't attach it to whatever is now last.
             taken.file?.let { runCatching { it.delete() } }
             return context.noteId
@@ -249,7 +235,7 @@ internal class CaptureMarkerWriter(
         val blockId = target.addImage(taken.bytes, provenance, context.noteId, taken.videoFrame) ?: return context.noteId
         // The header's path so far is only a hint; record the file the recorder actually wrote, so deleting the marker can remove it
         // and later snapshots stop shipping it. A screenshot that was not written into the session has no path to record.
-        updateMarkerHeader(context.noteId) { it.copy(screenshotPath = taken.file?.let { file -> "screenshots/${file.name}" }) }
+        target.updateMarkerHeader(context.noteId) { it.copy(screenshotPath = taken.file?.let { file -> "screenshots/${file.name}" }) }
         undo?.imageAdded(context.noteId, blockId, taken.file)
         return blockId
     }
@@ -278,9 +264,7 @@ internal class CaptureMarkerWriter(
         }
         val requestedEndMs = context.marker.elapsedMs + context.settings.markerPostMs
         if (actualEndMs < requestedEndMs) {
-            val collectedSeconds = (actualEndMs - context.marker.elapsedMs).coerceAtLeast(0L) / MARKER_MS_PER_SECOND
-            val requestedSeconds = context.settings.markerPostMs / MARKER_MS_PER_SECOND
-            status.report("+%.1f s of %.0f s — capture ended".format(Locale.US, collectedSeconds, requestedSeconds))
+            status.report(markerShortfallStatus(actualEndMs - context.marker.elapsedMs, context.settings.markerPostMs))
         }
         val startMs = (context.marker.elapsedMs - context.settings.markerPreMs).coerceAtLeast(0L)
         val fullRange = if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
@@ -290,7 +274,7 @@ internal class CaptureMarkerWriter(
         } ?: return
         if (!target.isOpen()) return
         // Deleted during the trailing wait: its LogRef would otherwise be appended at the end.
-        if (!markerNoteExists(context.noteId)) return
+        if (!target.markerNoteExists(context.noteId)) return
         val held = target.heldRows()
         val missing = fullRange.filterNot { it in held }.toSet()
         val sourceEntries = if (missing.isEmpty()) {
@@ -308,23 +292,6 @@ internal class CaptureMarkerWriter(
         val logRefId = target.addLogRef(fullRange.toList(), afterId, sourceEntries)
         if (logRefId != null) undo?.logRefAdded(context.noteId, logRefId)
         // Re-stamp the header with the window that was ACTUALLY collected: it is the durable record the archive import rebuilds from.
-        updateMarkerHeader(context.noteId) { it.copy(firstOrdinal = fullRange.first, lastOrdinal = fullRange.last) }
+        target.updateMarkerHeader(context.noteId) { it.copy(firstOrdinal = fullRange.first, lastOrdinal = fullRange.last) }
     }
-
-    /** Rewrites one marker Note's header line from its CURRENT header, so separate updates never overwrite each other with a stale copy. */
-    private fun updateMarkerHeader(noteId: String, transform: (CaptureMarker) -> CaptureMarker) {
-        target.updateAnnotations { annotations ->
-            val blocks = annotations.blocks.map { block ->
-                if (block !is AnnBlock.Note || block.id != noteId) return@map block
-                val current = parseMarkerHeader(block.text) ?: return@map block
-                val updated = transform(current)
-                if (updated == current) return@map block
-                val body = block.text.substringAfter("\n", missingDelimiterValue = "")
-                block.copy(text = markerHeader(updated) + "\n" + body)
-            }
-            annotations.copy(blocks = blocks)
-        }
-    }
-
-    private fun markerNoteExists(noteId: String): Boolean = target.blocks().any { it.id == noteId }
 }

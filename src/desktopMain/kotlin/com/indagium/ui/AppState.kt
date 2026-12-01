@@ -335,7 +335,7 @@ internal const val MAX_RUNNING_DEVICE_AI_OPERATIONS = 4
 
 // Mark issue (restyle plan Phase 3). No customization per the plan's scope decision (one fixed
 // button, no skins/labels), so every marker gets this same heading text.
-private const val MARKER_DEFAULT_LABEL = "Issue detected here"
+internal const val MARKER_DEFAULT_LABEL = "Issue detected here"
 
 // mark_device_issue's optional label/note bounds — generous for a heading/short note, well under
 // CaptureMarkerCodec's own MAX_MARKER_STRING_CHARS for the header's `label` field.
@@ -4785,6 +4785,23 @@ class AppState(
         }
     }
 
+    /**
+     * "Mark issue" press in a DLT or script capture: the same marker Note, LogRef and Undo as [markIssue], without a screenshot (see
+     * [StreamMarkIssue]). Only the capture being recorded can be marked; a press that loses its race with Stop is a status message on
+     * the strip's status line, like Logcat's.
+     */
+    internal fun markStreamIssue(tabId: String) {
+        val status = MarkerStatusSink { captureScreenshotStatus = it }
+        if (!isStreamCaptureActive(tabId)) {
+            status.report("Mark issue failed: capture has already stopped")
+            return
+        }
+        ioScope.launch { StreamMarkIssue(this@AppState, status).press(tabId) }
+    }
+
+    /** True while [tabId] is the DLT or script capture being recorded. */
+    internal fun isStreamCaptureActive(tabId: String): Boolean = synchronized(stateLock) { activeStreamCapture?.tabId == tabId }
+
     /** The press writer for [tabId]'s Notes, bound to the live recorder boundary, the strip's status line and (when [undoable]) the Undo affordance. */
     internal fun markerWriterFor(tabId: String, controller: TabCaptureController, undoable: Boolean = true): CaptureMarkerWriter =
         CaptureMarkerWriter(
@@ -4796,7 +4813,7 @@ class AppState(
             undo = if (undoable) tabMarkerUndo(tabId) else null,
         )
 
-    private fun tabMarkerUndo(tabId: String) = object : MarkerUndoSink {
+    internal fun tabMarkerUndo(tabId: String) = object : MarkerUndoSink {
         override fun noteAdded(noteId: String) {
             markerUndoJobsByTab.remove(tabId)?.cancel()
             markerUndoByTab[tabId] = MarkerUndoState(noteId = noteId)

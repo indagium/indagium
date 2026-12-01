@@ -110,7 +110,6 @@ internal fun validateArchiveKind(descriptor: CaptureArchiveDescriptor) {
         "Stream capture archive cannot contain Logcat timing assets"
     }
     require(descriptor.syncAnchor == null) { "Stream capture archive cannot contain a sync anchor" }
-    require(descriptor.markers.isEmpty()) { "Stream capture archive cannot contain markers yet" }
     require(descriptor.video != null || descriptor.videoStartEpochMs == null) { "Stream capture archive has a video start but no video" }
     require((descriptor.recordCount ?: 0) >= 0) { "Stream capture archive has an invalid record count" }
     val start = descriptor.logStartEpochMs

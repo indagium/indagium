@@ -1046,14 +1046,14 @@ private val CAPTURE_MARK_ISSUE_CORNER = RoundedCornerShape(8.dp)
  * matching the Stop button's own gate exactly since a marker only makes sense while a capture is
  * running. */
 @Composable
-private fun CaptureMarkIssueButton(enabled: Boolean, onClick: () -> Unit) {
+internal fun CaptureMarkIssueButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = tc()
     var hovered by remember { mutableStateOf(false) }
     val mutedColor = colors.td.copy(alpha = .5f)
     val domeHighlight = remember { lerp(DANGER_RED, Color.White, 0.5f) }
     TooltipArea(tooltip = { ToolbarTooltip("Mark this moment as an issue") }) {
         Box(
-            Modifier
+            modifier
                 .height(30.dp)
                 .border(1.dp, if (enabled) DANGER_RED.copy(alpha = .6f) else colors.br, CAPTURE_MARK_ISSUE_CORNER)
                 .background(

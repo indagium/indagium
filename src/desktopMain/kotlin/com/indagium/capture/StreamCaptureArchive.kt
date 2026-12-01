@@ -61,6 +61,8 @@ data class StreamArchiveRequest(
     val videoExporter: CaptureVideoExporter = FfmpegCaptureVideoExporter(),
     /** Compact only: turns the video into AV1; the reduced live variant is used while [live]. */
     val compactTranscoder: CaptureCompactVideoTranscoder = FfmpegAv1CompactVideoTranscoder(),
+    /** The markers among [notes] ([streamMarkerWindows]); they are written only when the archive has a notes asset. */
+    val markers: List<StreamMarkerWindow> = emptyList(),
 )
 
 /**
@@ -245,6 +247,7 @@ class StreamCaptureArchiveExporter(
     }
 
     private fun describe(request: StreamArchiveRequest, staged: StagedStream): CaptureArchiveDescriptor {
+        val markers = if (staged.notes == null) emptyList() else archiveMarkersFor(request.markers, request.records)
         val manifest = request.manifest
         val coverage = staged.coverage
         val videoStartMs = staged.videoStartEpochMs?.let { it - manifest.startedEpochMs }
@@ -267,7 +270,7 @@ class StreamCaptureArchiveExporter(
             videoEndMs = videoStartMs?.let { start -> staged.videoDurationMs?.let { start + it } },
             screenshots = emptyList(),
             notes = staged.notes,
-            markers = emptyList(),
+            markers = markers,
             kind = CaptureArchiveKind.STREAM,
             logProfile = staged.profile,
             lineTiming = staged.timing,
