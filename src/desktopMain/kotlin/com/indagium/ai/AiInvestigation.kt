@@ -15,6 +15,8 @@ internal data class AiInvestigationContext(
     /** Additional selected lines attached from the log context menu. */
     val lineIds: List<Int> = emptyList(),
     val action: AiQuickAction? = null,
+    /** The request came from a DLT or script capture tab (recording, or kept with its manifest); never also [isDeviceCapture]. */
+    val isStreamCapture: Boolean = false,
 )
 
 internal fun deviceCapturePromptGuidance(isDeviceCapture: Boolean): String = if (!isDeviceCapture) {
@@ -44,6 +46,25 @@ internal fun deviceCapturePromptGuidance(isDeviceCapture: Boolean): String = if 
         "If you call `stop_device_capture` separately, wait for its operation to complete before " +
         "`start_device_capture`; prefer `newCapture=true` when the user asks to finalize the " +
         "current recording and begin another one."
+}
+
+internal fun streamCapturePromptGuidance(isStreamCapture: Boolean): String = if (!isStreamCapture) {
+    ""
+} else {
+    "This tab is a DLT or script capture: a recording made from a DLT TCP stream or a user-configured script, " +
+        "being recorded now or kept with its recording on disk. It is not an Android device capture, so there is " +
+        "no device screen and no device input: `get_device_screen`, the `device_*` tools, `list_device_apps`, " +
+        "`capture_device_screenshot`, `start_device_capture`, `get_device_capture_status` and the device log " +
+        "settings tools do not apply here. Requests for this capture are already authorized by the user's own " +
+        "message in this panel. " +
+        "`export_capture_snapshot` saves the recording as a ZIP archive, while recording or after it stopped. It " +
+        "takes an optional `range` (all/last_minutes/since_last_save/selection), `minutes`, `includeVideo`, " +
+        "`filename`, and `open` — pass `open=true` when the user asks to save AND open the result. Only a script " +
+        "capture can have video; while an MP4 video is still recording, a snapshot is saved without it. When the " +
+        "log format cannot be cut to a range, only `range=all` works. " +
+        "`mark_device_issue` works only while recording: it adds a marker with a log window and no screenshot — " +
+        "use its optional `label`/`note` when the user gives one. `stop_device_capture` works only while recording " +
+        "and stops it. Poll `get_capture_operation_status` until each of these operations finishes."
 }
 
 /** Pre-built investigations exposed by the in-app panel and log-row context menu. */

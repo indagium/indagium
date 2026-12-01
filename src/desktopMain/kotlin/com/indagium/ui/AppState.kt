@@ -3219,6 +3219,7 @@ class AppState(
             context = AiInvestigationContext(
                 tabId = tabId,
                 isDeviceCapture = tab.captureSessionId != null || tab.captureSourceSessionId != null,
+                isStreamCapture = isStreamCaptureTab(tabId),
                 lineId = resolvedLineId,
                 action = action,
             ),
@@ -3240,6 +3241,7 @@ class AppState(
             context = AiInvestigationContext(
                 tabId = tabId,
                 isDeviceCapture = tab(tabId)?.let { it.captureSessionId != null || it.captureSourceSessionId != null } == true,
+                isStreamCapture = isStreamCaptureTab(tabId),
                 lineId = null,
                 action = null,
             ),

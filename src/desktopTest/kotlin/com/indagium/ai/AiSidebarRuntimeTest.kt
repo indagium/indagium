@@ -87,6 +87,18 @@ class AiSidebarRuntimeTest {
     }
 
     @Test
+    fun streamCaptureGuidanceNamesTheToolsThatWorkAndIsOnlyAddedForStreamTabs() {
+        val guidance = streamCapturePromptGuidance(isStreamCapture = true)
+        assertTrue(guidance.contains("DLT or script capture"))
+        assertTrue(guidance.contains("export_capture_snapshot"))
+        assertTrue(guidance.contains("mark_device_issue"))
+        assertTrue(guidance.contains("stop_device_capture"))
+        assertTrue(guidance.contains("no screenshot"))
+        assertTrue(guidance.contains("get_capture_operation_status"))
+        assertTrue(streamCapturePromptGuidance(isStreamCapture = false).isEmpty())
+    }
+
+    @Test
     fun rejectsUnsafeProfileBeforeCreatingAProvider() {
         var created = false
         val runtime = runtime(provider = { created = true; ScriptedProvider(emptyList()) })

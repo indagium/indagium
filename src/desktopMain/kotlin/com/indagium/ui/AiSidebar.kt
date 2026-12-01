@@ -497,6 +497,7 @@ internal fun AiSidebarPanel(
                     val context = AiInvestigationContext(
                         tabId = tab.id,
                         isDeviceCapture = tab.captureSessionId != null || tab.captureSourceSessionId != null,
+                        isStreamCapture = state.isStreamCaptureTab(tab.id),
                         lineId = selectedLineId?.takeIf { action?.requiresLine == true || attachedIds.isNotEmpty() },
                         lineIds = attachedIds,
                         action = action,
