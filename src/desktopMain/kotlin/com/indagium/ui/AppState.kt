@@ -320,6 +320,7 @@ private const val VIDEO_STORAGE_POLL_MS = 500L
 private const val STREAM_CAPTURE_MANIFEST_CACHE_LIMIT = 64
 private const val STREAM_CAPTURE_STOP_WAIT_SECONDS = 2L
 private const val VIDEO_STOP_WAIT_MARGIN_SECONDS = 3L
+private const val STREAM_CAPTURE_AI_STOP_WAIT_SECONDS = 60L
 private const val PROFILE_PREVIEW_SAMPLE_CHARS = 512 * 1024
 private const val PROFILE_PREVIEW_SAMPLE_LINES = 2000
 
@@ -341,6 +342,9 @@ internal const val MARKER_DEFAULT_LABEL = "Issue detected here"
 // CaptureMarkerCodec's own MAX_MARKER_STRING_CHARS for the header's `label` field.
 private const val MARKER_LABEL_MAX_CHARS = 120
 private const val MARKER_NOTE_MAX_CHARS = 2_000
+
+// mark_device_issue's result for a DLT or script capture, which has no device to take a screenshot of.
+private const val STREAM_NO_SCREENSHOT_WARNING = "DLT and script captures have no device screenshot."
 
 // startCaptureForAi's recordVideo/includeEarlierDeviceLogs per-launch overrides (see
 // startCaptureTab's settingsOverride parameter): named only to keep that parameter's declaration
@@ -3980,9 +3984,11 @@ class AppState(
     internal fun markIssueForAi(tabId: String, label: String? = null, note: String? = null): Map<String, Any?> = launchDeviceAiOperation(
         description = "Marking issue on the capture",
         action = {
-            val controller = captureControllerFor(tabId) ?: error("The bound capture tab is no longer live")
             val boundedLabel = label?.trim()?.takeIf(String::isNotBlank)?.take(MARKER_LABEL_MAX_CHARS) ?: MARKER_DEFAULT_LABEL
             val boundedNote = note?.trim()?.takeIf(String::isNotBlank)?.take(MARKER_NOTE_MAX_CHARS)
+            // A DLT or script capture being recorded gets the same marker without a screenshot (it has no device).
+            if (isStreamCaptureActive(tabId)) return@launchDeviceAiOperation markStreamIssueForAi(tabId, boundedLabel, boundedNote)
+            val controller = captureControllerFor(tabId) ?: error("The bound capture tab is no longer live")
             val writer = markerWriterFor(tabId, controller)
             val context = writer.begin(boundedLabel, boundedNote)
                 ?: error(captureScreenshotStatus ?: "Issue marker could not be created")
@@ -4017,6 +4023,7 @@ class AppState(
 
     internal fun stopCaptureForAi(tabId: String): Map<String, Any?> =
         launchDeviceAiOperation("Stopping and finalizing the capture", action = {
+            if (isStreamCaptureActive(tabId)) return@launchDeviceAiOperation stopStreamCaptureForAi(tabId)
             check(captureControllerFor(tabId) != null) { "The bound capture tab is no longer live" }
             stopCaptureTab(tabId)
             awaitCaptureControllerRemoval(tabId)
@@ -4040,6 +4047,77 @@ class AppState(
             "The previous capture is still finalizing. Poll get_capture_operation_status for operation " +
                 "${pending.key} until it completes before starting another capture.",
         )
+    }
+
+    /**
+     * `mark_device_issue` for the DLT or script capture being recorded: the strip's own press ([StreamMarkIssue]) with the tool's label and
+     * note, so the marker has a log window and no screenshot. Returns after the trailing window has been collected (a following
+     * `export_capture_snapshot` waits for it either way); a press that could not be made fails the operation with the reason.
+     */
+    private suspend fun markStreamIssueForAi(tabId: String, label: String, note: String?): Map<String, Any?> {
+        var failure: String? = null
+        val status = MarkerStatusSink {
+            captureScreenshotStatus = it
+            failure = it
+        }
+        val context = StreamMarkIssue(this, status).press(tabId, label, note) ?: error(failure ?: "Issue marker could not be created")
+        return mapOf(
+            "tabId" to tabId,
+            "markerId" to context.marker.id,
+            "noteId" to context.noteId,
+            "screenshotAttached" to false,
+            "warning" to STREAM_NO_SCREENSHOT_WARNING,
+        )
+    }
+
+    /**
+     * `stop_device_capture` for the DLT or script capture being recorded: stops it and waits (bounded, off the UI thread) until the run
+     * has finished, so its recording, receipt timing, video and manifest are final. `retained` says the recording is kept on disk.
+     */
+    private suspend fun stopStreamCaptureForAi(tabId: String): Map<String, Any?> {
+        val capture = synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId } } ?: error("The bound capture tab is no longer live")
+        capture.plan.stop()
+        // Off the UI thread, so unlike the quit path this can afford to wait for a video's finalization and a completed DLT file's parse.
+        val finished = kotlinx.coroutines.runInterruptible { capture.stopped.await(STREAM_CAPTURE_AI_STOP_WAIT_SECONDS, TimeUnit.SECONDS) }
+        check(finished) { "The capture did not finish finalizing within $STREAM_CAPTURE_AI_STOP_WAIT_SECONDS seconds" }
+        val recording = tab(tabId)?.sourcePath?.takeIf { '!' !in it }?.let(::File)
+        val retained = recording?.let { StreamCaptureManifest.read(StreamCaptureManifest.fileFor(it))?.state } == StreamCaptureState.STOPPED
+        return mapOf("tabId" to tabId, "status" to "stopped", "retained" to retained)
+    }
+
+    /**
+     * `export_capture_snapshot` for a DLT or script recording: the snapshot popover's save ([StreamCaptureSaves.exportSnapshotForAi]) as a
+     * ZIP. The result has the Logcat tool's keys: `path`, `message`, `includedVideo` (the archive holds a video) and `opened`.
+     */
+    private suspend fun exportStreamCaptureSnapshotForAi(
+        tabId: String,
+        range: com.indagium.capture.CaptureRange,
+        minutes: Int?,
+        includeVideo: Boolean?,
+        open: Boolean,
+        filename: String?,
+        explicitBounds: Pair<Long, Long>?,
+    ): Map<String, Any?> {
+        val result = streamCaptureSaves.exportSnapshotForAi(tabId, range, minutes, includeVideo, filename, explicitBounds)
+        if (open) openExportedCaptureForAi(result.file)
+        return mapOf(
+            "path" to result.file.absolutePath,
+            "message" to result.message,
+            "includedVideo" to streamArchiveHasVideo(result.file),
+            "opened" to open,
+        )
+    }
+
+    /** True for a tab that is a DLT or script recording (being recorded or kept with its manifest) and not a Logcat capture. */
+    internal fun isStreamCaptureTab(tabId: String): Boolean {
+        if (captureControllerFor(tabId) != null) return false
+        return isStreamCaptureActive(tabId) || tab(tabId)?.let { streamCaptureManifestFor(it) } != null
+    }
+
+    /** What an external MCP client's per-session approval names for [tabId]'s stream recording tools; null for a tab that is not one. */
+    internal fun streamCaptureApprovalLabel(tabId: String): String? {
+        if (!isStreamCaptureTab(tabId)) return null
+        return "the DLT or script capture \"${tab(tabId)?.filename.orEmpty()}\""
     }
 
     /** AI/MCP `export_capture_snapshot`. Mirrors the snapshot popover's range/minutes/
@@ -4075,6 +4153,9 @@ class AppState(
         }
         val filename = filenameParam?.let {
             requireNotNull(captureArchiveName(it)) { "filename must be a valid archive basename" }
+        }
+        if (isStreamCaptureTab(tabId)) {
+            return@launchDeviceAiOperation exportStreamCaptureSnapshotForAi(tabId, range, minutes, includeVideo, open, filename, explicitBounds)
         }
         val pinned = awaitPinnedLoadedTab(tabId, waitForRestoreCompletion = true)
             ?: error("The bound capture tab is no longer available")

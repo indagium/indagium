@@ -7,10 +7,15 @@ import java.io.File
 /**
  * One "Mark issue" press in the DLT or script capture [AppState.markStreamIssue] found recording: reads the recording's manifest and
  * profile (disk work, so this runs on the IO scope), binds a [StreamMarkerWriter] to the tab's Notes, the tab's Undo and the strip's
- * status line, and runs its two steps.
+ * status line, and runs its two steps. The strip presses with the default label and no note; the AI tool `mark_device_issue` passes
+ * its own.
  */
 internal class StreamMarkIssue(private val appState: AppState, private val status: MarkerStatusSink) {
-    suspend fun press(tabId: String) {
+    /**
+     * Returns the marker once its trailing window has been collected; null, after reporting why on the status line, when the press
+     * could not be made (nothing was written then).
+     */
+    suspend fun press(tabId: String, label: String = MARKER_DEFAULT_LABEL, noteText: String? = null): StreamMarkerContext? {
         val recording = appState.tab(tabId)?.sourcePath?.let(::File) ?: return failed("the recording is not on disk")
         val manifestFile = StreamCaptureManifest.fileFor(recording)
         val manifest = StreamCaptureManifest.read(manifestFile) ?: return failed("the recording's manifest could not be read")
@@ -29,9 +34,13 @@ internal class StreamMarkIssue(private val appState: AppState, private val statu
             status = status,
             undo = appState.tabMarkerUndo(tabId),
         )
-        val context = writer.begin(MARKER_DEFAULT_LABEL, null, manifest, appState.settings.captureSettings)
+        val context = writer.begin(label, noteText, manifest, appState.settings.captureSettings)
         writer.finishWindow(context)
+        return context
     }
 
-    private fun failed(reason: String) = status.report("Mark issue failed: $reason")
+    private fun failed(reason: String): StreamMarkerContext? {
+        status.report("Mark issue failed: $reason")
+        return null
+    }
 }

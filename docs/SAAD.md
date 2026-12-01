@@ -542,6 +542,30 @@ Opening an archive verifies its assets and creates an ordinary log tab with link
 Legacy adapters preserve v1/v2 mappings, v3 single-anchor behavior, and v4 per-row timelines.
 New v5 archives require the updated reader; no legacy-export mode is added.
 
+**Archive v6, the "stream" kind (DLT and script recordings).** The reader accepts versions 1-6
+(`CAPTURE_ARCHIVE_VERSION = 6`). Logcat exports keep writing 5 (`CAPTURE_LOGCAT_ARCHIVE_VERSION`), so older
+builds still open every Logcat archive; DLT and script exports write 6 (`CAPTURE_STREAM_ARCHIVE_VERSION`), which an
+older build rejects with "Unsupported capture archive version: 6". A v6 archive has `"kind":"stream"`; a descriptor
+without `kind` is a Logcat one. The descriptor, parser and validation are in `capture/CaptureArchiveStream.kt`, so the
+Logcat kinds never reach that code. Layout: `capture.indagium.json`, `logs/capture.<ext>` (the recording's own
+bytes, `.dlt`, `.log`, `.csv`, `.jsonl` and so on; zstd in a Compact archive), `profile.json` (the pinned log format
+profile), `timing/lines.bin` (text sources only: the `.line-timing` receipts, renumbered for a cut), optional
+`video/screen.<mkv|mp4>` (AV1 `screen.mkv` when Compact shrinks it), optional `notes.ann`, and
+`captured_with_indagium.txt`. Descriptor keys added for v6 and written only when `kind` is `stream`: `kind`,
+`logProfile`, `lineTiming`, `source` (`{type: "dlt-tcp" | "script", title, endpoint?}`; the endpoint is the DLT
+`host:port` and exists for DLT only), `videoStartEpochMs` (host time of the clip's first frame), `recordCount`,
+`logStartEpochMs` and `logEndEpochMs` (receive times of the first and last record in the cut). `device` stays required
+and is filled from the source (serial = endpoint or title, model = title, state `stream`). Validation
+(`validateArchiveKind`): a Logcat descriptor must be v5 or older; a stream descriptor must be exactly v6, must carry
+`logProfile` and `source`, and must not carry `mapping`, `timeline`, `blocks`, `sparseSync` or `syncAnchor`;
+`videoStartEpochMs` needs a video; `recordCount` is not negative; `logEndEpochMs` is not before `logStartEpochMs`.
+Markers are allowed and follow the Logcat rules (a notes asset and ordinals inside the log). The reader
+(`validateImportedStream`) does not count lines, build a timeline or check a sync anchor, because the log can be
+binary DLT. It reads and validates `profile.json` and, when listed, `timing/lines.bin`; an invalid profile fails with
+"The capture's log format profile is invalid". `AppState.openStreamCaptureArchive` parses the log with the archive's
+profile, pins that profile snapshot on the tab (it is not added to the user's profile list) and links the video through
+the same anchor helper a live capture uses.
+
 Automatic anchors use the existing estimator on at most 256 eligible observations or two seconds.
 Buffered history and synthetic availability markers do not establish device-clock anchors.
 Reconnection/reboot starts a new segment. An offset change of at least one second, sustained across
@@ -769,6 +793,114 @@ those host tools and requires only the `org.freedesktop.Flatpak` talk permission
 cover process, archive, persistence, settings, selection bounds, cancellation, and mapping paths;
 they do not prove Compose layout fidelity, and live device/scrcpy verification across all supported
 platforms is unavailable in the current environment.
+
+### 6.2.1 DLT and script captures
+
+A DLT or script capture (together: a stream capture) is the second live source next to Logcat. It is one recording on
+disk plus a tab that follows it; it is not a `CaptureSession`, because the session's block index and clock resolution
+are built on Logcat time of day (`logcat.log`, `timeline/sync.json`). The stream path is parallel and shares the archive
+container, the video exporter, the Compact transcoder and the export status fields.
+
+**Sources.** Three kinds of transport feed one `AppState.StreamCapturePlan`:
+
+- *DLT TCP* (`capture/DltTcpCapture.kt`): connects to a DLT v1 daemon, decodes frames live, and writes them to
+  `capture-dlt-<id>.dlt` with a storage header per frame. The header's seconds and microseconds are the host receive
+  time, which is the time base of every cut. Output kind `DECODED`.
+- *Script log capture* (`capture/ScriptLogCapture.kt`, configured as `ScriptCaptureConfiguration`): runs a user script,
+  copies its stdout to `capture-script-<id>.<ext>` (the extension comes from the log profile) and drains stderr for
+  diagnostics. A text profile (Logcat, plain text, regex, CSV, JSON Lines, syslog, logfmt, CRI) is `LIVE_TEXT`: the tab
+  tails the file. A DLT or JSON-metadata profile is `COMPLETE_FILE`: rows load when the capture ends
+  (`loadCompletedCaptureOutput`). The script, interpreter and parameters are stored in settings only
+  (`ScriptCaptureSettingsJson.kt`).
+- *Script video* (`capture/ScriptVideoCapture.kt`, `ScriptVideoConfiguration`): an optional second script started beside
+  the log. It receives `--output=<path>` (`<recording stem>-video.<mkv|mp4>`) and the environment variable
+  `INDAGIUM_VIDEO_START_TIME_FILE`, where it may write the first frame's UTC Unix time in milliseconds. On Stop the app writes the
+  configured stop line to its stdin and waits up to `SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS`. Without that file the video starts
+  at the script's launch time.
+- *Reset script* (`CaptureResetAction`, `AppState.resetCaptureTarget`): an optional script that resets the target; it
+  runs on `ioScope`, reports one status line, and is not part of the recording.
+
+`AppState.StreamCaptureRun` (an inner class of `AppState`) drives one capture on its recording thread: `onStarted`
+publishes the tab, writes the manifest, opens the receipt writer and starts the video script and the tailer; `onRows`
+appends decoded or tailed rows; `onOutput` records receipts; `finish` stops the video, loads a `COMPLETE_FILE` output,
+links the video to the rows, completes the manifest and publishes the stopped tab. `ActiveStreamCapture.stopped` is a
+latch that counts down when the run has completely finished. One stream capture runs at a time, and not beside a Logcat
+capture (`manualCaptureTabId`).
+
+**The recording manifest.** `<recording>.capture.json` (`capture/StreamCaptureManifest.kt`, format
+`indagium-stream-capture`, version 1) is written when the capture starts and completed at stop. It names the kind
+(`DLT_TCP` or `SCRIPT`), the title (`DLT — <host>` or the script configuration's name), the DLT endpoint, the pinned profile JSON, the
+recording, the start and end times, the state (`RECORDING` or `STOPPED`), the `.line-timing` file, the video file and its start time, the
+"since last save" cursor (`saveCursorEpochMs`) and `exportCounter`. A tab whose `sourcePath` has a manifest offers the save actions,
+also after a restart: the autosave token did not change. A manifest still `RECORDING` while no capture runs is an
+interrupted recording (the app quit or crashed); it can be saved as it stands, but only while no capture is running at
+all. `StreamCaptureManifestStore` serializes every read-modify-write per file, so the recording thread's stop rewrite and a
+snapshot's cursor update never lose one another's fields. `AppState.streamCaptureManifestFor(tab)` caches the parsed
+manifest by file time and size. It never reads for a path inside an archive.
+
+**Receipt timing.** `ScriptLogReceiptWriter` writes `<recording>.line-timing` for every `LIVE_TEXT` script capture,
+whatever the profile and with or without a video: one 16-byte event (the last line the read reached, host epoch milliseconds) per stdout read that reaches a new line,
+flushed each time, so a live snapshot can read it
+(`ScriptLogReceiptTiming.read(file, allowPartialTail = true)`). It counts lines like the writer (LF, CRLF, lone CR) and so does
+not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
+`sourceStartLine`, they anchor the video to the rows (`AppState.streamVideoLink`: the first row with a receipt, else
+parsed times inside the capture window, else the first timed row at the first output time), and
+`LogTab.scriptLogReceiptTiming` plus `VideoAttachment.usesScriptLogReceiptTiming` keep that link through autosave and
+restore. A DLT script output has none; its rows use their own storage headers, which the script may not have set to host time.
+
+**Record index and cuts.** A cut never splits a record. `StreamRecordIndex` (`capture/StreamRecordIndex.kt`) holds each
+complete record's bytes, receive time and first line in primitive arrays. `DltRecordScanner` reads storage-header frames
+(bytes that belong to no frame are skipped and belong to no record; a frame that does not end inside the scanned length is not
+a record). `TextRecordScanner` reads lines against the receipts, groups them into records by the parsed rows'
+`sourceStartLine` (a stack trace stays whole), and takes the first line as a header for a CSV profile with a header row, which
+every cut repeats. `streamCutSupport` marks a JSON-metadata recording and a JSON root array as `ALL_ONLY`: they can only be saved whole. The
+scan is one buffered pass on IO over a length snapshot, so a growing recording gives an index every cut stays inside.
+A live snapshot takes the last multi-line record as it stands, and leaves a half-written last line out.
+
+**Saving.** `ui/StreamCaptureSaves.kt` is the coordinator `AppState` owns, like `TailCoordinator`. Saves run through
+`AppState.launchCaptureExportJob`, the same busy, result, "Already saved", error and cancel state as a Logcat save, so only one
+export runs at a time across both kinds.
+
+- *Whole recording* (`saveWhole`, Save ZIP and Save Compact after Stop): `StreamCaptureArchiveExporter` copies the recording, its
+  `.line-timing` file and its video verbatim into a v6 archive. Compact stores the log with zstd and ships AV1 only when it is
+  smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`).
+- *Snapshots* (`saveSnapshot`, the popover's ranges: All, Last N minutes, Since last save, Current selection, Around playhead, Start to
+  playhead + offset, Start and end): `StreamSnapshotSave.saveStreamSnapshot` reads the manifest as it is on disk, indexes the
+  recording, resolves the choice to a contiguous range of records (`resolveStreamSnapshot`, pure), and the exporter writes the
+  header lines, the selected records' bytes, receipts renumbered to the cut (`writeLineTiming`) and a video clip. A cut that lies
+  before the video start is saved without video; a video that cannot be cut (the exporter throws or returns an empty clip) is saved without video and the
+  result message says "Video could not be cut: <reason>". Time is host receive time:
+  "now" while recording, the manifest's end after Stop, and elapsed values count from the recording's start. Last N
+  minutes and Since last save end at the video playhead on a stopped recording whose video is open. A selection is mapped by source line for
+  text and by storage time for DLT (a Logcat-profile script has no source lines, so Selection is unavailable). A growing MKV can be cut
+  while recording (`export`); a growing MP4 cannot, so a live snapshot of an MP4 recording is log-only and says "Video is included after
+  Stop" (`exportFinal` runs on a stopped recording). A snapshot advances the manifest's cursor and `exportCounter` only after the archive is in place, so
+  successive names differ; Save ZIP uses the counter without advancing it. A JSON-metadata recording cannot be saved while recording.
+- The saved notes and their markers come from the tab at click time, and only when `markerNotesInSnapshot` is on, as for Logcat.
+
+**Mark issue.** `StreamMarkIssue` and `StreamMarkerWriter` write the same marker Note a Logcat press writes
+(`indagium:marker` header, `markerPreMs` before and `markerPostMs` after, a LogRef under the Note, Undo), with no screenshot because
+there is no device. The window is found by row receive time (`streamRowEpochMs`: DLT storage time; a text row's receipt through its
+`sourceStartLine`; else its parsed time). The steps both writers share are in `ui/MarkerNoteOps.kt`. A recording whose rows load only
+at Stop (script DLT, JSON metadata) gets the Note without a LogRef while recording. On save, `streamMarkerWindows`
+(`capture/StreamMarkerExport.kt`) maps each marker's rows to records and clips its window to the cut; a marker outside the cut keeps its Note
+and loses its LogRef, as in a Logcat snapshot.
+
+**AI and MCP tools.** `stop_device_capture`, `mark_device_issue` and `export_capture_snapshot` also accept a stream capture tab. They run through
+`AppState.launchDeviceAiOperation` like the Logcat versions and return an `operationId` for `get_capture_operation_status`.
+- `export_capture_snapshot` (`AppState.exportStreamCaptureSnapshotForAi` -> `StreamCaptureSaves.exportSnapshotForAi`) runs the popover's save
+  (`StreamSnapshotSave.saveStreamSnapshot`) as a ZIP, live or stopped, after the marker barrier. The name is `filename` or the rendered
+  name, then `uniqueSnapshotDestination`, so the AI never gets "Already saved". The result is `path`, `message`, `includedVideo` (the archive has
+  a video asset, read from its descriptor) and `opened`.
+- `mark_device_issue` (`AppState.markStreamIssueForAi`) presses the strip's marker with the tool's `label` and `note`, bounded like Logcat. It
+  returns `tabId`, `markerId`, `noteId`, `screenshotAttached = false` and a `warning` that DLT and script captures have no device screenshot.
+- `stop_device_capture` (`AppState.stopStreamCaptureForAi`) stops the capture and waits up to 60 seconds, off the UI thread, for the run to finish, then
+  returns `tabId`, `status = "stopped"` and `retained` (the recording is kept with a STOPPED manifest).
+- An external MCP client's per-session approval for these tools names the capture (`AppState.streamCaptureApprovalLabel`) instead of an Android
+  device, because there is none to bind (`ControlServer.executeExternalDeviceTool`).
+
+**Privacy.** The manifest and the archive descriptor carry the title (`DLT — <host>` or a script configuration's name) and the DLT `host:port`
+only. They never contain a script path, interpreter, parameter name or value, or environment; those stay in settings.
 
 ### 6.3 The New tab: a tiling launcher
 
@@ -2524,6 +2656,7 @@ Everything is a plain file under one app-data directory, resolved per OS by
 | `filter-backups/` | Automatic saved-filter backups | Filter-library JSON |
 | `archive-cache/` | `videos/`: videos extracted from bug-report archives (budget-enforced). `captures/`: one reusable `capture-<key>` extraction per capture `.zip`/`.ind` state (§14.6). `capture-log-restore/`: transient verified-log copies | Raw media; derived, safe to delete |
 | `captures/` | New retained sessions: `logs/logcat.log`, `mapping/blocks.jsonl`, `timeline/sync.json`, `video/screen.mkv`, screenshots, `session.json`, finalized `capture.indagium.json` | Sparse timing/storage metadata; interrupted sessions are recoverable from the launcher. Legacy sessions keep their original `mapping/capture-index.jsonl`; v5 ZIP/Compact exports use the same compact timing/block metadata with export-local offsets |
+| `<capture sessions dir>/dlt/`, `<capture sessions dir>/scripts/` | DLT and script recordings (the Capture folder setting; default `<save root>/captures`, the legacy `captures/` above when no save root is set). Per recording: `capture-dlt-<id>.dlt` or `capture-script-<id>.<ext>`, `<recording>.capture.json` (the manifest, §6.2.1), `<recording>.line-timing` (script text output only: receipt times) and `<recording stem>-video.<mkv\|mp4>` (script video) | Raw bytes, JSON manifest, 16-byte receipt events; kept after Stop so they can be saved again (§6.2.1) |
 | `testing/` | **Legacy** home of the AI test data (library, suites, assets, `issues/`, `runs/`). Now only read once at startup: `migrateLegacyTestStorage` moves it into the three configurable folders (§26.3), and a bare `AppState` with no save root still uses it as its fallback | — |
 | `<save root>/test-suites/`, `<save root>/test-runs/<runId>/`, `<save root>/test-issues/<issueId>/` | The AI test data: the library (`library.json`, `suites/`, `assets/`), one folder per run (`run.json` (frozen suite + results), `lanes/<laneId>/{capture,screens,transcript.jsonl}`, `judge.jsonl`) and one folder per issue. **Not** under `appDataDir`: each is a user setting (`testSuitesDir` / `testRunsDir` / `testIssuesDir`, JSON-only) defaulting to a subfolder of the Default save folder | `indagium-test-library`, `indagium-test-suite`, `indagium-issue`, `indagium-test-run`, each a versioned JSON envelope, plus JSON lines (§26.3) |
 | `indagium-debug.log` | Opt-in diagnostic log | Android threadtime text |
@@ -4161,6 +4294,7 @@ Where to read about a given source file.
 | `ui/AutosaveCodec.kt`, `AutosaveScheduler.kt`, `DesktopStorage.kt` | [13](#13-persistence-architecture), [15.4](#154-autosave-and-session-restore), [22.4](#224-add-a-persisted-setting) |
 | `ui/ControlServerManager.kt`, `TailCoordinator.kt`, `AnnotationManager.kt` | [11.3](#113-delegation-to-coordinators) |
 | `ui/CaptureCoordinator.kt`, `CaptureLauncher.kt`, `CaptureStrip.kt`, `CaptureSettingsUi.kt` | [6.2](#62-capture-boundary-and-tab-integration), [9.3](#93-ui), [11.3](#113-delegation-to-coordinators), [17.2](#172-failure-surfaces) |
+| `capture/Stream*.kt`, `capture/CaptureArchiveStream.kt`, `capture/DltTcpCapture.kt`, `capture/Script*.kt`, `ui/Stream*.kt` | [6.2.1](#621-dlt-and-script-captures), [14.6](#146-archives) |
 | `capture/` | [6.2](#62-capture-boundary-and-tab-integration), [9.6](#96-source-cases-and-platform-packages), [13.1](#131-storage-layout), [21.2](#212-what-is-protected-by-dedicated-tests) |
 | `ui/Shortcuts.kt`, `Theme.kt` | [9.3](#93-ui), [22.5](#225-add-a-theme) |
 | `debug/ControlServer.kt`, `IndagiumToolGateway.kt`, `IndagiumToolOperations.kt` | [14.1](#141-control-server-mcp-and-rest), [15.3](#153-external-mcp-client-invoking-a-tool), [18.2](#182-control-server-exposure), [22.1](#221-add-an-mcp--automation-tool) |

@@ -604,6 +604,13 @@ class ControlServer(
     ): Any? {
         val tabId = arguments["tabId"] as? String
         val explicitSerial = (arguments["deviceSerial"] as? String)?.trim()?.takeIf(String::isNotBlank)
+        // A DLT or script capture has no Android device to bind to: its recording tools ask for approval under the capture's own name.
+        val streamLabel = if (tabId != null && name in STREAM_CAPTURE_MCP_TOOLS) appState.streamCaptureApprovalLabel(tabId) else null
+        if (streamLabel != null) {
+            return appState.executeExternalDeviceAiAction(sessionId, clientName?.takeIf(String::isNotBlank) ?: "MCP client", streamLabel) {
+                toolGateway.executeSuspending(name, arguments)
+            }
+        }
         val target = runCatching {
             if (tabId != null) {
                 val (capture, _) = appState.aiCaptureBinding(tabId)
@@ -658,6 +665,8 @@ export_capture_snapshot accepts a range (all/last_minutes/since_last_save/select
 ranges use startElapsedMs and endElapsedMs in capture-relative milliseconds. Stopped captures support the same
 ranges, with last_minutes and since_last_save ending at the current video playhead. get_device_capture_status reports the capture's markers, elapsed time,
 and last snapshot path without touching the device.
+stop_device_capture, mark_device_issue and export_capture_snapshot also work for a tab that is a DLT or script capture
+(a recording with no Android device behind it): there is no screenshot, and tabId is that capture's tab.
 """.trimIndent()
 
 // Device-changing or screen-reading tools external MCP clients must get per-session approval for
@@ -669,6 +678,9 @@ private val DEVICE_CONTROL_MCP_TOOLS = setOf(
     "stop_device_capture", "mark_device_issue", "export_capture_snapshot", "capture_device_screenshot",
     "device_launch_app", "device_open_url", "set_device_log_settings",
 )
+
+// The device tools that also work for a DLT or script capture tab (see AppState.streamCaptureApprovalLabel).
+private val STREAM_CAPTURE_MCP_TOOLS = setOf("stop_device_capture", "mark_device_issue", "export_capture_snapshot")
 
 // Shared wording for every DEVICE_CONTROL_MCP_TOOLS description, so the two authorization paths
 // stay worded identically everywhere they're mentioned instead of drifting tool by tool.
@@ -1698,7 +1710,9 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     McpTool(
         "stop_device_capture",
         "Stop and finalize the live capture session after preserving its logs and video. Returns an operationId to " +
-            "poll with get_capture_operation_status. Wait for completion before starting another capture.",
+            "poll with get_capture_operation_status. Wait for completion before starting another capture. For a live DLT " +
+            "or script capture tab it stops that capture and completes once its recording, line timing, video and manifest " +
+            "are final; the result has the same tabId, status and retained keys.",
         schema("tabId" to "string", required = listOf("tabId")),
     ),
     McpTool(
@@ -1771,7 +1785,10 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     McpTool(
         "mark_device_issue",
         "Create a durable issue marker — a log window plus a screenshot when supported — and add it to Notes for " +
-            "this live capture. Returns an operationId to poll with get_capture_operation_status. " + EXTERNAL_APPROVAL_NOTE,
+            "this live capture. Returns an operationId to poll with get_capture_operation_status. It also works for a " +
+            "live DLT or script capture tab: the marker has its log window (found by receive time) and never a " +
+            "screenshot, because those captures have no device; the result's screenshotAttached is false with a warning. " +
+            EXTERNAL_APPROVAL_NOTE,
         schema(
             "tabId" to "string", "label" to "string", "note" to "string", required = listOf("tabId"),
             descriptions = mapOf(
@@ -1792,7 +1809,11 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
         "Export the capture as a non-overwriting ZIP snapshot including available logs, video, notes, and issue " +
             "markers. Returns an operationId to poll with get_capture_operation_status. Live and stopped captures " +
             "support all, last_minutes, since_last_save, selection, and explicit ranges. Explicit bounds are " +
-            "capture-relative elapsed milliseconds. " + EXTERNAL_APPROVAL_NOTE,
+            "capture-relative elapsed milliseconds. It also works for a live or stopped DLT or script capture tab, " +
+            "with the same arguments and result: the archive holds the chosen records, the video clip when there is " +
+            "one, notes and markers; explicit bounds count from the recording's start, selection needs rows selected " +
+            "in that tab and a log format profile that records source lines (DLT needs none), and a JSON metadata " +
+            "recording can only be exported whole after it stops. " + EXTERNAL_APPROVAL_NOTE,
         schema(
             "tabId" to "string", "range" to "string", "minutes" to "integer", "includeVideo" to "boolean",
             "startElapsedMs" to "integer", "endElapsedMs" to "integer",

@@ -93,17 +93,16 @@ internal fun captureSnapshotCutoffForAi(
     session: CaptureSession,
     range: CaptureRange,
     playheadElapsedMs: Long,
-): Long = captureSnapshotCutoffForChoice(
-    session,
-    when (range) {
-        CaptureRange.ALL -> SnapshotRangeChoice.ALL
-        CaptureRange.LAST_FIVE, CaptureRange.LAST_TEN, CaptureRange.CUSTOM -> SnapshotRangeChoice.LAST_MINUTES
-        CaptureRange.SINCE_SAVE -> SnapshotRangeChoice.SINCE_SAVE
-        CaptureRange.SELECTION -> SnapshotRangeChoice.SELECTION
-        CaptureRange.EXPLICIT -> SnapshotRangeChoice.EXPLICIT
-    },
-    playheadElapsedMs,
-)
+): Long = captureSnapshotCutoffForChoice(session, snapshotRangeChoiceFor(range), playheadElapsedMs)
+
+/** The popover radio row an AI `range` stands for: the 5, 10 and custom-minute windows are one "Last N minutes" choice. */
+internal fun snapshotRangeChoiceFor(range: CaptureRange): SnapshotRangeChoice = when (range) {
+    CaptureRange.ALL -> SnapshotRangeChoice.ALL
+    CaptureRange.LAST_FIVE, CaptureRange.LAST_TEN, CaptureRange.CUSTOM -> SnapshotRangeChoice.LAST_MINUTES
+    CaptureRange.SINCE_SAVE -> SnapshotRangeChoice.SINCE_SAVE
+    CaptureRange.SELECTION -> SnapshotRangeChoice.SELECTION
+    CaptureRange.EXPLICIT -> SnapshotRangeChoice.EXPLICIT
+}
 
 // Generous upper bound on how many "-N" suffixes uniqueSnapshotDestination will try before giving
 // up; a real directory hitting this would already have a much more pressing problem.

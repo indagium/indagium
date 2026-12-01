@@ -131,7 +131,7 @@ File → LogParser.parseLogcat()  ──→  List<LogEntry>          (sequential
 | `testing` | AI test suites (suites → cases → steps run by AI agents on Android devices): UI-free model, disk stores in the configurable Test suites / Test runs / Issues folders (Settings › Test runs; default `<save root>/test-suites`, `test-runs`, `test-issues`), edition limits, script runner, device lanes that record through real captures (`LaneCapture`, §26.5.5), the run engine, the blind judge, issue drafts and the issue-tracker MCP client. Never imports `ui`; see SAAD §26. |
 | `edition` | `Edition`/`EditionLimits`/`EditionService`: Free = 1 suite × 5 cases, others unlimited; builds default to Unlimited (`-Dindagium.edition=free` to test Free). |
 | `security` | `SecretStore`: OS-keychain secret storage (macOS `security`, Linux `secret-tool`, Windows Credential Manager) with a session-only fallback; secrets go on stdin, never argv. |
-| `capture` | Live device capture: adb logcat + embedded scrcpy recorder, session files, the versioned capture descriptor/ZIP codec. |
+| `capture` | Live device capture: adb logcat + embedded scrcpy recorder, session files, the versioned capture descriptor/ZIP codec. Also DLT TCP and script capture: the `.capture.json` recording manifest, `.line-timing` receipts, the record index and scanners, and the v6 "stream" archive that Save ZIP, Save Compact and snapshots write (SAAD §6.2.1). |
 | `video` | JavaCV/FFmpeg playback on a dedicated decode thread; per-tab controllers owned by `AppState`. |
 | `voice` | Dictation: Whisper JNI, Apple Speech (build-time-compiled JNI bridge), Windows Speech helper. |
 | `update` | GitHub Releases check and asset download. |

@@ -177,6 +177,25 @@ at once; further requests return an error until one finishes.
   `last_minutes`; 5/10 match the popover's own presets), `includeVideo`, `filename`, and `open`
   (open the archive in a new tab once saved, like the popover's "Save + open"). Once the capture
   has stopped, only `range: "all"` is available. Returns an `operationId` to poll.
+- **DLT and script captures.** `stop_device_capture`, `mark_device_issue` and `export_capture_snapshot` also
+  accept the `tabId` of a DLT TCP or script capture tab (a recording being captured, or a stopped one with its
+  `.capture.json` manifest beside it, also after a restart). The arguments and the asynchronous `operationId` flow are the
+  same; the differences are:
+  - `stop_device_capture` stops the capture of that tab and finishes after its recording, receipt timing, video and manifest are
+    final (it waits up to 60 seconds). The result is `tabId`, `status: "stopped"` and `retained` (the recording is kept).
+    A tab that is not being captured fails with "The bound capture tab is no longer live".
+  - `mark_device_issue` works on the capture being recorded. These captures have no device, so there is never a screenshot: the
+    result is `tabId`, `markerId`, `noteId`, `screenshotAttached: false` and a `warning` ("DLT and script captures have no device
+    screenshot."). `label` and `note` are bounded as for Logcat. A script capture whose rows load only when it ends (a DLT or
+    JSON metadata profile) gets the marker Note without a log reference while it records.
+  - `export_capture_snapshot` saves the same ZIP the capture strip's **Save snapshot** saves, live or stopped. `range` takes
+    `all`, `last_minutes`, `since_last_save`, `selection` and `explicit`; `startElapsedMs` and `endElapsedMs` count from the start
+    of the recording; `includeVideo` defaults to true when the recording has a video; `selection` needs rows selected in that tab
+    and, for text recordings, a log profile that records source lines (DLT needs none). The name is `filename` or the generated
+    name, made unique, so a name already in use gives a `-2` file rather than an error. A snapshot of a recording still being
+    written with an MP4 video has no video and says so in `message`. A JSON metadata or JSON-array recording can only be exported
+    with `all` and only after it stops. The result is `path`, `message`, `includedVideo` (the archive holds a video) and `opened`.
+  - An external MCP client's approval for these three tools names the capture ("the DLT or script capture ...") rather than a device.
 - `get_device_capture_status` reports device, live/stopped, elapsed time, whether video is
   recording, storage used, markers, and the last exported snapshot path, without touching the
   device. `get_device_log_settings` and `set_device_log_settings` read or change a device's logcat

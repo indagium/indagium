@@ -1621,6 +1621,73 @@ Storage & files. Live capture itself is not resumed after restart. If Indagium c
 the New capture launcher lists the interrupted session so you can recover or export its files. A
 stopped capture tab remains a normal tab and can be restored from its descriptor.
 
+### DLT and script captures
+
+Besides an Android device, the **New capture** launcher can record a **DLT** daemon over TCP or the output of a **script** you
+write. They open as a normal log tab that fills while the capture runs, and they have no device: no screenshot, no mirror, no
+device logging settings. Only one capture (of any kind) runs at a time.
+
+**Choose the source.** In the launcher, open the **Capture source** list. It holds **Logcat**, **DLT** and one entry for every script
+configuration you added.
+
+- **DLT.** Enter the daemon's **Host** and **TCP port**, then **Start capture**. **Save connection** remembers them. Indagium connects to a
+  DLT v1 daemon, shows the frames live and saves them as a `.dlt` file. The time of each frame is the moment Indagium received it.
+- **A script.** Choose **Add configuration…**. Give it a **Configuration name**, pick the **Capture script** (a `.sh`, `.py` or `.ps1`
+  file, or any executable; for another runtime enter its executable in **Interpreter (optional)**), pick a **Log profile**, and
+  add **Script parameters** if the script takes any. Each parameter with a value is passed as `--name=value`; an empty optional one is
+  left out, and a parameter marked required must have a value before Start. The script must write the log to stdout and its
+  diagnostics to stderr, and flush stdout so rows appear live. With a text profile (Android logcat, plain text, regex, CSV, JSON Lines,
+  syslog, logfmt and so on) the rows appear while the script runs. With a **DLT** or **JSON metadata** profile the rows load when the
+  capture ends. A **Target reset script (optional)** adds a **Reset target…** button to the launcher and to the running capture; for
+  DLT, **Configure reset…** does the same and its script receives `--host` and `--port`.
+- **A video script (optional).** Under **Video capture**, choose **Add video configuration…** to record a screen or camera beside the
+  log. Indagium starts the script with `--output=<file>` (the recording path; do not name your own parameter `output`) and the
+  file is saved next to the log. Choose the **Video format** (MKV or MP4). On Stop Indagium writes the **Stop input** line (default `q`,
+  which FFmpeg understands) to the script and closes its input; leave it empty if your script stops when its input closes. For an accurate sync, let the
+  script write the UTC Unix time in milliseconds of its first frame to the file named by the environment variable
+  `INDAGIUM_VIDEO_START_TIME_FILE`. Without it, Indagium uses the moment the script was launched.
+
+The recordings are kept in the **Capture folder** (Settings → Storage & files), in `dlt` and `scripts` folders, together with a small
+`.capture.json` file that describes the recording and, for text output, a `.line-timing` file with the arrival time of each line. The
+**Recording limits** (Settings → Capture & video → Limits and snapshots) stop a capture that reaches the session size limit or the free-space reserve.
+Nothing in these files, or in the archives saved from them, contains your script's path, its interpreter, its parameters or its environment.
+
+**While it records.** The strip above the log shows the status and these buttons:
+
+- **Mark issue** adds a marker Note with the log rows received just before and just after the click, like a Logcat capture, and an Undo
+  for a short time. The rows are found by when they arrived. There is no screenshot. For a script with a DLT or JSON metadata profile the
+  rows are not in the tab yet, so the Note has no log rows until the capture ends.
+- **Save snapshot ▾** opens **Capture snapshot** with the same **Range** choices as for a Logcat capture: **All**, **Last N minutes**,
+  **Since last save**, **Current selection**, and, after Stop with a video open, **Around playhead**, **Start to playhead + offset** and **Start and end**.
+  Choose **ZIP** or **Indagium Compact (.ind)**, whether to **Include video**, and **Save ZIP** (or **Save Compact**) or **Save + open**. A snapshot
+  never splits a log record: a stack trace or other multi-line record is kept whole, and a CSV header line is repeated in every cut.
+  The archive reopens as a normal log tab with its log format profile, video and notes.
+- **Stop** ends the capture and keeps the recording.
+
+**After Stop, and after a restart.** The strip shows **Save snapshot ▾**, **Save ZIP**, **Save Compact** and **Open folder** (it shows the recording in
+its folder). **Save ZIP** and **Save Compact** save the whole recording. This also works after you restart Indagium, because the
+`.capture.json` file stays beside the recording. A recording that was still running when Indagium quit or crashed can be saved as it stands.
+A result line appears under the strip, like Logcat: where the file went, **Already saved**, or why it failed.
+
+**How this differs from a Logcat capture.**
+
+- **No screenshot.** Mark issue and Save snapshot never include one.
+- **Video in a live snapshot.** An MKV video that is still being recorded is cut into the snapshot. An MP4 cannot be cut until it is
+  finished, so a live snapshot of an MP4 recording is log only and says **Video is included after Stop**. A snapshot of a part of the
+  recording that lies before the video starts also has no video.
+- **Selection needs source lines.** **Current selection** works for DLT, and for text profiles that record the source line of each row. A script that uses the Android
+  logcat profile has none, so Selection is off and the popover says so.
+- **Formats that save whole.** A JSON metadata recording and a JSON file that is one array (rather than one object per line) can only be
+  saved with **All**, and only after Stop.
+- **Script DLT output.** Frame times come from the DLT data the script wrote. If the script did not set them to the computer's clock, ranges use
+  the script's clock and the video may not line up.
+- **Archive version.** These archives use version 6. An older Indagium that opens one reports an unsupported archive version; Logcat archives
+  are still written in a form older versions open.
+- One save runs at a time, shared with Logcat saves. **Cancel export** stops it and leaves no partial file.
+
+The assistant and other MCP clients can do the same through `export_capture_snapshot`, `mark_device_issue` and `stop_device_capture` (see
+[MCP methods](mcp/AVAILABLE_METHODS.md)); they use the tab of the DLT or script capture.
+
 ---
 
 ## 30. AI test suites

@@ -1,7 +1,9 @@
 package com.indagium.ui
 
+import com.indagium.capture.CaptureArchiveReader
 import com.indagium.capture.CaptureDevice
 import com.indagium.capture.CaptureExportFormat
+import com.indagium.capture.CaptureExportResult
 import com.indagium.capture.CaptureRange
 import com.indagium.capture.DltRecordScanner
 import com.indagium.capture.ScriptLogReceiptTiming
@@ -11,6 +13,7 @@ import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.TextRecordScanner
+import com.indagium.capture.parseDescriptor
 import com.indagium.capture.renderCaptureFilename
 import com.indagium.capture.streamCutSupport
 import com.indagium.capture.streamHeaderLines
@@ -26,6 +29,9 @@ import java.io.File
 
 private const val OWNER_PREFIX = "stream:"
 private const val STREAM_DEVICE_STATE = "stream"
+private const val DEFAULT_AI_MINUTES = 5
+private const val TAB_UNAVAILABLE = "The bound capture tab is no longer available"
+private const val NO_SELECTION = "No rows are selected in this tab; select rows before requesting range=selection."
 
 /**
  * Saves of DLT and script recordings (the "stream" captures), owned by one [AppState] like `TailCoordinator`. The save runs
@@ -103,10 +109,28 @@ internal class StreamCaptureSaves(private val appState: AppState) {
     fun saveSnapshot(tabId: String, choice: StreamSnapshotChoice, openAfter: Boolean) {
         val tab = appState.tab(tabId) ?: return
         val owner = ownerFor(tab) ?: return
+        val request = snapshotRequest(tabId, choice, openAfter) ?: return
+        appState.launchCaptureExportJob(owner, busyMessageFor(choice.format), "stream capture export", "Stream capture export failed") { report ->
+            StreamSnapshotSave(appState, this, request).run(report)
+        }
+    }
+
+    /**
+     * What a snapshot of [tabId] captures now: the tab's notes, rows, selection, pinned profile and video position as the user sees
+     * them, frozen at this moment. Null when the tab cannot be saved (no recording, or one that is being written by another capture).
+     * The popover and the AI tool `export_capture_snapshot` build their save from it, so both save the same archive.
+     */
+    fun snapshotRequest(
+        tabId: String,
+        choice: StreamSnapshotChoice,
+        openAfter: Boolean,
+        naming: StreamSnapshotNaming = StreamSnapshotNaming.Rendered,
+    ): StreamSnapshotRequest? {
+        val tab = appState.tab(tabId) ?: return null
         val live = tab.tailing && appState.manualCaptureTabId == tabId
-        if (!live && !canSave(tab)) return
-        val request = StreamSnapshotRequest(
-            recording = File(tab.sourcePath ?: return),
+        if (!live && !canSave(tab)) return null
+        return StreamSnapshotRequest(
+            recording = File(tab.sourcePath ?: return null),
             choice = choice,
             live = live,
             openAfter = openAfter,
@@ -116,9 +140,39 @@ internal class StreamCaptureSaves(private val appState: AppState) {
             selected = tab.selected,
             pinnedProfile = appState.pinnedLogFormatProfile(tabId),
             playheadVideoMs = appState.existingVideoPositionMs(tabId),
+            naming = naming,
         )
-        appState.launchCaptureExportJob(owner, busyMessageFor(choice.format), "stream capture export", "Stream capture export failed") { report ->
-            StreamSnapshotSave(appState, this, request).run(report)
+    }
+
+    /**
+     * The AI tool `export_capture_snapshot` for the DLT or script recording behind [tabId]: the same save the snapshot popover runs
+     * ([StreamSnapshotSave]), as a ZIP, live or stopped. [range] and [minutes] are the tool's arguments after validation; [explicitBounds]
+     * are the capture-relative start and end of `range=explicit`. The archive is named [filename] (or the rendered name) and made unique, so the
+     * AI never meets "Already saved". Throws when there is nothing to save; blocking work runs interruptibly on the caller's thread.
+     */
+    suspend fun exportSnapshotForAi(
+        tabId: String,
+        range: CaptureRange,
+        minutes: Int?,
+        includeVideo: Boolean?,
+        filename: String?,
+        explicitBounds: Pair<Long, Long>?,
+    ): CaptureExportResult {
+        val pinned = appState.awaitPinnedLoadedTab(tabId, waitForRestoreCompletion = true) ?: error(TAB_UNAVAILABLE)
+        return pinned.use {
+            val tab = appState.tab(tabId) ?: error(TAB_UNAVAILABLE)
+            check(range != CaptureRange.SELECTION || tab.selected.isNotEmpty()) { NO_SELECTION }
+            val manifest = appState.streamCaptureManifestFor(tab) ?: error("The recording's manifest could not be read")
+            val choice = StreamSnapshotChoice(
+                range = snapshotRangeChoiceFor(range),
+                customMinutes = minutes ?: DEFAULT_AI_MINUTES,
+                explicitStartMs = explicitBounds?.first,
+                explicitEndMs = explicitBounds?.second,
+                includeVideo = includeVideo ?: (manifest.videoFileName != null),
+            )
+            val request = snapshotRequest(tabId, choice, openAfter = false, naming = StreamSnapshotNaming.Unique(filename))
+                ?: error("This recording cannot be saved right now")
+            runInterruptible { StreamSnapshotSave(appState, this@StreamCaptureSaves, request).saveStreamSnapshot { } }
         }
     }
 
@@ -147,6 +201,10 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         return File(appState.effectiveCaptureZipDir(fallback = recording.absoluteFile.parentFile), name)
     }
 }
+
+/** True when the archive [archive] (a ZIP or `.ind`) holds a video; false when it holds none or its descriptor cannot be read. */
+internal fun streamArchiveHasVideo(archive: File): Boolean =
+    runCatching { parseDescriptor(CaptureArchiveReader.readDescriptorText(archive)).video != null }.getOrDefault(false)
 
 private fun busyMessageFor(format: CaptureExportFormat): String =
     if (format == CaptureExportFormat.COMPACT) "Saving Compact capture…" else "Saving ZIP…"

@@ -248,6 +248,10 @@ class ControlServerMcpTest {
         expected.forEach { name -> assertTrue(body.contains("\"$name\""), "tools/list missing $name:\n$body") }
         assertTrue(body.contains("mapped to physical pixels automatically"), "gesture tool descriptions need the image-coordinate contract:\n$body")
         assertTrue(body.contains("Wait for completion before starting another capture"), "stop/start ordering needs to be documented:\n$body")
+        assertTrue(
+            body.contains("DLT or script capture tab") && body.contains("never a screenshot"),
+            "the stop, mark and export tools say they also work for DLT and script captures:\n$body",
+        )
     }
 
     @Test
