@@ -5724,8 +5724,15 @@ class AppState(
     internal fun streamCaptureExportOwner(tab: LogTab, manifest: StreamCaptureManifest?): String? =
         streamCaptureSaves.exportOwnerFor(tab, manifest)
 
-    /** Saves the whole recording behind [tabId] as a ZIP archive in the Save ZIP folder; progress and result go through the export status. */
-    internal fun saveStreamCaptureZip(tabId: String) = streamCaptureSaves.saveZip(tabId)
+    /**
+     * Saves the whole recording behind [tabId] as a ZIP archive or, with [format] Compact, an `.ind`, in the Save ZIP folder;
+     * progress and result go through the export status.
+     */
+    internal fun saveStreamCaptureWhole(tabId: String, format: com.indagium.capture.CaptureExportFormat) =
+        streamCaptureSaves.saveWhole(tabId, format)
+
+    /** [saveStreamCaptureWhole] as a ZIP. */
+    internal fun saveStreamCaptureZip(tabId: String) = saveStreamCaptureWhole(tabId, com.indagium.capture.CaptureExportFormat.ZIP)
 
     /**
      * Saves the range [choice] picks of the recording behind [tabId] (live or stopped) as a ZIP archive, and opens it afterwards

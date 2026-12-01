@@ -884,60 +884,6 @@ class CaptureArchiveExporter(
     }
 
     /**
-     * Picks the video that ships in a Compact archive. Errors from [CaptureCompactVideoTranscoder.transcode]
-     * and cancellation still fail the export; only an unavailable encoder or a result that is not
-     * smaller keeps the already-staged original instead.
-     */
-    private fun chooseCompactVideo(
-        stagedVideo: File?,
-        work: File,
-        onStatus: ((String) -> Unit)?,
-        liveSource: Boolean = false,
-    ): CompactVideoChoice {
-        if (stagedVideo == null) return CompactVideoChoice(null, null, CompactVideoOutcome.NO_VIDEO)
-        val compactStaging = File(work, ".compact-screen.mkv")
-        // Compact is offered from the live snapshot popover: while the capture is still recording the encode must
-        // not take the cores the recording itself needs.
-        val compactVideoTranscoder = if (liveSource) this.compactVideoTranscoder.forLiveCapture() else this.compactVideoTranscoder
-        val passthrough = compactVideoTranscoder.isAlreadyAv1(stagedVideo)
-        if (passthrough) {
-            runCatching { onStatus?.invoke("Copying existing AV1 video…") }
-            compactVideoTranscoder.copyAlreadyAv1(stagedVideo, compactStaging)
-        } else {
-            try {
-                compactVideoTranscoder.ensureAvailable()
-            } catch (_: IOException) {
-                return CompactVideoChoice(stagedVideo.name, stagedVideo, CompactVideoOutcome.KEPT_ORIGINAL_ENCODER_UNAVAILABLE)
-            }
-            runCatching { onStatus?.invoke(COMPACT_ENCODING_STATUS) }
-            val reporter = CompactEncodingStatusReporter(onStatus)
-            compactVideoTranscoder.transcode(stagedVideo, compactStaging, reporter::onProgress)
-        }
-        require(compactStaging.isFile && compactStaging.length() > 0L) { "Compact AV1 encoder produced no video" }
-        if (!passthrough && compactStaging.length() >= stagedVideo.length()) {
-            compactStaging.delete()
-            return CompactVideoChoice(stagedVideo.name, stagedVideo, CompactVideoOutcome.KEPT_ORIGINAL_NOT_SMALLER)
-        }
-        val compactVideo = File(work, COMPACT_VIDEO_ENTRY_NAME)
-        if (stagedVideo.name != COMPACT_VIDEO_ENTRY_NAME) stagedVideo.delete()
-        Files.move(compactStaging.toPath(), compactVideo.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        val outcome = if (passthrough) CompactVideoOutcome.PASSTHROUGH_AV1 else CompactVideoOutcome.ENCODED_AV1
-        return CompactVideoChoice(COMPACT_VIDEO_ENTRY_NAME, compactVideo, outcome)
-    }
-
-    private fun compactMessage(outcome: CompactVideoOutcome, videoUnavailableForRange: Boolean): String = when (outcome) {
-        CompactVideoOutcome.PASSTHROUGH_AV1 -> "Compact capture saved; existing AV1 video was copied without conversion"
-        CompactVideoOutcome.ENCODED_AV1 -> "Compact capture exported with AV1 video (lossy; audio copied)"
-        CompactVideoOutcome.KEPT_ORIGINAL_NOT_SMALLER ->
-            "Compact capture exported; AV1 would not make this video smaller, so the original video was kept"
-        CompactVideoOutcome.KEPT_ORIGINAL_ENCODER_UNAVAILABLE ->
-            "Compact capture exported; the AV1 encoder is unavailable in this build, so the original video was kept"
-        CompactVideoOutcome.NO_VIDEO ->
-            if (videoUnavailableForRange) "Compact capture exported; video has no usable coverage for this range"
-            else "Compact capture exported without video"
-    }
-
-    /**
      * [onWaitingForVideo] fires at most once, only if [waitForVideoCoverage] actually starts
      * polling (i.e. the requested end wasn't already covered) — the UI uses it to swap the export
      * popover's generic busy message for one that explains the pause instead of looking stuck.
@@ -1209,7 +1155,9 @@ class CaptureArchiveExporter(
                 // identical), so the choice is made here, once, before any notes/descriptor are built.
                 val liveSource = originalSession.status == CaptureStatus.RECORDING || LiveCaptureSessions.isLive(originalSession.directory)
                 val compactChoice = if (isCompact) {
-                    chooseCompactVideo(stagedVideo?.takeIf { videoAvailable }, work, onStatus, liveSource)
+                    chooseCompactVideo(
+                        compactVideoTranscoder, stagedVideo?.takeIf { videoAvailable }, work, COMPACT_VIDEO_ENTRY_NAME, onStatus, liveSource,
+                    )
                 } else {
                     null
                 }
@@ -1339,23 +1287,6 @@ class CaptureArchiveExporter(
             adapter?.directory?.let(::releaseLegacyAdapterDirectory)
         }
     }
-}
-
-private const val COMPACT_VIDEO_ENTRY_NAME = "screen.mkv"
-
-private enum class CompactVideoOutcome {
-    NO_VIDEO,
-    PASSTHROUGH_AV1,
-    ENCODED_AV1,
-    KEPT_ORIGINAL_NOT_SMALLER,
-    KEPT_ORIGINAL_ENCODER_UNAVAILABLE,
-}
-
-/** The video a Compact export ships: [entryName]/[file] are null only for [CompactVideoOutcome.NO_VIDEO]. */
-private data class CompactVideoChoice(val entryName: String?, val file: File?, val outcome: CompactVideoOutcome) {
-    val shipsOriginalVideo: Boolean
-        get() = outcome == CompactVideoOutcome.KEPT_ORIGINAL_NOT_SMALLER ||
-            outcome == CompactVideoOutcome.KEPT_ORIGINAL_ENCODER_UNAVAILABLE
 }
 
 object CaptureArchiveReader {
@@ -3971,10 +3902,15 @@ internal object CaptureArchiveZipWriter {
  *  (e.g. a bug tracker's inline zip preview). Not a tracked/hashed asset (see [scanZipEntries] and
  *  [CaptureArchiveDescriptor.assets] — it's deliberately absent from both), just a fixed courtesy
  *  file every export writes and [scanZipEntries]/`openZip` allow through unreferenced. */
-internal fun writeCapturedWithIndagiumBlurb(work: File, compact: Boolean = false, zstdLog: Boolean = false) {
+internal fun writeCapturedWithIndagiumBlurb(
+    work: File,
+    compact: Boolean = false,
+    zstdLog: Boolean = false,
+    logEntryName: String = "logcat.log",
+) {
     val extension = if (compact) ".ind" else ".zip"
     val zstdNote = if (zstdLog) {
-        "logcat.log is compressed with zstd (ZIP method 93), so some unzip tools cannot extract it; " +
+        "$logEntryName is compressed with zstd (ZIP method 93), so some unzip tools cannot extract it; " +
             "open the archive in Indagium instead.\n"
     } else {
         ""

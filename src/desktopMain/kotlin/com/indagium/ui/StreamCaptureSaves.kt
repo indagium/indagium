@@ -1,6 +1,7 @@
 package com.indagium.ui
 
 import com.indagium.capture.CaptureDevice
+import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.CaptureRange
 import com.indagium.capture.DltRecordScanner
 import com.indagium.capture.ScriptLogReceiptTiming
@@ -52,8 +53,11 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         }
     }
 
-    /** Saves the whole recording behind [tabId] as a ZIP. A click that finds nothing to save, or another export running, does nothing. */
-    fun saveZip(tabId: String) {
+    /**
+     * Saves the whole recording behind [tabId] as a ZIP or, with [format] Compact, as an `.ind`. A click that finds nothing to
+     * save, or another export running, does nothing.
+     */
+    fun saveWhole(tabId: String, format: CaptureExportFormat) {
         val tab = appState.tab(tabId) ?: return
         val manifest = appState.streamCaptureManifestFor(tab)
         if (!canSave(tab, manifest) || manifest == null) return
@@ -63,13 +67,13 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         val notes = appState.laneTabNotes(tabId)
         val rows = tab.logData
         val pinned = appState.pinnedLogFormatProfile(tabId)
-        appState.launchCaptureExportJob(owner, "Saving ZIP…", "stream capture export", "Stream capture export failed") { report ->
+        appState.launchCaptureExportJob(owner, busyMessageFor(format), "stream capture export", "Stream capture export failed") { report ->
             val profile = pinned ?: logFormatProfileFromJson(manifest.profileJson)
             if (profile == null) {
                 report.error("The recording's log format profile could not be read")
                 return@launchCaptureExportJob
             }
-            val destination = destinationFor(recording, manifest, CaptureRange.ALL)
+            val destination = destinationFor(recording, manifest, CaptureRange.ALL, format)
             if (destination.exists()) {
                 report.warning(CaptureExportWarning("Already saved: ${destination.name}", destination))
                 return@launchCaptureExportJob
@@ -80,7 +84,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
                     report.status("Reading the recording…")
                     val index = streamRecordIndex(recording, profile, manifest, rows, live = false)
                     StreamCaptureArchiveExporter().export(
-                        StreamArchiveRequest(recording, manifest, profile, index, destination, notes),
+                        StreamArchiveRequest(recording, manifest, profile, index, destination, notes, format = format),
                         onStatus = report::status,
                     )
                 },
@@ -89,7 +93,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
     }
 
     /**
-     * Saves the range [choice] picks of the recording behind [tabId] as a ZIP, while it is still being recorded or after Stop,
+     * Saves the range [choice] picks of the recording behind [tabId] as a ZIP or Compact archive, while it is still being recorded or after Stop,
      * and opens the archive afterwards with [openAfter]. The save advances the manifest's "since last save" cursor and file name
      * counter. A click that finds nothing to save, or another export running, does nothing.
      */
@@ -110,22 +114,32 @@ internal class StreamCaptureSaves(private val appState: AppState) {
             pinnedProfile = appState.pinnedLogFormatProfile(tabId),
             playheadVideoMs = appState.existingVideoPositionMs(tabId),
         )
-        appState.launchCaptureExportJob(owner, "Saving ZIP…", "stream capture export", "Stream capture export failed") { report ->
+        appState.launchCaptureExportJob(owner, busyMessageFor(choice.format), "stream capture export", "Stream capture export failed") { report ->
             StreamSnapshotSave(appState, this, request).run(report)
         }
     }
 
     /**
      * The Save ZIP folder (or, when none is configured, the recording's own folder) and the file name the capture settings render
-     * for [range] and the manifest's export counter, so successive snapshots of one recording never collide.
+     * for [range] and the manifest's export counter, so successive snapshots of one recording never collide. A Compact save gets
+     * the `.ind` extension, so a ZIP and a Compact of the same range exist side by side.
      */
-    internal fun destinationFor(recording: File, manifest: StreamCaptureManifest, range: CaptureRange): File {
+    internal fun destinationFor(
+        recording: File,
+        manifest: StreamCaptureManifest,
+        range: CaptureRange,
+        format: CaptureExportFormat = CaptureExportFormat.ZIP,
+    ): File {
         val settings = appState.settings.captureSettings
         val device = CaptureDevice(serial = manifest.endpoint ?: manifest.title, state = STREAM_DEVICE_STATE, model = manifest.title)
         val filename = renderCaptureFilename(settings.filenameTemplate, device, manifest.startedEpochMs, range, manifest.exportCounter, settings.label)
-        return File(appState.effectiveCaptureZipDir(fallback = recording.absoluteFile.parentFile), filename)
+        val name = if (format == CaptureExportFormat.COMPACT) captureArchiveName(filename, format) ?: filename else filename
+        return File(appState.effectiveCaptureZipDir(fallback = recording.absoluteFile.parentFile), name)
     }
 }
+
+private fun busyMessageFor(format: CaptureExportFormat): String =
+    if (format == CaptureExportFormat.COMPACT) "Saving Compact capture…" else "Saving ZIP…"
 
 /**
  * The record index of [recording] as it is on disk now: DLT frames, or text lines grouped into the records [rows] show. The length is

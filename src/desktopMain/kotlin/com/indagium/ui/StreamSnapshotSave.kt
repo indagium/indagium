@@ -66,7 +66,7 @@ internal class StreamSnapshotSave(
             }
             is StreamSnapshotPlan -> resolution
         }
-        val destination = saves.destinationFor(request.recording, manifest, plan.range)
+        val destination = saves.destinationFor(request.recording, manifest, plan.range, request.choice.format)
         if (destination.exists()) {
             report.warning(CaptureExportWarning("Already saved: ${destination.name}", destination))
             return
@@ -76,7 +76,7 @@ internal class StreamSnapshotSave(
                 StreamArchiveRequest(
                     recording = request.recording, manifest = manifest, profile = profile, index = resolved.index, destination = destination,
                     notes = request.notes, range = plan.range, records = plan.records, live = request.live,
-                    includeVideo = request.choice.includeVideo,
+                    includeVideo = request.choice.includeVideo, format = request.choice.format,
                 ),
                 onStatus = report::status,
             )

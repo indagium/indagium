@@ -6,6 +6,7 @@ import com.indagium.model.Annotations
 import com.indagium.model.LogFormatProfile
 import com.indagium.model.VideoSource
 import com.indagium.ui.annotationsToken
+import com.indagium.utils.CaptureZstd
 import com.indagium.utils.moveWithoutReplacing
 import java.io.File
 import java.io.IOException
@@ -14,7 +15,8 @@ import java.nio.file.Files
 import java.util.UUID
 
 /*
- * Saving a DLT or script recording as a v6 "stream" capture archive (see CaptureArchiveStream.kt for the format), as a ZIP.
+ * Saving a DLT or script recording as a v6 "stream" capture archive (see CaptureArchiveStream.kt for the format), as a ZIP or as
+ * Indagium Compact (`.ind`: a zstd log and, when it is smaller, AV1 video; see CompactVideoChoice.kt).
  * Without a record range the whole recording is saved: the recording, its `.line-timing` file and its video are copied
  * verbatim, with no cut, no line renumbering and no remux, and the record index only supplies the coverage fields. With a
  * record range ([StreamArchiveRequest.records]) the archive is a cut at record boundaries (StreamCaptureCut.kt): the selected
@@ -26,6 +28,8 @@ private const val STREAM_PROFILE_ENTRY = "profile.json"
 private const val STREAM_TIMING_ENTRY = "timing/lines.bin"
 private const val STREAM_VIDEO_ENTRY_STEM = "video/screen"
 private const val STREAM_NOTES_ENTRY = "notes.ann"
+private const val COMPACT_STREAM_VIDEO_ENTRY = "$STREAM_VIDEO_ENTRY_STEM.mkv"
+private const val ZSTD_UNAVAILABLE_NOTE = " (log stored with DEFLATE: zstd is unavailable on this system)"
 private const val DEFAULT_LOG_EXTENSION = "log"
 private const val DEFAULT_VIDEO_EXTENSION = "mkv"
 private const val MAX_LOG_EXTENSION_LENGTH = 8
@@ -55,17 +59,26 @@ data class StreamArchiveRequest(
     val live: Boolean = false,
     val includeVideo: Boolean = true,
     val videoExporter: CaptureVideoExporter = FfmpegCaptureVideoExporter(),
+    /** Compact only: turns the video into AV1; the reduced live variant is used while [live]. */
+    val compactTranscoder: CaptureCompactVideoTranscoder = FfmpegAv1CompactVideoTranscoder(),
 )
 
-/** Writes a stream recording to a v6 archive. Blocking and interruptible: run it on an IO thread. */
-class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::currentTimeMillis) {
+/**
+ * Writes a stream recording to a v6 archive. Blocking and interruptible: run it on an IO thread. [zstdAvailable] is a test seam:
+ * whether a Compact archive may store its log with zstd (DEFLATE when the native library cannot load). [nowEpochMs] comes last so
+ * `StreamCaptureArchiveExporter { clock }` keeps working.
+ */
+class StreamCaptureArchiveExporter(
+    private val zstdAvailable: () -> Boolean = { CaptureZstd.isAvailable },
+    private val nowEpochMs: () -> Long = System::currentTimeMillis,
+) {
     /**
-     * Saves the recording, or the [StreamArchiveRequest.records] cut of it, as a ZIP at [StreamArchiveRequest.destination], which
-     * must not exist. The archive is built in a hidden staging folder beside the destination and moved into place only when
-     * complete, so a failure or an interrupt leaves neither the destination nor temporary files behind.
+     * Saves the recording, or the [StreamArchiveRequest.records] cut of it, as a ZIP or Compact archive at
+     * [StreamArchiveRequest.destination], which must not exist. The archive is built in a hidden staging folder beside the
+     * destination and moved into place only when complete, so a failure or an interrupt leaves neither the destination nor
+     * temporary files behind.
      */
     fun export(request: StreamArchiveRequest, onStatus: ((String) -> Unit)? = null): CaptureExportResult {
-        require(request.format == CaptureExportFormat.ZIP) { "Only Save ZIP is available; Compact comes in a later phase" }
         val records = request.records
         if (records == null) {
             require(request.range == CaptureRange.ALL && !request.live) { "A range or a live recording is saved as a cut of its records" }
@@ -79,41 +92,88 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
         val span = records?.let { request.index.spanOf(it) }
         val parent = destination.parentFile ?: throw IOException("The capture destination has no folder: $destination")
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create the folder $parent")
-        requireFreeSpace(parent, inputs.payloadBytes(span?.byteCount ?: request.recording.length(), request.includeVideo))
+        // Compact transcodes the video into a second file before the original is dropped, so it needs the video's size once more.
+        val transcodeBytes = if (request.format == CaptureExportFormat.COMPACT && request.includeVideo) inputs.video?.length() ?: 0L else 0L
+        requireFreeSpace(parent, inputs.payloadBytes(span?.byteCount ?: request.recording.length(), request.includeVideo), transcodeBytes)
         val staging = File(parent, "$STAGING_PREFIX${UUID.randomUUID()}")
         Files.createDirectory(staging.toPath())
         try {
             val work = File(staging, "work").also { it.mkdirs() }
-            val staged = if (records != null && span != null) {
+            val raw = if (records != null && span != null) {
                 stageCut(request, inputs, records, span, work, onStatus)
             } else {
                 stageWhole(request, inputs, work, onStatus)
             }
+            val staged = finishStaging(request, inputs, raw, work, onStatus)
+            val compact = request.format == CaptureExportFormat.COMPACT
+            val logCodec = if (compact && zstdAvailable()) CaptureArchiveLogCodec.ZSTD else CaptureArchiveLogCodec.DEFLATE
             val descriptor = describe(request, staged)
             File(work, CAPTURE_DESCRIPTOR_NAME).writeText(descriptor.toJson(), Charsets.UTF_8)
-            writeCapturedWithIndagiumBlurb(work)
-            onStatus?.invoke("Writing ZIP…")
+            writeCapturedWithIndagiumBlurb(work, compact = compact, zstdLog = logCodec == CaptureArchiveLogCodec.ZSTD, logEntryName = descriptor.log.path)
+            onStatus?.invoke(if (compact) "Writing Compact archive…" else "Writing ZIP…")
             val temp = File(staging, ARCHIVE_TEMP_NAME)
-            CaptureArchiveZipWriter.write(work, temp, descriptor)
+            CaptureArchiveZipWriter.write(work, temp, descriptor, logCodec)
             checkNotInterrupted()
             publish(temp, destination)
             return CaptureExportResult(
                 file = destination, logCoveredEndMs = descriptor.logEndMs, videoCoveredEndMs = null, videoActualStartMs = null,
-                message = resultMessage(destination, records, staged.notices),
+                message = resultMessage(destination, records, staged, videoOffered = request.includeVideo && inputs.video != null, logCodec),
             )
         } finally {
             staging.deleteRecursively()
         }
     }
 
-    private fun resultMessage(destination: File, records: IntRange?, notices: List<String>): String {
+    /**
+     * "Saved <name> · <n> records", then for Compact what happened to the video (the Logcat wording), then why a video is missing.
+     * [videoOffered]: the recording has a video the user wanted in the archive.
+     */
+    private fun resultMessage(
+        destination: File,
+        records: IntRange?,
+        staged: StagedStream,
+        videoOffered: Boolean,
+        logCodec: CaptureArchiveLogCodec,
+    ): String {
         val saved = if (records == null) {
             "Saved ${destination.name}"
         } else {
             val count = records.count()
             "Saved ${destination.name} · $count ${if (count == 1) "record" else "records"}"
         }
-        return (listOf(saved) + notices).joinToString(" · ")
+        val outcome = staged.compactOutcome
+        // A video that is missing for a stated reason (a live MP4, a failed cut) is not also "without usable coverage".
+        val compactNote = outcome?.let { compactMessage(it, videoUnavailableForRange = videoOffered && staged.video == null && staged.notices.isEmpty()) }
+        val message = (listOfNotNull(saved, compactNote) + staged.notices).joinToString(" · ")
+        return if (outcome != null && logCodec == CaptureArchiveLogCodec.DEFLATE) message + ZSTD_UNAVAILABLE_NOTE else message
+    }
+
+    /**
+     * Compact: replaces the staged video with the one that ships ([chooseCompactVideo]). Then writes the notes, so their video
+     * frames point at the entry that ships. AV1 keeps the frame timestamps, so no time or position changes.
+     */
+    private fun finishStaging(
+        request: StreamArchiveRequest,
+        inputs: StreamExportInputs,
+        staged: StagedStream,
+        work: File,
+        onStatus: ((String) -> Unit)?,
+    ): StagedStream {
+        var result = staged
+        if (request.format == CaptureExportFormat.COMPACT) {
+            val original = staged.video
+            val choice = chooseCompactVideo(
+                request.compactTranscoder, original?.let { resolveSafe(work, it.path) }, work, COMPACT_STREAM_VIDEO_ENTRY, onStatus, request.live,
+            )
+            checkNotInterrupted()
+            val shipped = when {
+                choice.file == null || choice.entryName == null -> null
+                choice.shipsOriginalVideo -> original
+                else -> asset(choice.entryName, choice.file)
+            }
+            result = result.copy(video = shipped, compactOutcome = choice.outcome)
+        }
+        return result.copy(notes = writeNotes(request.notes, inputs, result.video?.path, result.noteWindow, result.noteOffsetMs, work))
     }
 
     private fun publish(temp: File, destination: File) {
@@ -136,11 +196,10 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
             onStatus?.invoke("Copying the video…")
             copyAsset(source, work, requireNotNull(videoEntry))
         }
-        val notes = writeNotes(request.notes, inputs, videoEntry, if (videoEntry == null) null else 0L..Long.MAX_VALUE, 0L, work)
         return StagedStream(
-            log = log, profile = profile, timing = timing, video = video, notes = notes, recordCount = request.index.size,
+            log = log, profile = profile, timing = timing, video = video, notes = null, recordCount = request.index.size,
             coverage = StreamCoverage.of(request.index), videoStartEpochMs = request.manifest.videoStartEpochMs.takeIf { video != null },
-            videoDurationMs = null, notices = emptyList(),
+            videoDurationMs = null, notices = emptyList(), noteWindow = if (video == null) null else 0L..Long.MAX_VALUE, noteOffsetMs = 0L,
         )
     }
 
@@ -171,14 +230,12 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
         }
         val clip = videoCut.clip
         val video = if (clip != null && videoEntry != null) asset(videoEntry, resolveSafe(work, videoEntry)) else null
-        val notes = writeNotes(
-            request.notes, inputs, videoEntry.takeIf { video != null }, clip?.let { it.actualStartMs..it.coveredEndMs }, clip?.actualStartMs ?: 0L, work,
-        )
         return StagedStream(
-            log = log, profile = profile, timing = timing, video = video, notes = notes, recordCount = records.count(),
+            log = log, profile = profile, timing = timing, video = video, notes = null, recordCount = records.count(),
             coverage = StreamCoverage(span.startEpochMs, span.endEpochMs),
             videoStartEpochMs = if (clip != null && videoStart != null) videoStart + clip.actualStartMs else null,
             videoDurationMs = clip?.durationMs, notices = listOfNotNull(videoCut.note),
+            noteWindow = clip?.let { it.actualStartMs..it.coveredEndMs }, noteOffsetMs = clip?.actualStartMs ?: 0L,
         )
     }
 
@@ -257,15 +314,16 @@ class StreamCaptureArchiveExporter(private val nowEpochMs: () -> Long = System::
         return asset(STREAM_NOTES_ENTRY, target)
     }
 
-    private fun requireFreeSpace(parent: File, payloadBytes: Long) {
-        val required = if (payloadBytes > (Long.MAX_VALUE - EXPORT_RESERVE_BYTES) / 2) Long.MAX_VALUE else 2 * payloadBytes + EXPORT_RESERVE_BYTES
+    private fun requireFreeSpace(parent: File, payloadBytes: Long, extraBytes: Long) {
+        val limit = (Long.MAX_VALUE - EXPORT_RESERVE_BYTES - extraBytes) / 2
+        val required = if (payloadBytes > limit) Long.MAX_VALUE else 2 * payloadBytes + extraBytes + EXPORT_RESERVE_BYTES
         val usable = parent.usableSpace
         if (usable < required) throw IOException("Not enough free space to save the recording (need $required bytes, have $usable bytes)")
     }
 }
 
 /** Everything the descriptor needs to know about what was staged. */
-private class StagedStream(
+private data class StagedStream(
     val log: CaptureArchiveAsset,
     val profile: CaptureArchiveAsset,
     val timing: CaptureArchiveAsset?,
@@ -279,6 +337,12 @@ private class StagedStream(
     val videoDurationMs: Long?,
     /** Appended to the result message: why the archive has no video. */
     val notices: List<String>,
+    /** The part of the video's own timeline the notes' frames may point at; null when the archive has no video. */
+    val noteWindow: LongRange?,
+    /** Subtracted from a frame's position: where the clip starts in the video's own timeline. */
+    val noteOffsetMs: Long,
+    /** Compact only: what became of the video ([CompactVideoOutcome.NO_VIDEO] without one); null for a ZIP. */
+    val compactOutcome: CompactVideoOutcome? = null,
 )
 
 private fun Annotations.isEmpty(): Boolean =

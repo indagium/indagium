@@ -1,5 +1,6 @@
 package com.indagium.ui
 
+import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.CaptureRange
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCutSupport
@@ -26,6 +27,7 @@ internal data class StreamSnapshotChoice(
     val explicitStartMs: Long? = null,
     val explicitEndMs: Long? = null,
     val includeVideo: Boolean = true,
+    val format: CaptureExportFormat = CaptureExportFormat.ZIP,
 )
 
 /** The first and last selected rows' source lines and storage times: all [resolveStreamSnapshot] needs from the tab's selection. */

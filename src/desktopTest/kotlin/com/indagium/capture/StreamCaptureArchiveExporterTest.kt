@@ -245,7 +245,7 @@ class StreamCaptureArchiveExporterTest {
     }
 
     @Test
-    fun anUnsupportedRangeOrFormatIsRefusedBeforeAnythingIsWritten() {
+    fun aRangeWithoutItsRecordsIsRefusedBeforeAnythingIsWritten() {
         val root = files.newFolder()
         val recording = File(root, "script-capture.log").apply { writeText("alpha\n") }
         val manifest = manifest(StreamCaptureKind.SCRIPT, recording, plainProfile())
@@ -254,9 +254,6 @@ class StreamCaptureArchiveExporterTest {
 
         assertFailsWith<IllegalArgumentException> {
             exporter.export(request(recording, manifest, plainProfile(), index, destination).copy(range = CaptureRange.LAST_FIVE))
-        }
-        assertFailsWith<IllegalArgumentException> {
-            exporter.export(request(recording, manifest, plainProfile(), index, destination).copy(format = CaptureExportFormat.COMPACT))
         }
         assertFalse(destination.exists())
         assertEquals(listOf("script-capture.log"), root.list().orEmpty().toList())

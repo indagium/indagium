@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
+import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCutSupport
 import com.indagium.capture.streamCutSupport
@@ -111,6 +112,7 @@ internal class StreamSnapshotForm {
     var startText by mutableStateOf("00:00")
     var endText by mutableStateOf("00:00")
     var includeVideo by mutableStateOf(true)
+    var format by mutableStateOf(CaptureExportFormat.ZIP)
 
     val minutes: Int get() = parseCaptureSnapshotMinutes(minutesText)
 
@@ -123,6 +125,7 @@ internal class StreamSnapshotForm {
         explicitStartMs = parseCaptureElapsed(startText),
         explicitEndMs = parseCaptureElapsed(endText),
         includeVideo = includeVideo,
+        format = format,
     )
 
     private fun minutesToMs(text: String): Long = (text.toLongOrNull()?.coerceAtLeast(0L) ?: 0L) * MILLIS_PER_MINUTE
@@ -147,8 +150,9 @@ private class StreamSnapshotAvailability(
 }
 
 /**
- * The snapshot popover of a DLT or script recording: the same range choices, wording and order as `CaptureSnapshotPopover`,
- * without Compact and the Logcat preview. It saves the chosen range as a ZIP, live or after Stop.
+ * The snapshot popover of a DLT or script recording: the same range choices, format choices, wording and order as
+ * `CaptureSnapshotPopover`, without the Logcat preview and Extract. It saves the chosen range as a ZIP or Compact archive, live or
+ * after Stop.
  */
 @Composable
 internal fun StreamSnapshotPopover(
@@ -199,6 +203,7 @@ internal fun StreamSnapshotPopover(
             ) {
                 StreamRangeSection(form, availability, onReturnFocus)
                 StreamRangeFields(form, availability)
+                StreamFormatSection(form, onReturnFocus)
                 StreamVideoSection(form, availability, onReturnFocus)
                 StreamDestinationSection(state, tab, onReturnFocus)
                 state.streamCaptureRecordingOwner(tab)?.let { CaptureExportStatusLine(state, it, onReturnFocus) }
@@ -373,6 +378,44 @@ private fun streamWindowValid(form: StreamSnapshotForm, durationMs: Long): Boole
     return bounds.first >= 0L && bounds.second > bounds.first && bounds.first < durationMs
 }
 
+/** The Format choice, worded as the Logcat popover's: ZIP with the original video, or Compact with a zstd log and AV1 video. */
+@Composable
+private fun StreamFormatSection(form: StreamSnapshotForm, onReturnFocus: () -> Unit) {
+    val colors = tc()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        AppText("Format", color = colors.td, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        RadioRow(
+            selected = form.format == CaptureExportFormat.ZIP,
+            onSelect = {
+                form.format = CaptureExportFormat.ZIP
+                onReturnFocus()
+            },
+            modifier = Modifier.tagged("stream-snapshot-format-zip"),
+        ) {
+            AppText("ZIP · original video", color = colors.ts, fontSize = 11.sp)
+        }
+        RadioRow(
+            selected = form.format == CaptureExportFormat.COMPACT,
+            onSelect = {
+                form.format = CaptureExportFormat.COMPACT
+                onReturnFocus()
+            },
+            modifier = Modifier.tagged("stream-snapshot-format-compact"),
+        ) {
+            AppText("Indagium Compact (.ind) · zstd log + AV1", color = colors.ts, fontSize = 11.sp)
+        }
+        if (form.format == CaptureExportFormat.COMPACT) {
+            AppText(
+                "Smaller log (zstd) and AV1 video when it is smaller; otherwise the original video is kept. " +
+                    "Existing AV1 is copied. AV1 playback uses software decoding. " +
+                    "Opens in Indagium; use ZIP for other tools.",
+                color = colors.td,
+                fontSize = 10.sp,
+            )
+        }
+    }
+}
+
 @Composable
 private fun StreamVideoSection(form: StreamSnapshotForm, availability: StreamSnapshotAvailability, onReturnFocus: () -> Unit) {
     val colors = tc()
@@ -443,7 +486,7 @@ private fun StreamSnapshotActions(
         } else {
             DialogActionButton("Cancel", active = false) { onDismiss() }
             Box(Modifier.tagged("stream-snapshot-save", canSave)) {
-                DialogActionButton("Save ZIP", active = true, enabled = canSave) {
+                DialogActionButton(if (form.format == CaptureExportFormat.COMPACT) "Save Compact" else "Save ZIP", active = true, enabled = canSave) {
                     state.saveStreamCaptureSnapshot(tab.id, form.choice(), openAfter = false)
                     onReturnFocus()
                 }

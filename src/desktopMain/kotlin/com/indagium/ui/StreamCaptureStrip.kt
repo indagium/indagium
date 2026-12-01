@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.model.LogTab
 import com.indagium.update.revealInFileManager
@@ -36,7 +37,7 @@ import java.io.File
 /**
  * The strip of a DLT or script capture tab. While recording: the status, the optional reset, Save snapshot and Stop. Once stopped
  * (or restored after a restart, or found interrupted) with a recording manifest beside the file: the status, Save snapshot,
- * Save ZIP and Open folder. Under them the same saved / already saved / error / cancel line a Logcat save shows. The manifest is
+ * Save ZIP, Save Compact and Open folder. Under them the same saved / already saved / error / cancel line a Logcat save shows. The manifest is
  * read off the UI thread.
  */
 @Composable
@@ -114,15 +115,28 @@ private fun StreamSnapshotButton(
 private fun StreamSaveButtons(state: AppState, tab: LogTab, manifest: StreamCaptureManifest?, onReturnFocus: () -> Unit) {
     val owner = state.streamCaptureExportOwner(tab, manifest)
     val saving = state.captureExportBusy && owner != null && state.captureExportOwner == owner
+    val enabled = state.canSaveStreamCapture(tab, manifest) && !state.captureExportBusy
     ToolbarBtn(
         label = if (saving) "Saving…" else "Save ZIP",
         icon = Icons.Outlined.Save,
         tooltip = "Save the complete recording as a ZIP archive",
-        enabled = state.canSaveStreamCapture(tab, manifest) && !state.captureExportBusy,
+        enabled = enabled,
         modifier = Modifier.height(30.dp).testTag("capture-stream-save-zip"),
         contentPadding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
         onClick = {
-            state.saveStreamCaptureZip(tab.id)
+            state.saveStreamCaptureWhole(tab.id, CaptureExportFormat.ZIP)
+            onReturnFocus()
+        },
+    )
+    ToolbarBtn(
+        label = if (saving) "Saving…" else "Save Compact",
+        icon = Icons.Outlined.Save,
+        tooltip = "Save the complete recording as Indagium Compact (.ind, zstd log + AV1)",
+        enabled = enabled,
+        modifier = Modifier.height(30.dp).testTag("capture-stream-save-compact"),
+        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 4.dp),
+        onClick = {
+            state.saveStreamCaptureWhole(tab.id, CaptureExportFormat.COMPACT)
             onReturnFocus()
         },
     )

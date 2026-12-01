@@ -363,10 +363,9 @@ class StreamCaptureArchiveExporterCutTest {
         attempt { it.copy(records = IntRange.EMPTY) }
         attempt { it.copy(records = -1..1) }
         attempt { it.copy(records = 0..2) }
-        // A range needs its records; a live recording is only ever a cut; Compact is a later phase.
+        // A range needs its records; a live recording is only ever a cut.
         attempt { it.copy(range = CaptureRange.LAST_FIVE) }
         attempt { it.copy(live = true) }
-        attempt { it.copy(records = 0..1, format = CaptureExportFormat.COMPACT) }
 
         assertFalse(destination.exists())
         assertEquals(listOf("dlt-capture.dlt"), root.list().orEmpty().toList())
