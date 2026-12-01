@@ -121,8 +121,8 @@ internal const val CAPTURE_STRIP_HEIGHT_DP = 48
 
 // Fits the snapshot dialog's three DialogActionButtons (132dp each, from Dialogs.kt) plus its own
 // 20dp side padding and the 8dp gaps the centered action row uses between them.
-private val CAPTURE_SNAPSHOT_POPOVER_WIDTH = 480.dp
-private val CAPTURE_SNAPSHOT_POPOVER_MAX_HEIGHT = 680.dp
+internal val CAPTURE_SNAPSHOT_POPOVER_WIDTH = 480.dp
+internal val CAPTURE_SNAPSHOT_POPOVER_MAX_HEIGHT = 680.dp
 private const val CAPTURE_DIAGNOSTICS_ROW_LIMIT = 6
 private const val CAPTURE_PREVIEW_REFRESH_INTERVAL_MS = 1_000L
 private const val CAPTURE_BYTES_PER_KIB = 1024L
@@ -132,7 +132,7 @@ internal const val CAPTURE_MILLIS_PER_SECOND = 1_000L
 internal const val CAPTURE_SECONDS_PER_MINUTE = 60L
 internal const val CAPTURE_SECONDS_PER_HOUR = 3_600L
 private const val CAPTURE_MAX_CLOCK_FIELD = 59
-private const val CAPTURE_DEFAULT_PLAYHEAD_WINDOW_MS = 5L * 60_000L
+internal const val CAPTURE_DEFAULT_PLAYHEAD_WINDOW_MS = 5L * 60_000L
 
 /** Right-aligns the panel to its trigger, keeps a gap, and flips above only when needed. */
 internal class CaptureSnapshotPopupPositionProvider(

@@ -5727,6 +5727,16 @@ class AppState(
     /** Saves the whole recording behind [tabId] as a ZIP archive in the Save ZIP folder; progress and result go through the export status. */
     internal fun saveStreamCaptureZip(tabId: String) = streamCaptureSaves.saveZip(tabId)
 
+    /**
+     * Saves the range [choice] picks of the recording behind [tabId] (live or stopped) as a ZIP archive, and opens it afterwards
+     * with [openAfter]. A choice that selects nothing reports an error line instead of writing a file.
+     */
+    internal fun saveStreamCaptureSnapshot(tabId: String, choice: StreamSnapshotChoice, openAfter: Boolean) =
+        streamCaptureSaves.saveSnapshot(tabId, choice, openAfter)
+
+    /** The owner id of the tab's stream save status, whether or not its manifest has been read yet; null without a recording file. */
+    internal fun streamCaptureRecordingOwner(tab: LogTab): String? = streamCaptureSaves.ownerFor(tab)
+
     /** The opened archive's decoded files "Extract from this archive" copies from; null for a tab not opened from one. */
     internal fun captureExtractSourceFor(tabId: String): CaptureExtractSource? = observedImportedSnapshot(tabId)?.extractSource
 
@@ -6201,7 +6211,11 @@ class AppState(
             publishStreamCapture(capture, file, originLauncherId, originGroupId)
             recording = file
             writeRecordingManifest(file)
-            if (plan.output == StreamCaptureOutput.LIVE_TEXT) receiptWriter = openReceiptWriter(file)
+            if (plan.output == StreamCaptureOutput.LIVE_TEXT) {
+                receiptWriter = openReceiptWriter(file)
+                // Named while recording, so a live snapshot (which reads the manifest as it is on disk) can use the timing.
+                receiptWriter?.let { writer -> writeManifest(file, update = true) { it.copy(lineTimingFileName = writer.file.name) } }
+            }
             val configuration = capture.video
             if (configuration != null && !plan.isStopping()) startVideo(configuration, file)
             if (plan.output == StreamCaptureOutput.LIVE_TEXT) {
@@ -6237,6 +6251,10 @@ class AppState(
             val message = try {
                 val recorder = ScriptVideoCapture.start(configuration, file)
                 video = recorder
+                // Provisional until Stop writes the final values: a live snapshot cuts the growing video from the manifest.
+                writeManifest(file, update = true) {
+                    it.copy(videoFileName = recorder.file.name, videoStartEpochMs = recorder.launchedAtEpochMs)
+                }
                 videoStorageMonitor = ioScope.launch {
                     while (isActive && !plan.isStopping()) {
                         val reason = recorder.storageLimitMessage(file, plan.limits)

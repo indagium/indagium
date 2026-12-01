@@ -1,0 +1,380 @@
+package com.indagium.ui
+
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import com.indagium.capture.CaptureArchiveReader
+import com.indagium.capture.CaptureExportResult
+import com.indagium.capture.CaptureScript
+import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.ScriptLogReceiptTiming
+import com.indagium.capture.ScriptVideoConfiguration
+import com.indagium.capture.StreamCaptureManifest
+import com.indagium.capture.StreamCaptureState
+import com.indagium.dltTestFrame
+import com.indagium.model.LogFieldRole
+import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogFormatProfile
+import com.indagium.model.LogTab
+import com.indagium.model.TabContentState
+import com.indagium.video.VideoPlayerController
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val SAVE_WAIT_MS = 20_000L
+private const val OPEN_WAIT_MS = 20_000L
+private const val RECORD_WAIT_MS = 8_000L
+private const val STOP_WAIT_MS = 10_000L
+private const val LATER_FRAME_GAP_MS = 60L
+private const val PLAYHEAD_WINDOW_MS = 300L
+
+/** Saving a range of a DLT or script recording, live and stopped, without the popover: what the archive holds and what the manifest keeps. */
+@OptIn(ExperimentalTestApi::class)
+class StreamSnapshotTest {
+    @get:Rule val rule = createComposeRule()
+
+    @get:Rule val files = TemporaryFolder()
+
+    @Test
+    fun aLiveDltSnapshotHoldsExactlyTheFramesSoFarAndTheCaptureKeepsRunning() {
+        val directory = files.newFolder()
+        val state = appFor(directory)
+        val address = InetAddress.getByName("127.0.0.1")
+        try {
+            ServerSocket(0, 1, address).use { server ->
+                server.soTimeout = 5_000
+                val tabId = requireNotNull(state.startDltCaptureTab(address.hostAddress, server.localPort))
+                server.accept().use { peer ->
+                    peer.getOutputStream().write(dltTestFrame("Frame one") + dltTestFrame("Frame two") + dltTestFrame("Frame three"))
+                    peer.getOutputStream().flush()
+                    rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 3 }
+
+                    val zip = save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.ALL)).file
+
+                    assertEquals(tabId, state.manualCaptureTabId, "the capture is still running")
+                    assertTrue(requireNotNull(state.tab(tabId)).tailing)
+                    assertEquals(listOf("Frame one", "Frame two", "Frame three"), openAndWait(state, zip).logData.map { it.msg })
+                    peer.getOutputStream().write(dltTestFrame("Frame four"))
+                    peer.getOutputStream().flush()
+                    rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 4 }
+                    assertEquals("Frame four", requireNotNull(state.tab(tabId)).logData.last().msg)
+                    state.stopStreamCaptureTab(tabId)
+                    rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+                }
+            }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun sinceLastSaveTwiceLiveSavesOnlyTheFramesThatArrivedAfterTheFirstSave() {
+        val directory = files.newFolder()
+        val state = appFor(directory)
+        val address = InetAddress.getByName("127.0.0.1")
+        try {
+            ServerSocket(0, 1, address).use { server ->
+                server.soTimeout = 5_000
+                val tabId = requireNotNull(state.startDltCaptureTab(address.hostAddress, server.localPort))
+                server.accept().use { peer ->
+                    peer.getOutputStream().write(dltTestFrame("Early one") + dltTestFrame("Early two"))
+                    peer.getOutputStream().flush()
+                    rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 2 }
+                    val choice = StreamSnapshotChoice(SnapshotRangeChoice.SINCE_SAVE)
+
+                    val first = save(state, tabId, choice).file
+                    Thread.sleep(LATER_FRAME_GAP_MS)
+                    peer.getOutputStream().write(dltTestFrame("Late one") + dltTestFrame("Late two"))
+                    peer.getOutputStream().flush()
+                    rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 4 }
+                    val second = save(state, tabId, choice).file
+
+                    assertNotEquals(first.name, second.name)
+                    assertEquals(listOf("Early one", "Early two"), openAndWait(state, first).logData.map { it.msg })
+                    assertEquals(listOf("Late one", "Late two"), openAndWait(state, second).logData.map { it.msg })
+                    val manifest = requireNotNull(StreamCaptureManifest.read(StreamCaptureManifest.fileFor(File(requireNotNull(state.tab(tabId)?.sourcePath)))))
+                    assertEquals(2, manifest.exportCounter)
+                    assertNotNull(manifest.saveCursorEpochMs)
+                    state.stopStreamCaptureTab(tabId)
+                    rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+                }
+            }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aStoppedCsvRecordingSavesTheRecordsOfTheSelectedRows() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "csv.sh").apply { writeText("printf 'time,message\\n1,alpha\\n2,bravo\\n3,charlie\\n4,delta\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            val csv = LogFormatProfile(
+                id = "snapshot-csv", name = "Snapshot CSV", engine = LogFormatEngine.CSV, hasHeader = true,
+                fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+            )
+            state.updateSettings { it.copy(customLogFormatProfiles = it.customLogFormatProfiles + csv) }
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("csv", "CSV logs", CaptureScript(logs.path), csv.id))
+            val tabId = requireNotNull(state.startScriptCaptureTab("csv"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 4 }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            val rows = requireNotNull(state.tab(tabId)).logData
+            state.setSelectedRows(tabId, listOf(rows[1].id, rows[2].id))
+
+            val zip = save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.SELECTION)).file
+
+            val opened = openAndWait(state, zip)
+            assertEquals(listOf("bravo", "charlie"), opened.logData.map { it.msg })
+            assertEquals("snapshot-csv", opened.logFormatProfileId)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aroundThePlayheadOfAStoppedRecordingWithVideoKeepsOnlyTheRowsInTheWindowAndAClip() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        writeVideoScripts(directory, waitForStop = true)
+        val logs = File(directory, "rows.sh").apply {
+            writeText("printf 'row one\\n'\nsleep 1.2\nprintf 'row two\\n'\nsleep 1.2\nprintf 'row three\\n'\nexec sleep 30\n")
+        }
+        val player = PositionedVideoController()
+        val state = appFor(directory, player)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("rows", "Timed rows", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(File(directory, "video.sh").path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("rows"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 3 }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            val tab = requireNotNull(state.tab(tabId))
+            assertNotNull(tab.attachedVideo)
+            val manifest = requireNotNull(state.streamCaptureManifestFor(tab))
+            val timingFile = File(File(requireNotNull(tab.sourcePath)).parentFile, requireNotNull(manifest.lineTimingFileName))
+            val timing = requireNotNull(ScriptLogReceiptTiming.read(timingFile))
+            // The player sits on the second row.
+            player.positionMs = requireNotNull(timing.epochMillis(2)) - requireNotNull(manifest.videoStartEpochMs)
+            assertNotNull(state.videoController(tabId))
+
+            val choice = StreamSnapshotChoice(SnapshotRangeChoice.AROUND_PLAYHEAD, beforeMs = PLAYHEAD_WINDOW_MS, afterMs = PLAYHEAD_WINDOW_MS)
+            val zip = save(state, tabId, choice).file
+
+            assertEquals(listOf("row two"), openAndWait(state, zip).logData.map { it.msg })
+            CaptureArchiveReader.open(zip, File(directory, "reader-cache")).use { imported ->
+                assertNotNull(imported.descriptor.video, "the clip around the second row is in the archive")
+                assertTrue(requireNotNull(imported.videoFile).length() > 0)
+            }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aLiveSnapshotOfAnMp4RecordingIsLogOnlyAndSaysWhy() {
+        val (zip, result) = liveVideoSnapshot(CaptureVideoContainer.MP4)
+
+        assertTrue(result.message.contains("Video is included after Stop"), result.message)
+        CaptureArchiveReader.open(zip, File(zip.parentFile.parentFile, "reader-cache")).use { assertNull(it.descriptor.video) }
+    }
+
+    @Test
+    fun aLiveSnapshotOfAnMkvRecordingContainsAClipOfTheGrowingVideo() {
+        val (zip, result) = liveVideoSnapshot(CaptureVideoContainer.MKV)
+
+        assertTrue(!result.message.contains("Video"), result.message)
+        CaptureArchiveReader.open(zip, File(zip.parentFile.parentFile, "reader-cache")).use { imported ->
+            assertNotNull(imported.descriptor.video)
+            assertTrue(requireNotNull(imported.videoFile).length() > 0)
+        }
+    }
+
+    @Test
+    fun theStoppedManifestKeepsTheCursorAndCounterALiveSnapshotSet() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "plain.sh").apply { writeText("printf 'one\\ntwo\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("plain", "Plain logs", CaptureScript(logs.path), "plain-text"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("plain"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 2 }
+            val manifestFile = StreamCaptureManifest.fileFor(File(requireNotNull(state.tab(tabId)?.sourcePath)))
+            save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.ALL))
+            val live = requireNotNull(StreamCaptureManifest.read(manifestFile))
+            assertEquals(1, live.exportCounter)
+            val cursor = requireNotNull(live.saveCursorEpochMs)
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+
+            val stopped = requireNotNull(StreamCaptureManifest.read(manifestFile))
+            assertEquals(StreamCaptureState.STOPPED, stopped.state)
+            assertEquals(1, stopped.exportCounter)
+            assertEquals(cursor, stopped.saveCursorEpochMs)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aSnapshotThatSelectsNothingReportsItAndWritesNoFile() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "plain.sh").apply { writeText("printf 'one\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("plain", "Plain logs", CaptureScript(logs.path), "plain-text"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("plain"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 1 }
+
+            state.saveStreamCaptureSnapshot(tabId, StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), openAfter = false)
+            rule.waitUntil(SAVE_WAIT_MS) { !state.captureExportBusy && state.captureExportError != null }
+
+            assertEquals("Nothing to save in this range", state.captureExportError)
+            assertTrue(zipFolder(directory).list().orEmpty().isEmpty(), "no archive or staging folder is left")
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aLiveSnapshotOfAJsonMetadataRecordingIsRefusedUntilStop() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "json.sh").apply { writeText("printf '{\"message\":\"hello\"}\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("json", "JSON logs", CaptureScript(logs.path), "metadata-json"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("json"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.sourcePath?.let { File(it).length() > 0 } == true }
+
+            state.saveStreamCaptureSnapshot(tabId, StreamSnapshotChoice(SnapshotRangeChoice.ALL), openAfter = false)
+            rule.waitUntil(SAVE_WAIT_MS) { !state.captureExportBusy && state.captureExportError != null }
+
+            assertEquals("This format can be saved when the capture stops", state.captureExportError)
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            val zip = save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.ALL)).file
+            assertTrue(zip.isFile)
+        } finally {
+            state.close()
+        }
+    }
+
+    /** Records a plain-text capture whose video script writes its file at once, snapshots it live, stops, and returns the archive. */
+    private fun liveVideoSnapshot(container: CaptureVideoContainer): Pair<File, CaptureExportResult> {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        writeVideoScripts(directory, waitForStop = false)
+        // Two rows a second apart: a video window has to span at least one frame to hold any video.
+        val logs = File(directory, "rows.sh").apply { writeText("printf 'live row\\n'\nsleep 1\nprintf 'second live row\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("rows", "Live rows", CaptureScript(logs.path), "plain-text"))
+            val video = CaptureScript(File(directory, "video.sh").path)
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", video, container = container))
+            val tabId = requireNotNull(state.startScriptCaptureTab("rows"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 2 }
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            // The manifest names the video while recording, and the script has written it.
+            rule.waitUntil(RECORD_WAIT_MS) {
+                val name = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))?.videoFileName
+                name != null && File(recording.parentFile, name).length() > 0
+            }
+
+            val result = save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.ALL))
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            return result.file to result
+        } finally {
+            state.close()
+        }
+    }
+
+    private fun writeVideoScripts(directory: File, waitForStop: Boolean) {
+        File(directory, "sample.mkv").writeBytes(requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() })
+        val copy = "cp sample.mkv \"${'$'}{1#--output=}\"\n"
+        File(directory, "video.sh").writeText(if (waitForStop) "IFS= read -r stop\n$copy" else "${copy}IFS= read -r stop\n")
+    }
+
+    /** Saves [choice] from the live or stopped tab and returns the finished export. */
+    private fun save(state: AppState, tabId: String, choice: StreamSnapshotChoice): CaptureExportResult {
+        state.saveStreamCaptureSnapshot(tabId, choice, openAfter = false)
+        rule.waitUntil(SAVE_WAIT_MS) { !state.captureExportBusy && (state.captureExportResult != null || state.captureExportError != null) }
+        assertNull(state.captureExportError)
+        val result = requireNotNull(state.captureExportResult)
+        assertTrue(result.file.isFile, "the archive exists: ${result.file}")
+        return result
+    }
+
+    private fun openAndWait(state: AppState, zip: File): LogTab {
+        val openedId = state.openCaptureFile(zip)
+        rule.waitUntil(OPEN_WAIT_MS) { state.tab(openedId)?.let { it.contentState == TabContentState.LOADED && it.logData.isNotEmpty() } == true }
+        return requireNotNull(state.tab(openedId))
+    }
+
+    private fun zipFolder(directory: File) = File(directory, "zips")
+
+    private fun appFor(directory: File, player: VideoPlayerController? = null) = AppState(
+        autosaveFile = File(directory, "workspace.cache"), autoExportNotes = false,
+        archiveCacheDir = File(directory, "cache"), notesDir = File(directory, "notes"),
+        videoControllerFactory = { path -> player ?: com.indagium.video.defaultVideoPlayerController(path) },
+    ).apply {
+        updateSettings {
+            it.copy(
+                captureSessionsDir = directory.absolutePath,
+                captureZipDir = zipFolder(directory).absolutePath,
+                captureSettings = it.captureSettings.copy(freeSpaceReserveBytes = 0),
+            )
+        }
+    }
+}
+
+/** A player that reports whatever position a test sets and decodes nothing. */
+private class PositionedVideoController : VideoPlayerController {
+    override val currentFrame: ImageBitmap? = null
+    override var positionMs: Long = 0L
+    override val durationMs: Long = 6_000L
+    override val isPlaying: Boolean = false
+    override val volume: Float = 1f
+    override val isMuted: Boolean = false
+    override val error: String? = null
+
+    override fun play() = Unit
+
+    override fun pause() = Unit
+
+    override fun seek(ms: Long) {
+        positionMs = ms
+    }
+
+    override fun setRate(rate: Float) = Unit
+
+    override fun setVolume(volume: Float) = Unit
+
+    override fun setMuted(muted: Boolean) = Unit
+
+    override fun grabCurrentFrame(): ByteArray? = null
+
+    override fun grabFrameAt(ms: Long): ByteArray? = null
+
+    override fun close() = Unit
+}

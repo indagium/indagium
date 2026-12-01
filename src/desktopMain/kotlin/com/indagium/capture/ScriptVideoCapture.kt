@@ -11,10 +11,12 @@ private const val STDERR_DRAIN_JOIN_MS = 250L
 
 internal class ScriptVideoCapture private constructor(
     private val process: Process,
-    private val file: File,
+    /** The video file the script writes; it exists once the script has started writing. */
+    val file: File,
     private val stopInput: String,
     private val firstFrameTimeFile: File,
-    private val launchedAtEpochMs: Long,
+    /** Host time the script was launched: the video's provisional start until the first frame time is known. */
+    val launchedAtEpochMs: Long,
 ) {
     private val diagnostics = ByteArrayOutputStream()
     private val stderr = thread(name = "capture-video-stderr", isDaemon = true) {

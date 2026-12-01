@@ -32,10 +32,11 @@ private const val STREAM_DEVICE_STATE = "stream"
  */
 internal class StreamCaptureSaves(private val appState: AppState) {
     /** The id this tab's save reports its status under; null for a tab without a recording manifest. */
-    fun exportOwnerFor(tab: LogTab, manifest: StreamCaptureManifest? = appState.streamCaptureManifestFor(tab)): String? {
-        if (manifest == null) return null
-        return tab.sourcePath?.let { OWNER_PREFIX + File(it).absolutePath }
-    }
+    fun exportOwnerFor(tab: LogTab, manifest: StreamCaptureManifest? = appState.streamCaptureManifestFor(tab)): String? =
+        if (manifest == null) null else ownerFor(tab)
+
+    /** Like [exportOwnerFor] without reading the manifest: a recording that is still being written may not have one yet. */
+    fun ownerFor(tab: LogTab): String? = tab.sourcePath?.takeIf { '!' !in it }?.let { OWNER_PREFIX + File(it).absolutePath }
 
     /**
      * True when the tab has a manifest and is not the capture being recorded. A STOPPED recording can always be saved; one still
@@ -68,7 +69,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
                 report.error("The recording's log format profile could not be read")
                 return@launchCaptureExportJob
             }
-            val destination = destinationFor(recording, manifest)
+            val destination = destinationFor(recording, manifest, CaptureRange.ALL)
             if (destination.exists()) {
                 report.warning(CaptureExportWarning("Already saved: ${destination.name}", destination))
                 return@launchCaptureExportJob
@@ -87,11 +88,41 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         }
     }
 
-    /** The Save ZIP folder (or, when none is configured, the recording's own folder) and the file name the capture settings render. */
-    private fun destinationFor(recording: File, manifest: StreamCaptureManifest): File {
+    /**
+     * Saves the range [choice] picks of the recording behind [tabId] as a ZIP, while it is still being recorded or after Stop,
+     * and opens the archive afterwards with [openAfter]. The save advances the manifest's "since last save" cursor and file name
+     * counter. A click that finds nothing to save, or another export running, does nothing.
+     */
+    fun saveSnapshot(tabId: String, choice: StreamSnapshotChoice, openAfter: Boolean) {
+        val tab = appState.tab(tabId) ?: return
+        val owner = ownerFor(tab) ?: return
+        val live = tab.tailing && appState.manualCaptureTabId == tabId
+        if (!live && !canSave(tab)) return
+        val request = StreamSnapshotRequest(
+            recording = File(tab.sourcePath ?: return),
+            choice = choice,
+            live = live,
+            openAfter = openAfter,
+            // Taken at click time, like Logcat: the notes, the rows and the selection as the user sees them now.
+            notes = appState.laneTabNotes(tabId),
+            rows = tab.logData,
+            selected = tab.selected,
+            pinnedProfile = appState.pinnedLogFormatProfile(tabId),
+            playheadVideoMs = appState.existingVideoPositionMs(tabId),
+        )
+        appState.launchCaptureExportJob(owner, "Saving ZIP…", "stream capture export", "Stream capture export failed") { report ->
+            StreamSnapshotSave(appState, this, request).run(report)
+        }
+    }
+
+    /**
+     * The Save ZIP folder (or, when none is configured, the recording's own folder) and the file name the capture settings render
+     * for [range] and the manifest's export counter, so successive snapshots of one recording never collide.
+     */
+    internal fun destinationFor(recording: File, manifest: StreamCaptureManifest, range: CaptureRange): File {
         val settings = appState.settings.captureSettings
         val device = CaptureDevice(serial = manifest.endpoint ?: manifest.title, state = STREAM_DEVICE_STATE, model = manifest.title)
-        val filename = renderCaptureFilename(settings.filenameTemplate, device, manifest.startedEpochMs, CaptureRange.ALL, 0, settings.label)
+        val filename = renderCaptureFilename(settings.filenameTemplate, device, manifest.startedEpochMs, range, manifest.exportCounter, settings.label)
         return File(appState.effectiveCaptureZipDir(fallback = recording.absoluteFile.parentFile), filename)
     }
 }

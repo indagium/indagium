@@ -52,7 +52,7 @@ class StreamCaptureManifestTest {
             assertEquals(recording.name, running.recordingFileName)
             assertEquals(StreamCaptureState.RECORDING, running.state)
             assertNull(running.endedEpochMs)
-            assertNull(running.lineTimingFileName)
+            assertEquals(ScriptLogReceiptTiming.fileFor(recording).name, running.lineTimingFileName, "the timing is named as soon as it is recorded")
             assertNull(running.videoFileName)
             assertNull(running.saveCursorEpochMs)
 

@@ -1,0 +1,195 @@
+package com.indagium.ui
+
+import com.indagium.capture.CaptureRange
+import com.indagium.capture.StreamCaptureKind
+import com.indagium.capture.StreamCaptureManifest
+import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.StreamCutSupport
+import com.indagium.capture.StreamRecord
+import com.indagium.capture.StreamRecordIndex
+import com.indagium.model.LogEntry
+import com.indagium.model.LogLevel
+import com.indagium.model.LogRecordMetadata
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val STARTED = 1_000_000L
+private const val MINUTE = 60_000L
+private const val SECOND = 1_000L
+
+/** How a popover choice becomes records: pure, against a hand-built index (records one second apart from the start, unless stated). */
+class StreamSnapshotPlanTest {
+    private fun manifest(
+        cursor: Long? = null,
+        ended: Long? = null,
+        videoStart: Long? = null,
+    ) = StreamCaptureManifest(
+        kind = StreamCaptureKind.SCRIPT, title = "Plan", profileJson = "{}", recordingFileName = "plan.log", startedEpochMs = STARTED,
+        endedEpochMs = ended, state = if (ended == null) StreamCaptureState.RECORDING else StreamCaptureState.STOPPED,
+        videoStartEpochMs = videoStart, saveCursorEpochMs = cursor,
+    )
+
+    /** One record per entry of [secondsAfterStart], each one line long, line numbers 1, 2, 3 … */
+    private fun index(vararg secondsAfterStart: Long, support: StreamCutSupport = StreamCutSupport.PARTIAL): StreamRecordIndex {
+        val records = secondsAfterStart.mapIndexed { position, seconds ->
+            StreamRecord(position * 10L, position * 10L + 10, STARTED + seconds * SECOND, position + 1L)
+        }
+        return StreamRecordIndex.of(records, cutSupport = support)
+    }
+
+    private fun context(
+        index: StreamRecordIndex,
+        manifest: StreamCaptureManifest = manifest(ended = STARTED + 100 * SECOND),
+        live: Boolean = false,
+        now: Long = STARTED + 100 * SECOND,
+        playheadVideoMs: Long? = null,
+        selection: StreamSelectedRows = StreamSelectedRows(null, null, null, null),
+        dlt: Boolean = false,
+    ) = StreamSnapshotContext(manifest, index, live, now, playheadVideoMs, selection, dlt)
+
+    private fun plan(choice: StreamSnapshotChoice, context: StreamSnapshotContext): StreamSnapshotPlan =
+        assertIs<StreamSnapshotPlan>(resolveStreamSnapshot(choice, context))
+
+    private fun refusal(choice: StreamSnapshotChoice, context: StreamSnapshotContext): String =
+        assertIs<StreamSnapshotRefusal>(resolveStreamSnapshot(choice, context)).message
+
+    @Test
+    fun allSavesAStoppedRecordingVerbatimAndALiveOneAsACut() {
+        val index = index(0, 1, 2)
+        val stopped = plan(StreamSnapshotChoice(SnapshotRangeChoice.ALL), context(index))
+        assertEquals(CaptureRange.ALL, stopped.range)
+        assertNull(stopped.records)
+
+        val live = plan(StreamSnapshotChoice(SnapshotRangeChoice.ALL), context(index, live = true))
+        assertEquals(0..2, live.records)
+        assertEquals("Nothing to save in this range", refusal(StreamSnapshotChoice(SnapshotRangeChoice.ALL), context(index(), live = true)))
+    }
+
+    @Test
+    fun lastMinutesCountBackFromNowWhileLiveAndNameTheRangeByItsMinutes() {
+        val index = index(0, 60, 120, 180, 240, 300)
+        val now = STARTED + 300 * SECOND
+        val live = context(index, manifest(), live = true, now = now)
+
+        val five = plan(StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES, customMinutes = 5), live)
+        assertEquals(CaptureRange.LAST_FIVE, five.range)
+        assertEquals(0..5, five.records)
+        val two = plan(StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES, customMinutes = 2), live)
+        assertEquals(CaptureRange.CUSTOM, two.range)
+        assertEquals(3..5, two.records)
+        assertEquals(CaptureRange.LAST_TEN, plan(StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES, customMinutes = 10), live).range)
+        assertEquals("Enter a positive number of minutes", refusal(StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES, customMinutes = 0), live))
+    }
+
+    @Test
+    fun lastMinutesOfAStoppedRecordingWithAVideoStopAtThePlayhead() {
+        val index = index(0, 60, 120, 180, 240, 300)
+        // The video starts with the recording; its playhead is at 3 minutes.
+        val stopped = context(
+            index, manifest(ended = STARTED + 300 * SECOND, videoStart = STARTED), playheadVideoMs = 3 * MINUTE,
+        )
+
+        val plan = plan(StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES, customMinutes = 2), stopped)
+
+        assertEquals(1..3, plan.records, "minutes 1 to 3 around the playhead, not the end of the recording")
+    }
+
+    @Test
+    fun sinceLastSaveContinuesAfterTheCursorAndTakesEverythingWithoutOne() {
+        val index = index(0, 1, 2, 3, 4)
+        val choice = StreamSnapshotChoice(SnapshotRangeChoice.SINCE_SAVE)
+
+        val first = plan(choice, context(index, manifest(cursor = null), live = true))
+        assertEquals(CaptureRange.SINCE_SAVE, first.range)
+        assertEquals(0..4, first.records)
+        assertEquals(3..4, plan(choice, context(index, manifest(cursor = STARTED + 2 * SECOND), live = true)).records)
+        assertEquals("Nothing to save in this range", refusal(choice, context(index, manifest(cursor = STARTED + 4 * SECOND), live = true)))
+    }
+
+    @Test
+    fun anExplicitWindowIsInclusiveAtBothEndsAndCountsFromTheRecordingStart() {
+        val index = index(0, 10, 20, 30, 40)
+        val choice = StreamSnapshotChoice(SnapshotRangeChoice.EXPLICIT, explicitStartMs = 10 * SECOND, explicitEndMs = 30 * SECOND)
+
+        val plan = plan(choice, context(index))
+
+        assertEquals(CaptureRange.EXPLICIT, plan.range)
+        assertEquals(1..3, plan.records)
+        assertEquals(
+            "Enter a non-empty range inside the capture duration.",
+            refusal(choice.copy(explicitStartMs = 30 * SECOND, explicitEndMs = 30 * SECOND), context(index)),
+        )
+        assertEquals(
+            "Enter a non-empty range inside the capture duration.",
+            refusal(choice.copy(explicitStartMs = null), context(index)),
+        )
+    }
+
+    @Test
+    fun aroundThePlayheadAndStartToPlayheadUseThePlayheadsElapsedTime() {
+        val index = index(0, 10, 20, 30, 40, 50)
+        val context = context(index, manifest(ended = STARTED + 60 * SECOND, videoStart = STARTED - 5 * SECOND), playheadVideoMs = 25 * SECOND)
+        // The video started 5 s before the recording: its 25 s mark is 20 s into the recording.
+
+        val around = plan(StreamSnapshotChoice(SnapshotRangeChoice.AROUND_PLAYHEAD, beforeMs = 11 * SECOND, afterMs = 11 * SECOND), context)
+        val toPlayhead = plan(StreamSnapshotChoice(SnapshotRangeChoice.START_TO_PLAYHEAD, offsetMs = 10 * SECOND), context)
+
+        assertEquals(CaptureRange.EXPLICIT, around.range)
+        assertEquals(1..3, around.records)
+        assertEquals(0..3, toPlayhead.records)
+    }
+
+    @Test
+    fun aRecordingThatCanOnlyBeSavedWholeRefusesEverythingButAllAndALiveSave() {
+        val index = index(0, 1, 2, support = StreamCutSupport.ALL_ONLY)
+
+        assertNull(plan(StreamSnapshotChoice(SnapshotRangeChoice.ALL), context(index)).records)
+        assertEquals("This format can only be saved whole", refusal(StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES), context(index)))
+        assertEquals("This format can be saved when the capture stops", refusal(StreamSnapshotChoice(SnapshotRangeChoice.ALL), context(index, live = true)))
+    }
+
+    @Test
+    fun aTextSelectionSavesTheRecordsOfItsFirstAndLastSourceLine() {
+        val index = index(0, 1, 2, 3, 4)
+        val selection = StreamSelectedRows(firstLine = 4, lastLine = 2, earliestEpochMs = null, latestEpochMs = null)
+
+        val plan = plan(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = selection))
+
+        assertEquals(CaptureRange.SELECTION, plan.range)
+        assertEquals(1..3, plan.records)
+        val none = StreamSelectedRows(null, null, null, null)
+        assertEquals("Nothing to save in this range", refusal(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = none)))
+        val outside = StreamSelectedRows(firstLine = 99, lastLine = 99, earliestEpochMs = null, latestEpochMs = null)
+        assertEquals("Nothing to save in this range", refusal(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = outside)))
+    }
+
+    @Test
+    fun aDltSelectionSavesTheFramesReceivedBetweenItsEarliestAndLatestRow() {
+        val index = index(0, 10, 20, 30, 40)
+        val selection = StreamSelectedRows(null, null, earliestEpochMs = STARTED + 10 * SECOND, latestEpochMs = STARTED + 30 * SECOND)
+
+        val plan = plan(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = selection, dlt = true))
+
+        assertEquals(1..3, plan.records)
+    }
+
+    @Test
+    fun selectedRowsAreReadFromTheirSourceLinesAndStorageTimes() {
+        fun row(id: Int, line: Long?) = LogEntry(id, "", LogLevel.I, "T", "m$id", recordMetadata = line?.let { LogRecordMetadata(sourceStartLine = it) })
+        val rows = listOf(row(1, 1), row(2, 4), row(3, 7), row(4, null))
+
+        val selected = streamSelectedRows(rows, setOf(3, 2, 4), dlt = false)
+
+        assertEquals(4L, selected.firstLine)
+        assertEquals(7L, selected.lastLine)
+        assertNull(selected.earliestEpochMs)
+        assertEquals(StreamSelectionState.AVAILABLE, streamSelectionState(rows, setOf(2), dlt = false))
+        assertEquals(StreamSelectionState.NOTHING_SELECTED, streamSelectionState(rows, emptySet(), dlt = false))
+        val logcatRows = listOf(row(1, null), row(2, null))
+        assertEquals(StreamSelectionState.NEEDS_SOURCE_LINES, streamSelectionState(logcatRows, setOf(1), dlt = false))
+        assertTrue(streamSelectedRows(rows, emptySet(), dlt = false).firstLine == null)
+    }
+}

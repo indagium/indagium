@@ -1,0 +1,459 @@
+package com.indagium.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
+import com.indagium.capture.StreamCaptureManifest
+import com.indagium.capture.StreamCutSupport
+import com.indagium.capture.streamCutSupport
+import com.indagium.model.LogEntry
+import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogTab
+import com.indagium.utils.logFormatProfileFromJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val MILLIS_PER_MINUTE = 60_000L
+private const val DEFAULT_MINUTES_TEXT = "5"
+private const val MAX_FIELD_DIGITS = 4
+private const val CLOCK_FIELD_LENGTH = 8
+private const val ROWS_SCANNED_FOR_SOURCE_LINES = 32
+private const val POPOVER_MARGIN_DP = 8
+
+/** What the popover needs from disk, read off the UI thread: the manifest as it is now, and what the recording can be cut to. */
+internal class StreamSnapshotOptions(
+    val manifest: StreamCaptureManifest,
+    /** The recording is still being written. */
+    val live: Boolean,
+    val cutSupport: StreamCutSupport,
+    /** The manifest names a video file that exists and has its host start time. */
+    val videoAvailable: Boolean,
+    val videoIsMp4: Boolean,
+    val dlt: Boolean,
+    /** The recording's end: the manifest's, else its file's last write; null while live (it is "now"). */
+    val endEpochMs: Long?,
+)
+
+/** Reads [StreamSnapshotOptions] for [tab]; null for a tab without a readable manifest or profile. Blocks on disk: run it on IO. */
+internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnapshotOptions? {
+    val recording = tab.sourcePath?.takeIf { '!' !in it }?.let(::File) ?: return null
+    val manifest = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording)) ?: return null
+    val profile = state.pinnedLogFormatProfile(tab.id) ?: logFormatProfileFromJson(manifest.profileJson) ?: return null
+    val live = tab.tailing && state.manualCaptureTabId == tab.id
+    val video = manifest.videoFileName?.takeIf { File(it).name == it }?.let { File(recording.absoluteFile.parentFile, it) }
+    return StreamSnapshotOptions(
+        manifest = manifest,
+        live = live,
+        cutSupport = streamCutSupport(profile, recording),
+        videoAvailable = video != null && video.isFile && video.length() > 0 && manifest.videoStartEpochMs != null,
+        videoIsMp4 = video?.extension.equals("mp4", ignoreCase = true),
+        dlt = profile.engine == LogFormatEngine.DLT,
+        endEpochMs = if (live) null else manifest.endedEpochMs ?: recording.lastModified(),
+    )
+}
+
+/** Whether "Current selection" can be saved, and if not, why. */
+internal enum class StreamSelectionState { AVAILABLE, NOTHING_SELECTED, NEEDS_SOURCE_LINES }
+
+internal fun streamSelectionState(rows: List<LogEntry>, selected: Set<Int>, dlt: Boolean): StreamSelectionState {
+    val extent = streamSelectedRows(rows, selected, dlt)
+    return when {
+        (if (dlt) extent.earliestEpochMs else extent.firstLine) != null -> StreamSelectionState.AVAILABLE
+        !dlt && rows.isNotEmpty() && rows.take(ROWS_SCANNED_FOR_SOURCE_LINES).none { it.sourceStartLine != null } ->
+            StreamSelectionState.NEEDS_SOURCE_LINES
+        else -> StreamSelectionState.NOTHING_SELECTED
+    }
+}
+
+/** The popover's editable fields, in the Logcat popover's units: minutes in the text fields, `mm:ss` for the explicit window. */
+@Stable
+internal class StreamSnapshotForm {
+    var range by mutableStateOf(SnapshotRangeChoice.ALL)
+    var minutesText by mutableStateOf(DEFAULT_MINUTES_TEXT)
+    var beforeMinutesText by mutableStateOf(DEFAULT_MINUTES_TEXT)
+    var afterMinutesText by mutableStateOf(DEFAULT_MINUTES_TEXT)
+    var offsetMinutesText by mutableStateOf("0")
+    var startText by mutableStateOf("00:00")
+    var endText by mutableStateOf("00:00")
+    var includeVideo by mutableStateOf(true)
+
+    val minutes: Int get() = parseCaptureSnapshotMinutes(minutesText)
+
+    fun choice(): StreamSnapshotChoice = StreamSnapshotChoice(
+        range = range,
+        customMinutes = minutes,
+        beforeMs = minutesToMs(beforeMinutesText),
+        afterMs = minutesToMs(afterMinutesText),
+        offsetMs = minutesToMs(offsetMinutesText),
+        explicitStartMs = parseCaptureElapsed(startText),
+        explicitEndMs = parseCaptureElapsed(endText),
+        includeVideo = includeVideo,
+    )
+
+    private fun minutesToMs(text: String): Long = (text.toLongOrNull()?.coerceAtLeast(0L) ?: 0L) * MILLIS_PER_MINUTE
+}
+
+/** What the form can be saved as right now; every disabled choice has a reason the popover shows. */
+private class StreamSnapshotAvailability(
+    val options: StreamSnapshotOptions?,
+    val selection: StreamSelectionState,
+    val playhead: Boolean,
+) {
+    val partial: Boolean get() = options?.cutSupport == StreamCutSupport.PARTIAL
+
+    fun enabled(choice: SnapshotRangeChoice): Boolean = when {
+        options == null -> false
+        choice == SnapshotRangeChoice.ALL -> true
+        !partial -> false
+        choice == SnapshotRangeChoice.SELECTION -> selection == StreamSelectionState.AVAILABLE
+        choice == SnapshotRangeChoice.AROUND_PLAYHEAD || choice == SnapshotRangeChoice.START_TO_PLAYHEAD -> playhead
+        else -> true
+    }
+}
+
+/**
+ * The snapshot popover of a DLT or script recording: the same range choices, wording and order as `CaptureSnapshotPopover`,
+ * without Compact and the Logcat preview. It saves the chosen range as a ZIP, live or after Stop.
+ */
+@Composable
+internal fun StreamSnapshotPopover(
+    state: AppState,
+    tab: LogTab,
+    triggerBounds: Rect?,
+    onDismiss: () -> Unit,
+    onReturnFocus: () -> Unit,
+) {
+    val options by produceState<StreamSnapshotOptions?>(null, tab.id, tab.tailing, state.captureExportBusy) {
+        value = withContext(Dispatchers.IO) { loadStreamSnapshotOptions(state, tab) }
+    }
+    val form = remember(tab.id) { StreamSnapshotForm() }
+    LaunchedEffect(options?.videoAvailable) { form.includeVideo = options?.videoAvailable == true }
+    val selection = remember(tab.id, tab.selected, tab.logData, options?.dlt) {
+        streamSelectionState(tab.logData, tab.selected, options?.dlt == true)
+    }
+    val playhead = tab.attachedVideo != null && options?.manifest?.videoStartEpochMs != null && options?.live == false
+    val availability = StreamSnapshotAvailability(options, selection, playhead)
+    val colors = tc()
+    val (positionProvider, popupWidth, popupHeight) = rememberStreamPopoverGeometry(triggerBounds)
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = {
+            onDismiss()
+            onReturnFocus()
+        },
+        properties = PopupProperties(focusable = true),
+    ) {
+        Column(
+            Modifier.width(popupWidth).heightIn(max = popupHeight)
+                .background(colors.p, RoundedCornerShape(8.dp))
+                .border(1.dp, colors.br, RoundedCornerShape(8.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                AppText("Capture snapshot", color = colors.tx, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                SquareIconButton("×", fontSize = 14.sp, onClick = {
+                    onDismiss()
+                    onReturnFocus()
+                })
+            }
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                StreamRangeSection(form, availability, onReturnFocus)
+                StreamRangeFields(form, availability)
+                StreamVideoSection(form, availability, onReturnFocus)
+                StreamDestinationSection(state, tab, onReturnFocus)
+                state.streamCaptureRecordingOwner(tab)?.let { CaptureExportStatusLine(state, it, onReturnFocus) }
+            }
+            StreamSnapshotActions(state, tab, form, availability, onDismiss, onReturnFocus)
+        }
+    }
+}
+
+/** The position provider, width and height limit of a popover under [triggerBounds], the way the Logcat popover places itself. */
+@Composable
+private fun rememberStreamPopoverGeometry(triggerBounds: Rect?): Triple<CaptureSnapshotPopupPositionProvider, Dp, Dp> {
+    val density = LocalDensity.current
+    val windowSize = LocalWindowInfo.current.containerSize
+    val margin = with(density) { POPOVER_MARGIN_DP.dp.roundToPx() }
+    val hostWidth = with(density) { windowSize.width.toDp() }
+    val below = triggerBounds?.let { (windowSize.height - it.bottom.toInt() - 2 * margin - 2).coerceAtLeast(1) }
+        ?: (windowSize.height - 2 * margin).coerceAtLeast(1)
+    val above = triggerBounds?.let { (it.top.toInt() - 2 * margin - 2).coerceAtLeast(1) } ?: 0
+    val placeAbove = above > below
+    val centered = triggerBounds == null
+    val available = if (centered) (windowSize.height - 2 * margin).coerceAtLeast(1) else if (placeAbove) above else below
+    val provider = remember(density, placeAbove, centered) {
+        CaptureSnapshotPopupPositionProvider(marginPx = margin, gapPx = margin, placeAbove = placeAbove, centered = centered)
+    }
+    val width = CAPTURE_SNAPSHOT_POPOVER_WIDTH.coerceAtMost((hostWidth - (2 * POPOVER_MARGIN_DP).dp).coerceAtLeast(1.dp))
+    val height = with(density) { available.toDp() }.coerceAtMost(CAPTURE_SNAPSHOT_POPOVER_MAX_HEIGHT)
+    return Triple(provider, width, height)
+}
+
+private fun rangeTag(choice: SnapshotRangeChoice): String = "stream-snapshot-range-" + choice.name.lowercase().replace('_', '-')
+
+/** A control that tests and accessibility find by [tag] as one node that carries its clickable child's click, and says when it is [enabled]. */
+private fun Modifier.tagged(tag: String, enabled: Boolean = true): Modifier = testTag(tag).semantics(mergeDescendants = true) {
+    if (!enabled) disabled()
+}
+
+@Composable
+private fun StreamRangeSection(
+    form: StreamSnapshotForm,
+    availability: StreamSnapshotAvailability,
+    onReturnFocus: () -> Unit,
+) {
+    val colors = tc()
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        AppText("Range", color = colors.td, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        SnapshotRangeChoice.entries.forEach { choice ->
+            val enabled = availability.enabled(choice)
+            RadioRow(
+                selected = form.range == choice,
+                onSelect = {
+                    form.range = choice
+                    if (choice == SnapshotRangeChoice.EXPLICIT) {
+                        form.startText = "00:00"
+                        form.endText = formatCaptureElapsed(streamDurationMs(availability.options))
+                    }
+                    onReturnFocus()
+                },
+                modifier = Modifier.tagged(rangeTag(choice), enabled),
+                enabled = enabled,
+            ) {
+                AppText(choice.label, color = if (enabled) colors.ts else colors.td, fontSize = 11.sp)
+            }
+        }
+        streamRangeHints(availability).forEach { AppText(it, color = colors.td, fontSize = 10.sp, maxLines = 2) }
+    }
+}
+
+/** Why a range choice is unavailable, or what "Since last save" will save. */
+private fun streamRangeHints(availability: StreamSnapshotAvailability): List<String> {
+    val options = availability.options ?: return emptyList()
+    if (!availability.partial) {
+        return listOf(if (options.live) "This format can be saved when the capture stops." else "This format can only be saved whole.")
+    }
+    val cursor = options.manifest.saveCursorEpochMs
+    val hints = mutableListOf(
+        if (cursor == null) {
+            "Nothing saved yet; saves everything"
+        } else {
+            "Saves everything received after ${formatCaptureElapsed(cursor - options.manifest.startedEpochMs)}"
+        },
+    )
+    when (availability.selection) {
+        StreamSelectionState.NEEDS_SOURCE_LINES -> hints += "Selection needs a profile that records source lines"
+        StreamSelectionState.NOTHING_SELECTED -> hints += "Select rows in the log to save only those"
+        StreamSelectionState.AVAILABLE -> Unit
+    }
+    if (!availability.playhead) hints += "Playhead choices need the recording's video, after Stop"
+    return hints
+}
+
+/** How long the recording is, in ms from its start: now while recording. */
+private fun streamDurationMs(options: StreamSnapshotOptions?): Long {
+    options ?: return 0L
+    return ((options.endEpochMs ?: System.currentTimeMillis()) - options.manifest.startedEpochMs).coerceAtLeast(0L)
+}
+
+@Composable
+private fun StreamRangeFields(form: StreamSnapshotForm, availability: StreamSnapshotAvailability) {
+    val colors = tc()
+    when (form.range) {
+        SnapshotRangeChoice.LAST_MINUTES -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppText("Minutes", color = colors.td, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            InlineField(
+                value = form.minutesText,
+                onValue = { value -> form.minutesText = value.filter(Char::isDigit).take(MAX_FIELD_DIGITS) },
+                modifier = Modifier.width(64.dp).testTag("stream-snapshot-minutes"),
+            )
+            if (form.minutes == 0) AppText("Enter a positive number", color = DANGER_RED, fontSize = 10.sp)
+        }
+        SnapshotRangeChoice.AROUND_PLAYHEAD, SnapshotRangeChoice.START_TO_PLAYHEAD, SnapshotRangeChoice.EXPLICIT ->
+            StreamWindowFields(form, availability)
+        else -> Unit
+    }
+}
+
+@Composable
+private fun StreamWindowFields(form: StreamSnapshotForm, availability: StreamSnapshotAvailability) {
+    val colors = tc()
+    val duration = streamDurationMs(availability.options)
+    val bounds = streamWindowBounds(form, duration)
+    when (form.range) {
+        SnapshotRangeChoice.AROUND_PLAYHEAD -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AppText("Before/after min", color = colors.td, fontSize = 10.sp)
+            DigitsField(form.beforeMinutesText, { form.beforeMinutesText = it }, Modifier.width(44.dp))
+            DigitsField(form.afterMinutesText, { form.afterMinutesText = it }, Modifier.width(44.dp))
+        }
+        SnapshotRangeChoice.START_TO_PLAYHEAD -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppText("Offset minutes", color = colors.td, fontSize = 10.sp)
+            DigitsField(form.offsetMinutesText, { form.offsetMinutesText = it }, Modifier.width(64.dp))
+            AppText("end ${formatCaptureElapsed(bounds?.second ?: 0L)}", color = colors.td, fontSize = 10.sp)
+        }
+        else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ClockField("Start (mm:ss or hh:mm:ss)", form.startText, { form.startText = it }, Modifier.weight(1f).testTag("stream-snapshot-start"))
+            ClockField("End (mm:ss or hh:mm:ss)", form.endText, { form.endText = it }, Modifier.weight(1f).testTag("stream-snapshot-end"))
+        }
+    }
+    if (!streamWindowValid(form, duration)) {
+        AppText("Enter a non-empty range inside the capture duration.", color = DANGER_RED, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun DigitsField(value: String, onValue: (String) -> Unit, modifier: Modifier) =
+    InlineField(value = value, onValue = { onValue(it.filter(Char::isDigit).take(MAX_FIELD_DIGITS)) }, modifier = modifier)
+
+@Composable
+private fun ClockField(label: String, value: String, onValue: (String) -> Unit, modifier: Modifier) {
+    Column(modifier) {
+        AppText(label, color = tc().td, fontSize = 10.sp)
+        InlineField(
+            value = value,
+            onValue = { onValue(it.filter { char -> char.isDigit() || char == ':' }.take(CLOCK_FIELD_LENGTH)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** The window the form's playhead or explicit choice shows, with the playhead taken at the recording's end; null for other choices. */
+private fun streamWindowBounds(form: StreamSnapshotForm, durationMs: Long): Pair<Long, Long>? {
+    val choice = form.choice()
+    return captureSnapshotExplicitBounds(
+        choice = form.range, durationMs = durationMs, playheadElapsedMs = durationMs,
+        beforeMs = choice.beforeMs, afterMs = choice.afterMs, offsetMs = choice.offsetMs,
+        explicitStartMs = choice.explicitStartMs, explicitEndMs = choice.explicitEndMs,
+    )
+}
+
+/** True for a choice that needs no window, or one whose window is non-empty and starts inside the recording. */
+private fun streamWindowValid(form: StreamSnapshotForm, durationMs: Long): Boolean {
+    val bounds = streamWindowBounds(form, durationMs) ?: return true
+    return bounds.first >= 0L && bounds.second > bounds.first && bounds.first < durationMs
+}
+
+@Composable
+private fun StreamVideoSection(form: StreamSnapshotForm, availability: StreamSnapshotAvailability, onReturnFocus: () -> Unit) {
+    val colors = tc()
+    val options = availability.options
+    val videoAvailable = options?.videoAvailable == true
+    CheckRow(
+        form.includeVideo && videoAvailable,
+        {
+            if (videoAvailable) form.includeVideo = !form.includeVideo
+            onReturnFocus()
+        },
+        modifier = Modifier.tagged("stream-snapshot-include-video", videoAvailable),
+        enabled = videoAvailable,
+    ) {
+        AppText("Include video", color = if (videoAvailable) colors.ts else colors.td, fontSize = 11.sp)
+    }
+    if (options != null && !videoAvailable) {
+        AppText("This recording has no video. The archive will contain the log only.", color = colors.td, fontSize = 10.sp)
+    }
+    if (options != null && videoAvailable && options.live && options.videoIsMp4) {
+        AppText("Video is included after Stop", color = colors.td, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun StreamDestinationSection(state: AppState, tab: LogTab, onReturnFocus: () -> Unit) {
+    val colors = tc()
+    val folder = state.effectiveCaptureZipDir(fallback = File(tab.sourcePath.orEmpty()).absoluteFile.parentFile ?: File("."))
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        AppText("Destination", color = colors.td, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        AppText(folder.absolutePath, color = colors.ts, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        AppButton(
+            "Choose folder…",
+            {
+                state.pickSaveFolder(SaveFolderKind.ZIP)
+                onReturnFocus()
+            },
+            ButtonVariant.Secondary,
+            enabled = !state.captureExportBusy,
+        )
+    }
+}
+
+@Composable
+private fun StreamSnapshotActions(
+    state: AppState,
+    tab: LogTab,
+    form: StreamSnapshotForm,
+    availability: StreamSnapshotAvailability,
+    onDismiss: () -> Unit,
+    onReturnFocus: () -> Unit,
+) {
+    val duration = streamDurationMs(availability.options)
+    // A recording that can only be saved whole cannot be saved while it is still being written.
+    val savableNow = availability.options != null && !(availability.options.live && !availability.partial)
+    val canSave = savableNow && availability.enabled(form.range) && !state.captureExportBusy &&
+        (form.range != SnapshotRangeChoice.LAST_MINUTES || form.minutes > 0) && streamWindowValid(form, duration)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (state.captureExportBusy) {
+            DialogActionButton("Cancel export", active = true, danger = true) {
+                state.cancelCaptureSnapshot()
+                onReturnFocus()
+            }
+        } else {
+            DialogActionButton("Cancel", active = false) { onDismiss() }
+            Box(Modifier.tagged("stream-snapshot-save", canSave)) {
+                DialogActionButton("Save ZIP", active = true, enabled = canSave) {
+                    state.saveStreamCaptureSnapshot(tab.id, form.choice(), openAfter = false)
+                    onReturnFocus()
+                }
+            }
+            Box(Modifier.tagged("stream-snapshot-save-open", canSave)) {
+                DialogActionButton("Save + open", active = false, enabled = canSave) {
+                    state.saveStreamCaptureSnapshot(tab.id, form.choice(), openAfter = true)
+                    onDismiss()
+                }
+            }
+        }
+    }
+}
