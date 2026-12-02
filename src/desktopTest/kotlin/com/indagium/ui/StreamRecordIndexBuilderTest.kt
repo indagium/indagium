@@ -8,7 +8,11 @@ import com.indagium.capture.StreamCaptureState
 import com.indagium.dltTestFrame
 import com.indagium.model.BUILTIN_LOG_FORMAT_PROFILES
 import com.indagium.model.LogEntry
+import com.indagium.model.LogFieldRole
 import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogFormatProfile
+import com.indagium.model.LogLevel
+import com.indagium.model.LogRecordMetadata
 import com.indagium.streamLineTimingBytes
 import com.indagium.utils.dltTcpStorageHeader
 import com.indagium.utils.logFormatProfileJson
@@ -17,7 +21,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.time.Instant
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 private const val BASE_EPOCH_MS = 1_700_000_000_000L
 
@@ -39,7 +45,7 @@ class StreamRecordIndexBuilderTest {
     @Test
     fun aLiveTextRecordingLeavesOutTheLineStillBeingWritten() {
         val recording = File(files.root, "log.txt").apply { writeText("one\ntwo\nthr") }
-        val index = streamRecordIndex(recording, plain, manifest(recording), emptyList<LogEntry>(), live = true)
+        val index = streamRecordIndex(recording, plain, manifest(recording), listOf(row(1, 1), row(2, 2), row(3, 3)), live = true)
         assertEquals(2, index.size)
         assertEquals("one\ntwo\n".length.toLong(), index.indexedBytes)
     }
@@ -52,7 +58,7 @@ class StreamRecordIndexBuilderTest {
         }
         val manifest = manifest(recording).copy(lineTimingFileName = timing.name)
 
-        val live = streamRecordIndex(recording, plain, manifest, emptyList<LogEntry>(), live = true)
+        val live = streamRecordIndex(recording, plain, manifest, listOf(row(1, 1), row(2, 2)), live = true)
         assertEquals(listOf(BASE_EPOCH_MS + 100, BASE_EPOCH_MS + 200), (0 until live.size).map { live.record(it).receivedEpochMs })
 
         // A stopped recording's receipt file is whole; one that is not is no timing at all, so the start time stands in.
@@ -73,6 +79,62 @@ class StreamRecordIndexBuilderTest {
         assertEquals((frame.size * 2).toLong(), index.indexedBytes)
         assertEquals(3, DltRecordScanner.scan(recording).size)
     }
+
+    @Test
+    fun overlappingRowSpansMergeIntoOneRecordStartAndRowsThatOnlyTouchStaySeparate() {
+        // CRI: a stdout row covers lines 1..3 around a stderr row on line 2; lines 4 and 5 touch without overlapping.
+        val rows = listOf(row(1, 1, 3), row(2, 2), row(3, 4), row(4, 5), row(5, 6, 7), row(6, 7))
+        assertContentEquals(longArrayOf(1, 4, 5, 6), mergedRecordStartLines(rows))
+        assertContentEquals(longArrayOf(1, 4, 5, 6), mergedRecordStartLines(rows.reversed()), "the order of the rows does not matter")
+        assertNull(mergedRecordStartLines(listOf(LogEntry(1, "", LogLevel.I, "T", "no source lines"))))
+        assertContentEquals(longArrayOf(2), mergedRecordStartLines(listOf(row(1, 2, 2), row(2, 2))), "a duplicate start is one start")
+    }
+
+    @Test
+    fun anInterleavedRowIsPartOfTheRecordThatSurroundsItInTheIndex() {
+        val recording = File(files.root, "cri.log").apply { writeText("a\nb\nc\nd\n") }
+        val rows = listOf(row(1, 1, 3), row(2, 2), row(3, 4))
+
+        val index = streamRecordIndex(recording, plain, manifest(recording), rows, live = false)
+
+        assertEquals(2, index.size)
+        assertEquals(0, index.recordIndexForLine(1))
+        assertEquals(0, index.recordIndexForLine(2), "the interleaved row's line maps to the merged record")
+        assertEquals(0, index.recordIndexForLine(3))
+        assertEquals(1, index.recordIndexForLine(4))
+        assertEquals("a\nb\nc\n".length.toLong(), index.record(0).byteEnd)
+    }
+
+    @Test
+    fun aLiveRecordingWithNoRowsYetHasNoRecordsAndKeepsOnlyItsHeader() {
+        val csv = LogFormatProfile(
+            id = "builder-csv", name = "Builder CSV", engine = LogFormatEngine.CSV, hasHeader = true, fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+        )
+        // The header, a complete record the viewer has not parsed yet, and a quoted record that is still being written.
+        val recording = File(files.root, "log.csv").apply { writeText("time,message\n1,alpha\n2,\"beta,\nstill going") }
+
+        val live = streamRecordIndex(recording, csv, manifest(recording), emptyList<LogEntry>(), live = true)
+        assertEquals(0, live.size)
+        assertEquals("time,message\n".length.toLong(), live.indexedBytes)
+
+        // A stopped recording is not bounded by its rows, so nothing changes there.
+        val stopped = streamRecordIndex(recording, csv, manifest(recording), emptyList<LogEntry>(), live = false)
+        assertEquals(3, stopped.size)
+    }
+
+    @Test
+    fun aLiveLogcatProfileRecordingWithNoSourceLinesKeepsOneRecordPerLine() {
+        val logcat = BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.LOGCAT }
+        val recording = File(files.root, "log.txt").apply { writeText("one\ntwo\nthr") }
+
+        val index = streamRecordIndex(recording, logcat, manifest(recording), emptyList<LogEntry>(), live = true)
+
+        assertEquals(2, index.size)
+    }
+
+    private fun row(id: Int, startLine: Long, endLine: Long = startLine) = LogEntry(
+        id, "", LogLevel.I, "T", "row $id", recordMetadata = LogRecordMetadata(sourceStartLine = startLine, sourceEndLine = endLine),
+    )
 
     private fun manifest(recording: File, kind: StreamCaptureKind = StreamCaptureKind.SCRIPT) = StreamCaptureManifest(
         kind = kind, title = "Builder test", profileJson = logFormatProfileJson(if (kind == StreamCaptureKind.DLT_TCP) dlt else plain),

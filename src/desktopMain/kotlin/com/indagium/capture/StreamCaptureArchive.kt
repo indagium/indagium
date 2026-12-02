@@ -7,6 +7,7 @@ import com.indagium.model.LogFormatProfile
 import com.indagium.model.VideoSource
 import com.indagium.ui.annotationsToken
 import com.indagium.utils.CaptureZstd
+import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
 import com.indagium.utils.moveWithoutReplacing
 import java.io.File
 import java.io.IOException
@@ -35,6 +36,7 @@ private const val DEFAULT_VIDEO_EXTENSION = "mkv"
 private const val MAX_LOG_EXTENSION_LENGTH = 8
 private const val STREAM_DEVICE_STATE = "stream"
 private const val STAGING_PREFIX = ".stream-export-"
+private const val BYTES_PER_MEGABYTE = 1024L * 1024L
 private const val ARCHIVE_TEMP_NAME = "archive.zip.tmp"
 private const val EXPORT_RESERVE_BYTES = 64L * 1024L * 1024L
 private val VIDEO_EXTENSIONS = setOf("mkv", "mp4")
@@ -72,13 +74,18 @@ data class StreamArchiveRequest(
  */
 class StreamCaptureArchiveExporter(
     private val zstdAvailable: () -> Boolean = { CaptureZstd.isAvailable },
+    /** Test seam: the largest log the reader opens ([MAX_ARCHIVE_ENTRY_BYTES]); a larger recording or cut is refused before anything is staged. */
+    private val logLimitBytes: Long = MAX_ARCHIVE_ENTRY_BYTES,
+    /** Test seam: the reader's own limit for one staged asset of [CaptureArchiveDescriptor]; an archive with a larger one is never written. */
+    private val assetLimitOf: (CaptureArchiveDescriptor, CaptureArchiveAsset) -> Long = ::assetLimit,
     private val nowEpochMs: () -> Long = System::currentTimeMillis,
 ) {
     /**
      * Saves the recording, or the [StreamArchiveRequest.records] cut of it, as a ZIP or Compact archive at
      * [StreamArchiveRequest.destination], which must not exist. The archive is built in a hidden staging folder beside the
      * destination and moved into place only when complete, so a failure or an interrupt leaves neither the destination nor
-     * temporary files behind.
+     * temporary files behind. An archive the reader would refuse to open (a log or another asset over its size limit) is refused
+     * with an [IOException] too, before it is published.
      */
     fun export(request: StreamArchiveRequest, onStatus: ((String) -> Unit)? = null): CaptureExportResult {
         val records = request.records
@@ -92,6 +99,7 @@ class StreamCaptureArchiveExporter(
         require(request.recording.isFile) { "The recording is no longer on disk: ${request.recording.name}" }
         val inputs = StreamExportInputs.of(request.recording, request.manifest, request.live)
         val span = records?.let { request.index.spanOf(it) }
+        requireLogWithinLimit(request, span)
         val parent = destination.parentFile ?: throw IOException("The capture destination has no folder: $destination")
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create the folder $parent")
         // Compact transcodes the video into a second file before the original is dropped, so it needs the video's size once more.
@@ -110,6 +118,7 @@ class StreamCaptureArchiveExporter(
             val compact = request.format == CaptureExportFormat.COMPACT
             val logCodec = if (compact && zstdAvailable()) CaptureArchiveLogCodec.ZSTD else CaptureArchiveLogCodec.DEFLATE
             val descriptor = describe(request, staged)
+            requireAssetsWithinLimits(descriptor)
             File(work, CAPTURE_DESCRIPTOR_NAME).writeText(descriptor.toJson(), Charsets.UTF_8)
             writeCapturedWithIndagiumBlurb(work, compact = compact, zstdLog = logCodec == CaptureArchiveLogCodec.ZSTD, logEntryName = descriptor.log.path)
             onStatus?.invoke(if (compact) "Writing Compact archive…" else "Writing ZIP…")
@@ -316,6 +325,30 @@ class StreamCaptureArchiveExporter(
         target.writeText(rewritten.annotationsToken(), Charsets.UTF_8)
         return asset(STREAM_NOTES_ENTRY, target)
     }
+
+    /** The log payload is the cut (its records and the header) or the whole recording. */
+    private fun requireLogWithinLimit(request: StreamArchiveRequest, span: StreamCutSpan?) {
+        val logBytes = span?.byteCount ?: request.recording.length()
+        if (logBytes > logLimitBytes) {
+            throw IOException(
+                "This recording is ${megabytes(logBytes)} MB, more than the ${megabytes(logLimitBytes)} MB a saved capture can hold, " +
+                    "so it could not be opened again. Select a shorter range and save that.",
+            )
+        }
+    }
+
+    /** Every staged asset must fit the reader's own limit for it, or the saved file could not be reopened. */
+    private fun requireAssetsWithinLimits(descriptor: CaptureArchiveDescriptor) {
+        for (asset in descriptor.assets()) {
+            if (asset.sizeBytes > assetLimitOf(descriptor, asset)) {
+                throw IOException(
+                    "${asset.path} is ${megabytes(asset.sizeBytes)} MB, more than a saved capture can hold. Select a shorter range and save that.",
+                )
+            }
+        }
+    }
+
+    private fun megabytes(bytes: Long): Long = bytes / BYTES_PER_MEGABYTE
 
     private fun requireFreeSpace(parent: File, payloadBytes: Long, extraBytes: Long) {
         val limit = (Long.MAX_VALUE - EXPORT_RESERVE_BYTES - extraBytes) / 2

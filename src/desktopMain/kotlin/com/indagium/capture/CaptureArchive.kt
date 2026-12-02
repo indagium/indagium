@@ -3985,7 +3985,7 @@ private fun extractVerified(input: InputStream, target: File, asset: CaptureArch
     require(actual == asset.sha256) { "Capture asset checksum mismatch: ${asset.path}" }
 }
 
-private fun assetLimit(descriptor: CaptureArchiveDescriptor, asset: CaptureArchiveAsset): Long = when (asset) {
+internal fun assetLimit(descriptor: CaptureArchiveDescriptor, asset: CaptureArchiveAsset): Long = when (asset) {
     descriptor.log -> MAX_ARCHIVE_ENTRY_BYTES
     descriptor.mapping -> MAX_MAPPING_BYTES
     descriptor.timeline -> MAX_TIMELINE_BYTES

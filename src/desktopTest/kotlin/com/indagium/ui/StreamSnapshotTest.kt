@@ -28,6 +28,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -184,6 +185,102 @@ class StreamSnapshotTest {
             assertEquals(listOf("delta"), openAndWait(state, selection).logData.map { it.msg })
             val everything = snapshot(StreamSnapshotChoice(SnapshotRangeChoice.ALL), emptySet())
             assertEquals(listOf("alpha", "bravo", "charlie", "delta"), openAndWait(state, everything).logData.map { it.msg })
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun selectingARowThatAnotherRowInterleavesWithSavesTheWholeMergedRecord() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // CRI joins stdout's partial and final fragments across the stderr row between them: the stdout row spans lines 1..3.
+        val cri = "2024-01-01T00:00:00.000000000Z stdout P hello \\n2024-01-01T00:00:01.000000000Z stderr F oops\\n" +
+            "2024-01-01T00:00:02.000000000Z stdout F world\\n"
+        val logs = File(directory, "cri.sh").apply { writeText("printf '$cri'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("cri", "CRI logs", CaptureScript(logs.path), "kubernetes-cri"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("cri"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 2 }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            val rows = requireNotNull(state.tab(tabId)).logData
+            val stdoutRow = rows.single { it.sourceEndLine == 3L }
+            state.setSelectedRows(tabId, listOf(stdoutRow.id))
+
+            val zip = save(state, tabId, StreamSnapshotChoice(SnapshotRangeChoice.SELECTION)).file
+
+            CaptureArchiveReader.open(zip, File(directory, "reader")).use { imported ->
+                assertEquals(File(requireNotNull(state.tab(tabId)?.sourcePath)).readText(), imported.logFile.readText(), "all three lines, none cut mid-row")
+            }
+            val opened = openAndWait(state, zip)
+            assertEquals(2, opened.logData.size)
+            assertTrue(opened.logData.any { "hello" in it.msg && "world" in it.msg }, "the stdout row is joined")
+            assertTrue(opened.logData.any { "oops" in it.msg }, "the interleaved stderr row is saved with it")
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aLiveSnapshotOfATextCaptureWithNoRowsYetSavesNothingInsteadOfAnUnfinishedRecord() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "csv.sh").apply { writeText("printf 'time,message\\n1,alpha\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            val csv = LogFormatProfile(
+                id = "snapshot-csv", name = "Snapshot CSV", engine = LogFormatEngine.CSV, hasHeader = true,
+                fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+            )
+            state.updateSettings { it.copy(customLogFormatProfiles = it.customLogFormatProfiles + csv) }
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("csv", "CSV logs", CaptureScript(logs.path), csv.id))
+            val tabId = requireNotNull(state.startScriptCaptureTab("csv"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData?.size == 1 }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            // The viewer has parsed nothing yet, and the file holds only the header and an unfinished quoted record.
+            recording.writeText("time,message\n1,\"alpha,\nstill going")
+            val request = StreamSnapshotRequest(
+                recording = recording, choice = StreamSnapshotChoice(SnapshotRangeChoice.ALL), live = true, openAfter = false, notes = null,
+                rows = emptyList(), selected = emptySet(), pinnedProfile = null, playheadVideoMs = null,
+            )
+
+            val save = StreamSnapshotSave(state, StreamCaptureSaves(state), request)
+            val refused = assertFailsWith<StreamSnapshotRefusedException> { save.saveStreamSnapshot { } }
+
+            assertEquals("Nothing to save in this range", refused.message)
+            assertTrue(zipFolder(directory).list().orEmpty().isEmpty(), "no archive or staging folder is left")
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aLiveSnapshotOfALogcatProfileCaptureWithNoSourceLinesStillSavesItsLines() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "logcat.sh").apply { writeText("printf 'first line\\nsecond line\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logcat", "Logcat text", CaptureScript(logs.path), "android-logcat"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logcat"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.sourcePath?.let { File(it).length() >= "first line\nsecond line\n".length } == true }
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            val request = StreamSnapshotRequest(
+                recording = recording, choice = StreamSnapshotChoice(SnapshotRangeChoice.ALL), live = true, openAfter = false, notes = null,
+                rows = emptyList(), selected = emptySet(), pinnedProfile = null, playheadVideoMs = null,
+            )
+
+            val result = StreamSnapshotSave(state, StreamCaptureSaves(state), request).saveStreamSnapshot { }
+
+            CaptureArchiveReader.open(result.file, File(directory, "reader")).use { imported ->
+                assertEquals("first line\nsecond line\n", imported.logFile.readText())
+            }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
         } finally {
             state.close()
         }

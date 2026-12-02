@@ -214,7 +214,8 @@ private fun busyMessageFor(format: CaptureExportFormat): String =
  * snapshotted once, so a recording that keeps growing (a [live] capture) gives an index every cut stays inside; a live recording's
  * last line may be half written, so it is left out, and its receipt file may end in half an event. A live text recording also ends
  * its last record where the viewer's rows end: the file can be ahead of the rows, and the lines no row shows yet (a record being
- * written, an unfinished quoted CSV record) belong to no record.
+ * written, an unfinished quoted CSV record) belong to no record; before the first row, that is every line (see [liveLastRecordLine]). Rows
+ * whose spans overlap (CRI) are one record ([mergedRecordStartLines]).
  */
 internal fun streamRecordIndex(
     recording: File,
@@ -230,11 +231,11 @@ internal fun streamRecordIndex(
         timing = streamLineTiming(recording, manifest, allowPartialTail = live),
         fallbackEpochMs = manifest.startedEpochMs,
         headerLines = streamHeaderLines(profile),
-        recordStartLines = recordStartLines(rows),
+        recordStartLines = mergedRecordStartLines(rows),
         includeUnterminatedLastLine = !live,
         cutSupport = streamCutSupport(profile, recording),
         limitBytes = limitBytes,
-        lastRecordLine = if (live) lastRowLine(rows) else null,
+        lastRecordLine = if (live) liveLastRecordLine(profile, rows) else null,
     )
 }
 
@@ -247,11 +248,48 @@ internal fun streamLineTiming(recording: File, manifest: StreamCaptureManifest, 
         ?.let { File(recording.absoluteFile.parentFile, it) }?.takeIf { it.isFile }
         ?.let { ScriptLogReceiptTiming.read(it, allowPartialTail = allowPartialTail) }
 
-/** The sorted, distinct source lines the rows start at; null when no row says (Logcat-profile rows), so every line is a record. */
-private fun recordStartLines(rows: List<LogEntry>): LongArray? {
-    val starts = rows.mapNotNull { it.sourceStartLine }.distinct().sorted()
-    return if (starts.isEmpty()) null else starts.toLongArray()
+/**
+ * The source lines the records of [rows] start at: the starts of the rows' spans `[sourceStartLine, sourceEndLine]` after spans that
+ * overlap are merged into one (CRI joins a stream's fragments across other rows, so a row can surround another). Rows that only touch
+ * stay separate records. Null when no row says (Logcat-profile rows), so every line is a record.
+ */
+internal fun mergedRecordStartLines(rows: List<LogEntry>): LongArray? {
+    var count = 0
+    val startOf = LongArray(rows.size)
+    val endOf = LongArray(rows.size)
+    var sorted = true
+    for (row in rows) {
+        val start = row.sourceStartLine ?: continue
+        if (count > 0 && start < startOf[count - 1]) sorted = false
+        startOf[count] = start
+        endOf[count] = maxOf(start, row.sourceEndLine ?: start)
+        count++
+    }
+    if (count == 0) return null
+    // Rows are normally in start order already; only a parser that restores order late needs the sort.
+    val order = if (sorted) null else (0 until count).sortedBy { startOf[it] }
+    val starts = LongArray(count)
+    var merged = 0
+    var mergedEnd = Long.MIN_VALUE
+    for (position in 0 until count) {
+        val at = order?.get(position) ?: position
+        if (merged == 0 || startOf[at] > mergedEnd) {
+            starts[merged++] = startOf[at]
+            mergedEnd = endOf[at]
+        } else {
+            mergedEnd = maxOf(mergedEnd, endOf[at])
+        }
+    }
+    return starts.copyOf(merged)
 }
+
+/**
+ * Where a live text recording's last record ends: the last line the rows cover. With no row yet, a profile whose rows all carry source
+ * lines (every engine but Logcat) has no record to end, so only the header is indexed: the lines already written may be a record still
+ * being written. A Logcat-profile recording has no source lines to bound by, so it stays unbounded (null).
+ */
+private fun liveLastRecordLine(profile: LogFormatProfile, rows: List<LogEntry>): Long? =
+    lastRowLine(rows) ?: if (profile.engine == LogFormatEngine.LOGCAT) null else streamHeaderLines(profile).toLong()
 
 /** The last source line any of [rows] covers; null when no row says (Logcat-profile rows), so the file is not bounded by the rows. */
 private fun lastRowLine(rows: List<LogEntry>): Long? = rows.mapNotNull { it.sourceEndLine ?: it.sourceStartLine }.maxOrNull()
