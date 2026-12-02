@@ -899,8 +899,73 @@ and loses its LogRef, as in a Logcat snapshot.
 - An external MCP client's per-session approval for these tools names the capture (`AppState.streamCaptureApproval`: shown with the recording file and, for DLT, the endpoint, and remembered under the recording file path, so two recordings with one title are approved separately) instead of an Android
   device, because there is none to bind (`ControlServer.executeExternalDeviceTool`).
 
+**Live video.** While an MKV video script records, the Video tile shows the growing file (`ui/StreamLiveVideoCard.kt`,
+`AppState.liveStreamVideos`). `capture/LiveRecordingPreview.kt` owns two daemon threads, never the EDT:
+- **The decode thread** follows the file through `GrowingFileInputStream`, waits for natives with `awaitFfmpegNatives()`, and
+  catches up on an already long file by reading packets without decoding them. It then decodes from the first keyframe at the end.
+- **The presenter thread** shows each frame, and hands each chunk of sound to the speaker, when it is due. The decode thread blocks
+  only in `Presenter.awaitRoom`, so its read-ahead stays bounded (300 ms or 12 frames).
+
+`LivePacer` decides the due time. It starts 400 ms behind arrival and moves its anchor later, never earlier, when a frame
+arrives late, up to a 1.2 s buffer. A jump of more than 2 s late or 3 s early starts a new anchor.
+
+The recommended FFmpeg flags are `-flush_packets 1 -cluster_time_limit 200`. `ui/StreamLivePreviews.kt` shares one ref-counted preview
+per tab between the card and the AI. The AI's `holdForAi` keeps it for `AI_LIVE_PREVIEW_HOLD_MS` after its last read. A finished
+or closed preview releases its decoder on its own thread.
+
+`StreamCaptureRun`'s video monitor (`checkVideoHealth`) sets the live video's `problem` in two cases:
+- **The script exits before Stop:** the exit code and the newest stderr text (`ScriptVideoCapture.diagnosticsTail`).
+- **The file is still empty 10 s after launch.**
+
+Both are logged once, and the tile shows them instead of waiting silently. A failed result at Stop is logged too.
+
+**Live audio.** When the recording has a sound track (`LiveRecordingPreview.hasAudio`), the card shows the mirror bar's speaker
+toggle, bound to the app-wide `captureSettings.playAudioLive` and `liveAudioVolume`. Audio is decoded only while the card has it on:
+- **Timing:** the grabber resamples to 16-bit stereo at 48 kHz. Each chunk is due on the picture's anchor (`LivePacer.audioDueAtMs`,
+  which never moves the anchor) minus `LIVE_PCM_OUTPUT_LATENCY_MS`, and a chunk more than 300 ms late is dropped.
+- **Output:** chunks play through `capture/mirror/LivePcmPlayer`, split out of `LiveAudioPlayer` for this. The player and its line
+  exist only while sound is on, and they are opened on the presenter thread.
+- **Switching off:** leaving the composition, Stop and close all switch sound off without waiting. The AI's hold never turns it on.
+
+**Control scripts.** A capture may name a `ScriptControlConfiguration` (settings JSON only: `scriptControlConfigurations`,
+`selectedScriptControlId`). `capture/ScriptControl.kt` runs its script once per action with `--action=describe|tap|swipe|key|text|screenshot`,
+the action's values, and the configuration's parameters:
+- **Arguments:** an argv, never a shell string, through the `ControlCommandRunner` seam (`hostControlCommandRunner()` in
+  `ui/StreamControls.kt`). The names `RESERVED_CONTROL_PARAMETERS` are refused as user parameters.
+- **Ordering:** actions run one at a time on the instance's own lane, with up to `SCRIPT_CONTROL_QUEUE_LIMIT` (8) waiting. More are
+  refused as busy.
+- **Timeout:** each run has a per-configuration timeout (1–120 s, default 10), after which the run and its descendants are killed.
+- **Results:** exit 0 is success; otherwise the error is stderr, else stdout, capped at 4 KB.
+- **`describe`:** returns `{"screen":[w,h],"keys":[…],"actions":[…]}` (`parseScriptControlCapabilities`). Text is 1–500 characters
+  with no control characters, and key names match `[A-Z0-9_]{1,32}`.
+
+`AppState.streamControls` (`StreamControls`) starts one control per capture when the capture starts and removes it at Stop, close and
+quit. The control's `describe` runs asynchronously; until it answers, the tile offers no input, and a failure shows its error in the bar. The Video tile (`ui/StreamControlTile.kt`, `ui/StreamControlInput.kt`) maps the user's input through the picture's letterbox to
+the described screen:
+- **Clicks** become taps.
+- **Drags** become swipes. The pointer is followed until release, even outside the picture, and every change is consumed so that
+  the tiles behind do not drag or scroll.
+- **A press held without moving** becomes a long press: a swipe from the point to itself.
+- **The bar below the picture** has the key bar and the text row.
+
+**AI device control.** `get_device_screen`, `device_tap`, `device_swipe`, `device_key`, `device_text` and `capture_device_screenshot` also
+accept a stream capture tab. They are served by `ui/StreamDeviceTools.kt`:
+- **The screen:** comes from the script's `screenshot` action when it declares one, else from the newest live video frame (through
+  the shared preview, which is about a second behind).
+- **Coordinates:** are in the last returned image's pixels and are mapped to the script's screen.
+- **Unsupported tools:** `device_launch_app` and `device_open_url` are refused for these tabs before any approval
+  (`STREAM_UNSUPPORTED_MCP_TOOLS`).
+- **Approval:** external MCP approval for all of them is keyed to the recording, like the other stream tools
+  (`STREAM_CAPTURE_MCP_TOOLS`). The AI sidebar gets `StreamControlGuidance` in its context.
+
+**Guide.** `src/desktopMain/resources/guides/capture-scripts/` holds the user-facing contract for log, reset, video and control scripts.
+The pages are shown by `ui/CaptureScriptsGuideDialog.kt` (`AppState.captureGuidePage`, session-only), and the pickers and dialogs link
+to them. `CaptureScriptsGuideTest` checks that every page loads, that the sh and Python examples have valid syntax, and that Copy
+gives the exact example text. Change the guide with the contract.
+
 **Privacy.** The manifest and the archive descriptor carry the title (`DLT — <host>` or a script configuration's name) and the DLT `host:port`
-only. They never contain a script path, interpreter, parameter name or value, or environment; those stay in settings.
+only. They never contain a script path, interpreter, parameter name or value, or environment; those stay in settings. This includes
+the video and control configurations.
 
 ### 6.3 The New tab: a tiling launcher
 
@@ -3291,6 +3356,17 @@ socket cannot be reached, the app runs anyway in a degraded mode rather than ref
 
 macOS deliberately skips all of this — LaunchServices and `Desktop.setOpenFileHandler` already
 provide the behaviour (`Main.kt:103-106`).
+
+**The app-data lease.** A second process can still start, for example from `./gradlew desktopRun` beside an installed app,
+or on macOS, where the step above is skipped. Two windows that share `appDataDir()` once overwrote each other's autosave
+and settings. `singleinstance/DataDirLease.kt` therefore takes `FileChannel.tryLock` on `<appDataDir>/session.lock` on
+every platform, after the single-instance step (`Main.kt`).
+- **Lock held elsewhere:** `tryAcquire` returns null. The window then runs with `AppState(sessionWritable = false)`: it
+  restores normally, but `AutosaveScheduler(writable = false)` never writes, `SessionReadOnlyBanner` says so, and
+  `deleteAllAppData` refuses.
+- **Lock unavailable:** an I/O problem with the lock file (a read-only folder, a filesystem without locks) is not treated
+  as "held". It gives a non-exclusive lease and a warning, so saving is never lost to a lock problem.
+- **Release:** the OS drops the lock when the process ends, even after a crash.
 
 ---
 
