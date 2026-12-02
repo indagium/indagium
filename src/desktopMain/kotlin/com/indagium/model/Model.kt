@@ -1737,6 +1737,9 @@ data class AppSettings(
     val dltResetScript: com.indagium.capture.CaptureScript = com.indagium.capture.CaptureScript(),
     val selectedScriptVideoId: String? = null,
     val scriptVideoConfigurations: List<com.indagium.capture.ScriptVideoConfiguration> = emptyList(),
+    // Control scripts for DLT and script captures (touch, keys, text). JSON form ONLY, like the capture fields above.
+    val selectedScriptControlId: String? = null,
+    val scriptControlConfigurations: List<com.indagium.capture.ScriptControlConfiguration> = emptyList(),
     // Grid vs. list for the home tab's Recent files section (ui/HomeScreen.kt). JSON form ONLY,
     // same rule as the other settings-JSON-only fields above — the frozen legacy positional
     // settingsFromToken decoder must never gain a field.

@@ -13,6 +13,7 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.indagium.edition.EditionService
+import com.indagium.singleinstance.DataDirLease
 import com.indagium.singleinstance.SingleInstance
 import com.indagium.singleinstance.SingleInstanceHandle
 import com.indagium.ui.App
@@ -132,6 +133,14 @@ fun main(args: Array<String>) {
     val singleInstance: SingleInstanceHandle? =
         if (isMacOs) null else (SingleInstance.acquire(DesktopStorage.appDataDir(), args) ?: return)
 
+    // The right to write autosave.cache. SingleInstance is skipped on macOS and can degrade elsewhere, so a
+    // second process (an IDE run next to the installed app, `open -n`) can share this folder; without the
+    // lease the older window's autosave overwrote the newer one's settings. A null lease means another
+    // Indagium owns the session: this window then restores normally but never saves (AppState.sessionWritable)
+    // and shows a banner. Held until the process ends; the OS drops the lock if it dies. Taken only after the
+    // migration and the single-instance step so a forwarded launch (which exits above) never touches it.
+    val sessionLease: DataDirLease? = DataDirLease.tryAcquire(DesktopStorage.appDataDir())
+
     // zstd-jni unpacks its native library on first use (reading Compact/ZIP captures). Give it an
     // app-owned folder: on Windows the loaded DLL can never be deleted from a shared temp dir, and a
     // noexec /tmp on Linux blocks the load. Must precede anything that can touch zstd, i.e. AppState.
@@ -141,6 +150,22 @@ fun main(args: Array<String>) {
     // select an explicit edition. Resolve once, outside application{}.
     val editionService = EditionService().also { it.resolveStartup() }
 
+    try {
+        runApplication(args, editionService, singleInstance, debugControlOverridePort, isPackaged, sessionWritable = sessionLease != null)
+    } finally {
+        sessionLease?.close()
+    }
+}
+
+@Suppress("LongMethod", "LongParameterList")
+private fun runApplication(
+    args: Array<String>,
+    editionService: EditionService,
+    singleInstance: SingleInstanceHandle?,
+    debugControlOverridePort: Int?,
+    isPackaged: Boolean,
+    sessionWritable: Boolean,
+) {
     application {
         val windowState = rememberWindowState(size = DpSize(1440.dp, 900.dp))
         val appState = remember {
@@ -149,6 +174,7 @@ fun main(args: Array<String>) {
                 editionService = editionService,
                 filterBackupsDir = DesktopStorage.filterBackupsDir(),
                 platformDefaultSaveRootDir = DesktopStorage.processDefaultSaveRootDir(),
+                sessionWritable = sessionWritable,
             )
         }
         DisposableEffect(appState) {

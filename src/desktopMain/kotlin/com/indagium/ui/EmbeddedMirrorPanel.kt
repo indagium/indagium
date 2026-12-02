@@ -1879,23 +1879,23 @@ private val DEVICE_HEADER_HEIGHT = 32.dp
  * video permanently. Clear writes transparent pixels straight into the window surface; it only
  * reaches it if no ancestor forces an offscreen layer (alpha, graphicsLayer, shadow). */
 private val MirrorUnderlayHole = Modifier.drawBehind { drawRect(Color.Black, blendMode = BlendMode.Clear) }
-private val MIRROR_CONTROL_BAR_HEIGHT = 30.dp
+internal val MIRROR_CONTROL_BAR_HEIGHT = 30.dp
 internal val MIRROR_TEXT_ROW_HEIGHT = 38.dp
-private val MIRROR_CONTROL_BAR_BG = Color(0xFF0D1117)
-private val MIRROR_CONTROL_BAR_TINT = Color(0xFFE6EDF3)
+internal val MIRROR_CONTROL_BAR_BG = Color(0xFF0D1117)
+internal val MIRROR_CONTROL_BAR_TINT = Color(0xFFE6EDF3)
 internal val MIRROR_STATUS_LIVE = Color(0xFF3FB950)
 internal val MIRROR_STATUS_PENDING = Color(0xFFD29922)
-private val MIRROR_BAR_ICON_GAP = 8.dp
+internal val MIRROR_BAR_ICON_GAP = 8.dp
 
 /** Below the button, never at the cursor: over the surface a tooltip would render under the
  * native layer on macOS. */
-private val MIRROR_BAR_TOOLTIP_PLACEMENT = TooltipPlacement.ComponentRect(
+internal val MIRROR_BAR_TOOLTIP_PLACEMENT = TooltipPlacement.ComponentRect(
     anchor = Alignment.BottomCenter,
     alignment = Alignment.BottomCenter,
     offset = DpOffset(0.dp, 4.dp),
 )
 private val MIRROR_SURFACE_TOP_CORNERS = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
-private val MIRROR_BAR_BOTTOM_CORNERS = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+internal val MIRROR_BAR_BOTTOM_CORNERS = RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
 
 /** Text typed for the device, shared by the bar's Paste (which falls back to the system
  * clipboard when this is empty) and the text row, plus whether that row is open. */
@@ -2046,14 +2046,14 @@ private fun MirrorStatusDot(state: EmbeddedMirrorState, reconnectAttempt: Int) {
 }
 
 @Composable
-private fun MirrorBarDivider() {
+internal fun MirrorBarDivider() {
     Box(Modifier.width(1.dp).height(15.dp).background(MIRROR_CONTROL_BAR_TINT.copy(alpha = .25f)))
 }
 
 /** Connect/Retry on the dark bar: the one action that matters while the mirror is down, so it
  * stays a word rather than an icon. */
 @Composable
-private fun MirrorBarTextLink(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+internal fun MirrorBarTextLink(text: String, onClick: () -> Unit, enabled: Boolean = true) {
     var hovered by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -2074,7 +2074,7 @@ private fun MirrorBarTextLink(text: String, onClick: () -> Unit, enabled: Boolea
 }
 
 @Composable
-private fun MirrorControlBarButton(
+internal fun MirrorControlBarButton(
     icon: ImageVector,
     tooltip: String,
     enabled: Boolean,

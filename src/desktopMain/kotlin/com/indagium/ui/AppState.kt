@@ -39,11 +39,13 @@ import com.indagium.capture.CaptureTimelineIndex
 import com.indagium.capture.CaptureTimelineIndex.CapturePositionKind
 import com.indagium.capture.CaptureTimingResolver
 import com.indagium.capture.CaptureTools
+import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.DltTcpCapture
 import com.indagium.capture.ImportedCaptureSnapshot
 import com.indagium.capture.NativeMediaSupport
 import com.indagium.capture.SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS
 import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptLogCapture
 import com.indagium.capture.ScriptLogReceiptTiming
 import com.indagium.capture.ScriptLogReceiptWriter
@@ -318,6 +320,9 @@ private const val MAX_CUSTOM_LOG_FORMAT_PROFILES = 200
 private const val PINNED_PROFILE_SNAPSHOT_CACHE_ENTRIES = 32
 private const val RESET_STDERR_PREVIEW_CHARS = 1_000
 private const val VIDEO_STORAGE_POLL_MS = 500L
+
+/** A running video script that has written nothing this long after its launch is reported on the Video tile. */
+private const val VIDEO_NO_OUTPUT_HINT_MS = 10_000L
 private const val STREAM_CAPTURE_MANIFEST_CACHE_LIMIT = 64
 private const val STREAM_CAPTURE_STOP_WAIT_SECONDS = 2L
 private const val VIDEO_STOP_WAIT_MARGIN_SECONDS = 3L
@@ -2138,6 +2143,10 @@ class AppState(
     // Allows deterministic control of the settings-driven per-row issue-rule scan in lifecycle tests.
     private val customIssueSitesComputer: (List<LogEntry>, List<CustomIssueRule>) -> List<CustomIssueSite> =
         ::computeCustomIssueSites,
+    // False when another Indagium process already holds the app-data lease (singleinstance/DataDirLease.kt): this
+    // window then restores the shared session normally but never writes autosave.cache, so it cannot overwrite the
+    // owner's newer state. Main.kt passes the real answer; every test keeps the writable default.
+    val sessionWritable: Boolean = true,
 ) {
     // ── Settings ────────────────────────────────────────────────────
     var settings by mutableStateOf(AppSettings())
@@ -3227,6 +3236,7 @@ class AppState(
                 tabId = tabId,
                 isDeviceCapture = tab.captureSessionId != null || tab.captureSourceSessionId != null,
                 isStreamCapture = isStreamCaptureTab(tabId),
+                streamControl = streamControlGuidance(tabId),
                 lineId = resolvedLineId,
                 action = action,
             ),
@@ -3249,6 +3259,7 @@ class AppState(
                 tabId = tabId,
                 isDeviceCapture = tab(tabId)?.let { it.captureSessionId != null || it.captureSourceSessionId != null } == true,
                 isStreamCapture = isStreamCaptureTab(tabId),
+                streamControl = streamControlGuidance(tabId),
                 lineId = null,
                 action = null,
             ),
@@ -3534,7 +3545,7 @@ class AppState(
     // AppState (what actually gets encoded/decoded). The serialize lambda references
     // serializeAutosave() below by name — legal here since member visibility in a Kotlin class
     // doesn't depend on textual declaration order.
-    private val autosaveScheduler = AutosaveScheduler(autosaveFile, ioScope, serialize = { serializeAutosave() })
+    private val autosaveScheduler = AutosaveScheduler(autosaveFile, ioScope, serialize = { serializeAutosave() }, writable = sessionWritable)
 
     val autosaveError: String? get() = autosaveScheduler.autosaveError
 
@@ -3685,10 +3696,44 @@ class AppState(
     /** The growing video recording for [tabId] right now, or null when its capture has no video script running. */
     internal fun liveStreamVideo(tabId: String): LiveStreamVideo? = liveStreamVideos[tabId]
 
+    /** How long a running video script may write nothing before the Video tile says so; tests shorten it. */
+    internal var videoNoOutputHintMs: Long = VIDEO_NO_OUTPUT_HINT_MS
+
+    /**
+     * The control scripts of the running DLT or script captures, by tab id: what the Video tile's control bar and picture send through,
+     * and (phase 14) what the AI device tools use. Lives and dies with the capture, like [liveStreamVideos].
+     */
+    internal val streamControls = StreamControls(stateLock) { tabId -> streamDeviceTools.forget(tabId) }
+
+    /** The AI device tools (screen, tap, swipe, key, text, screenshot) on a DLT or script capture tab: they go through its control script. */
+    internal val streamDeviceTools = StreamDeviceTools(this)
+
+    /** The control state of [tabId]'s running capture, or null when it has no control script (or has stopped). */
+    internal fun liveStreamControl(tabId: String): StreamControlState? = streamControls.state(tabId)
+
+    /**
+     * The live pictures of the running captures' growing video recordings: one decoder per tab shared by the Video tile and the AI's screen
+     * reads, stopped when the last holder lets go (see [StreamLivePreviews]).
+     */
+    internal val streamLivePreviews = StreamLivePreviews(
+        ioScope,
+        audioVolume = { settings.captureSettings.liveAudioVolume.coerceIn(0, 100) / 100f },
+    )
+
+    /**
+     * A share of [tabId]'s live picture, or null when its capture has no MKV video recording running. Release it when done; the decoder
+     * stops with the last release. Never waits for the decoder.
+     */
+    internal fun acquireLivePreview(tabId: String): LivePreviewLease? =
+        liveStreamVideo(tabId)?.takeIf { it.container == CaptureVideoContainer.MKV }?.let { streamLivePreviews.acquire(tabId, it.file) }
+
     private fun setLiveStreamVideo(tabId: String, update: (LiveStreamVideo?) -> LiveStreamVideo?) {
-        synchronized(stateLock) {
-            val next = update(liveStreamVideos[tabId])
-            if (next == null) liveStreamVideos.remove(tabId) else liveStreamVideos[tabId] = next
+        val next = synchronized(stateLock) {
+            update(liveStreamVideos[tabId]).also { if (it == null) liveStreamVideos.remove(tabId) else liveStreamVideos[tabId] = it }
+        }
+        when {
+            next == null -> streamLivePreviews.discard(tabId)
+            next.finishing -> streamLivePreviews.finish(tabId)
         }
     }
 
@@ -4364,6 +4409,7 @@ class AppState(
             ?: liveCaptureTabId
             ?: error("No tabId was given and no capture is currently live")
         val tabNow = tab(resolvedTabId) ?: error("Unknown tab: $resolvedTabId")
+        if (isStreamCaptureTab(resolvedTabId)) return@runCatching streamCaptureStatusForAi(resolvedTabId)
         val controller = captureControllerFor(resolvedTabId)
         val live = controller != null
         val session = controller?.selectedSession?.value
@@ -4412,6 +4458,18 @@ class AppState(
             "lastSnapshotPath" to lastSavedCaptureSnapshot?.absolutePath,
         )
     }.getOrElse { mapOf("error" to (it.message ?: "Could not read capture status")) }
+
+    /**
+     * `get_device_capture_status` for a DLT or script capture tab: whether it is recording and what its control script offers (the
+     * AI's cue for which device tools work there).
+     */
+    private fun streamCaptureStatusForAi(tabId: String): Map<String, Any?> = mapOf(
+        "tabId" to tabId,
+        "captureKind" to "dlt_or_script",
+        "status" to if (isStreamCaptureActive(tabId)) "live" else "stopped",
+        "videoRecording" to (liveStreamVideo(tabId) != null),
+        "control" to streamDeviceTools.controlStatus(tabId),
+    )
 
     /**
      * Waits for the user's per-session approval of [deviceLabel]. The session's approval is remembered under [approvalKey], which is
@@ -4873,6 +4931,7 @@ class AppState(
     internal fun captureDeviceScreenshotForAi(tabId: String): Map<String, Any?> = launchDeviceAiOperation(
         description = "Saving a device screenshot to Notes",
         action = {
+            if (isStreamCaptureTab(tabId)) return@launchDeviceAiOperation streamDeviceTools.screenshotToNotes(tabId)
             val controller = captureControllerFor(tabId) ?: error("The bound capture tab is no longer live")
             val capability = if (screenshotCapability(tabId).availability == CaptureScreenshotAvailability.PENDING) {
                 resolveScreenshotCapabilityForAi(tabId, controller)
@@ -6257,6 +6316,60 @@ class AppState(
             it.validationMessage() ?: it.parameters.missingRequiredParameter()?.let { name -> "Enter the video parameter $name to start." }
         }
 
+    internal fun selectedScriptControl(): ScriptControlConfiguration? {
+        val current = settings
+        return current.scriptControlConfigurations.firstOrNull { it.id == current.selectedScriptControlId }
+    }
+
+    internal fun saveScriptControlConfiguration(configuration: ScriptControlConfiguration) {
+        if (configuration.validationMessage() != null) return
+        updateSettings { current ->
+            val configurations = current.scriptControlConfigurations
+            current.copy(
+                selectedScriptControlId = configuration.id,
+                scriptControlConfigurations = if (configurations.any { it.id == configuration.id }) {
+                    configurations.map { if (it.id == configuration.id) configuration else it }
+                } else {
+                    configurations + configuration
+                },
+            )
+        }
+    }
+
+    internal fun updateScriptControlParameter(id: String, name: String, value: String) {
+        updateSettings { current ->
+            current.copy(scriptControlConfigurations = current.scriptControlConfigurations.map { configuration ->
+                if (configuration.id != id) configuration else configuration.copy(
+                    parameters = configuration.parameters.map { if (it.name == name) it.copy(value = value) else it },
+                )
+            })
+        }
+    }
+
+    internal fun deleteScriptControlConfiguration(id: String) {
+        updateSettings { current ->
+            current.copy(
+                selectedScriptControlId = current.selectedScriptControlId?.takeUnless { it == id },
+                scriptControlConfigurations = current.scriptControlConfigurations.filterNot { it.id == id },
+            )
+        }
+    }
+
+    internal fun scriptControlStartBlock(configuration: ScriptControlConfiguration? = selectedScriptControl()): String? =
+        configuration?.let {
+            it.validationMessage() ?: it.parameters.missingRequiredParameter()?.let { name -> "Enter the control parameter $name to start." }
+        }
+
+    /** Sends a tap to the running capture's control script; false when the capture has no control or the script does not offer it. */
+    internal fun streamControlTap(tabId: String, x: Int, y: Int): Boolean = streamControls.tap(tabId, x, y)
+
+    internal fun streamControlSwipe(tabId: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean =
+        streamControls.swipe(tabId, x1, y1, x2, y2, durationMs)
+
+    internal fun streamControlKey(tabId: String, key: String): Boolean = streamControls.key(tabId, key)
+
+    internal fun streamControlText(tabId: String, text: String): Boolean = streamControls.text(tabId, text)
+
     internal fun startDltCaptureTab(host: String, port: Int): String? {
         val cleanHost = host.trim()
         if (cleanHost.isEmpty() || !isValidTcpPort(port)) return null
@@ -6372,7 +6485,12 @@ class AppState(
         val record: ((File) -> Unit, (List<LogEntry>) -> Unit, ((ByteArray, Int, Long) -> Unit)?) -> String?,
     )
 
-    private class ActiveStreamCapture(val tabId: String, val plan: StreamCapturePlan, val video: ScriptVideoConfiguration?) {
+    private class ActiveStreamCapture(
+        val tabId: String,
+        val plan: StreamCapturePlan,
+        val video: ScriptVideoConfiguration?,
+        val control: ScriptControlConfiguration? = null,
+    ) {
         val stopped = CountDownLatch(1)
 
         /** The recording file, once it exists; what [AppState.refreshLiveVideoStart] matches a snapshot's recording against. */
@@ -6393,9 +6511,14 @@ class AppState(
                 streamCaptureStartError = plan.sourceId to it
                 return null
             }
+            val control = selectedScriptControl()
+            scriptControlStartBlock(control)?.let {
+                streamCaptureStartError = plan.sourceId to it
+                return null
+            }
             captureStartInProgress = true
             streamCaptureStartError = null
-            ActiveStreamCapture("t${tabCounter.getAndIncrement()}", plan, video).also { activeStreamCapture = it }
+            ActiveStreamCapture("t${tabCounter.getAndIncrement()}", plan, video, control).also { activeStreamCapture = it }
         }
         val originLauncherId = activeLauncherTabId()
         val originGroupId = activeStripTabGroupId()
@@ -6462,6 +6585,7 @@ class AppState(
             }
             val configuration = capture.video
             if (configuration != null && !plan.isStopping()) startVideo(configuration, file)
+            capture.control?.let { if (!plan.isStopping()) startControl(it) }
             if (plan.output == StreamCaptureOutput.LIVE_TEXT) {
                 tailCoordinator.startTailing(capture.tabId, startOffset = 0L)
                 synchronized(stateLock) { if (tab(capture.tabId) == null) tailCoordinator.cancelTailingFor(capture.tabId) }
@@ -6503,8 +6627,10 @@ class AppState(
                 }
                 capture.refreshVideoStart = { refreshVideoStart(recorder, file) }
                 videoStorageMonitor = ioScope.launch {
+                    val health = VideoHealth()
                     while (isActive && !plan.isStopping()) {
                         if (!recorder.firstFrameReported) refreshVideoStart(recorder, file)
+                        checkVideoHealth(recorder, health)
                         val reason = recorder.storageLimitMessage(file, plan.limits)
                         if (reason != null) {
                             storageLimit.set(reason)
@@ -6522,6 +6648,46 @@ class AppState(
             }
             videoMessage = message
             updateStatus { "$it · $message" }
+        }
+
+        /**
+         * Tells the Video tile (and the log, once) when the video script has ended before Stop, or is running but has written nothing
+         * for [videoNoOutputHintMs]; the second clears itself as soon as the file has bytes. The capture itself keeps running.
+         */
+        private fun checkVideoHealth(recorder: ScriptVideoCapture, health: VideoHealth) {
+            val hasOutput = recorder.file.length() > 0L
+            val exitCode = recorder.exitCodeIfExited()
+            if (exitCode != null) {
+                if (health.exitReported) return
+                health.exitReported = true
+                val text = when {
+                    exitCode != 0 -> "Video script exited with code $exitCode. ${recorder.diagnosticsTail()}".trimEnd()
+                    !hasOutput -> "Video script ended before Stop."
+                    else -> return
+                }
+                AppLogger.warn("capture", text)
+                setLiveVideoProblem(text, LiveVideoProblemKind.EXITED)
+            } else if (hasOutput) {
+                if (health.noOutputReported) {
+                    health.noOutputReported = false
+                    setLiveStreamVideo(capture.tabId) { live ->
+                        if (live != null && live.problemKind == LiveVideoProblemKind.NO_OUTPUT) live.copy(problem = null, problemKind = null) else live
+                    }
+                }
+            } else if (!health.noOutputReported && System.currentTimeMillis() - recorder.launchedAtEpochMs >= videoNoOutputHintMs) {
+                health.noOutputReported = true
+                val seconds = TimeUnit.MILLISECONDS.toSeconds(videoNoOutputHintMs)
+                val text = "No video yet: the video script has written nothing for $seconds s. " +
+                    "Run it in a terminal with the same parameters to see why."
+                AppLogger.info("capture", text)
+                setLiveVideoProblem(text, LiveVideoProblemKind.NO_OUTPUT)
+            }
+        }
+
+        private fun setLiveVideoProblem(text: String, kind: LiveVideoProblemKind) {
+            setLiveStreamVideo(capture.tabId) { live ->
+                if (live == null || live.finishing) live else live.copy(problem = text, problemKind = kind)
+            }
         }
 
         /**
@@ -6543,6 +6709,21 @@ class AppState(
                 if (open) liveStreamVideos[capture.tabId] = live
                 open && activeTabId == capture.tabId
             }
+            if (shown) videoPanelVisible = true
+        }
+
+        /**
+         * Starts the capture's control script: `describe` runs in the background, so the recording thread never waits for it. A script
+         * that cannot describe itself leaves the capture running; the reason is added to the status line.
+         */
+        private fun startControl(configuration: ScriptControlConfiguration) {
+            val started = synchronized(stateLock) {
+                !closed.get() && tab(capture.tabId) != null && !finishing.get() &&
+                    streamControls.start(capture.tabId, configuration) { failure ->
+                        if (failure != null) updateStatus { "$it · $STREAM_CONTROL_FAILED: $failure" }
+                    }
+            }
+            val shown = started && synchronized(stateLock) { activeTabId == capture.tabId }
             if (shown) videoPanelVisible = true
         }
 
@@ -6623,6 +6804,8 @@ class AppState(
         private fun finish(transportMessage: String?) {
             plan.stop()
             finishing.set(true)
+            // Control works only while the capture is live: nothing is sent after Stop, and a running action is killed.
+            streamControls.remove(capture.tabId)
             videoStorageMonitor?.cancel()
             val finalMessage = transportMessage ?: storageLimit.get()
             val endedEpochMs = System.currentTimeMillis()
@@ -6654,7 +6837,10 @@ class AppState(
             val recorder = video ?: return null
             updateStatus { "Finalizing video…" }
             setLiveStreamVideo(capture.tabId) { live -> live?.copy(finishing = true) }
-            return recorder.finish().also { videoMessage = it.message }
+            return recorder.finish().also {
+                videoMessage = it.message
+                if (it.video == null) AppLogger.warn("capture", it.message)
+            }
         }
 
         private fun finishedMessage(finalMessage: String?, parseError: String?, file: File?): String = when {
@@ -6818,6 +7004,7 @@ class AppState(
     fun finishStreamCaptureForQuit() {
         val capture = synchronized(stateLock) { activeStreamCapture } ?: return
         capture.quitting = true
+        streamControls.remove(capture.tabId)
         capture.plan.stop()
         awaitStreamCaptureStop(capture)
     }
@@ -6869,6 +7056,7 @@ class AppState(
 
     internal fun stopStreamCaptureTab(tabId: String) {
         val capture = synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId } }
+        if (capture != null) streamControls.remove(tabId)
         capture?.plan?.stop?.invoke()
     }
 
@@ -7955,6 +8143,8 @@ class AppState(
         }
         closingVideoControllers.forEach { it.close() }
         synchronized(stateLock) { liveStreamVideos.clear() }
+        streamLivePreviews.clear()
+        streamControls.clear()
         activeLoads.clear()
         synchronized(stateLock) {
             pendingRestoredLoads.clear()
@@ -14705,6 +14895,8 @@ class AppState(
                 tailCoordinator.cancelTailingFor(tabId)
                 videoControllers.remove(tabId)?.close()
                 liveStreamVideos.remove(tabId)
+                streamLivePreviews.discard(tabId)
+                streamControls.remove(tabId)
                 captureMonitorJobsByTab.remove(tabId)?.cancel()
                 // These two scan the tab's rows off-thread and were never cancelled at close, so a
                 // late one would run into the row release below (or just burn CPU on a dead tab).
@@ -19937,6 +20129,11 @@ class AppState(
 
     /** Deletes only Indagium's managed app-data root; callers exit immediately after success. */
     fun deleteAllAppData(): Boolean {
+        // A read-only window (another Indagium owns the app-data folder) must not delete that window's data from under it.
+        if (!sessionWritable) {
+            resetAppDataError = "Another Indagium window is open and owns the app data. Reset it from that window."
+            return false
+        }
         val root = File(appCachePath)
         val deleted = runCatching { !root.exists() || root.deleteRecursively() }.getOrElse { false }
         if (!deleted || root.exists()) {
@@ -20718,4 +20915,10 @@ class AppState(
             }
         }
     }
+}
+
+/** What a stream capture's monitor has already told the Video tile and the log about its video script, so each is said once. */
+private class VideoHealth {
+    var exitReported = false
+    var noOutputReported = false
 }

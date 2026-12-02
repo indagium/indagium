@@ -3,7 +3,9 @@ package com.indagium.ui
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.DEFAULT_SCRIPT_CONTROL_TIMEOUT_SECONDS
 import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.model.AppSettings
 import kotlinx.serialization.json.Json
@@ -17,6 +19,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /** The capture keys of AppSettings.settingsJson(): recording settings, the source choice, the DLT endpoint and the scripts. */
@@ -30,6 +33,8 @@ internal fun JsonObjectBuilder.putCaptureSettings(settings: AppSettings) {
     put("dltResetScript", settings.dltResetScript.toCaptureJson())
     settings.selectedScriptVideoId?.let { put("selectedScriptVideoId", it) }
     put("scriptVideoConfigurations", settings.scriptVideoConfigurations.toVideoCaptureJson())
+    settings.selectedScriptControlId?.let { put("selectedScriptControlId", it) }
+    put("scriptControlConfigurations", settings.scriptControlConfigurations.toControlCaptureJson())
 }
 
 internal fun CaptureScript.toCaptureJson(): JsonObject = buildJsonObject {
@@ -91,6 +96,29 @@ internal fun JsonElement?.scriptVideoConfigurationsFromJson(): List<ScriptVideoC
             stopInput = (obj["stopInput"] as? JsonPrimitive)?.contentOrNull ?: "q",
         )
     }.distinctBy(ScriptVideoConfiguration::id)
+
+internal fun List<ScriptControlConfiguration>.toControlCaptureJson(): JsonArray = buildJsonArray {
+    for (config in this@toControlCaptureJson) add(buildJsonObject {
+        put("id", config.id)
+        put("name", config.name)
+        put("script", config.script.toCaptureJson())
+        put("parameters", config.parameters.toParametersJson())
+        put("timeoutSeconds", config.timeoutSeconds)
+    })
+}
+
+internal fun JsonElement?.scriptControlConfigurationsFromJson(): List<ScriptControlConfiguration> =
+    (this as? JsonArray).orEmpty().mapNotNull { value ->
+        val obj = value as? JsonObject ?: return@mapNotNull null
+        val id = obj.text("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        ScriptControlConfiguration(
+            id = id,
+            name = obj.text("name"),
+            script = obj["script"].captureScriptFromJson(),
+            parameters = obj["parameters"].captureParametersFromJson(),
+            timeoutSeconds = (obj["timeoutSeconds"] as? JsonPrimitive)?.intOrNull ?: DEFAULT_SCRIPT_CONTROL_TIMEOUT_SECONDS,
+        )
+    }.distinctBy(ScriptControlConfiguration::id)
 
 private fun List<CaptureScriptParameter>.toParametersJson(): JsonArray = buildJsonArray {
     for (parameter in this@toParametersJson) add(buildJsonObject {

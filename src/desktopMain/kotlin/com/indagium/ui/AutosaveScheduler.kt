@@ -39,6 +39,10 @@ internal class AutosaveScheduler(
     private val onBackgroundWriterContended: () -> Unit = {},
     private val onBackgroundJobFinished: () -> Unit = {},
     private val onSynchronousSaveReady: () -> Unit = {},
+    // False for a window that lost the app-data lease (singleinstance/DataDirLease.kt): another Indagium
+    // owns autosave.cache, so this one must never write it. Every disk write below funnels through
+    // writeCurrentState(), which checks it, and the three public entry points return before doing any work.
+    private val writable: Boolean = true,
 ) {
     // Scheduling and writing are separate locks on purpose. schedulingLock is held only while
     // replacing/invalidating the current debounce job; writerLock covers serialization + disk I/O
@@ -63,6 +67,7 @@ internal class AutosaveScheduler(
     // the destination only once the write fully succeeds, so a failure here can never corrupt an
     // existing autosave file — it only fails to update it, which autosaveError then surfaces.
     fun saveNow() {
+        if (!writable) return
         cancelPending()
         onSynchronousSaveReady()
         writerLock.withLock { writeCurrentState() }
@@ -77,6 +82,7 @@ internal class AutosaveScheduler(
     }
 
     private fun writeCurrentState() {
+        if (!writable) return
         runCatching {
             write(autosaveFile, serialize())
         }.fold(
@@ -96,6 +102,7 @@ internal class AutosaveScheduler(
     // completing synchronously, so it can debounce (cancel-and-relaunch) and run entirely off the
     // UI thread instead of doing file I/O on every pointer-move event of a drag.
     fun saveInBackground() {
+        if (!writable) return
         lateinit var newJob: Job
         val generation: Long
         synchronized(schedulingLock) {

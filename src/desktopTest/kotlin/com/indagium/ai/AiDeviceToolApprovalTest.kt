@@ -58,6 +58,32 @@ class AiDeviceToolApprovalTest {
     }
 
     @Test
+    fun deviceToolsOnADltOrScriptCaptureTabArePinnedToItAndRunWithoutConfirmation() = runBlocking {
+        val received = mutableListOf<Pair<String, String>>()
+        val gateway = IndagiumToolGateway(
+            catalog = listOf("get_device_screen", "device_tap", "device_key").map { name ->
+                IndagiumToolDescriptor(name, "", ToolSchema(properties = buildJsonObject { }))
+            },
+            handlers = listOf("get_device_screen", "device_tap", "device_key").associateWith { name ->
+                { args: Map<String, Any?> ->
+                    received += name to args["tabId"] as String
+                    mapOf("tabId" to args["tabId"])
+                }
+            },
+        )
+        val coordinator = AiToolExecutionCoordinator(gateway)
+        val run = AiRun(tabId = "stream-tab", context = AiInvestigationContext("stream-tab", isStreamCapture = true))
+
+        // The model names another tab: the run's own capture tab is what the tools get.
+        coordinator.executeManaged(run, "get_device_screen", mapOf("tabId" to "other-tab"))
+        coordinator.executeManaged(run, "device_tap", mapOf("tabId" to "other-tab", "x" to 1, "y" to 2))
+        coordinator.executeManaged(run, "device_key", mapOf("key" to "HOME"))
+
+        assertEquals(listOf("get_device_screen", "device_tap", "device_key").map { it to "stream-tab" }, received)
+        assertTrue(run.history.filterIsInstance<AiRunEvent.ConfirmationRequired>().isEmpty())
+    }
+
+    @Test
     fun deviceToolsRunWithoutApprovalAndTrackTheBoundSerialAcrossSwitchesAndDisconnects() = runBlocking {
         val receivedTabIds = mutableListOf<String>()
         val movedTabs = mutableListOf<Pair<String, String>>()

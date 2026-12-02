@@ -1,6 +1,5 @@
 package com.indagium.ui
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -21,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,17 +30,45 @@ import androidx.compose.ui.unit.sp
 import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.LiveRecordingPreview
 import com.indagium.capture.LiveRecordingPreviewState
+import com.indagium.capture.ScriptControlCapabilities
 import java.io.File
 
-/** A recording a stream capture's video script is writing right now. [finishing] is set once Stop has begun finalizing it. */
-internal data class LiveStreamVideo(val file: File, val container: CaptureVideoContainer, val finishing: Boolean = false)
+/** Why a running capture's video script has no picture to show. */
+internal enum class LiveVideoProblemKind {
+    /** The script ended before Stop. */
+    EXITED,
+
+    /** The script is running but has written nothing yet. */
+    NO_OUTPUT,
+}
+
+/**
+ * A recording a stream capture's video script is writing right now. [finishing] is set once Stop has begun finalizing it. [problem]
+ * is what the capture noticed while it ran (the script exited, or wrote nothing for a while) and [problemKind] which of the two it
+ * is; both are runtime state only and never persisted.
+ */
+internal data class LiveStreamVideo(
+    val file: File,
+    val container: CaptureVideoContainer,
+    val finishing: Boolean = false,
+    val problem: String? = null,
+    val problemKind: LiveVideoProblemKind? = null,
+)
+
+internal const val STREAM_LIVE_AUDIO_TOOLTIP = "Play the video script's audio on this computer (about 1 s behind)"
 
 internal const val STREAM_LIVE_VIDEO_MP4_HINT = "Live preview needs an MKV recording. Set Video format to MKV in the video configuration."
 
 /** The status word beside the card's title; [state] is null when there is no decoder (an MP4 recording). */
-internal fun streamLiveVideoStatus(state: LiveRecordingPreviewState?, finishing: Boolean): String = when {
+internal fun streamLiveVideoStatus(
+    state: LiveRecordingPreviewState?,
+    finishing: Boolean,
+    problemKind: LiveVideoProblemKind? = null,
+): String = when {
     state is LiveRecordingPreviewState.Failed -> "Preview unavailable"
     finishing -> "Finalizing video…"
+    problemKind == LiveVideoProblemKind.EXITED -> "Video script stopped"
+    problemKind == LiveVideoProblemKind.NO_OUTPUT -> "No video yet"
     state == null -> "Recording"
     state == LiveRecordingPreviewState.Waiting -> "Waiting for video…"
     state == LiveRecordingPreviewState.CatchingUp -> "Catching up…"
@@ -48,27 +77,47 @@ internal fun streamLiveVideoStatus(state: LiveRecordingPreviewState?, finishing:
 }
 
 /**
- * The Video tile of a DLT or script capture while its video script is still recording: a picture about a second behind the file,
- * decoded by a [LiveRecordingPreview] this card owns (a hidden tile decodes nothing). Bounded to the tile like the Logcat capture
- * card, with no scrolling of its own. The tile switches to the normal player when Stop attaches the finished file.
+ * The Video tile of a DLT or script capture while its video script is still recording and/or its control script is live: a picture about
+ * a second behind the file, decoded by a [LiveRecordingPreview] this card holds a share of (a hidden tile with no other reader decodes
+ * nothing), with the control bar under
+ * it when the capture has a control script. Bounded to the tile like the Logcat capture card, with no scrolling of its own. The tile
+ * switches to the normal player when Stop attaches the finished file. [live] is null for a control script without a video script.
+ *
+ * When the recording carries sound, the header has the speaker toggle of the device mirror's bar: [liveAudioEnabled] is the app-wide
+ * "play live audio" setting and [onToggleLiveAudio] flips it. The sound plays only while this card is composed, the setting is on
+ * and the capture is not finishing; leaving the composition switches it off, whoever else (the AI) still holds the picture.
  */
 @Composable
 internal fun StreamLiveVideoCard(
-    live: LiveStreamVideo,
-    previewFactory: (File) -> LiveRecordingPreview = { LiveRecordingPreview(it, "stream-live-video") },
+    live: LiveStreamVideo?,
+    control: StreamControlState? = null,
+    actions: StreamControlActions = StreamControlActions(),
+    reclaimFocus: () -> Unit = {},
+    liveAudioEnabled: Boolean = false,
+    onToggleLiveAudio: () -> Unit = {},
+    acquirePreview: (File) -> LivePreviewLease = ::standaloneLivePreviewLease,
 ) {
     val colors = tc()
-    val mkv = live.container == CaptureVideoContainer.MKV
-    val preview = remember(live.file, mkv) { if (mkv) previewFactory(live.file) else null }
-    DisposableEffect(preview) { onDispose { preview?.close() } }
-    LaunchedEffect(preview, live.finishing) { if (live.finishing) preview?.finish() }
+    val mkv = live?.container == CaptureVideoContainer.MKV
+    val lease = remember(live?.file, mkv) { if (live != null && mkv) acquirePreview(live.file) else null }
+    // Releasing the share, not closing the decoder: the AI may be reading the same picture, and the last release stops it.
+    DisposableEffect(lease) { onDispose { lease?.release() } }
+    val preview = lease?.preview
+    val finishing = live?.finishing == true
+    LaunchedEffect(preview, finishing) { if (finishing) preview?.finish() }
+    // The sound belongs to this card alone: a hold the AI keeps on the picture never makes any.
+    LaunchedEffect(preview, liveAudioEnabled, finishing) { preview?.setAudioEnabled(liveAudioEnabled && !finishing) }
+    DisposableEffect(preview) { onDispose { preview?.setAudioEnabled(false) } }
+    val hasAudio = preview?.hasAudio?.collectAsState()?.value == true
     val previewState = preview?.state?.collectAsState()?.value
-    val status = streamLiveVideoStatus(previewState, live.finishing)
+    val problemKind = live?.problemKind?.takeIf { live.problem != null }
+    val status = streamLiveVideoStatus(previewState, finishing, problemKind)
     Column(Modifier.fillMaxSize().background(colors.p).clipToBounds().testTag("stream-live-video-card")) {
-        DeviceHeaderRow("VIDEO") {
+        DeviceHeaderRow(if (live != null) "VIDEO" else "CONTROL") {
             if (mkv) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).background(statusColor(previewState, live.finishing, colors.td), RoundedCornerShape(50)))
+                    if (hasAudio) StreamLiveAudioToggle(liveAudioEnabled, onToggleLiveAudio)
+                    Box(Modifier.size(8.dp).background(statusColor(previewState, finishing, problemKind, colors.td), RoundedCornerShape(50)))
                     AppText(status, color = colors.ts, fontSize = 10.sp, modifier = Modifier.testTag("stream-live-video-status"))
                 }
             }
@@ -84,36 +133,92 @@ internal fun StreamLiveVideoCard(
             )
         }
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
-            if (preview == null) {
-                AppText(
+            when {
+                live == null -> if (control?.capabilities?.canTouch == true) {
+                    AppText(
+                        STREAM_CONTROL_NO_PICTURE_HINT,
+                        color = colors.td,
+                        fontSize = 10.sp,
+                        maxLines = 3,
+                        modifier = Modifier.padding(12.dp).testTag("stream-control-hint"),
+                    )
+                }
+                preview == null -> AppText(
                     STREAM_LIVE_VIDEO_MP4_HINT,
                     color = colors.td,
                     fontSize = 10.sp,
                     maxLines = 3,
                     modifier = Modifier.padding(12.dp).testTag("stream-live-video-hint"),
                 )
-            } else {
-                LivePreviewPicture(preview)
+                else -> LivePreviewPicture(preview, control?.capabilities, actions, live.problem, problemKind)
             }
         }
+        if (control != null) StreamControlBar(control, actions, reclaimFocus)
     }
 }
 
-private fun statusColor(state: LiveRecordingPreviewState?, finishing: Boolean, idle: Color): Color = when {
+/** The mirror bar's speaker button, on a patch of the bar's own dark colour because its tint is made for that. */
+@Composable
+private fun StreamLiveAudioToggle(enabled: Boolean, onToggle: () -> Unit) {
+    Box(Modifier.background(MIRROR_CONTROL_BAR_BG, CORNER_MD).testTag("stream-live-audio-toggle")) {
+        MirrorControlBarButton(
+            icon = if (enabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
+            tooltip = STREAM_LIVE_AUDIO_TOOLTIP,
+            enabled = true,
+            active = enabled,
+            onClick = onToggle,
+        )
+    }
+}
+
+private fun statusColor(state: LiveRecordingPreviewState?, finishing: Boolean, problemKind: LiveVideoProblemKind?, idle: Color): Color = when {
     state is LiveRecordingPreviewState.Failed -> DANGER_RED
     finishing -> MIRROR_STATUS_PENDING
+    problemKind == LiveVideoProblemKind.EXITED -> DANGER_RED
+    problemKind == LiveVideoProblemKind.NO_OUTPUT -> MIRROR_STATUS_PENDING
     state == LiveRecordingPreviewState.Live -> MIRROR_STATUS_LIVE
     state == LiveRecordingPreviewState.Waiting || state == LiveRecordingPreviewState.CatchingUp -> MIRROR_STATUS_PENDING
     else -> idle
 }
 
-/** Its own composable so a new frame recomposes only the picture, not the header. */
+/**
+ * Its own composable so a new frame recomposes only the picture, not the header. While no frame has been shown, a [problem] takes
+ * the place of the empty picture; once there is one, it sits above the last frame in a small translucent strip.
+ */
 @Composable
-private fun LivePreviewPicture(preview: LiveRecordingPreview) {
+private fun LivePreviewPicture(
+    preview: LiveRecordingPreview,
+    capabilities: ScriptControlCapabilities?,
+    actions: StreamControlActions,
+    problem: String?,
+    problemKind: LiveVideoProblemKind?,
+) {
     val frame by preview.frame.collectAsState()
     // Same as the device mirror: convert once per new frame, straight into a Skia bitmap.
     val bitmap = remember(frame) { frame?.toComposeBitmap() }
+    val problemColor = if (problemKind == LiveVideoProblemKind.NO_OUTPUT) MIRROR_STATUS_PENDING else DANGER_RED
     if (bitmap != null) {
-        Image(bitmap, "Live video", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+        Box(Modifier.fillMaxSize()) {
+            StreamControlPicture(bitmap, capabilities, actions)
+            if (problem != null) {
+                AppText(
+                    problem,
+                    color = problemColor,
+                    fontSize = 10.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 12.dp, vertical = 4.dp).testTag("stream-live-video-problem-strip"),
+                )
+            }
+        }
+    } else if (problem != null) {
+        AppText(
+            problem,
+            color = problemColor,
+            fontSize = 11.sp,
+            maxLines = Int.MAX_VALUE,
+            modifier = Modifier.padding(12.dp).testTag("stream-live-video-problem"),
+        )
     }
 }

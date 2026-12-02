@@ -509,6 +509,7 @@ fun App(
                     anchors = chromeAnchors,
                 ) {
                     Column(Modifier.fillMaxSize()) {
+                        SessionReadOnlyBanner(state)
                         HeapPressureBanner(state, onReclaimFocus = { runCatching { rootFocusRequester.requestFocus() } })
                         val activeTab = state.activeTab()
                         val activeSurface = state.activeSurface ?: activeTab?.id?.let(ActiveSurface::Log)

@@ -1,18 +1,23 @@
 package com.indagium.capture
 
+import com.indagium.capture.mirror.LIVE_AUDIO_CHANNELS
+import com.indagium.capture.mirror.LIVE_AUDIO_SAMPLE_RATE_HZ
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.math.abs
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val WAIT_MS = 10_000L
 private const val FRAMES_PER_BATCH = 4
 private const val BATCH_MS = 160L
+private const val MICROS_PER_MS = 1_000L
 
 /** Real FFmpeg: the preview follows a Matroska file that a [StreamingMkvWriter] is still writing. */
 class LiveRecordingPreviewTest {
@@ -79,6 +84,7 @@ class LiveRecordingPreviewTest {
             val stamps = synchronized(seen) { seen.toList() }
             assertTrue(stamps.size >= 5, "several frames were presented: $stamps")
             assertEquals(fixture.width, preview.frame.value?.width)
+            assertFalse(preview.hasAudio.value, "a video-only recording has no audio")
             assertTrue(preview.awaitStopped(WAIT_MS), "the decode thread ends after finish()")
         } finally {
             preview.close()
@@ -164,5 +170,119 @@ class LiveRecordingPreviewTest {
         } finally {
             preview.close()
         }
+    }
+
+    private val audioFixture by lazy { SyntheticOpusFixture(packetCount = 150, toneFromPacket = 50, toneUntilPacket = 80) }
+
+    private fun newAudioWriter(file: File) = newWriter(file, withAudio = true)
+
+    private fun newWriter(file: File, withAudio: Boolean) =
+        StreamingMkvWriter(file, clusterTimeLimitMs = 100, clusterSizeLimitBytes = 2_048).also {
+            it.start(fixture.width, fixture.height, fixture.extradata)
+            if (withAudio) it.addAudio(LIVE_AUDIO_SAMPLE_RATE_HZ, LIVE_AUDIO_CHANNELS, audioFixture.extradata)
+        }
+
+    /** Records when each picture was first seen, so the time its own timeline starts at can be told. */
+    private fun watchPictures(preview: LiveRecordingPreview, failed: AtomicBoolean, seenAt: MutableMap<Long, Long>): Thread =
+        thread(isDaemon = true, name = "live-preview-test-sampler") {
+            while (preview.state.value != LiveRecordingPreviewState.Ended && !failed.get()) {
+                preview.frame.value?.let { synchronized(seenAt) { seenAt.putIfAbsent(it.presentationTimeUs / MICROS_PER_MS, System.currentTimeMillis()) } }
+                Thread.sleep(2)
+            }
+        }
+
+    @Test
+    fun aRecordingWithAnAudioTrackSaysSoAndPlaysNothingWhileSoundIsOff() {
+        val file = File(files.root, "audio-off.mkv")
+        val writer = newAudioWriter(file)
+        val lines = FakeAudioLines()
+        val preview = LiveRecordingPreview(file, "live-preview-test-audio-off", audioLineFactory = lines::open)
+        val failed = AtomicBoolean()
+        try {
+            val feeder = feedRecording(writer, fixture, audioFixture, 0, fixture.samples.size, failed)
+            waitFor("the audio track to be seen") { preview.hasAudio.value }
+            feeder.join(WAIT_MS)
+            writer.finish()
+            preview.finish()
+            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            assertTrue(!failed.get(), "the writer failed")
+            assertEquals(0, lines.opened, "no output line is opened while sound is off")
+            assertEquals(0L, lines.bytesWritten)
+        } finally {
+            preview.close()
+            writer.close()
+        }
+    }
+
+    @Test
+    fun soundIsHeardWhenItsPictureTimeComesAndTheLineClosesAtFinish() {
+        val file = File(files.root, "audio-on.mkv")
+        val writer = newAudioWriter(file)
+        val lines = FakeAudioLines()
+        val preview = LiveRecordingPreview(file, "live-preview-test-audio-on", audioLineFactory = lines::open)
+        val failed = AtomicBoolean()
+        try {
+            preview.setAudioEnabled(true)
+            val seenAt = sortedMapOf<Long, Long>()
+            val sampler = watchPictures(preview, failed, seenAt)
+            val feeder = feedRecording(writer, fixture, audioFixture, 0, fixture.samples.size, failed)
+            waitFor("the audio track to be seen") { preview.hasAudio.value }
+            waitFor("the tone to reach the line") { lines.firstSoundAtMs > 0 }
+            // The picture's own timeline: wall-clock time of a frame minus its stamp is constant while frames are shown on time.
+            val offsets = synchronized(seenAt) { seenAt.entries.map { it.value - it.key } }.sorted()
+            assertTrue(offsets.size >= 5, "several pictures were shown: $offsets")
+            val timelineStartMs = offsets[offsets.size / 2]
+            val expectedHeardMs = timelineStartMs + audioFixture.toneStartMs
+            val heardMs = lines.firstSoundAtMs + LINE_BUFFER_MS
+            assertTrue(
+                abs(heardMs - expectedHeardMs) < SYNC_TOLERANCE_MS,
+                "the tone is heard ${heardMs - expectedHeardMs} ms off its picture time (tolerance $SYNC_TOLERANCE_MS ms)",
+            )
+            feeder.join(WAIT_MS)
+            writer.finish()
+            preview.finish()
+            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitFor("the line to be closed") { lines.opened > 0 && lines.closed == lines.opened }
+            sampler.join(WAIT_MS)
+            assertTrue(!failed.get(), "the writer failed")
+            assertTrue(preview.awaitStopped(WAIT_MS), "both threads end after finish()")
+        } finally {
+            preview.close()
+            writer.close()
+        }
+    }
+
+    @Test
+    fun switchingSoundOffClosesTheLineAndStopsWritingToIt() {
+        val file = File(files.root, "audio-toggle.mkv")
+        val writer = newAudioWriter(file)
+        val lines = FakeAudioLines()
+        val preview = LiveRecordingPreview(file, "live-preview-test-audio-toggle", audioLineFactory = lines::open)
+        val failed = AtomicBoolean()
+        try {
+            preview.setAudioEnabled(true)
+            val feeder = feedRecording(writer, fixture, audioFixture, 0, fixture.samples.size, failed)
+            waitFor("sound to reach a line") { lines.bytesWritten > 0 }
+            preview.setAudioEnabled(false)
+            waitFor("the line to be closed") { lines.closed == lines.opened }
+            val opened = lines.opened
+            val written = lines.bytesWritten
+            Thread.sleep(300)
+            assertEquals(opened, lines.opened, "no new line while sound is off")
+            assertEquals(written, lines.bytesWritten, "nothing is written while sound is off")
+            feeder.join(WAIT_MS)
+            writer.finish()
+            preview.finish()
+            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+        } finally {
+            preview.close()
+            writer.close()
+        }
+    }
+
+    private companion object {
+        // What the device's own buffer adds between a write and the speaker (LivePcmPlayer keeps the line ~50 ms full).
+        const val LINE_BUFFER_MS = 50L
+        const val SYNC_TOLERANCE_MS = 250L
     }
 }

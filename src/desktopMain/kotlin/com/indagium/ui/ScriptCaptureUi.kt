@@ -137,6 +137,7 @@ internal fun ScriptCaptureControls(state: AppState, configuration: ScriptCapture
         else -> configuration.validationMessage()
             ?: configuration.parameters.missingRequiredParameter()?.let { "Enter $it to start." }
             ?: state.scriptVideoStartBlock()
+            ?: state.scriptControlStartBlock()
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         profile?.let {

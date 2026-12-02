@@ -53,6 +53,37 @@ class ScriptVideoCaptureTest {
         }
     }
 
+    @Test
+    fun theExitCodeIsKnownOnlyOnceTheScriptHasEndedAndTheTailKeepsTheNewestStderr() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // A banner longer than the part of stderr that is kept from the start, then the reason the script stops.
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "IFS= read -r go\n" +
+                    "i=0; while [ \$i -lt 60 ]; do echo 'banner line that is long enough to fill the first kilobytes of stderr' >&2; i=\$((i+1)); done\n" +
+                    "echo 'camera not found' >&2\n" +
+                    "exit 3\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "go"),
+            File(directory, "log.txt"),
+        )
+        try {
+            assertEquals(null, recorder.exitCodeIfExited(), "still waiting for its input")
+            assertEquals("", recorder.diagnosticsTail())
+            recorder.finish().also { assertTrue(it.message.startsWith("Video script exited with code 3."), it.message) }
+            assertEquals(3, recorder.exitCodeIfExited())
+            val tail = recorder.diagnosticsTail()
+            assertTrue(tail.endsWith("camera not found"), tail)
+            assertTrue(tail.length <= 600, "length ${tail.length}")
+            assertTrue(recorder.diagnosticsTail(maxChars = 20).endsWith("camera not found") && recorder.diagnosticsTail(20).length <= 20)
+        } finally {
+            recorder.finish()
+        }
+    }
+
     private fun waitFor(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + WAIT_MS
         while (!condition()) {

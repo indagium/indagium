@@ -2,7 +2,13 @@
 
 package com.indagium.capture
 
+import com.indagium.capture.mirror.LIVE_AUDIO_CHANNELS
+import com.indagium.capture.mirror.LIVE_AUDIO_SAMPLE_RATE_HZ
+import com.indagium.capture.mirror.LIVE_PCM_OUTPUT_LATENCY_MS
+import com.indagium.capture.mirror.LivePcmPlayer
 import com.indagium.capture.mirror.MirrorFrame
+import com.indagium.capture.mirror.OpenedAudioLine
+import com.indagium.capture.mirror.openDefaultAudioLine
 import com.indagium.capture.mirror.toMirrorFrame
 import com.indagium.debug.AppLogger
 import com.indagium.video.awaitFfmpegNatives
@@ -11,16 +17,39 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.bytedeco.ffmpeg.global.avcodec.av_packet_unref
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGRA
+import org.bytedeco.ffmpeg.global.avutil.AV_SAMPLE_FMT_S16
 import org.bytedeco.javacv.FFmpegFrameGrabber
 import org.bytedeco.javacv.Frame
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.ShortBuffer
+import java.util.PriorityQueue
 import java.util.concurrent.TimeUnit
+import javax.sound.sampled.AudioFormat
 
 private const val LIVE_PREVIEW_LONG_EDGE_PX = 1280
 private const val FILE_POLL_MS = 100L
+
+// How far the decode thread may run ahead of what is on screen. The picture is shown at its own time (see LivePacer), so the
+// decoder reading further ahead only costs memory (one frame is up to 1280x720 pixels), but a little read-ahead lets the audio
+// packets that follow a picture in the file reach the speaker in time for it.
+private const val PRESENT_LOOKAHEAD_MS = 300L
+private const val MAX_QUEUED_VIDEO_FRAMES = 12
+private const val MAX_QUEUED_AUDIO_CHUNKS = 400
+
+// Audio that is already this late would be heard out of step with the picture: it is skipped instead.
+private const val AUDIO_MAX_LATE_MS = 300L
+
+/** The picture's starting lag behind arrival; it grows (see [LivePacer]) when frames keep arriving late. */
+internal const val DEFAULT_LIVE_BUFFER_MS = 400L
+
+/** The most the picture is held back to smooth out late frames. */
+internal const val MAX_LIVE_BUFFER_MS = 1_200L
+
+private const val LATE_TOLERANCE_MS = 40L
+private const val LATE_EXTRA_MS = 60L
 
 /**
  * An [InputStream] over a file that is still being written. At the current end of the file a read waits ([pollMs] at a time,
@@ -105,30 +134,52 @@ internal sealed interface LiveRecordingPreviewState {
 /**
  * Decides when a decoded frame is shown. Clusters of a growing recording arrive in bursts, so frames are presented by
  * timestamp, not on arrival: the first frame is shown [bufferMs] after it arrived and every later frame keeps its
- * distance. A frame more than [reanchorLateMs] behind its slot (the decoder fell behind) or more than [reanchorEarlyMs]
- * ahead of it (a timestamp jump) starts a new anchor. Not thread-safe: one decode thread uses it.
+ * distance. The buffer adapts upwards only: a frame that arrives more than [LATE_TOLERANCE_MS] after its slot moves the
+ * anchor later by its lateness plus [LATE_EXTRA_MS] (never past a total buffer of [maxBufferMs], never earlier, so the
+ * picture does not jump back). A frame more than [reanchorLateMs] behind its slot (the decoder fell behind) or more than
+ * [reanchorEarlyMs] ahead of it (a timestamp jump) starts a new anchor, with the buffer as adapted so far. Not
+ * thread-safe: one decode thread uses it.
  */
 internal class LivePacer(
-    private val bufferMs: Long = 900L,
+    bufferMs: Long = DEFAULT_LIVE_BUFFER_MS,
+    private val maxBufferMs: Long = MAX_LIVE_BUFFER_MS,
     private val reanchorLateMs: Long = 2_000L,
     private val reanchorEarlyMs: Long = 3_000L,
 ) {
     private var anchorMs: Long? = null
 
+    /** How far behind arrival a picture is shown now: the starting buffer plus every move so far. */
+    var currentBufferMs: Long = bufferMs
+        private set
+
     /** The wall-clock time [ptsMs] is due. */
     fun dueAtMs(ptsMs: Long, nowMs: Long): Long {
         val current = anchorMs
-        val anchor = if (current == null) {
-            (nowMs + bufferMs - ptsMs).also { anchorMs = it }
-        } else {
-            current
-        }
-        val due = anchor + ptsMs
+        val anchor = current ?: (nowMs + currentBufferMs - ptsMs).also { anchorMs = it }
+        var due = anchor + ptsMs
         if (nowMs - due > reanchorLateMs || due - nowMs > reanchorEarlyMs) {
-            anchorMs = nowMs + bufferMs - ptsMs
-            return nowMs + bufferMs
+            anchorMs = nowMs + currentBufferMs - ptsMs
+            return nowMs + currentBufferMs
+        }
+        val lateness = nowMs - due
+        if (lateness > LATE_TOLERANCE_MS) {
+            val move = minOf(lateness + LATE_EXTRA_MS, maxBufferMs - currentBufferMs)
+            if (move > 0) {
+                currentBufferMs += move
+                anchorMs = anchor + move
+                due += move
+            }
         }
         return due
+    }
+
+    /**
+     * When an audio frame stamped [ptsMs] is due on the picture's timeline, or null when there is no anchor yet or the stamp is
+     * not on that timeline. Unlike [dueAtMs] it never moves the anchor: the picture alone decides it.
+     */
+    fun audioDueAtMs(ptsMs: Long, nowMs: Long): Long? {
+        val due = (anchorMs ?: return null) + ptsMs
+        return due.takeIf { it - nowMs <= reanchorEarlyMs && nowMs - it <= reanchorLateMs }
     }
 
     /** Forgets the anchor: the next frame sets a new one. */
@@ -146,71 +197,265 @@ internal fun livePreviewDecodeSize(width: Int, height: Int, maxLongEdge: Int = L
     return (((width * scale).toInt()) / 2 * 2).coerceAtLeast(2) to (((height * scale).toInt()) / 2 * 2).coerceAtLeast(2)
 }
 
+private class TimedAction(val dueMs: Long, val seq: Long, val video: Boolean, val run: () -> Unit)
+
+/**
+ * Runs timed actions (show a frame, hand a chunk of sound to the speaker) on its own daemon thread, each when it is due, so the
+ * decode thread never sleeps on a picture while the sound that goes with it waits in the file behind it. The decode thread blocks
+ * only in [awaitRoom], which keeps its read-ahead bounded. Every method is safe from any thread.
+ */
+private class Presenter(threadName: String) {
+    private val lock = Object()
+    private val queue = PriorityQueue<TimedAction>(compareBy<TimedAction>({ it.dueMs }, { it.seq }))
+    private var nextSeq = 0L
+    private var videoQueued = 0
+    private var audioQueued = 0
+    private var lastVideoDueMs = 0L
+    private var inputDone = false
+    private var stopped = false
+    private var immediate = false
+
+    private val thread = Thread(::loop, threadName).apply {
+        isDaemon = true
+        start()
+    }
+
+    fun postVideo(dueMs: Long, action: () -> Unit) {
+        synchronized(lock) {
+            if (stopped) return
+            queue.add(TimedAction(dueMs, nextSeq++, true, action))
+            videoQueued++
+            lastVideoDueMs = maxOf(lastVideoDueMs, dueMs)
+            lock.notifyAll()
+        }
+    }
+
+    fun postAudio(dueMs: Long, action: () -> Unit) {
+        synchronized(lock) {
+            if (stopped || immediate) return
+            queue.add(TimedAction(dueMs, nextSeq++, false, action))
+            audioQueued++
+            if (audioQueued > MAX_QUEUED_AUDIO_CHUNKS) {
+                queue.filter { !it.video }.minByOrNull { it.seq }?.let { oldest ->
+                    queue.remove(oldest)
+                    audioQueued--
+                }
+            }
+            lock.notifyAll()
+        }
+    }
+
+    fun dropAudio() = synchronized(lock) {
+        queue.removeIf { !it.video }
+        audioQueued = 0
+    }
+
+    /** Blocks the decode thread while the newest queued picture is further ahead than the read-ahead allows. */
+    fun awaitRoom() = synchronized(lock) {
+        while (!stopped && !immediate && videoQueued > 0 && readAheadIsFull()) lock.wait(ROOM_POLL_MS)
+    }
+
+    /** Called with [lock] held. */
+    private fun readAheadIsFull() =
+        videoQueued >= MAX_QUEUED_VIDEO_FRAMES || lastVideoDueMs - System.currentTimeMillis() > PRESENT_LOOKAHEAD_MS
+
+    /** Every queued picture is shown at once, and later ones are not delayed. */
+    fun flushNow() = synchronized(lock) {
+        immediate = true
+        lock.notifyAll()
+    }
+
+    /** No more actions will be posted: the thread ends once the queue is empty. */
+    fun endInput() = synchronized(lock) {
+        inputDone = true
+        lock.notifyAll()
+    }
+
+    /** Discards whatever is queued and ends the thread. */
+    fun stop() = synchronized(lock) {
+        stopped = true
+        queue.clear()
+        lock.notifyAll()
+    }
+
+    fun join(timeoutMs: Long) {
+        thread.join(timeoutMs)
+    }
+
+    /** Waits for the thread to end: it does once the queue is empty after [endInput], or at [stop]. */
+    fun awaitEnd() {
+        thread.join()
+    }
+
+    val isAlive: Boolean get() = thread.isAlive
+
+    private fun loop() {
+        while (true) {
+            val action = synchronized(lock) { nextDue() } ?: return
+            runCatching { action.run() }
+        }
+    }
+
+    /** The next action whose time has come, waiting for it; null when the thread should end. Called with [lock] held. */
+    private fun nextDue(): TimedAction? {
+        while (!stopped) {
+            val head = queue.peek()
+            if (head == null) {
+                if (inputDone) return null
+                lock.wait()
+                continue
+            }
+            val waitMs = if (immediate && head.video) 0L else head.dueMs - System.currentTimeMillis()
+            if (waitMs <= 0) {
+                queue.poll()
+                if (head.video) videoQueued-- else audioQueued--
+                lock.notifyAll()
+                return head
+            }
+            lock.wait(waitMs.coerceAtMost(TimeUnit.SECONDS.toMillis(1)))
+        }
+        return null
+    }
+
+    private companion object {
+        const val ROOM_POLL_MS = 50L
+    }
+}
+
 /**
  * A live picture of a Matroska recording that another process is still writing, about a second behind it. It owns one daemon
- * decode thread (never the UI thread) that follows [file] through a [GrowingFileInputStream]. Opened on a recording that is
- * already long, it first reads ahead without decoding anything, and starts showing frames from the first keyframe after it
- * reached the end of the file.
+ * decode thread (never the UI thread) that follows [file] through a [GrowingFileInputStream], and a second one that shows each
+ * frame when it is due. Opened on a recording that is already long, it first reads ahead without decoding anything, and starts
+ * showing frames from the first keyframe after it reached the end of the file.
+ *
+ * When the recording has an audio track ([hasAudio]) and [setAudioEnabled] has switched sound on, the track is decoded to stereo
+ * PCM and heard on the default output, timed by the same anchor as the picture. Sound is off by default and while it is off no
+ * audio packet is decoded and no output line is open. A new [LivePcmPlayer] (and its line) exists only while sound is on;
+ * [audioLineFactory] opens the line and [audioVolume] is read on every playback chunk.
  *
  * A failure only sets [state] to [LiveRecordingPreviewState.Failed]; it never touches the recording. [close] never waits
- * for the thread. Call [finish] when the recording has ended: the rest of the file is read and the state becomes Ended with
- * the last frame kept.
+ * for the threads. Call [finish] when the recording has ended: the rest of the file is read and the state becomes Ended with
+ * the last frame kept, and the sound stops at once.
  */
-internal class LiveRecordingPreview(private val file: File, threadName: String = "live-recording-preview") {
+internal class LiveRecordingPreview(
+    private val file: File,
+    threadName: String = "live-recording-preview",
+    private val audioLineFactory: (AudioFormat, Int) -> OpenedAudioLine = ::openDefaultAudioLine,
+    private val audioVolume: () -> Float = { 1f },
+) {
     private val frames = MutableStateFlow<MirrorFrame?>(null)
     private val states = MutableStateFlow<LiveRecordingPreviewState>(LiveRecordingPreviewState.Waiting)
+    private val audioAvailable = MutableStateFlow(false)
     private val pause = Object()
     private val pacer = LivePacer()
+    private val presenter = Presenter("$threadName-present")
+    private val audioLock = Any()
 
     @Volatile private var closed = false
 
     @Volatile private var finished = false
 
+    @Volatile private var ended = false
+
+    @Volatile private var audioWanted = false
+
     @Volatile private var stream: GrowingFileInputStream? = null
+
+    // Guarded by audioLock.
+    private var player: LivePcmPlayer? = null
 
     val frame: StateFlow<MirrorFrame?> = frames.asStateFlow()
     val state: StateFlow<LiveRecordingPreviewState> = states.asStateFlow()
+
+    /** True once the recording is known to carry an audio track. */
+    val hasAudio: StateFlow<Boolean> = audioAvailable.asStateFlow()
 
     private val decodeThread = Thread(::run, threadName).apply {
         isDaemon = true
         start()
     }
 
+    /**
+     * Switches the sound on or off. Off (the default) decodes no audio and holds no output line; switching off closes the line
+     * without waiting. Cheap and non-blocking, so it may be called from the UI thread: the line is opened later, off it.
+     */
+    fun setAudioEnabled(enabled: Boolean) {
+        audioWanted = enabled
+        if (!enabled) dropAudio()
+    }
+
     /** The recording has ended: the stream drains and the state becomes Ended, keeping the last frame. */
     fun finish() {
         finished = true
+        dropAudio()
+        presenter.flushNow()
         stream?.finish()
         wakeThread()
     }
 
-    /** Stops the thread (it releases the decoder itself) without waiting for it. Safe from any thread. */
+    /** Stops the threads (the decode thread releases the decoder itself) without waiting for them. Safe from any thread. */
     fun close() {
         closed = true
+        dropAudio()
+        presenter.stop()
         stream?.close()
         wakeThread()
     }
 
-    /** Waits up to [timeoutMs] for the decode thread to end; for tests and orderly shutdown off the UI thread. */
+    /** Waits up to [timeoutMs] for the threads to end; for tests and orderly shutdown off the UI thread. */
     fun awaitStopped(timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
         decodeThread.join(timeoutMs)
-        return !decodeThread.isAlive
+        presenter.join((deadline - System.currentTimeMillis()).coerceAtLeast(1L))
+        return !decodeThread.isAlive && !presenter.isAlive
     }
 
     private fun wakeThread() = synchronized(pause) { pause.notifyAll() }
+
+    /** Closes the output line (without waiting for it) and forgets the sound that is queued for it. */
+    private fun dropAudio() {
+        val closing = synchronized(audioLock) { player.also { player = null } }
+        closing?.close()
+        presenter.dropAudio()
+    }
+
+    private fun writePcm(pcm: ShortArray) {
+        val target = synchronized(audioLock) {
+            if (!audioWanted || closed || finished) {
+                null
+            } else {
+                player ?: LivePcmPlayer(
+                    onDiagnostic = { AppLogger.info("capture", it) },
+                    volume = audioVolume,
+                    lineFactory = audioLineFactory,
+                    threadName = "live-preview-audio",
+                ).also { player = it }
+            }
+        }
+        target?.write(pcm, pcm.size / LIVE_AUDIO_CHANNELS)
+    }
 
     private fun run() {
         try {
             awaitFfmpegNatives()
             if (!waitForFile()) return
             decode()
+            // What is already decoded is still shown at its time (at once after finish() or close()); then the state says so.
+            presenter.endInput()
+            presenter.awaitEnd()
+            ended = true
             states.value = LiveRecordingPreviewState.Ended
         } catch (failure: Throwable) {
+            ended = true
             if (closed || finished) {
                 states.value = LiveRecordingPreviewState.Ended
             } else {
                 AppLogger.warn("capture", "Live recording preview stopped", failure)
                 states.value = LiveRecordingPreviewState.Failed(failure.message ?: failure::class.java.simpleName)
             }
+        } finally {
+            presenter.stop()
+            dropAudio()
         }
     }
 
@@ -236,7 +481,12 @@ internal class LiveRecordingPreview(private val file: File, threadName: String =
         try {
             grabber.format = "matroska"
             grabber.pixelFormat = AV_PIX_FMT_BGRA
+            // Sound, when it is wanted, comes out as what the output line takes whatever the track is: 16-bit stereo, 48 kHz.
+            grabber.sampleFormat = AV_SAMPLE_FMT_S16
+            grabber.sampleRate = LIVE_AUDIO_SAMPLE_RATE_HZ
+            grabber.audioChannels = LIVE_AUDIO_CHANNELS
             grabber.start(false)
+            audioAvailable.value = grabber.audioStream >= 0
             livePreviewDecodeSize(grabber.imageWidth, grabber.imageHeight)?.let { (width, height) ->
                 grabber.imageWidth = width
                 grabber.imageHeight = height
@@ -252,40 +502,65 @@ internal class LiveRecordingPreview(private val file: File, threadName: String =
     private fun followRecording(grabber: FFmpegFrameGrabber, input: GrowingFileInputStream) {
         var synced = false
         while (!closed) {
-            if (!input.reachedEndOnce) {
-                // Behind the end of the file: packets are only read, never decoded. (A keyframes-only decode would not do: without
-                // a reorder limit in the stream, FFmpeg holds a picture back until many more have been fed.)
-                val packet = grabber.grabPacket() ?: return
-                av_packet_unref(packet)
-                packet.stream_index(-1) // what grabFrame() expects of a packet that has been consumed
-                states.value = LiveRecordingPreviewState.CatchingUp
-                continue
+            if (input.reachedEndOnce) {
+                synced = decodeNext(grabber, synced) ?: return
+            } else if (!skipPacket(grabber)) {
+                return
             }
-            // At the end: decode every packet from here, but convert and show nothing until a keyframe has come out, since the
-            // frames before it have lost the pictures they refer to.
-            val frame = grabber.grabFrame(false, true, synced, false, false) ?: return
-            if (!synced) {
-                synced = frame.keyFrame
-                continue
-            }
-            present(frame)
         }
+    }
+
+    /**
+     * Behind the end of the file: packets are only read, never decoded. (A keyframes-only decode would not do: without a reorder
+     * limit in the stream, FFmpeg holds a picture back until many more have been fed.) False at the end of the stream.
+     */
+    private fun skipPacket(grabber: FFmpegFrameGrabber): Boolean {
+        val packet = grabber.grabPacket() ?: return false
+        av_packet_unref(packet)
+        packet.stream_index(-1) // what grabFrame() expects of a packet that has been consumed
+        states.value = LiveRecordingPreviewState.CatchingUp
+        return true
+    }
+
+    /**
+     * At the end: decodes every packet from here, but converts and shows nothing until a keyframe has come out, since the frames
+     * before it have lost the pictures they refer to. Sound starts with the picture, and only while it is wanted: otherwise its
+     * packets are skipped, not decoded. Returns whether the picture is in sync now, or null at the end of the stream.
+     */
+    private fun decodeNext(grabber: FFmpegFrameGrabber, synced: Boolean): Boolean? {
+        val withAudio = synced && audioWanted && !finished
+        val frame = grabber.grabFrame(withAudio, true, synced, false, false) ?: return null
+        when {
+            frame.type == Frame.Type.AUDIO -> presentAudio(frame)
+            !synced -> return frame.keyFrame
+            else -> present(frame)
+        }
+        return synced
     }
 
     private fun present(frame: Frame) {
         val mirrorFrame = frame.toMirrorFrame() ?: return
-        if (!finished && !sleepUntil(pacer.dueAtMs(mirrorFrame.presentationTimeUs / 1_000L, System.currentTimeMillis()))) return
-        frames.value = mirrorFrame
-        states.value = LiveRecordingPreviewState.Live
+        val now = System.currentTimeMillis()
+        val dueMs = if (finished) now else pacer.dueAtMs(mirrorFrame.presentationTimeUs / 1_000L, now)
+        presenter.postVideo(dueMs) {
+            if (!ended) {
+                frames.value = mirrorFrame
+                states.value = LiveRecordingPreviewState.Live
+            }
+        }
+        presenter.awaitRoom()
     }
 
-    /** Sleeps until [dueMs] (wall clock); false when the preview was closed meanwhile. A finish ends the wait early. */
-    private fun sleepUntil(dueMs: Long): Boolean {
-        while (!closed && !finished) {
-            val remaining = dueMs - System.currentTimeMillis()
-            if (remaining <= 0) return true
-            synchronized(pause) { if (!closed && !finished) pause.wait(remaining.coerceAtMost(TimeUnit.SECONDS.toMillis(1))) }
-        }
-        return !closed
+    /** Queues the decoded sound of [frame] for the moment its picture time comes, less the time it needs to reach the speaker. */
+    private fun presentAudio(frame: Frame) {
+        if (!audioWanted || finished) return
+        val samples = frame.samples?.getOrNull(0) as? ShortBuffer ?: return
+        if (frame.sampleRate != LIVE_AUDIO_SAMPLE_RATE_HZ || frame.audioChannels != LIVE_AUDIO_CHANNELS) return
+        val now = System.currentTimeMillis()
+        val dueMs = (pacer.audioDueAtMs(frame.timestamp / 1_000L, now) ?: return) - LIVE_PCM_OUTPUT_LATENCY_MS
+        if (now - dueMs > AUDIO_MAX_LATE_MS) return
+        val pcm = ShortArray(samples.remaining())
+        samples.duplicate().get(pcm)
+        presenter.postAudio(dueMs) { writePcm(pcm) }
     }
 }

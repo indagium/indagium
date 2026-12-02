@@ -498,6 +498,7 @@ internal fun AiSidebarPanel(
                         tabId = tab.id,
                         isDeviceCapture = tab.captureSessionId != null || tab.captureSourceSessionId != null,
                         isStreamCapture = state.isStreamCaptureTab(tab.id),
+                        streamControl = state.streamControlGuidance(tab.id),
                         lineId = selectedLineId?.takeIf { action?.requiresLine == true || attachedIds.isNotEmpty() },
                         lineIds = attachedIds,
                         action = action,

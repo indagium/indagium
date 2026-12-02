@@ -456,7 +456,10 @@ private fun TileScope<LogViewSectionId>.LogViewTiles(
         DiagramsTile(state, tab, collapsible = LogViewSectionId.DIAGRAMS in collapsibleTiles)
     }
     AiTile(state, tab, focus, collapsible = LogViewSectionId.AI in collapsibleTiles)
-    VideoTile(state, tab, collapsible = LogViewSectionId.VIDEO in collapsibleTiles, onExpandedChange = onVideoExpandedChange)
+    VideoTile(
+        state, tab, collapsible = LogViewSectionId.VIDEO in collapsibleTiles, onExpandedChange = onVideoExpandedChange,
+        reclaimFocus = focus.returnToLog,
+    )
 }
 
 @Composable
@@ -578,7 +581,13 @@ internal fun TileScope<LogViewSectionId>.AiTile(state: AppState, tab: LogTab, fo
 }
 
 @Composable
-internal fun TileScope<LogViewSectionId>.VideoTile(state: AppState, tab: LogTab, collapsible: Boolean, onExpandedChange: (Boolean) -> Unit) {
+internal fun TileScope<LogViewSectionId>.VideoTile(
+    state: AppState,
+    tab: LogTab,
+    collapsible: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    reclaimFocus: () -> Unit = {},
+) {
     Tile(
         LogViewSectionId.VIDEO,
         TileSlot(
@@ -589,7 +598,7 @@ internal fun TileScope<LogViewSectionId>.VideoTile(state: AppState, tab: LogTab,
             // The surface may scroll the whole sidebar column; the player itself stays bounded to this card's height.
             sizing = TileBodySizing.FILL,
             // The player reports "detached" through this local; the host then parks the tile at 0 x 0 instead of removing it.
-            body = { CompositionLocalProvider(LocalVideoSidebarExpandedChange provides onExpandedChange) { VideoTileBody(state, tab) } },
+            body = { CompositionLocalProvider(LocalVideoSidebarExpandedChange provides onExpandedChange) { VideoTileBody(state, tab, reclaimFocus) } },
         ),
     )
 }

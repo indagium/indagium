@@ -165,7 +165,7 @@ internal class AudioJitterBuffer(
         const val MILLIS_PER_SECOND = 1_000L
 
         // Within the task's suggested 60-120ms jitter window; combined with the playback line's own
-        // small buffer (~50ms, see LiveAudioPlayer.LINE_BUFFER_MS) the total pipeline stays under the
+        // small buffer (~50ms, see LivePcmPlayer.LINE_BUFFER_MS) the total pipeline stays under the
         // ~200ms target.
         const val DEFAULT_MAX_LATENCY_MS = 120
     }
@@ -342,70 +342,36 @@ internal fun openDefaultAudioLine(format: AudioFormat, bufferBytes: Int): Opened
 }
 
 /**
- * Plays a live scrcpy Opus audio stream on this computer while a capture with audio is running — the
- * other side of [EmbeddedDeviceSession.attachLiveAudio]'s tee. Owns two dedicated daemon threads:
- *  - a decode thread pulling raw Opus packets from a small bounded queue (dropping the OLDEST packet
- *    on overflow — [onAudioPacket]/[onAudioConfig] never block, so the audio pump thread that feeds
- *    them, which also writes the recording, is never slowed or stalled by playback) and decoding them
- *    into an [AudioJitterBuffer];
- *  - a playback thread reading fixed-size chunks out of that buffer and writing them to a
- *    [SourceDataLine] — the blocking `write()` call itself paces real-time playback, no manual sleep
- *    needed — playing silence on underrun instead of starving the line.
- * "No audio output device" (no line could be opened at all) is diagnosed once and playback simply
- * never starts; it is never a crash.
+ * How long a chunk takes from [LivePcmPlayer.write] to the speaker once the player is running: the playback line is kept full, so a
+ * chunk waits behind its ~50 ms buffer, plus up to one 20 ms read chunk. A caller that wants a sound to be heard at a given time
+ * hands it over this long before.
  */
-internal class LiveAudioPlayer(
+internal const val LIVE_PCM_OUTPUT_LATENCY_MS = 70L
+
+/**
+ * Plays interleaved 16-bit stereo PCM at [LIVE_AUDIO_SAMPLE_RATE_HZ] on this computer's default output: an [AudioJitterBuffer]
+ * (a bounded ring that drops its OLDEST audio on overflow, so [write] never blocks the caller) read by one daemon playback thread
+ * that writes fixed-size chunks to a [SourceDataLine] — the blocking `write()` call itself paces real-time playback, no manual
+ * sleep needed — and plays silence on underrun instead of starving the line. The Opus-independent half of [LiveAudioPlayer],
+ * shared with the live preview of a growing recording.
+ *
+ * "No audio output device" (no line could be opened at all) is diagnosed once and playback simply never starts; it is never a
+ * crash. [close] never waits; the playback thread drains and closes the line itself.
+ */
+internal class LivePcmPlayer(
     private val onDiagnostic: (String) -> Unit = {},
     private val volume: () -> Float = { 1f },
     private val lineFactory: (AudioFormat, Int) -> OpenedAudioLine = ::openDefaultAudioLine,
-) : LiveAudioSink {
-    private val queue = ArrayBlockingQueue<LiveAudioPacket>(QUEUE_CAPACITY)
+    threadName: String = "live-audio-playback",
+) : Closeable {
     private val jitterBuffer = AudioJitterBuffer()
-    private val decoder = OpusPcmDecoder(onDiagnostic)
     private val running = AtomicBoolean(true)
-    private val decoderClosed = AtomicBoolean(false)
-    private val decodeThread = thread(name = "live-audio-decode", isDaemon = true) { runDecodeLoop() }
-    private val playbackThread = thread(name = "live-audio-playback", isDaemon = true) { runPlaybackLoop() }
-    private var line: SourceDataLine? = null
+    private val playbackThread = thread(name = threadName, isDaemon = true) { runPlaybackLoop() }
 
-    override fun onAudioConfig(extradata: ByteArray) = offer(LiveAudioPacket(config = true, data = extradata))
+    @Volatile private var line: SourceDataLine? = null
 
-    override fun onAudioPacket(ptsUs: Long, data: ByteArray) = offer(LiveAudioPacket(config = false, data = data))
-
-    /** Never blocks: drops the oldest queued packet and retries once on overflow rather than ever
-     * back-pressuring the caller (the recording's own audio pump thread). */
-    private fun offer(packet: LiveAudioPacket) {
-        if (queue.offer(packet)) return
-        queue.poll()
-        queue.offer(packet)
-    }
-
-    private fun runDecodeLoop() {
-        try {
-            while (running.get()) {
-                val item = try {
-                    queue.poll(POLL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                } catch (_: InterruptedException) {
-                    null
-                } ?: continue
-                if (item.config) {
-                    decoder.configure(item.data)
-                } else {
-                    val pcm = runCatching { decoder.decode(item.data) }.getOrNull()
-                    if (pcm != null && pcm.isNotEmpty()) jitterBuffer.write(pcm, pcm.size / LIVE_AUDIO_CHANNELS)
-                }
-            }
-        } finally {
-            // The decode thread is the decoder's only user, so it frees the native decoder itself
-            // when it exits; close() does so only after the thread is gone (see closeDecoderOnce).
-            closeDecoderOnce()
-        }
-    }
-
-    /** Frees the native decoder exactly once, from whichever side gets here first. */
-    private fun closeDecoderOnce() {
-        if (decoderClosed.compareAndSet(false, true)) runCatching { decoder.close() }
-    }
+    /** Queues [frames] sample-groups of [pcm] for playback; never blocks. */
+    fun write(pcm: ShortArray, frames: Int) = jitterBuffer.write(pcm, frames)
 
     private fun runPlaybackLoop() {
         val format = AudioFormat(LIVE_AUDIO_SAMPLE_RATE_HZ.toFloat(), 16, LIVE_AUDIO_CHANNELS, true, false)
@@ -442,25 +408,99 @@ internal class LiveAudioPlayer(
         for (i in chunk.indices) chunk[i] = (chunk[i] * level).toInt().toShort()
     }
 
+    /** Stops playback without waiting: the playback thread closes the line when it notices. Safe from any thread. */
+    override fun close() {
+        running.set(false)
+        playbackThread.interrupt()
+        jitterBuffer.close()
+    }
+
+    /** Waits up to [timeoutMs] for the playback thread to end, then closes the line under it if it has not; off the UI thread only. */
+    fun awaitClosed(timeoutMs: Long) {
+        runCatching { playbackThread.join(timeoutMs) }
+        runCatching { line?.close() }
+    }
+
+    internal companion object {
+        const val CHUNK_MS = 20
+        const val LINE_BUFFER_MS = 50
+        const val MILLIS_PER_SECOND_INT = 1_000
+    }
+}
+
+/**
+ * Plays a live scrcpy Opus audio stream on this computer while a capture with audio is running — the
+ * other side of [EmbeddedDeviceSession.attachLiveAudio]'s tee. Owns a dedicated daemon decode thread
+ * pulling raw Opus packets from a small bounded queue (dropping the OLDEST packet on overflow —
+ * [onAudioPacket]/[onAudioConfig] never block, so the audio pump thread that feeds them, which also
+ * writes the recording, is never slowed or stalled by playback) and decoding them into a [LivePcmPlayer],
+ * which owns the jitter buffer, the playback thread and the line.
+ */
+internal class LiveAudioPlayer(
+    onDiagnostic: (String) -> Unit = {},
+    volume: () -> Float = { 1f },
+    lineFactory: (AudioFormat, Int) -> OpenedAudioLine = ::openDefaultAudioLine,
+) : LiveAudioSink {
+    private val queue = ArrayBlockingQueue<LiveAudioPacket>(QUEUE_CAPACITY)
+    private val pcmPlayer = LivePcmPlayer(onDiagnostic, volume, lineFactory)
+    private val decoder = OpusPcmDecoder(onDiagnostic)
+    private val running = AtomicBoolean(true)
+    private val decoderClosed = AtomicBoolean(false)
+    private val decodeThread = thread(name = "live-audio-decode", isDaemon = true) { runDecodeLoop() }
+
+    override fun onAudioConfig(extradata: ByteArray) = offer(LiveAudioPacket(config = true, data = extradata))
+
+    override fun onAudioPacket(ptsUs: Long, data: ByteArray) = offer(LiveAudioPacket(config = false, data = data))
+
+    /** Never blocks: drops the oldest queued packet and retries once on overflow rather than ever
+     * back-pressuring the caller (the recording's own audio pump thread). */
+    private fun offer(packet: LiveAudioPacket) {
+        if (queue.offer(packet)) return
+        queue.poll()
+        queue.offer(packet)
+    }
+
+    private fun runDecodeLoop() {
+        try {
+            while (running.get()) {
+                val item = try {
+                    queue.poll(POLL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    null
+                } ?: continue
+                if (item.config) {
+                    decoder.configure(item.data)
+                } else {
+                    val pcm = runCatching { decoder.decode(item.data) }.getOrNull()
+                    if (pcm != null && pcm.isNotEmpty()) pcmPlayer.write(pcm, pcm.size / LIVE_AUDIO_CHANNELS)
+                }
+            }
+        } finally {
+            // The decode thread is the decoder's only user, so it frees the native decoder itself
+            // when it exits; close() does so only after the thread is gone (see closeDecoderOnce).
+            closeDecoderOnce()
+        }
+    }
+
+    /** Frees the native decoder exactly once, from whichever side gets here first. */
+    private fun closeDecoderOnce() {
+        if (decoderClosed.compareAndSet(false, true)) runCatching { decoder.close() }
+    }
+
     override fun close() {
         running.set(false)
         decodeThread.interrupt()
-        playbackThread.interrupt()
+        pcmPlayer.close()
         runCatching { decodeThread.join(JOIN_MS) }
-        runCatching { playbackThread.join(JOIN_MS) }
-        runCatching { line?.close() }
+        pcmPlayer.awaitClosed(JOIN_MS)
         // A decode call stuck in native code can outlast the join above; closing the decoder under
         // it would free it mid-use. In that case the decode thread frees it when it finally exits.
         if (!decodeThread.isAlive) closeDecoderOnce()
-        jitterBuffer.close()
     }
 
     private companion object {
         const val QUEUE_CAPACITY = 64
         const val POLL_TIMEOUT_MS = 200L
-        const val CHUNK_MS = 20
-        const val LINE_BUFFER_MS = 50
-        const val MILLIS_PER_SECOND_INT = 1_000
         const val JOIN_MS = 500L
     }
 }

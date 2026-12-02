@@ -45,6 +45,7 @@ import com.indagium.ui.FollowDiagnostics
 import com.indagium.ui.HL_COLORS
 import com.indagium.ui.OpenFileError
 import com.indagium.ui.SEQ_COLORS
+import com.indagium.ui.STREAM_DEVICE_UNSUPPORTED
 import com.indagium.ui.SplitSource
 import com.indagium.ui.imageBytesFromFile
 import com.indagium.ui.rotatedFramePng
@@ -508,8 +509,12 @@ internal class IndagiumToolOperations(
         )
     }.getOrElse { mapOf("error" to (it.message ?: "Could not discover Android devices")) }
 
+    /** True for a DLT or script capture tab: its device tools go through the capture's control script, not adb. */
+    private fun isStreamTab(tabId: String): Boolean = tabId.isNotBlank() && appState.isStreamCaptureTab(tabId)
+
     private fun getDeviceScreenRoute(tabId: String): Map<String, Any?> = runCatching {
         require(tabId.isNotBlank()) { "A live capture tab is required" }
+        if (isStreamTab(tabId)) return@runCatching appState.streamDeviceTools.screen(tabId)
         val (session, _) = appState.aiCaptureBinding(tabId)
         val bytes = requireNotNull(appState.captureControllerFor(tabId)).readScreen()
         val image = encodeBoundedDeviceScreen(bytes)
@@ -527,6 +532,7 @@ internal class IndagiumToolOperations(
     }.getOrElse { mapOf("error" to (it.message ?: "Could not read the Android screen")) }
 
     private fun deviceTapRoute(tabId: String, x: Int, y: Int): Map<String, Any?> = runCatching {
+        if (isStreamTab(tabId)) return@runCatching appState.streamDeviceTools.tap(tabId, x, y)
         val (session, tools) = appState.aiCaptureBinding(tabId)
         val space = currentDeviceScreenCoordinateSpace(tabId)
         val (deviceX, deviceY) = mapDisplayedScreenCoordinatesToDevice(x, y, space)
@@ -543,6 +549,7 @@ internal class IndagiumToolOperations(
     }.getOrElse { mapOf("error" to (it.message ?: "Device tap failed")) }
 
     private fun deviceSwipeRoute(tabId: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Map<String, Any?> = runCatching {
+        if (isStreamTab(tabId)) return@runCatching appState.streamDeviceTools.swipe(tabId, x1, y1, x2, y2, durationMs)
         val (session, tools) = appState.aiCaptureBinding(tabId)
         val space = currentDeviceScreenCoordinateSpace(tabId)
         requireDeviceSwipe(x1, y1, x2, y2, durationMs, space.imageWidth, space.imageHeight)
@@ -564,6 +571,7 @@ internal class IndagiumToolOperations(
     }.getOrElse { mapOf("error" to (it.message ?: "Device swipe failed")) }
 
     private fun deviceKeyRoute(tabId: String, key: String): Map<String, Any?> = runCatching {
+        if (isStreamTab(tabId)) return@runCatching appState.streamDeviceTools.key(tabId, key)
         val keyCode = DEVICE_KEY_CODES[key.uppercase()]
             ?: error("Supported device keys are ${DEVICE_KEY_CODES.keys.joinToString(", ")}")
         val (session, tools) = appState.aiCaptureBinding(tabId)
@@ -572,6 +580,7 @@ internal class IndagiumToolOperations(
     }.getOrElse { mapOf("error" to (it.message ?: "Device key action failed")) }
 
     private fun deviceTextRoute(tabId: String, text: String): Map<String, Any?> = runCatching {
+        if (isStreamTab(tabId)) return@runCatching appState.streamDeviceTools.text(tabId, text)
         requireSafeAndroidInputText(text)
         val (session, tools) = appState.aiCaptureBinding(tabId)
         runDeviceInput(tools, session.device.serial, listOf("input", "text", text.replace(" ", "%s")))
@@ -598,6 +607,7 @@ internal class IndagiumToolOperations(
     }
 
     private fun deviceLaunchAppRoute(tabId: String, packageName: String): Map<String, Any?> = runCatching {
+        if (isStreamTab(tabId)) return@runCatching mapOf("error" to STREAM_DEVICE_UNSUPPORTED)
         requireValidAndroidPackageName(packageName)
         val (session, tools) = appState.aiCaptureBinding(tabId)
         val result = tools.runAdb(
@@ -616,6 +626,7 @@ internal class IndagiumToolOperations(
     }.getOrElse { mapOf("error" to (it.message ?: "Device app launch failed")) }
 
     private fun listDeviceAppsRoute(tabId: String, query: String?, includeSystem: Boolean): Map<String, Any?> = runCatching {
+        if (isStreamTab(tabId)) return@runCatching mapOf("error" to STREAM_DEVICE_UNSUPPORTED)
         val (session, tools) = appState.aiCaptureBinding(tabId)
         val primary = tools.runAdb(
             session.device.serial,
@@ -649,6 +660,7 @@ internal class IndagiumToolOperations(
     }.getOrElse { mapOf("error" to (it.message ?: "Could not list device apps")) }
 
     private fun deviceOpenUrlRoute(tabId: String, url: String): Map<String, Any?> = runCatching {
+        if (isStreamTab(tabId)) return@runCatching mapOf("error" to STREAM_DEVICE_UNSUPPORTED)
         requireSafeDeviceUrl(url)
         val (session, tools) = appState.aiCaptureBinding(tabId)
         // Passed as ONE already-quoted remote command string (not several plain arguments the way

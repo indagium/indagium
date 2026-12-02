@@ -35,7 +35,7 @@ internal fun DltCaptureControls(state: AppState, onReclaimFocus: () -> Unit) {
         state.captureResetRunning -> "Reset script is running…"
         host.isBlank() -> "Enter the DLT daemon host"
         port == null -> "Enter a TCP port from 1 to 65535"
-        else -> state.scriptVideoStartBlock()
+        else -> state.scriptVideoStartBlock() ?: state.scriptControlStartBlock()
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AppText("Connect to a DLT v1 daemon over TCP. Captured logs open live and are saved as a .dlt file.", color = tc().td, maxLines = Int.MAX_VALUE)

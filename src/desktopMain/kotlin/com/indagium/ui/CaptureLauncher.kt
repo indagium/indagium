@@ -210,7 +210,10 @@ internal fun HomeCaptureSection(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 CaptureSourcePicker(state, scriptCapture)
-                if (scriptCapture != null || source == CaptureLogSource.DLT) ScriptVideoCapturePicker(state)
+                if (scriptCapture != null || source == CaptureLogSource.DLT) {
+                    ScriptVideoCapturePicker(state)
+                    ScriptControlCapturePicker(state)
+                }
                 if (scriptCapture != null) {
                     ScriptCaptureControls(state, scriptCapture, onReclaimFocus)
                     return@Column

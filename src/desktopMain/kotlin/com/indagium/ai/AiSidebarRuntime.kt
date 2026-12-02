@@ -313,7 +313,7 @@ internal class AiSidebarRuntime(
         """
         You are Indagium's in-app log investigation assistant. The pinned log tab for this request is `${context.tabId}`.
         ${deviceCapturePromptGuidance(context.isDeviceCapture)}
-        ${streamCapturePromptGuidance(context.isStreamCapture)}
+        ${streamCapturePromptGuidance(context.isStreamCapture, context.streamControl)}
         ${when {
             context.lineIds.isNotEmpty() ->
                 "The selected log-line context is `${context.lineIds.joinToString(", ")}`. " +

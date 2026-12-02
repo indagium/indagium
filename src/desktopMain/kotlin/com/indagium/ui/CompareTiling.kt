@@ -269,7 +269,10 @@ private fun TileScope<LogViewSectionId>.CompareTiles(
         DiagramsTile(state, left, collapsible = LogViewSectionId.DIAGRAMS in collapsibleTiles)
     }
     AiTile(state, left, panels, collapsible = LogViewSectionId.AI in collapsibleTiles)
-    VideoTile(state, left, collapsible = LogViewSectionId.VIDEO in collapsibleTiles, onExpandedChange = onVideoExpandedChange)
+    VideoTile(
+        state, left, collapsible = LogViewSectionId.VIDEO in collapsibleTiles, onExpandedChange = onVideoExpandedChange,
+        reclaimFocus = panels.returnToLog,
+    )
 }
 
 // ---------------------------------------------------------------------------------------------------------------

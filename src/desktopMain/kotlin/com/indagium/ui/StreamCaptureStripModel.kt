@@ -8,6 +8,9 @@ import java.io.File
 /** What a video script that could not start reports first; the strip tells a failed start from a video still starting by it. */
 internal const val STREAM_VIDEO_START_FAILED = "Could not start video"
 
+/** The status line prefix for a control script that could not describe itself. */
+internal const val STREAM_CONTROL_FAILED = "Control script"
+
 private const val STATUS_SEPARATOR = " · "
 private val REDUNDANT_STATUS_PARTS = setOf(
     "Receiving DLT", "Receiving script output", "Video script started", "Recording saved", "Video saved",

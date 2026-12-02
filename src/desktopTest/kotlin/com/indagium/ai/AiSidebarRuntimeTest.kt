@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -96,6 +97,29 @@ class AiSidebarRuntimeTest {
         assertTrue(guidance.contains("no screenshot"))
         assertTrue(guidance.contains("get_capture_operation_status"))
         assertTrue(streamCapturePromptGuidance(isStreamCapture = false).isEmpty())
+        assertFalse(guidance.contains("`device_tap`"), "without a control script the device input tools are not offered")
+    }
+
+    @Test
+    fun streamCaptureGuidanceListsTheControlToolsKeysAndVideoLagOnlyWhenTheTabHasAControl() {
+        val control = StreamControlGuidance(setOf("tap", "swipe", "key", "text"), listOf("HOME", "BACK"), hasScreen = true, screenFromVideo = true)
+        val guidance = streamCapturePromptGuidance(isStreamCapture = true, control = control)
+        listOf("get_device_screen", "device_tap", "device_swipe", "device_key", "device_text").forEach {
+            assertTrue(guidance.contains("`$it`"), "$it is offered")
+        }
+        assertTrue(guidance.contains("HOME, BACK"), "the declared keys are listed")
+        assertTrue(guidance.contains("1.5 s"), "the video lag note is there")
+        assertTrue(guidance.contains("`export_capture_snapshot`"), "the recording tools stay")
+        assertFalse(
+            streamCapturePromptGuidance(isStreamCapture = true, control = control.copy(screenFromVideo = false)).contains("1.5 s"),
+            "a screen from the script's screenshot is not behind the target",
+        )
+        assertFalse(
+            streamCapturePromptGuidance(isStreamCapture = true, control = StreamControlGuidance(setOf("key"), listOf("HOME"), true, false))
+                .contains("`device_tap`"),
+            "an undeclared action is not listed",
+        )
+        assertTrue(streamCapturePromptGuidance(isStreamCapture = false, control = control).isEmpty())
     }
 
     @Test

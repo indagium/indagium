@@ -101,7 +101,7 @@ private fun ScriptVideoConfigurationDialog(
                     "For a more accurate automatic link, write the first frame’s UTC Unix time in milliseconds to " +
                         "INDAGIUM_VIDEO_START_TIME_FILE. Otherwise, sync uses the script launch time. " +
                         "For a live picture during capture, write MKV and flush it often " +
-                        "(with ffmpeg: -flush_packets 1 -cluster_time_limit 500).",
+                        "(with ffmpeg: -flush_packets 1 -cluster_time_limit 200 -cluster_size_limit 262144).",
                     color = tc().ts, fontSize = 11.sp, maxLines = Int.MAX_VALUE,
                 )
                 CaptureFormLabel("Video format")

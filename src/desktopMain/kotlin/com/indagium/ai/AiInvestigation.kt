@@ -17,6 +17,8 @@ internal data class AiInvestigationContext(
     val action: AiQuickAction? = null,
     /** The request came from a DLT or script capture tab (recording, or kept with its manifest); never also [isDeviceCapture]. */
     val isStreamCapture: Boolean = false,
+    /** What the control script of a live stream capture offers; null when the capture has none that works. */
+    val streamControl: StreamControlGuidance? = null,
 )
 
 internal fun deviceCapturePromptGuidance(isDeviceCapture: Boolean): String = if (!isDeviceCapture) {
@@ -48,15 +50,32 @@ internal fun deviceCapturePromptGuidance(isDeviceCapture: Boolean): String = if 
         "current recording and begin another one."
 }
 
-internal fun streamCapturePromptGuidance(isStreamCapture: Boolean): String = if (!isStreamCapture) {
-    ""
-} else {
-    "This tab is a DLT or script capture: a recording made from a DLT TCP stream or a user-configured script, " +
-        "being recorded now or kept with its recording on disk. It is not an Android device capture, so there is " +
-        "no device screen and no device input: `get_device_screen`, the `device_*` tools, `list_device_apps`, " +
-        "`capture_device_screenshot`, `start_device_capture`, `get_device_capture_status` and the device log " +
-        "settings tools do not apply here. Requests for this capture are already authorized by the user's own " +
-        "message in this panel. " +
+/**
+ * What a live DLT or script capture's control script offers, as far as the AI's prompt is concerned: which of the device tools work on it.
+ * [keys] are the declared hard keys; [screenFromVideo] says that the screen comes from the live video (about a second behind) rather
+ * than from the script's own screenshot action; [hasScreen] is false when neither exists.
+ */
+internal data class StreamControlGuidance(
+    val actions: Set<String>,
+    val keys: List<String>,
+    val hasScreen: Boolean,
+    val screenFromVideo: Boolean,
+)
+
+internal fun streamCapturePromptGuidance(isStreamCapture: Boolean, control: StreamControlGuidance? = null): String {
+    if (!isStreamCapture) return ""
+    val notApplicable = if (control == null) {
+        "so there is no device screen and no device input: `get_device_screen`, the `device_*` tools, `list_device_apps`, " +
+            "`capture_device_screenshot`, `start_device_capture` and the device log settings tools do not apply here. "
+    } else {
+        "so there is no Android device: `device_launch_app`, `device_open_url`, `list_device_apps`, `start_device_capture` " +
+            "and the device log settings tools do not apply here. "
+    }
+    return "This tab is a DLT or script capture: a recording made from a DLT TCP stream or a user-configured script, " +
+        "being recorded now or kept with its recording on disk. It is not an Android device capture, " + notApplicable +
+        "`get_device_capture_status` reports whether it is recording and what its control script offers. " +
+        (control?.let(::streamControlGuidance).orEmpty()) +
+        "Requests for this capture are already authorized by the user's own message in this panel. " +
         "`export_capture_snapshot` saves the recording as a ZIP archive, while recording or after it stopped. It " +
         "takes an optional `range` (all/last_minutes/since_last_save/selection), `minutes`, `includeVideo`, " +
         "`filename`, and `open` — pass `open=true` when the user asks to save AND open the result. Only a script " +
@@ -65,6 +84,33 @@ internal fun streamCapturePromptGuidance(isStreamCapture: Boolean): String = if 
         "`mark_device_issue` works only while recording: it adds a marker with a log window and no screenshot — " +
         "use its optional `label`/`note` when the user gives one. `stop_device_capture` works only while recording " +
         "and stops it. Poll `get_capture_operation_status` until each of these operations finishes."
+}
+
+private fun streamControlGuidance(control: StreamControlGuidance): String = buildString {
+    append("This capture has a control script, so its target can be looked at and operated through the device tools while it records: ")
+    val tools = buildList {
+        if (control.hasScreen) add("`get_device_screen` (a transient look; `capture_device_screenshot` saves one into Notes)")
+        if ("tap" in control.actions) add("`device_tap`")
+        if ("swipe" in control.actions) add("`device_swipe`")
+        if ("key" in control.actions) add("`device_key`")
+        if ("text" in control.actions) add("`device_text`")
+    }
+    append(tools.joinToString(", ").ifEmpty { "none of the device tools has an action to run" })
+    append(". ")
+    if (control.hasScreen && ("tap" in control.actions || "swipe" in control.actions)) {
+        append("Call `get_device_screen` before a tap or swipe: coordinates are pixels of the last image it returned. ")
+    }
+    if ("key" in control.actions) {
+        append("`device_key` accepts only these keys: ${control.keys.joinToString(", ").ifEmpty { "none declared" }}. ")
+    }
+    if (!control.hasScreen) {
+        append("There is no screen to read: the script declares no screenshot and no MKV video is recording. ")
+    } else if (control.screenFromVideo) {
+        append(
+            "The screen comes from the capture's live video and is about a second behind the target, so after an action wait about 1.5 s " +
+                "before reading the screen again. ",
+        )
+    }
 }
 
 /** Pre-built investigations exposed by the in-app panel and log-row context menu. */

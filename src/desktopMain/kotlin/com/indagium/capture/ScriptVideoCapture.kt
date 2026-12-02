@@ -2,12 +2,18 @@ package com.indagium.capture
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 internal const val SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS = 5L
 private const val STDERR_DRAIN_JOIN_MS = 250L
+private const val STDERR_TAIL_KEEP_BYTES = 4_096
+private const val STDERR_TAIL_COMPACT_BYTES = 16_384
+
+private const val DEFAULT_DIAGNOSTICS_TAIL_CHARS = 600
 
 internal class ScriptVideoCapture private constructor(
     private val process: Process,
@@ -19,8 +25,42 @@ internal class ScriptVideoCapture private constructor(
     val launchedAtEpochMs: Long,
 ) {
     private val diagnostics = ByteArrayOutputStream()
+
+    // The newest stderr bytes; [diagnostics] keeps the first ones. A banner such as FFmpeg's can fill the first kilobytes, and the
+    // reason the script stopped comes after it.
+    private val tail = ByteArrayOutputStream()
     private val stderr = thread(name = "capture-video-stderr", isDaemon = true) {
-        runCatching { process.errorStream.use { it.drainDiagnostic(diagnostics) } }
+        runCatching { TailingInputStream(process.errorStream).use { it.drainDiagnostic(diagnostics) } }
+    }
+
+    private inner class TailingInputStream(source: InputStream) : FilterInputStream(source) {
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val count = super.read(buffer, offset, length)
+            if (count > 0) {
+                synchronized(tail) {
+                    tail.write(buffer, offset, count)
+                    if (tail.size() > STDERR_TAIL_COMPACT_BYTES) {
+                        val kept = tail.toByteArray().copyOfRange(tail.size() - STDERR_TAIL_KEEP_BYTES, tail.size())
+                        tail.reset()
+                        tail.write(kept)
+                    }
+                }
+            }
+            return count
+        }
+    }
+
+    /** The script's exit code, or null while it is still running. Safe from any thread. */
+    fun exitCodeIfExited(): Int? = if (process.isAlive) null else process.exitValue()
+
+    /**
+     * The newest text the script wrote to stderr, trimmed and at most [maxChars] long (its end, when it is longer). Once the script
+     * has exited this first waits briefly for the last of it. Safe from any thread; blocks at most a fraction of a second.
+     */
+    fun diagnosticsTail(maxChars: Int = DEFAULT_DIAGNOSTICS_TAIL_CHARS): String {
+        if (!process.isAlive) stderr.join(STDERR_DRAIN_JOIN_MS)
+        val text = synchronized(tail) { tail.toString(Charsets.UTF_8) }.replace('\r', '\n').trim()
+        return if (text.length > maxChars) text.takeLast(maxChars).trim() else text
     }
 
     @Volatile private var reportedFirstFrameEpochMs: Long? = null

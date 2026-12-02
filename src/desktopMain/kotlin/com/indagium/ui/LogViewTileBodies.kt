@@ -122,15 +122,28 @@ internal fun hasTimelineOnlyVideoPanel(state: AppState, tab: LogTab): Boolean {
 
 /**
  * The Video panel's body: the live capture card for a capture tab, the live picture of a stream capture's growing video recording
- * until its finished video is attached, otherwise the attached video (or capture timeline).
+ * (with its control bar when the capture has a control script) until its finished video is attached, otherwise the attached video (or capture timeline).
  */
 @Composable
-internal fun VideoTileBody(state: AppState, tab: LogTab) {
-    val live = if (tab.captureSessionId == null && tab.attachedVideo == null) state.liveStreamVideo(tab.id) else null
+internal fun VideoTileBody(state: AppState, tab: LogTab, reclaimFocus: () -> Unit = {}) {
+    val unattached = tab.captureSessionId == null && tab.attachedVideo == null
+    val live = if (unattached) state.liveStreamVideo(tab.id) else null
+    val control = if (unattached) state.liveStreamControl(tab.id) else null
     if (tab.captureSessionId != null) {
         CaptureCard(state = state, tab = tab)
-    } else if (live != null) {
-        StreamLiveVideoCard(live)
+    } else if (live != null || control != null) {
+        val liveAudio = state.settings.captureSettings.playAudioLive
+        StreamLiveVideoCard(
+            live,
+            control,
+            state.streamControlActions(tab.id),
+            reclaimFocus,
+            liveAudioEnabled = liveAudio,
+            // The mirror bar's setting: one app-wide choice for every live sound.
+            onToggleLiveAudio = {
+                state.updateSettings { it.copy(captureSettings = it.captureSettings.copy(playAudioLive = !liveAudio)) }
+            },
+        ) { file -> state.streamLivePreviews.acquire(tab.id, file) }
     } else {
         BoundVideoPanel(state = state, tab = tab, modifier = Modifier.fillMaxSize())
     }

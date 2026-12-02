@@ -14,6 +14,7 @@ import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
+import com.indagium.debug.AppLogger
 import com.indagium.dltTestFrame
 import com.indagium.model.VideoSource
 import org.junit.Assume.assumeTrue
@@ -218,6 +219,91 @@ class ScriptVideoCaptureTest {
     }
 
     @Test
+    fun aVideoScriptThatExitsBeforeStopIsReportedOnTheTileAndLoggedOnceWhileTheCaptureKeepsRunning() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply { writeText("echo 'camera not found' >&2\nexit 3\n") }
+        val diagnostics = File(directory, "diagnostics.log")
+        val state = appForRecording(directory)
+        try {
+            AppLogger.configure(enabled = true, path = diagnostics.path)
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(8_000) { state.liveStreamVideo(tabId)?.problem != null }
+            val live = requireNotNull(state.liveStreamVideo(tabId))
+            assertEquals("Video script exited with code 3. camera not found", live.problem)
+            assertEquals(LiveVideoProblemKind.EXITED, live.problemKind)
+            assertEquals(tabId, state.manualCaptureTabId, "the log capture keeps running")
+            // The monitor looks again every half second: the message is logged once, not on every look.
+            Thread.sleep(1_600)
+            assertEquals(1, logLines(diagnostics, "Video script exited with code 3"))
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+            assertEquals(2, logLines(diagnostics, "Video script exited with code 3"), "Stop logs the failed result too")
+            assertNull(state.liveStreamVideo(tabId))
+            assertNull(state.tab(tabId)?.attachedVideo)
+        } finally {
+            AppLogger.configure(enabled = false, path = null)
+            state.close()
+        }
+    }
+
+    @Test
+    fun aVideoScriptThatEndsWithoutAFileBeforeStopSaysSo() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply { writeText("exit 0\n") }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(8_000) { state.liveStreamVideo(tabId)?.problem != null }
+            assertEquals("Video script ended before Stop.", requireNotNull(state.liveStreamVideo(tabId)).problem)
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aRunningVideoScriptThatWritesNothingGetsAHintThatClearsWhenTheFileGrows() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply {
+            writeText("sleep 4\nprintf 'x' > \"${'$'}{1#--output=}\"\nIFS= read -r stop\n")
+        }
+        val diagnostics = File(directory, "diagnostics.log")
+        val state = appForRecording(directory)
+        try {
+            state.videoNoOutputHintMs = 1_000
+            AppLogger.configure(enabled = true, path = diagnostics.path)
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path), stopInput = "stop"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(8_000) { state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.NO_OUTPUT }
+            val problem = requireNotNull(state.liveStreamVideo(tabId)?.problem)
+            assertTrue(problem.startsWith("No video yet: the video script has written nothing for 1 s."), problem)
+            assertTrue(problem.endsWith("Run it in a terminal with the same parameters to see why."), problem)
+            assertEquals(1, logLines(diagnostics, "No video yet"))
+            rule.waitUntil(10_000) { state.liveStreamVideo(tabId)?.problem == null }
+            assertEquals(1, logLines(diagnostics, "No video yet"), "logged once, and clearing logs nothing")
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+        } finally {
+            AppLogger.configure(enabled = false, path = null)
+            state.close()
+        }
+    }
+
+    @Test
     fun anMp4VideoScriptShowsTheMkvHintInsteadOfALivePicture() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
@@ -380,6 +466,8 @@ class ScriptVideoCaptureTest {
     ).apply {
         updateSettings { it.copy(captureSessionsDir = directory.absolutePath, captureSettings = it.captureSettings.copy(freeSpaceReserveBytes = 0)) }
     }
+
+    private fun logLines(file: File, text: String) = if (file.isFile) file.readLines().count { it.contains(text) } else 0
 
     private fun click(tag: String) = rule.onNodeWithTag(tag).performClick()
 

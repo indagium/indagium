@@ -14,6 +14,7 @@ import com.indagium.testing.script.ScriptRunOutcome
 import com.indagium.testing.script.toToolResult
 import com.indagium.testing.script.untrustedData
 import com.indagium.ui.AppState
+import com.indagium.ui.STREAM_DEVICE_UNSUPPORTED
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -606,6 +607,9 @@ class ControlServer(
         val explicitSerial = (arguments["deviceSerial"] as? String)?.trim()?.takeIf(String::isNotBlank)
         // A DLT or script capture has no Android device to bind to: its recording tools ask for approval under the capture's own name.
         val streamApproval = if (tabId != null && name in STREAM_CAPTURE_MCP_TOOLS) appState.streamCaptureApproval(tabId) else null
+        if (tabId != null && name in STREAM_UNSUPPORTED_MCP_TOOLS && appState.isStreamCaptureTab(tabId)) {
+            return mapOf("error" to STREAM_DEVICE_UNSUPPORTED)
+        }
         if (streamApproval != null) {
             val client = clientName?.takeIf(String::isNotBlank) ?: "MCP client"
             return appState.executeExternalDeviceAiAction(sessionId, client, streamApproval.label, streamApproval.key) {
@@ -667,7 +671,12 @@ ranges use startElapsedMs and endElapsedMs in capture-relative milliseconds. Sto
 ranges, with last_minutes and since_last_save ending at the current video playhead. get_device_capture_status reports the capture's markers, elapsed time,
 and last snapshot path without touching the device.
 stop_device_capture, mark_device_issue and export_capture_snapshot also work for a tab that is a DLT or script capture
-(a recording with no Android device behind it): there is no screenshot, and tabId is that capture's tab.
+(a recording with no Android device behind it): there is no device screenshot, and tabId is that capture's tab.
+While such a capture is live and was started with a control script, get_device_screen, device_tap, device_swipe,
+device_key, device_text and capture_device_screenshot work for it too: they go through that script, device_key accepts
+only the keys get_device_capture_status lists under control.keys, and a screen taken from the capture's live video is
+about a second behind (wait ~1.5 s after an action before reading it). device_launch_app, list_device_apps and
+device_open_url do not apply to it.
 """.trimIndent()
 
 // Device-changing or screen-reading tools external MCP clients must get per-session approval for
@@ -681,7 +690,13 @@ private val DEVICE_CONTROL_MCP_TOOLS = setOf(
 )
 
 // The device tools that also work for a DLT or script capture tab (see AppState.streamCaptureApproval).
-private val STREAM_CAPTURE_MCP_TOOLS = setOf("stop_device_capture", "mark_device_issue", "export_capture_snapshot")
+private val STREAM_CAPTURE_MCP_TOOLS = setOf(
+    "stop_device_capture", "mark_device_issue", "export_capture_snapshot",
+    "get_device_screen", "device_tap", "device_swipe", "device_key", "device_text", "capture_device_screenshot",
+)
+
+// The Android-only device tools a DLT or script capture tab refuses: answered without asking for approval, since nothing would happen.
+private val STREAM_UNSUPPORTED_MCP_TOOLS = setOf("device_launch_app", "device_open_url")
 
 // Shared wording for every DEVICE_CONTROL_MCP_TOOLS description, so the two authorization paths
 // stay worded identically everywhere they're mentioned instead of drifting tool by tool.
@@ -1720,13 +1735,16 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
         "get_device_screen",
         "Read the live Android screen as a transient image. The result includes image dimensions and coordinate " +
             "instructions; gestures use pixels in this returned image. The screenshot is not saved into the capture. " +
-            EXTERNAL_APPROVAL_NOTE,
+            "For a live DLT or script capture tab with a control script, the picture comes from the script's screenshot " +
+            "action, else from the capture's live video (about a second behind; the result's frameSource and " +
+            "approximateLagMs say which). " + EXTERNAL_APPROVAL_NOTE,
         schema("tabId" to "string", required = listOf("tabId")),
     ),
     McpTool(
         "device_tap",
         "Tap an image pixel on the live Android screen. x/y are measured from the top-left of the latest " +
-            "get_device_screen image and mapped to physical pixels automatically. " + EXTERNAL_APPROVAL_NOTE,
+            "get_device_screen image and mapped to physical pixels automatically. A live DLT or script capture tab with a " +
+            "control script that declares tap works too: the point is mapped to the script's screen. " + EXTERNAL_APPROVAL_NOTE,
         schema("tabId" to "string", "x" to "integer", "y" to "integer", required = listOf("tabId", "x", "y")),
     ),
     McpTool(
@@ -1741,21 +1759,24 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     ),
     McpTool(
         "device_key",
-        "Press one allowlisted Android key: navigation, D-pad, volume, mute, media play/pause, recents and POWER (toggles the screen). $EXTERNAL_APPROVAL_NOTE",
+        "Press one allowlisted Android key: ${DEVICE_KEY_CODES.keys.joinToString(", ")} (POWER toggles the screen). On a live " +
+            "DLT or script capture tab it presses one of the keys its control script declares " +
+            "(get_device_capture_status lists them under control.keys). $EXTERNAL_APPROVAL_NOTE",
         schema(
             "tabId" to "string", "key" to "string", required = listOf("tabId", "key"),
-            enums = mapOf("key" to DEVICE_KEY_CODES.keys.toList()),
+            descriptions = mapOf("key" to "A key name such as HOME or BACK, case-insensitive."),
         ),
     ),
     McpTool(
         "device_text",
-        "Enter bounded plain text into the focused Android field. $EXTERNAL_APPROVAL_NOTE",
+        "Enter bounded plain text into the focused Android field. For a live DLT or script capture tab with a control " +
+            "script that declares text, it sends 1 to 500 characters without control characters. $EXTERNAL_APPROVAL_NOTE",
         schema("tabId" to "string", "text" to "string", required = listOf("tabId", "text")),
     ),
     McpTool(
         "device_launch_app",
         "Launch an installed Android app by package name. Fails clearly when the package isn't installed or has " +
-            "no launchable activity. " + EXTERNAL_APPROVAL_NOTE,
+            "no launchable activity. Not available for DLT or script captures. " + EXTERNAL_APPROVAL_NOTE,
         schema(
             "tabId" to "string", "packageName" to "string", required = listOf("tabId", "packageName"),
             descriptions = mapOf("packageName" to "Reverse-domain Android package id, e.g. com.example.app."),
@@ -1775,7 +1796,8 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     ),
     McpTool(
         "device_open_url",
-        "Open an http/https URL on the device in its default handler. " + EXTERNAL_APPROVAL_NOTE,
+        "Open an http/https URL on the device in its default handler. Not available for DLT or script captures. " +
+            EXTERNAL_APPROVAL_NOTE,
         schema(
             "tabId" to "string", "url" to "string", required = listOf("tabId", "url"),
             descriptions = mapOf(
@@ -1802,7 +1824,8 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
         "capture_device_screenshot",
         "Save a screenshot of the live Android screen into this capture's Notes, with a linked video frame when " +
             "available — exactly what the capture strip's own Screenshot button does. Unlike get_device_screen (a " +
-            "transient look that is not saved), this leaves durable evidence in Notes. " + EXTERNAL_APPROVAL_NOTE,
+            "transient look that is not saved), this leaves durable evidence in Notes. A live DLT or script capture tab " +
+            "with a control script saves its screen (script screenshot, else a live video frame). " + EXTERNAL_APPROVAL_NOTE,
         schema("tabId" to "string", required = listOf("tabId")),
     ),
     McpTool(
@@ -1837,8 +1860,9 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     McpTool(
         "get_device_capture_status",
         "Read-only status for a device capture: device, live/stopped, elapsed time, whether video is recording, " +
-            "storage used, its markers, and the last exported snapshot path if any. This discovery call does not " +
-            "read or control the device's screen or state.",
+            "storage used, its markers, and the last exported snapshot path if any. For a DLT or script capture tab it " +
+            "reports live/stopped and a control block (available, actions, keys, screen, error) saying which device tools " +
+            "work there. This discovery call does not read or control the device's screen or state.",
         schema("tabId" to "string", descriptions = mapOf("tabId" to "Omit to use the currently live capture tab, if any.")),
     ),
     McpTool(
