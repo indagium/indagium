@@ -172,6 +172,81 @@ class ScriptVideoCaptureTest {
     }
 
     @Test
+    fun aRunningVideoScriptShowsALiveTileUntilStopAttachesTheFinishedVideo() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() }
+        File(directory, "sample.mkv").writeBytes(fixture)
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply {
+            writeText("IFS= read -r stop\nsleep 3\ncp sample.mkv \"${'$'}{1#--output=}\"\n")
+        }
+        val state = appForRecording(directory)
+        try {
+            state.videoPanelVisible = false
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.setContent {
+                val tab = state.tab(tabId)
+                if (tab != null && state.liveStreamVideo(tabId) != null && tab.attachedVideo == null) VideoTileBody(state, tab)
+            }
+            rule.waitUntil(5_000) { state.liveStreamVideo(tabId) != null }
+            val live = requireNotNull(state.liveStreamVideo(tabId))
+            assertEquals(CaptureVideoContainer.MKV, live.container)
+            assertTrue(live.file.name.endsWith("-video.mkv"))
+            assertTrue(!live.finishing)
+            assertTrue(state.hasVideoTileContent(requireNotNull(state.tab(tabId))), "the Video tile has content while recording")
+            rule.waitUntil(5_000) { state.videoPanelVisible }
+            rule.onNodeWithTag("stream-live-video-card").assertExists()
+
+            state.stopStreamCaptureTab(tabId)
+            // Stop is finalizing the video (the script sleeps): the tile stays, and nothing is attached yet.
+            rule.waitUntil(5_000) { state.liveStreamVideo(tabId)?.finishing == true }
+            assertNull(state.tab(tabId)?.attachedVideo)
+            assertTrue(state.hasVideoTileContent(requireNotNull(state.tab(tabId))))
+            rule.onNodeWithTag("stream-live-video-status").assertTextEquals("Finalizing video…")
+
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+            val tab = requireNotNull(state.tab(tabId))
+            assertNull(state.liveStreamVideo(tabId), "the entry goes once the finished video is attached")
+            assertContentEquals(fixture, File(assertIs<VideoSource.LocalFile>(tab.attachedVideo?.source).path).readBytes())
+            assertTrue(state.hasVideoTileContent(tab))
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun anMp4VideoScriptShowsTheMkvHintInsteadOfALivePicture() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\n") }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(
+                ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path), container = CaptureVideoContainer.MP4),
+            )
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.setContent {
+                val tab = state.tab(tabId)
+                if (tab != null && state.liveStreamVideo(tabId) != null) VideoTileBody(state, tab)
+            }
+            rule.waitUntil(5_000) { state.liveStreamVideo(tabId) != null }
+            assertEquals(CaptureVideoContainer.MP4, requireNotNull(state.liveStreamVideo(tabId)).container)
+            rule.onNodeWithTag("stream-live-video-hint").assertTextEquals(STREAM_LIVE_VIDEO_MP4_HINT)
+            rule.onNodeWithTag("stream-live-video-status").assertDoesNotExist()
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+            assertNull(state.liveStreamVideo(tabId))
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun quittingDuringACaptureKeepsItsVideoLinkForTheNextStart() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()

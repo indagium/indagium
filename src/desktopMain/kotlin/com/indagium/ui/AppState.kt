@@ -3678,6 +3678,20 @@ class AppState(
         private set
 
     private var activeStreamCapture by mutableStateOf<ActiveStreamCapture?>(null)
+
+    /** Recordings a running stream capture's video script is still writing, by tab id; the Video tile follows them live. */
+    private val liveStreamVideos = mutableStateMapOf<String, LiveStreamVideo>()
+
+    /** The growing video recording for [tabId] right now, or null when its capture has no video script running. */
+    internal fun liveStreamVideo(tabId: String): LiveStreamVideo? = liveStreamVideos[tabId]
+
+    private fun setLiveStreamVideo(tabId: String, update: (LiveStreamVideo?) -> LiveStreamVideo?) {
+        synchronized(stateLock) {
+            val next = update(liveStreamVideos[tabId])
+            if (next == null) liveStreamVideos.remove(tabId) else liveStreamVideos[tabId] = next
+        }
+    }
+
     private var streamCaptureStartError by mutableStateOf<Pair<String, String>?>(null)
     internal var captureResetRunning by mutableStateOf(false)
         private set
@@ -6481,6 +6495,7 @@ class AppState(
             val message = try {
                 val recorder = ScriptVideoCapture.start(configuration, file)
                 video = recorder
+                showLiveStreamVideo(LiveStreamVideo(recorder.file, configuration.container))
                 // Provisional until the script reports its first frame (and until Stop writes the final values): a live snapshot
                 // cuts the growing video from the manifest.
                 writeManifest(file, update = true) {
@@ -6519,6 +6534,16 @@ class AppState(
             val target = StreamCaptureManifest.fileFor(file)
             if (StreamCaptureManifest.read(target)?.videoStartEpochMs == start) return
             writeManifest(file, update = true) { if (finishing.get()) it else it.copy(videoStartEpochMs = start) }
+        }
+
+        /** Registers the growing recording for the Video tile and opens the Video panel when this capture's tab is in front. */
+        private fun showLiveStreamVideo(live: LiveStreamVideo) {
+            val shown = synchronized(stateLock) {
+                val open = !closed.get() && tab(capture.tabId) != null
+                if (open) liveStreamVideos[capture.tabId] = live
+                open && activeTabId == capture.tabId
+            }
+            if (shown) videoPanelVisible = true
         }
 
         private fun videoStartFailure(failure: Exception) = "$STREAM_VIDEO_START_FAILED. ${failure.message.orEmpty()}".trimEnd()
@@ -6618,6 +6643,8 @@ class AppState(
             } catch (failure: IOException) {
                 message = "The recording was saved. ${failure.message.orEmpty()}".trimEnd()
             } finally {
+                // After the attach above, so the tile never goes away and comes back during "Finalizing video…".
+                setLiveStreamVideo(capture.tabId) { null }
                 finishRecordingFiles(file, timingFile, endedEpochMs, videoResult)
                 completeStreamCapture(capture, recording != null, file, listOfNotNull(message, videoMessage).joinToString(" · "), finalMessage)
             }
@@ -6626,6 +6653,7 @@ class AppState(
         private fun finishVideo(): ScriptVideoCapture.Result? {
             val recorder = video ?: return null
             updateStatus { "Finalizing video…" }
+            setLiveStreamVideo(capture.tabId) { live -> live?.copy(finishing = true) }
             return recorder.finish().also { videoMessage = it.message }
         }
 
@@ -7926,6 +7954,7 @@ class AppState(
             videoControllers.values.toList().also { videoControllers.clear() }
         }
         closingVideoControllers.forEach { it.close() }
+        synchronized(stateLock) { liveStreamVideos.clear() }
         activeLoads.clear()
         synchronized(stateLock) {
             pendingRestoredLoads.clear()
@@ -14675,6 +14704,7 @@ class AppState(
                 if (tabId !in loadsToFinishAfterClose) cancelActiveLoad(tabId)
                 tailCoordinator.cancelTailingFor(tabId)
                 videoControllers.remove(tabId)?.close()
+                liveStreamVideos.remove(tabId)
                 captureMonitorJobsByTab.remove(tabId)?.cancel()
                 // These two scan the tab's rows off-thread and were never cancelled at close, so a
                 // late one would run into the row release below (or just burn CPU on a dead tab).

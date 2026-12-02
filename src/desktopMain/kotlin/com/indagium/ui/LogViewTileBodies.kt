@@ -120,11 +120,17 @@ internal fun hasTimelineOnlyVideoPanel(state: AppState, tab: LogTab): Boolean {
         state.captureSnapshotSessionFor(tab.id)?.settings?.recordVideo != false
 }
 
-/** The Video panel's body: the live capture card for a capture tab, otherwise the attached video (or capture timeline). */
+/**
+ * The Video panel's body: the live capture card for a capture tab, the live picture of a stream capture's growing video recording
+ * until its finished video is attached, otherwise the attached video (or capture timeline).
+ */
 @Composable
 internal fun VideoTileBody(state: AppState, tab: LogTab) {
+    val live = if (tab.captureSessionId == null && tab.attachedVideo == null) state.liveStreamVideo(tab.id) else null
     if (tab.captureSessionId != null) {
         CaptureCard(state = state, tab = tab)
+    } else if (live != null) {
+        StreamLiveVideoCard(live)
     } else {
         BoundVideoPanel(state = state, tab = tab, modifier = Modifier.fillMaxSize())
     }

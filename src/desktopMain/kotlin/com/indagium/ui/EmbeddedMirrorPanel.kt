@@ -1465,7 +1465,7 @@ private fun clipboardString(): String? = runCatching {
 // runs on, so a little-endian int view of the bytes is exactly pixelsArgb's ARGB packed format —
 // no per-pixel channel shuffling needed, just a bulk IntBuffer.put(). OPAQUE (not PREMUL): every
 // MirrorFrame pixel is fully opaque device video, matching pixelsArgb's own documented meaning.
-private fun MirrorFrame.toComposeBitmap(): androidx.compose.ui.graphics.ImageBitmap {
+internal fun MirrorFrame.toComposeBitmap(): androidx.compose.ui.graphics.ImageBitmap {
     val rowBytes = width * Int.SIZE_BYTES
     val bytes = ByteArray(rowBytes * height)
     ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(pixelsArgb)
@@ -1883,8 +1883,8 @@ private val MIRROR_CONTROL_BAR_HEIGHT = 30.dp
 internal val MIRROR_TEXT_ROW_HEIGHT = 38.dp
 private val MIRROR_CONTROL_BAR_BG = Color(0xFF0D1117)
 private val MIRROR_CONTROL_BAR_TINT = Color(0xFFE6EDF3)
-private val MIRROR_STATUS_LIVE = Color(0xFF3FB950)
-private val MIRROR_STATUS_PENDING = Color(0xFFD29922)
+internal val MIRROR_STATUS_LIVE = Color(0xFF3FB950)
+internal val MIRROR_STATUS_PENDING = Color(0xFFD29922)
 private val MIRROR_BAR_ICON_GAP = 8.dp
 
 /** Below the button, never at the cursor: over the surface a tooltip would render under the

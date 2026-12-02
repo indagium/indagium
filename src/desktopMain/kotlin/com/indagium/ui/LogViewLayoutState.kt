@@ -32,9 +32,13 @@ internal fun AppState.legacyLogViewSizes(): LogViewLegacySizes =
         compareSplit = compareSplit,
     )
 
-/** True when [tab] has something for the Video tile: an attached video, a capture session, or a capture timeline worth showing alone. */
+/**
+ * True when [tab] has something for the Video tile: an attached video, a capture session, a recording a stream capture's video
+ * script is still writing, or a capture timeline worth showing alone.
+ */
 internal fun AppState.hasVideoTileContent(tab: LogTab): Boolean =
-    tab.attachedVideo != null || tab.captureSessionId != null || hasTimelineOnlyVideoPanel(this, tab)
+    tab.attachedVideo != null || tab.captureSessionId != null || liveStreamVideo(tab.id) != null ||
+        hasTimelineOnlyVideoPanel(this, tab)
 
 /**
  * What decides which tiles of the single log view apply to [tab] right now. [capabilities] lets a composable that
