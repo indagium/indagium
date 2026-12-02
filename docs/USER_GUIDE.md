@@ -1652,14 +1652,17 @@ The recordings are kept in the **Capture folder** (Settings → Storage & files)
 **Recording limits** (Settings → Capture & video → Limits and snapshots) stop a capture that reaches the session size limit or the free-space reserve.
 Nothing in these files, or in the archives saved from them, contains your script's path, its interpreter, its parameters or its environment.
 
-**While it records.** The strip above the log shows the status and these buttons:
+**While it records.** The strip above the log looks like the Logcat capture strip. On the left it shows the source (**DLT** with its
+`host:port`, or your configuration's name with **Script**), a timer while it records, the size of the recording and its video against the session
+limit, a **Video REC** / **Video failed** / **Video saved** label when a video script is used, and the **↓ Filtered** / **↓ Unfiltered** follow
+badges. A line under it appears only when the capture has something to tell you (an error, a limit, a reset). The buttons are:
 
 - **Mark issue** adds a marker Note with the log rows received just before and just after the click, like a Logcat capture, and an Undo
   for a short time. The rows are found by when they arrived. There is no screenshot. For a script with a DLT or JSON metadata profile the
   rows are not in the tab yet, so the Note has no log rows until the capture ends.
 - **Save snapshot ▾** opens **Capture snapshot** with the same **Range** choices as for a Logcat capture: **All**, **Last N minutes**,
-  **Since last save**, **Current selection**, and, after Stop with a video open, **Around playhead**, **Start to playhead + offset** and **Start and end**.
-  Choose **ZIP** or **Indagium Compact (.ind)**, whether to **Include video**, and **Save ZIP** (or **Save Compact**) or **Save + open**. A snapshot
+  **Since last save**, **Current selection**, and, for a recording with a video (after Stop, with the video open), **Around playhead**, **Start to playhead + offset** and **Start and end**.
+  Choose **ZIP** or **Indagium Compact (.ind)**, whether to **Include video** (a recording without video shows no video choices), and **Save ZIP** (or **Save Compact**) or **Save + open**. A snapshot
   never splits a log record: a stack trace or other multi-line record is kept whole, and a CSV header line is repeated in every cut.
   The archive reopens as a normal log tab with its log format profile, video and notes.
 - **Stop** ends the capture and keeps the recording.
@@ -1668,6 +1671,13 @@ Nothing in these files, or in the archives saved from them, contains your script
 its folder). **Save ZIP** and **Save Compact** save the whole recording. This also works after you restart Indagium, because the
 `.capture.json` file stays beside the recording. A recording that was still running when Indagium quit or crashed can be saved as it stands.
 A result line appears under the strip, like Logcat: where the file went, **Already saved**, or why it failed.
+
+**Unfinished sessions.** Stopped DLT and script recordings, and ones that were still running when Indagium quit or crashed
+(**INTERRUPTED**), are also listed under **Unfinished sessions** in the launcher, after the Logcat sessions, so you can find them without
+opening a tab. Each row has **Open** (opens the recording with its log format profile and video; a tab that already shows it is
+activated instead), **Save ZIP**, **Save Compact** (the whole recording, no tab needed), **Open folder** and **Discard**. Discard removes the
+recording, its `.capture.json`, its line timing and its video; it asks first and refuses while a tab shows the recording ("Close its tab
+first"). **Delete selected** works on these rows too.
 
 **How this differs from a Logcat capture.**
 

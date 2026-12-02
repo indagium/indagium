@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.capture.CaptureSession
+import com.indagium.capture.StreamRecordingEntry
 
 /** Fallback cap for the inline list (dp); a tall Capture card can pass a larger measured viewport. */
 internal const val HOME_UNFINISHED_LIST_MAX_HEIGHT_DP = 320
@@ -43,16 +45,22 @@ internal fun UnfinishedSessionsInline(
     state: AppState,
     retained: List<CaptureSession>,
     onReclaimFocus: () -> Unit,
+    /** The DLT and script recordings listed after the sessions; null reads [AppState.unfinishedStreamRecordings]. */
+    streamRecordings: List<StreamRecordingEntry>? = null,
     minPanelHeightDp: Int = 0,
     listMinHeightDp: Int = 0,
     listMaxHeightDp: Int = HOME_UNFINISHED_LIST_MAX_HEIGHT_DP,
 ) {
     var windowOpen by remember { mutableStateOf(false) }
+    val recordings = streamRecordings ?: state.unfinishedStreamRecordings
+    // The recordings are scanned when the panel is shown and again each time a save finishes; nothing polls.
+    if (streamRecordings == null) LaunchedEffect(state.captureExportBusy) { if (!state.captureExportBusy) state.refreshStreamRecordings() }
     Column(Modifier.fillMaxWidth().testTag("unfinished-inline")) {
         UnfinishedCaptureSessionsPanel(
             retained = retained,
             modifier = Modifier.heightIn(min = minPanelHeightDp.coerceAtLeast(0).dp),
-            headerAction = if (retained.isEmpty()) {
+            extraCount = recordings.size,
+            headerAction = if (retained.isEmpty() && recordings.isEmpty()) {
                 null
             } else {
                 { AccentLink("Open in window…", { windowOpen = true }, Modifier.testTag("unfinished-open-window")) }
@@ -63,6 +71,7 @@ internal fun UnfinishedSessionsInline(
                 retained = sessions,
                 listMaxHeightDp = maxOf(listMaxHeightDp, listMinHeightDp),
                 listMinHeightDp = listMinHeightDp,
+                streamRecordings = recordings,
             )
         }
     }
@@ -70,6 +79,7 @@ internal fun UnfinishedSessionsInline(
         UnfinishedSessionsWindowDialog(
             state = state,
             retained = retained,
+            streamRecordings = recordings,
             onDismiss = {
                 windowOpen = false
                 onReclaimFocus()
@@ -80,7 +90,12 @@ internal fun UnfinishedSessionsInline(
 
 /** "Open in window…": the same panel in a dialog (wider than the platform default, see CLAUDE.md's Dialog width gotcha). */
 @Composable
-private fun UnfinishedSessionsWindowDialog(state: AppState, retained: List<CaptureSession>, onDismiss: () -> Unit) {
+private fun UnfinishedSessionsWindowDialog(
+    state: AppState,
+    retained: List<CaptureSession>,
+    streamRecordings: List<StreamRecordingEntry>,
+    onDismiss: () -> Unit,
+) {
     val colors = tc()
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
@@ -91,8 +106,8 @@ private fun UnfinishedSessionsWindowDialog(state: AppState, retained: List<Captu
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ScrollColumnWithBar(Modifier.weight(1f, fill = false), endGutter = 0.dp) {
-                UnfinishedCaptureSessionsPanel(retained) { sessions ->
-                    UnfinishedSessionsSection(state = state, retained = sessions)
+                UnfinishedCaptureSessionsPanel(retained, extraCount = streamRecordings.size) { sessions ->
+                    UnfinishedSessionsSection(state = state, retained = sessions, streamRecordings = streamRecordings)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

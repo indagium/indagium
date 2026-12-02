@@ -311,9 +311,13 @@ internal fun captureDeviceUnavailable(snapshot: RecorderSnapshot): Boolean =
  * moved into the ⋯ overflow menu. 24dp fully-rounded pill; the camera icon swaps for a solid accent
  * dot and the border/background/label go accent once video is actually recording. */
 @Composable
-private fun CaptureVideoPill(snapshot: RecorderSnapshot, onClick: () -> Unit) {
+private fun CaptureVideoPill(snapshot: RecorderSnapshot, onClick: () -> Unit) =
+    CaptureStatusPill(label = captureVideoStatus(snapshot), recording = snapshot.videoRecording, onClick = onClick)
+
+/** The pill [CaptureVideoPill] draws, for any [label]: accent while [recording]. A null [onClick] makes it a plain status. */
+@Composable
+internal fun CaptureStatusPill(label: String, recording: Boolean, onClick: (() -> Unit)?) {
     val colors = tc()
-    val recording = snapshot.videoRecording
     val borderColor = if (recording) colors.ac else colors.br
     val bgColor = if (recording) colors.ac.copy(alpha = .12f) else colors.p
     val labelColor = if (recording) colors.ac else colors.ts
@@ -323,7 +327,7 @@ private fun CaptureVideoPill(snapshot: RecorderSnapshot, onClick: () -> Unit) {
             .border(1.dp, borderColor, RoundedCornerShape(12.dp))
             .background(bgColor, RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -335,7 +339,7 @@ private fun CaptureVideoPill(snapshot: RecorderSnapshot, onClick: () -> Unit) {
         }
         DisableSelection {
             AppText(
-                captureVideoStatus(snapshot),
+                label,
                 color = labelColor,
                 fontSize = 11.sp,
                 fontWeight = if (recording) FontWeight.SemiBold else FontWeight.Normal,
@@ -368,7 +372,7 @@ internal fun followBadgeTooltip(autoScrollEnabled: Boolean, following: Boolean, 
  *  recomposition. The unfiltered pill only renders while [LogTab.showUnfiltered] is on — following an
  *  unfiltered pane that isn't even shown has nothing to report. */
 @Composable
-private fun CaptureFollowBadges(state: AppState, tab: LogTab) {
+internal fun CaptureFollowBadges(state: AppState, tab: LogTab) {
     val mainFollow = state.logViewerScrollStateStore.followTailState("${tab.id}:main")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         CaptureFollowBadge(
@@ -450,7 +454,7 @@ internal fun captureStorageMeterIsWarn(usedBytes: Long, limitBytes: Long?): Bool
  * that changes: colors.td normally, colors.warn once usage crosses
  * CAPTURE_STORAGE_METER_WARN_THRESHOLD of the session limit. */
 @Composable
-private fun CaptureStorageMeter(usedBytes: Long, limitBytes: Long?) {
+internal fun CaptureStorageMeter(usedBytes: Long, limitBytes: Long?) {
     val colors = tc()
     val fraction = captureStorageMeterFraction(usedBytes, limitBytes)
     val warn = captureStorageMeterIsWarn(usedBytes, limitBytes)
@@ -995,7 +999,7 @@ internal fun CaptureStrip(
  * (truncated with an ellipsis if it must, via [widthIn]) and the full serial in monospace, which
  * never truncates — the serial is the identifying part a fixed-width column used to cut off. */
 @Composable
-private fun CaptureDeviceChip(model: String, serial: String, live: Boolean, modifier: Modifier = Modifier) {
+internal fun CaptureDeviceChip(model: String, serial: String, live: Boolean, modifier: Modifier = Modifier) {
     val colors = tc()
     Row(
         modifier
@@ -1023,7 +1027,7 @@ private fun CaptureDeviceChip(model: String, serial: String, live: Boolean, modi
 
 /** Recording indicator shown next to (not inside) the device chip while a capture is active. */
 @Composable
-private fun CaptureRecordingIndicator(elapsedMs: Long, waitingForDevice: Boolean) {
+internal fun CaptureRecordingIndicator(elapsedMs: Long, waitingForDevice: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.size(8.dp).background(if (waitingForDevice) tc().warn else DANGER_RED, RoundedCornerShape(50)))
         AppText(

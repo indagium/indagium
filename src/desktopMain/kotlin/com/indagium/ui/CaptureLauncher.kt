@@ -58,6 +58,7 @@ import com.indagium.capture.CaptureVideoCodec
 import com.indagium.capture.DeviceLogActivity
 import com.indagium.capture.LogBufferSizeChoice
 import com.indagium.capture.LogTagLevel
+import com.indagium.capture.StreamRecordingEntry
 import com.indagium.capture.bufferSizeButtonLabel
 import com.indagium.capture.deviceLogGlobalLevelButtonLabel
 import com.indagium.capture.deviceLogStatusText
@@ -135,6 +136,7 @@ internal fun HomeCaptureSection(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     pollDevices: Boolean = true,
     retainedSessions: List<CaptureSession>? = null,
+    streamRecordings: List<StreamRecordingEntry>? = null,
 ) {
     val service = state.captureService
     val draft = state.captureLaunchSettings(launcherTabId)
@@ -305,6 +307,7 @@ internal fun HomeCaptureSection(
             UnfinishedSessionsInline(
                 state = state,
                 retained = retainedSessions ?: service.sessions.filter { it.status != CaptureStatus.RECORDING },
+                streamRecordings = streamRecordings,
                 onReclaimFocus = onReclaimFocus,
                 minPanelHeightDp = panelMinHeightDp,
                 listMinHeightDp = listMinHeightDp,
@@ -600,12 +603,14 @@ internal fun UnfinishedCaptureSessionsPanel(
     retained: List<CaptureSession>,
     modifier: Modifier = Modifier,
     headerAction: (@Composable () -> Unit)? = null,
+    /** DLT and script recordings listed after the sessions: they count in the header too. */
+    extraCount: Int = 0,
     content: @Composable (List<CaptureSession>) -> Unit,
 ) {
     LauncherPanel(
         header = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                AppText("Unfinished sessions · ${retained.size}", color = tc().ts, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                AppText("Unfinished sessions · ${retained.size + extraCount}", color = tc().ts, fontSize = 11.sp, modifier = Modifier.weight(1f))
                 headerAction?.invoke()
             }
         },
@@ -892,6 +897,8 @@ internal fun UnfinishedSessionsSection(
     retained: List<CaptureSession>,
     listMaxHeightDp: Int = UNFINISHED_LIST_DEFAULT_MAX_HEIGHT_DP,
     listMinHeightDp: Int = 0,
+    /** DLT and script recordings, listed after the Logcat sessions in the same list. */
+    streamRecordings: List<StreamRecordingEntry> = emptyList(),
 ) {
     var discardId by remember { mutableStateOf<String?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -899,19 +906,22 @@ internal fun UnfinishedSessionsSection(
     var deleteSelectedError by remember { mutableStateOf<String?>(null) }
 
     val retainedIds = retained.map { it.id }.toSet()
-    UnfinishedOrphanExportStatus(state, retainedIds)
-    LaunchedEffect(retainedIds) { selectedIds = selectedIds.intersect(retainedIds) }
+    val streamIds = streamRecordings.map { it.id }.toSet()
+    val allIds = retainedIds + streamIds
+    val total = allIds.size
+    UnfinishedOrphanExportStatus(state, retainedIds + streamRecordings.map { state.streamRecordingOwner(it) })
+    LaunchedEffect(allIds) { selectedIds = selectedIds.intersect(allIds) }
 
-    if (retained.isEmpty()) {
+    if (total == 0) {
         AppText("No interrupted sessions", color = tc().td)
         return
     }
 
     deleteSelectedError?.let { AppText(it, color = DANGER_RED, fontSize = 10.sp) }
     UnfinishedSessionsHeaderRow(
-        allSelected = selectedIds.isNotEmpty() && selectedIds.size == retained.size,
+        allSelected = selectedIds.isNotEmpty() && selectedIds.size == total,
         selectedCount = selectedIds.size,
-        onToggleSelectAll = { selectedIds = if (selectedIds.size == retained.size) emptySet() else retainedIds },
+        onToggleSelectAll = { selectedIds = if (selectedIds.size == total) emptySet() else allIds },
         onDeleteSelected = { confirmDeleteSelected = true },
     )
     // Capped and scrollable: a user with 15+ retained sessions otherwise gets an
@@ -937,15 +947,33 @@ internal fun UnfinishedSessionsSection(
                     onDiscardId = { discardId = it },
                 )
             }
+            streamRecordings.forEach { entry ->
+                UnfinishedStreamRecordingRow(
+                    state = state,
+                    entry = entry,
+                    selected = entry.id in selectedIds,
+                    onToggleSelected = {
+                        selectedIds = if (entry.id in selectedIds) selectedIds - entry.id else selectedIds + entry.id
+                    },
+                    discardId = discardId,
+                    onDiscardId = { discardId = it },
+                )
+            }
         }
     }
     if (confirmDeleteSelected) {
         ConfirmDeleteSessionsDialog(
             selectedCount = selectedIds.size,
-            requiresTyped = requiresTypedDeleteConfirmation(selectedIds.size, retained.size),
+            requiresTyped = requiresTypedDeleteConfirmation(selectedIds.size, total),
             onConfirm = {
-                val failures = selectedIds.count { !state.discardRetainedCapture(it) }
-                deleteSelectedError = if (failures > 0) "Couldn't delete $failures session(s)" else null
+                val failedSessions = selectedIds.filter { it in retainedIds }.count { !state.discardRetainedCapture(it) }
+                val streamTargets = streamRecordings.filter { it.id in selectedIds }
+                deleteSelectedError = deleteSelectedFailureMessage(failedSessions, emptyList())
+                if (streamTargets.isNotEmpty()) {
+                    state.discardStreamRecordings(streamTargets) { failures ->
+                        deleteSelectedError = deleteSelectedFailureMessage(failedSessions, failures.values)
+                    }
+                }
                 selectedIds = emptySet()
                 confirmDeleteSelected = false
             },

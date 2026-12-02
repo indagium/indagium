@@ -53,10 +53,15 @@ class StreamSnapshotPopoverTest {
             showStrip(state, tabId)
             openPopover()
 
-            ALL_RANGE_TAGS.forEach { rule.onNodeWithTag(it).assertExists() }
+            // No video and none coming: the playhead choices and every video row and sentence are gone.
+            ALL_RANGE_TAGS.filterNot { it.endsWith("playhead") }.forEach { rule.onNodeWithTag(it).assertExists() }
+            listOf("around-playhead", "start-to-playhead").forEach { rule.onNodeWithTag("stream-snapshot-range-$it").assertDoesNotExist() }
             listOf("all", "last-minutes", "since-save", "explicit").forEach { rule.onNodeWithTag("stream-snapshot-range-$it").assertIsEnabled() }
-            listOf("selection", "around-playhead", "start-to-playhead").forEach { rule.onNodeWithTag("stream-snapshot-range-$it").assertIsNotEnabled() }
-            rule.onNodeWithTag("stream-snapshot-include-video").assertIsNotEnabled()
+            rule.onNodeWithTag("stream-snapshot-range-selection").assertIsNotEnabled()
+            rule.onNodeWithTag("stream-snapshot-include-video").assertDoesNotExist()
+            rule.onAllNodesWithText("This recording has no video. The archive will contain the log only.").assertCountIs(0)
+            rule.onAllNodesWithText("Playhead choices need the recording's video, after Stop").assertCountIs(0)
+            rule.onAllNodesWithText("ZIP").assertCountIs(1) // the format row; the buttons read "Save ZIP"
             rule.onAllNodesWithText("Nothing saved yet; saves everything").assertCountIs(1)
             rule.onNodeWithTag(SAVE_TAG).assertIsEnabled()
         } finally {
@@ -103,7 +108,7 @@ class StreamSnapshotPopoverTest {
             openPopover()
 
             rule.onNodeWithTag("stream-snapshot-range-all").assertIsEnabled()
-            ALL_RANGE_TAGS.drop(1).forEach { rule.onNodeWithTag(it).assertIsNotEnabled() }
+            ALL_RANGE_TAGS.drop(1).filterNot { it.endsWith("playhead") }.forEach { rule.onNodeWithTag(it).assertIsNotEnabled() }
             rule.onAllNodesWithText("This format can only be saved whole.").assertCountIs(1)
             rule.onNodeWithTag(SAVE_TAG).assertIsEnabled()
         } finally {

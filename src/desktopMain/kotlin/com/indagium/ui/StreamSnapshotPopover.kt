@@ -65,6 +65,11 @@ internal class StreamSnapshotOptions(
     /** The manifest names a video file that exists and has its host start time. */
     val videoAvailable: Boolean,
     val videoIsMp4: Boolean,
+    /**
+     * The recording has a video or can still get one: its manifest names a video file (a running video script writes the name at its
+     * start). Without it the popover says nothing about video and offers no playhead ranges.
+     */
+    val videoPossible: Boolean,
     val dlt: Boolean,
     /** The recording's end: the manifest's, else its file's last write; null while live (it is "now"). */
     val endEpochMs: Long?,
@@ -83,6 +88,7 @@ internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnap
         cutSupport = streamCutSupport(profile, recording),
         videoAvailable = video != null && video.isFile && video.length() > 0 && manifest.videoStartEpochMs != null,
         videoIsMp4 = video?.extension.equals("mp4", ignoreCase = true),
+        videoPossible = video != null,
         dlt = profile.engine == LogFormatEngine.DLT,
         endEpochMs = if (live) null else manifest.endedEpochMs ?: recording.lastModified(),
     )
@@ -131,6 +137,8 @@ internal class StreamSnapshotForm {
     private fun minutesToMs(text: String): Long = (text.toLongOrNull()?.coerceAtLeast(0L) ?: 0L) * MILLIS_PER_MINUTE
 }
 
+private fun SnapshotRangeChoice.needsPlayhead() = this == SnapshotRangeChoice.AROUND_PLAYHEAD || this == SnapshotRangeChoice.START_TO_PLAYHEAD
+
 /** What the form can be saved as right now; every disabled choice has a reason the popover shows. */
 private class StreamSnapshotAvailability(
     val options: StreamSnapshotOptions?,
@@ -138,6 +146,13 @@ private class StreamSnapshotAvailability(
     val playhead: Boolean,
 ) {
     val partial: Boolean get() = options?.cutSupport == StreamCutSupport.PARTIAL
+
+    /** The recording has a video, or can still get one; the video wording and the playhead choices exist only then. */
+    val videoPossible: Boolean get() = options?.videoPossible == true
+
+    /** The range choices the popover lists: the playhead ones only for a recording with video. */
+    val choices: List<SnapshotRangeChoice>
+        get() = SnapshotRangeChoice.entries.filter { videoPossible || !it.needsPlayhead() }
 
     fun enabled(choice: SnapshotRangeChoice): Boolean = when {
         options == null -> false
@@ -203,7 +218,7 @@ internal fun StreamSnapshotPopover(
             ) {
                 StreamRangeSection(form, availability, onReturnFocus)
                 StreamRangeFields(form, availability)
-                StreamFormatSection(form, onReturnFocus)
+                StreamFormatSection(form, availability.videoPossible, onReturnFocus)
                 StreamVideoSection(form, availability, onReturnFocus)
                 StreamDestinationSection(state, tab, onReturnFocus)
                 state.streamCaptureRecordingOwner(tab)?.let { CaptureExportStatusLine(state, it, onReturnFocus) }
@@ -250,7 +265,7 @@ private fun StreamRangeSection(
     val colors = tc()
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         AppText("Range", color = colors.td, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-        SnapshotRangeChoice.entries.forEach { choice ->
+        availability.choices.forEach { choice ->
             val enabled = availability.enabled(choice)
             RadioRow(
                 selected = form.range == choice,
@@ -291,7 +306,7 @@ private fun streamRangeHints(availability: StreamSnapshotAvailability): List<Str
         StreamSelectionState.NOTHING_SELECTED -> hints += "Select rows in the log to save only those"
         StreamSelectionState.AVAILABLE -> Unit
     }
-    if (!availability.playhead) hints += "Playhead choices need the recording's video, after Stop"
+    if (availability.videoPossible && !availability.playhead) hints += "Playhead choices need the recording's video, after Stop"
     return hints
 }
 
@@ -378,9 +393,12 @@ private fun streamWindowValid(form: StreamSnapshotForm, durationMs: Long): Boole
     return bounds.first >= 0L && bounds.second > bounds.first && bounds.first < durationMs
 }
 
-/** The Format choice, worded as the Logcat popover's: ZIP with the original video, or Compact with a zstd log and AV1 video. */
+/**
+ * The Format choice, worded as the Logcat popover's: ZIP with the original video, or Compact with a zstd log and AV1 video. A recording
+ * without a video ([videoPossible] false) reads "ZIP" and a zstd log, with no sentence about video.
+ */
 @Composable
-private fun StreamFormatSection(form: StreamSnapshotForm, onReturnFocus: () -> Unit) {
+private fun StreamFormatSection(form: StreamSnapshotForm, videoPossible: Boolean, onReturnFocus: () -> Unit) {
     val colors = tc()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         AppText("Format", color = colors.td, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
@@ -392,7 +410,7 @@ private fun StreamFormatSection(form: StreamSnapshotForm, onReturnFocus: () -> U
             },
             modifier = Modifier.tagged("stream-snapshot-format-zip"),
         ) {
-            AppText("ZIP · original video", color = colors.ts, fontSize = 11.sp)
+            AppText(if (videoPossible) "ZIP · original video" else "ZIP", color = colors.ts, fontSize = 11.sp)
         }
         RadioRow(
             selected = form.format == CaptureExportFormat.COMPACT,
@@ -402,13 +420,21 @@ private fun StreamFormatSection(form: StreamSnapshotForm, onReturnFocus: () -> U
             },
             modifier = Modifier.tagged("stream-snapshot-format-compact"),
         ) {
-            AppText("Indagium Compact (.ind) · zstd log + AV1", color = colors.ts, fontSize = 11.sp)
+            AppText(
+                if (videoPossible) "Indagium Compact (.ind) · zstd log + AV1" else "Indagium Compact (.ind) · zstd log",
+                color = colors.ts,
+                fontSize = 11.sp,
+            )
         }
         if (form.format == CaptureExportFormat.COMPACT) {
             AppText(
-                "Smaller log (zstd) and AV1 video when it is smaller; otherwise the original video is kept. " +
-                    "Existing AV1 is copied. AV1 playback uses software decoding. " +
-                    "Opens in Indagium; use ZIP for other tools.",
+                if (videoPossible) {
+                    "Smaller log (zstd) and AV1 video when it is smaller; otherwise the original video is kept. " +
+                        "Existing AV1 is copied. AV1 playback uses software decoding. " +
+                        "Opens in Indagium; use ZIP for other tools."
+                } else {
+                    "Smaller log (zstd). Opens in Indagium; use ZIP for other tools."
+                },
                 color = colors.td,
                 fontSize = 10.sp,
             )
@@ -421,6 +447,8 @@ private fun StreamVideoSection(form: StreamSnapshotForm, availability: StreamSna
     val colors = tc()
     val options = availability.options
     val videoAvailable = options?.videoAvailable == true
+    // No video and none coming: no row and no note, as for a Logcat session recorded without video.
+    if (options == null || !options.videoPossible) return
     CheckRow(
         form.includeVideo && videoAvailable,
         {
@@ -432,10 +460,10 @@ private fun StreamVideoSection(form: StreamSnapshotForm, availability: StreamSna
     ) {
         AppText("Include video", color = if (videoAvailable) colors.ts else colors.td, fontSize = 11.sp)
     }
-    if (options != null && !videoAvailable) {
+    if (!videoAvailable) {
         AppText("This recording has no video. The archive will contain the log only.", color = colors.td, fontSize = 10.sp)
     }
-    if (options != null && videoAvailable && options.live && options.videoIsMp4) {
+    if (videoAvailable && options.live && options.videoIsMp4) {
         AppText("Video is included after Stop", color = colors.td, fontSize = 10.sp)
     }
 }

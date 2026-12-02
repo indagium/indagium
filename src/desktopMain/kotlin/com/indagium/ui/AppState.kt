@@ -53,6 +53,7 @@ import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureManifestStore
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.StreamRecordingEntry
 import com.indagium.capture.adaptedToNativeMedia
 import com.indagium.capture.captureClockReference
 import com.indagium.capture.clockDeltaMs
@@ -3561,6 +3562,14 @@ class AppState(
     // shares with the Logcat saves is launchCaptureExportJob below.
     private val streamCaptureSaves = StreamCaptureSaves(this)
 
+    // The DLT and script recordings listed under "Unfinished sessions"; see StreamRecordings.kt.
+    private val streamRecordings = StreamRecordings(
+        sessionsRoot = ::effectiveCaptureSessionsDir,
+        activeRecording = { synchronized(stateLock) { activeStreamCapture?.recording } },
+        openRecordingPaths = { tabs.mapNotNull { it.sourcePath }.toSet() },
+        scope = ioScope,
+    )
+
     // Where captures lived before save folders became configurable (Application Support/Indagium/
     // captures) — still scanned by CaptureService alongside the new, configurable sessions folder
     // so a session recorded before a user ever touched this setting stays listed and deletable.
@@ -5862,6 +5871,82 @@ class AppState(
     /** [saveStreamCaptureWhole] as a ZIP. */
     internal fun saveStreamCaptureZip(tabId: String) = saveStreamCaptureWhole(tabId, com.indagium.capture.CaptureExportFormat.ZIP)
 
+    /** The stopped and interrupted DLT and script recordings on disk, as of the last [refreshStreamRecordings]. */
+    internal val unfinishedStreamRecordings: List<StreamRecordingEntry> get() = streamRecordings.entries
+
+    /** Scans the capture folders for DLT and script recordings again, off the UI thread; the list updates when it is done. */
+    internal fun refreshStreamRecordings() = streamRecordings.refresh()
+
+    /** Saves the whole recording [entry] (listed without a tab) as a ZIP or Compact; progress and result go through the export status. */
+    internal fun saveStreamRecording(entry: StreamRecordingEntry, format: com.indagium.capture.CaptureExportFormat) =
+        streamCaptureSaves.saveWholeRecording(entry, format)
+
+    /** Whether [entry]'s whole-recording save buttons may be used now. */
+    internal fun canSaveStreamRecording(entry: StreamRecordingEntry): Boolean = streamCaptureSaves.canSaveRecording(entry)
+
+    /** The id [entry]'s save reports its status under (see [captureExportOwner]). */
+    internal fun streamRecordingOwner(entry: StreamRecordingEntry): String = streamCaptureSaves.ownerForRecording(entry.recording)
+
+    /** Shows the folder holding [entry]'s recording in the file manager, off the UI thread. */
+    internal fun openStreamRecordingFolder(entry: StreamRecordingEntry) {
+        ioScope.launch { runCatching { captureFolderOpener(entry.recording.absoluteFile.parentFile) } }
+    }
+
+    /** True when a tab shows [entry]'s recording. */
+    internal fun isStreamRecordingOpen(entry: StreamRecordingEntry): Boolean = tabs.any { it.sourcePath == entry.recording.absolutePath }
+
+    /**
+     * Deletes the recordings [targets] with their sidecars off the UI thread and then reports every one that was not deleted with
+     * the reason ([onDone] runs on an IO thread; empty when all went).
+     */
+    internal fun discardStreamRecordings(targets: List<StreamRecordingEntry>, onDone: (Map<StreamRecordingEntry, String>) -> Unit) =
+        streamRecordings.discard(targets, onDone)
+
+    /** The rows of [file] as [profile] parses them, for the record boundaries of a save made without a tab. Heavy: IO thread only. */
+    internal fun parseStreamRecordingRows(file: File, profile: LogFormatProfile): List<LogEntry> =
+        if (profile.engine == LogFormatEngine.DLT || profile.engine == LogFormatEngine.LOGCAT) {
+            emptyList()
+        } else {
+            parseFileWithFormatProfile(file, profile).entries
+        }
+
+    /**
+     * Opens the recording [entry] as a tab the way a restart restores one: the profile its manifest pinned, then, once the rows are
+     * there, its video linked on the host clock with the receipt timing. A tab that already shows the recording is activated instead.
+     * Returns the tab id, null when nothing opened (the open error or the split prompt says why).
+     */
+    internal fun openStreamRecording(entry: StreamRecordingEntry): String? {
+        synchronized(stateLock) { tabs.firstOrNull { it.sourcePath == entry.recording.absolutePath } }?.let {
+            activateAlreadyOpenTab(it.id)
+            return it.id
+        }
+        val profile = logFormatProfileFromJson(entry.manifest.profileJson) ?: run {
+            showOpenError("Could not open recording", entry.recording.absolutePath, "Its log format profile could not be read.")
+            return null
+        }
+        val tabId = openFileInternal(entry.recording, bypassSplitPrompt = false, profile = profile) ?: return null
+        linkStreamRecordingVideoWhenLoaded(tabId, entry)
+        return tabId
+    }
+
+    private fun linkStreamRecordingVideoWhenLoaded(tabId: String, entry: StreamRecordingEntry) {
+        val manifest = entry.manifest
+        val name = manifest.videoFileName?.takeIf { File(it).name == it } ?: return
+        val videoStart = manifest.videoStartEpochMs ?: return
+        ioScope.launch {
+            val video = File(entry.recording.absoluteFile.parentFile, name).takeIf { it.isFile && it.length() > 0 } ?: return@launch
+            val deadline = System.currentTimeMillis() + VIDEO_ATTACH_AWAIT_TIMEOUT_MS
+            while (isLoadInFlight(tabId) && System.currentTimeMillis() < deadline) delay(VIDEO_ATTACH_AWAIT_POLL_MS)
+            val timing = streamLineTiming(entry.recording, manifest, allowPartialTail = entry.interrupted)
+            val end = maxOf(manifest.endedEpochMs ?: entry.recording.lastModified(), manifest.startedEpochMs)
+            attachStreamCaptureVideo(tabId, video, videoStart, timing, manifest.startedEpochMs..end, null)
+        }
+    }
+
+    /** True while the running capture behind [tabId] has a video script (its video may still be starting or may have failed to start). */
+    internal fun streamCaptureHasVideoScript(tabId: String): Boolean =
+        synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId }?.video != null }
+
     /**
      * Saves the range [choice] picks of the recording behind [tabId] (live or stopped) as a ZIP archive, and opens it afterwards
      * with [openAfter]. A choice that selects nothing reports an error line instead of writing a file.
@@ -6436,7 +6521,7 @@ class AppState(
             writeManifest(file, update = true) { if (finishing.get()) it else it.copy(videoStartEpochMs = start) }
         }
 
-        private fun videoStartFailure(failure: Exception) = "Could not start video. ${failure.message.orEmpty()}".trimEnd()
+        private fun videoStartFailure(failure: Exception) = "$STREAM_VIDEO_START_FAILED. ${failure.message.orEmpty()}".trimEnd()
 
         private fun openReceiptWriter(file: File): ScriptLogReceiptWriter? = try {
             ScriptLogReceiptWriter(ScriptLogReceiptTiming.fileFor(file))
@@ -6691,6 +6776,8 @@ class AppState(
         if (stillOpen) {
             if (file != null) rememberRecentFile(file) else autosaveNow()
         }
+        // The recording is no longer the one being captured: it belongs in the launcher's unfinished list now.
+        streamRecordings.refresh()
     }
 
     /**

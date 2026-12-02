@@ -1,0 +1,104 @@
+package com.indagium.capture
+
+import com.indagium.ui.seedStreamRecording
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Which DLT and script recordings the launcher lists, and exactly what discarding one removes. */
+class StreamRecordingCatalogTest {
+    @get:Rule val files = TemporaryFolder()
+
+    private fun script(root: File, name: String, state: StreamCaptureState = StreamCaptureState.STOPPED, startedEpochMs: Long = 1_000L) =
+        seedStreamRecording(
+            root, "scripts", name, "row\n".toByteArray(), StreamCaptureKind.SCRIPT, "Logs", "plain-text", state = state,
+            startedEpochMs = startedEpochMs,
+        )
+
+    @Test
+    fun stoppedAndInterruptedRecordingsAreListedNewestFirstAcrossBothFolders() {
+        val root = files.newFolder()
+        val older = script(root, "older.log", startedEpochMs = 1_000L)
+        val interrupted = script(root, "interrupted.log", StreamCaptureState.RECORDING, startedEpochMs = 3_000L)
+        val dlt = seedStreamRecording(
+            root, "dlt", "capture.dlt", byteArrayOf(1), StreamCaptureKind.DLT_TCP, "DLT — host", "automotive-dlt",
+            endpoint = "host:3490", startedEpochMs = 2_000L,
+        )
+
+        val entries = scanStreamRecordings(root, activeRecording = null)
+
+        assertEquals(listOf(interrupted, dlt, older).map { it.absoluteFile }, entries.map { it.recording })
+        assertEquals(listOf(true, false, false), entries.map { it.interrupted })
+    }
+
+    @Test
+    fun theRecordingBeingCapturedNowIsNotListedButAnOlderUnfinishedOneIs() {
+        val root = files.newFolder()
+        val active = script(root, "active.log", StreamCaptureState.RECORDING)
+        val crashed = script(root, "crashed.log", StreamCaptureState.RECORDING)
+
+        val entries = scanStreamRecordings(root, activeRecording = active)
+
+        assertEquals(listOf(crashed.absoluteFile), entries.map { it.recording })
+    }
+
+    @Test
+    fun aManifestWithoutItsRecordingOrAnInvalidOrForeignManifestIsIgnored() {
+        val root = files.newFolder()
+        val orphan = script(root, "orphan.log")
+        assertTrue(orphan.delete())
+        File(root, "scripts/broken.log.capture.json").writeText("{ not json")
+        val real = script(root, "real.log")
+        // A copy of a manifest under another name points at a recording that is not beside it.
+        StreamCaptureManifest.fileFor(real).copyTo(File(root, "scripts/copy.log.capture.json"))
+        File(root, "other/stray.log.capture.json").apply { parentFile.mkdirs() }.writeText("{}")
+
+        assertEquals(listOf(real.absoluteFile), scanStreamRecordings(root, null).map { it.recording })
+        assertEquals(emptyList<StreamRecordingEntry>(), scanStreamRecordings(File(root, "missing"), null))
+    }
+
+    @Test
+    fun discardingRemovesTheRecordingItsManifestAndItsSidecarsAndNothingElse() {
+        val root = files.newFolder()
+        val recording = seedStreamRecording(
+            root, "scripts", "take.log", "row\n".toByteArray(), StreamCaptureKind.SCRIPT, "Logs", "plain-text",
+            videoFileName = "take-video.mp4", videoStartEpochMs = 5L, lineTimingFileName = "take.log.line-timing",
+        )
+        val folder = recording.parentFile
+        val sidecars = listOf("take.log.line-timing", "take-video.mp4", "take-video.mp4.start-time", "take-video.mkv.start-time").map { File(folder, it) }
+        sidecars.forEach { it.writeText("x") }
+        val neighbours = listOf("take2.log", "take2.log.line-timing", "take2-video.mp4", "notes.txt", "take.log.bak")
+            .map { File(folder, it).apply { writeText("keep") } }
+        val otherManifest = script(root, "take3.log")
+        val entry = scanStreamRecordings(root, null).single { it.recording.name == "take.log" }
+
+        assertTrue(discardStreamRecording(entry))
+
+        assertFalse(recording.exists())
+        assertFalse(StreamCaptureManifest.fileFor(recording).exists())
+        sidecars.forEach { assertFalse(it.exists(), "${it.name} is removed") }
+        neighbours.forEach { assertTrue(it.exists(), "${it.name} stays") }
+        assertTrue(otherManifest.exists() && StreamCaptureManifest.fileFor(otherManifest).exists())
+        assertEquals(listOf("take3.log"), scanStreamRecordings(root, null).map { it.recording.name })
+    }
+
+    @Test
+    fun aManifestThatNamesAFileOutsideItsFolderNeverDeletesIt() {
+        val root = files.newFolder()
+        val outside = File(root, "precious.mp4").apply { writeText("keep") }
+        val recording = seedStreamRecording(
+            root, "scripts", "evil.log", "row\n".toByteArray(), StreamCaptureKind.SCRIPT, "Logs", "plain-text",
+            videoFileName = "../precious.mp4",
+        )
+        val entry = scanStreamRecordings(root, null).single()
+
+        assertTrue(discardStreamRecording(entry))
+
+        assertTrue(outside.exists())
+        assertFalse(recording.exists())
+    }
+}
