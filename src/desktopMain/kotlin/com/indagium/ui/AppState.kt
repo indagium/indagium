@@ -7935,6 +7935,15 @@ class AppState(
      */
     internal var lastInactiveTabMinutes: Int = 0
     var shortcutsOpen by mutableStateOf(false)
+
+    /** The open page of the Capture scripts guide dialog (ui/CaptureScriptsGuideDialog.kt); null = closed. Session-only: never saved. */
+    internal var captureGuidePage by mutableStateOf<CaptureGuidePage?>(null)
+
+    /** Opens the Capture scripts guide on [page]. Safe from inside another dialog: the guide is laid on top of it. */
+    internal fun openCaptureGuide(page: CaptureGuidePage = CaptureGuidePage.OVERVIEW) {
+        captureGuidePage = page
+    }
+
     var mcpInfoOpen by mutableStateOf(false)
 
     var openError by mutableStateOf<OpenFileError?>(null)

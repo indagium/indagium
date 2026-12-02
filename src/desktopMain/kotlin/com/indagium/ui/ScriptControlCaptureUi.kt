@@ -43,7 +43,7 @@ internal fun ScriptControlCapabilities.summary(): String = buildList {
 }.joinToString(" · ")
 
 @Composable
-internal fun ScriptControlCapturePicker(state: AppState) {
+internal fun ScriptControlCapturePicker(state: AppState, onReclaimFocus: () -> Unit = {}) {
     val configurations = state.settings.scriptControlConfigurations
     val selected = state.selectedScriptControl()
     val labels = mapOf(NO_CONTROL to "No control") + configurations.associate { it.id to it.name }
@@ -64,6 +64,7 @@ internal fun ScriptControlCapturePicker(state: AppState) {
                 modifier = Modifier.testTag("capture-control-add"))
             if (selected != null) SettingsButton("Edit control script…", { editing = selected },
                 modifier = Modifier.testTag("capture-control-edit"))
+            CaptureGuideLink(state, "How to write a control script…", CaptureGuidePage.CONTROL, "capture-guide-control", onReclaimFocus)
         }
         selected?.let { configuration ->
             configuration.parameters.forEach { parameter ->
@@ -103,7 +104,10 @@ private fun ScriptControlConfigurationDialog(
             Modifier.width(590.dp).heightIn(max = 650.dp).background(tc().p, CORNER_MD).border(1.dp, tc().br, CORNER_MD).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AppText(if (exists) "Edit control script" else "Add control script", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                AppText(if (exists) "Edit control script" else "Add control script", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                CaptureGuideLink(state, "How to write a control script…", CaptureGuidePage.CONTROL, "capture-control-guide")
+            }
             ScrollColumnWithBar(Modifier.weight(1f, fill = false), endGutter = 0.dp, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CaptureScriptField("Configuration name", draft.name, { draft = draft.copy(name = it) }, "capture-control-name")
                 CaptureScriptFields("Control script", draft.script, "capture-control-command") { draft = draft.copy(script = it) }
@@ -123,6 +127,9 @@ private fun ScriptControlConfigurationDialog(
                         color = if (result.isSuccess) tc().ts else DANGER_RED, fontSize = 11.sp, maxLines = Int.MAX_VALUE,
                         modifier = Modifier.testTag("capture-control-test-result"),
                     )
+                    if (result.isFailure) {
+                        CaptureGuideLink(state, "Troubleshooting…", CaptureGuidePage.TROUBLESHOOTING, "capture-control-test-troubleshooting")
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)) {

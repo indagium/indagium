@@ -102,7 +102,7 @@ private fun appHasOpenAppLevelDialog(state: AppState): Boolean =
     state.isLoading || state.settingsOpen || state.licenseAgreementOpen || state.needsLicenseAcceptance ||
         state.externalDeviceAiApprovals.isNotEmpty() || state.supportDialogOpen || state.setupAssistantOpen || state.releaseAnnouncementStep != null ||
         state.updateDialogVisible || state.cacheClearConfirmOpen ||
-        state.resetAppDataConfirmOpen || state.shortcutsOpen || state.mcpInfoOpen
+        state.resetAppDataConfirmOpen || state.shortcutsOpen || state.mcpInfoOpen || state.captureGuidePage != null
 
 /** Root-owned overlays can cover the embedded mirror's elevated native layer. */
 internal fun appHasNativeMirrorOccludingOverlay(state: AppState): Boolean =
@@ -2915,6 +2915,18 @@ fun App(
                 ) {
                     KeyboardShortcutsDialog { state.shortcutsOpen = false }
                 }
+            }
+
+            // ── Capture scripts guide ─────────────────────────────────
+            // Laid on top of any dialog that opened it (a script configuration, say), so closing it returns to that dialog.
+            state.captureGuidePage?.let { guidePage ->
+                CaptureScriptsGuideDialog(
+                    page = guidePage,
+                    onSelectPage = { state.captureGuidePage = it },
+                    onClose = { state.captureGuidePage = null },
+                    actions = remember(state) { CaptureGuideActions(initialDirectory = state::initialSaveDialogDir) },
+                    windowSize = mainWindowSize,
+                )
             }
 
             // ── MCP connection info dialog ────────────────────────────

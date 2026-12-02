@@ -65,6 +65,7 @@ internal fun DltCaptureControls(state: AppState, onReclaimFocus: () -> Unit) {
             AppButton("Recording limits", { state.requestedSettingsPage = SettingsPage.CaptureLimits; state.settingsOpen = true }, ButtonVariant.Ghost)
             AppButton("Capture folder", { state.requestedSettingsPage = SettingsPage.Storage; state.settingsOpen = true }, ButtonVariant.Ghost)
             SettingsButton("Configure reset…", { configureReset = true }, modifier = Modifier.testTag("capture-dlt-configure-reset"))
+            CaptureGuideLink(state, "How to write a reset script…", CaptureGuidePage.LOG_SOURCES, "capture-guide-dlt", onReclaimFocus)
             if (state.settings.dltResetScript.path.isNotBlank()) CaptureResetButton(state, port?.let { state.dltResetAction(host, it) })
         }
         if (configureReset) DltResetSettingsDialog(state) { configureReset = false }

@@ -34,7 +34,7 @@ import java.util.UUID
 private const val NO_VIDEO = ""
 
 @Composable
-internal fun ScriptVideoCapturePicker(state: AppState) {
+internal fun ScriptVideoCapturePicker(state: AppState, onReclaimFocus: () -> Unit = {}) {
     val configurations = state.settings.scriptVideoConfigurations
     val selected = state.selectedScriptVideo()
     val labels = mapOf(NO_VIDEO to "No video") + configurations.associate { it.id to it.name }
@@ -55,6 +55,7 @@ internal fun ScriptVideoCapturePicker(state: AppState) {
                 modifier = Modifier.testTag("capture-video-add"))
             if (selected != null) SettingsButton("Edit video configuration…", { editing = selected },
                 modifier = Modifier.testTag("capture-video-edit"))
+            CaptureGuideLink(state, "How to write a video script…", CaptureGuidePage.VIDEO, "capture-guide-video", onReclaimFocus)
         }
         selected?.let { configuration ->
             configuration.parameters.forEach { parameter ->
@@ -88,7 +89,10 @@ private fun ScriptVideoConfigurationDialog(
             Modifier.width(590.dp).heightIn(max = 650.dp).background(tc().p, CORNER_MD).border(1.dp, tc().br, CORNER_MD).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AppText(if (exists) "Edit video configuration" else "Add video configuration", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                AppText(if (exists) "Edit video configuration" else "Add video configuration", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                CaptureGuideLink(state, "How to write a video script…", CaptureGuidePage.VIDEO, "capture-video-guide")
+            }
             ScrollColumnWithBar(Modifier.weight(1f, fill = false), endGutter = 0.dp, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CaptureScriptField("Configuration name", draft.name, { draft = draft.copy(name = it) }, "capture-video-name")
                 CaptureScriptFields("Video script", draft.script, "capture-video-command") { draft = draft.copy(script = it) }

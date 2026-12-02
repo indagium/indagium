@@ -23,7 +23,7 @@ Indagium runs the script **once per action**, with `--action=<name>`, the action
 | `tap` | `--x=` `--y=` | Taps the point |
 | `swipe` | `--x1=` `--y1=` `--x2=` `--y2=` `--duration-ms=` | Swipes from the first point to the second in that time |
 | `key` | `--key=` | Presses the key: one of the names `describe` listed |
-| `text` | `--text=` | Types the text: 1 to 500 characters, no line breaks |
+| `text` | `--text=` | Types the text: 1 to 500 characters, without line breaks, tabs or other control characters |
 | `screenshot` | `--output=` | Writes a PNG or JPEG of the screen to that file |
 
 Coordinates are whole numbers in the **screen size `describe` reports**, with 0,0 at the top left. Indagium converts a click on the video picture to that size, so the video and the screen may have different resolutions. They must show the same area, though.

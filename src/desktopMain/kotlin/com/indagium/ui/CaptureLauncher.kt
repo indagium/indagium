@@ -209,10 +209,10 @@ internal fun HomeCaptureSection(
                 Modifier.fillMaxWidth().onSizeChanged { fixedControlsHeightPx = it.height }.testTag("capture-fixed-content"),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CaptureSourcePicker(state, scriptCapture)
+                CaptureSourcePicker(state, scriptCapture, onReclaimFocus)
                 if (scriptCapture != null || source == CaptureLogSource.DLT) {
-                    ScriptVideoCapturePicker(state)
-                    ScriptControlCapturePicker(state)
+                    ScriptVideoCapturePicker(state, onReclaimFocus)
+                    ScriptControlCapturePicker(state, onReclaimFocus)
                 }
                 if (scriptCapture != null) {
                     ScriptCaptureControls(state, scriptCapture, onReclaimFocus)

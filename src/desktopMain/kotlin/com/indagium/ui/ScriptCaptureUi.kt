@@ -39,7 +39,7 @@ import java.util.UUID
 private val builtInCaptureOptions = CaptureLogSource.entries.associateBy { it.name.lowercase() }
 
 @Composable
-internal fun CaptureSourcePicker(state: AppState, configuration: ScriptCaptureConfiguration?) {
+internal fun CaptureSourcePicker(state: AppState, configuration: ScriptCaptureConfiguration?, onReclaimFocus: () -> Unit = {}) {
     val names = builtInCaptureOptions.mapValues { it.value.label } + state.settings.scriptCaptureConfigurations.associate { it.id to it.name }
     val selected = configuration?.id ?: state.settings.captureLogSource.name.lowercase()
     var editing by remember { mutableStateOf<ScriptCaptureConfiguration?>(null) }
@@ -60,6 +60,10 @@ internal fun CaptureSourcePicker(state: AppState, configuration: ScriptCaptureCo
             modifier = Modifier.testTag("capture-add-configuration"))
         if (configuration != null) SettingsButton("Edit configuration…", { editing = configuration },
             modifier = Modifier.testTag("capture-edit-configuration"))
+        if (configuration != null) {
+            CaptureGuideLink(state, "How to write a log script…", CaptureGuidePage.LOG_SOURCES, "capture-guide-log-script", onReclaimFocus)
+        }
+        CaptureGuideLink(state, "Capture scripts guide", CaptureGuidePage.OVERVIEW, "capture-guide-open", onReclaimFocus)
     }
     editing?.let { draft ->
         val exists = state.settings.scriptCaptureConfigurations.any { it.id == draft.id }
@@ -84,7 +88,10 @@ private fun ScriptCaptureConfigurationDialog(state: AppState, initial: ScriptCap
             Modifier.width(590.dp).heightIn(max = 650.dp).background(tc().p, CORNER_MD).border(1.dp, tc().br, CORNER_MD).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AppText(if (exists) "Edit capture configuration" else "Add capture configuration", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                AppText(if (exists) "Edit capture configuration" else "Add capture configuration", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                CaptureGuideLink(state, "How to write a log script…", CaptureGuidePage.LOG_SOURCES, "capture-configuration-guide")
+            }
             ScrollColumnWithBar(Modifier.weight(1f, fill = false), endGutter = 0.dp, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CaptureScriptField("Configuration name", draft.name, { draft = draft.copy(name = it) }, "capture-configuration-name")
                 CaptureScriptFields("Capture script", draft.script, "capture-configuration-command") { draft = draft.copy(script = it) }

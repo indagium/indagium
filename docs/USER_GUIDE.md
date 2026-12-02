@@ -1627,6 +1627,11 @@ Besides an Android device, the **New capture** launcher can record a **DLT** dae
 write. They open as a normal log tab that fills while the capture runs, and they have no device: no screenshot, no mirror, no
 device logging settings. Only one capture (of any kind) runs at a time.
 
+**Capture scripts guide.** The app has its own guide for writing these scripts: choose **Capture scripts guide** in the launcher, or
+the **How to write a … script…** link next to a log, video or control script (and in its Add or Edit dialog). Its pages are the
+reference for log, video and control scripts: how Indagium runs a script, what each kind must print or write, and examples you can copy
+or save as a file (**Copy**, **Save as…**), with a Troubleshooting page. This section does not repeat them.
+
 **Choose the source.** In the launcher, open the **Capture source** list. It holds **Logcat**, **DLT** and one entry for every script
 configuration you added.
 
