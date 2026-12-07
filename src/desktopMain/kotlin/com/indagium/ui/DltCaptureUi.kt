@@ -31,7 +31,7 @@ internal fun DltCaptureControls(state: AppState, onReclaimFocus: () -> Unit) {
     val connectionChanged = host.trim() != state.settings.dltCaptureHost || port != state.settings.dltCapturePort
     val blocked = when {
         state.captureStartInProgress -> "Connecting…"
-        state.manualCaptureTabId != null -> "A capture is already running"
+        state.manualCaptureTabId != null -> if (state.streamLaneHoldsCapture) STREAM_LANE_HOLDS_CAPTURE_HINT else "A capture is already running"
         state.captureResetRunning -> "Reset script is running…"
         host.isBlank() -> "Enter the DLT daemon host"
         port == null -> "Enter a TCP port from 1 to 65535"

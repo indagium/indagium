@@ -8,6 +8,7 @@ import com.indagium.testing.model.StepCheck
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.TestScript
+import com.indagium.testing.model.targetKey
 
 enum class ComparedStepPresence { ADDED, REMOVED, BOTH }
 
@@ -156,14 +157,14 @@ internal fun previousTerminalRunSummaryOfSameSuite(summaries: List<RunSummary>, 
 private fun stepStatuses(run: TestRun, caseId: String, stepId: String): String = run.lanes.flatMap { lane ->
     lane.cases.filter { it.caseId == caseId }.flatMap { case ->
         case.steps.filter { it.stepId == stepId && !it.setup }.map {
-            "${lane.config.kind.name}/${lane.config.profileId.orEmpty()}/${lane.config.deviceSerial}/i${case.iteration}:${it.status.name}"
+            "${lane.config.kind.name}/${lane.config.profileId.orEmpty()}/${lane.config.targetKey}/i${case.iteration}:${it.status.name}"
         }
     }
 }.sorted().joinToString(", ").ifBlank { "Not run" }
 
 private fun caseStatuses(run: TestRun, caseId: String): String = run.lanes.flatMap { lane ->
     lane.cases.filter { it.caseId == caseId }.map { case ->
-        val laneKey = "${lane.config.kind.name}/${lane.config.profileId.orEmpty()}/${lane.config.deviceSerial}/i${case.iteration}"
+        val laneKey = "${lane.config.kind.name}/${lane.config.profileId.orEmpty()}/${lane.config.targetKey}/i${case.iteration}"
         "$laneKey:${case.status?.name ?: "UNKNOWN"}"
     }
 }.sorted().joinToString(", ").ifBlank { "Not run" }

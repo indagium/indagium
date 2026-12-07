@@ -1,6 +1,10 @@
 package com.indagium.testing.run
 
+import com.indagium.testing.device.LaneCapability
+import com.indagium.testing.device.LaneCapabilityMissing
 import com.indagium.testing.device.NO_RECORDED_INPUT_MESSAGE
+import com.indagium.testing.device.adbTargetFor
+import com.indagium.testing.device.has
 import com.indagium.testing.device.replayEligibilityProblem
 import com.indagium.testing.model.CheckStatus
 import com.indagium.testing.model.ManualCompletion
@@ -122,7 +126,12 @@ internal class DriverStepRunner(
     }
 
     private suspend fun execute(step: TestStep, script: TestScript, call: ScriptCall): ScriptOutcome {
-        val adb = if (script.target == ScriptTarget.ADB_SHELL) env.session.adbTarget() else null
+        // A script that runs on the device cannot run on a target without adb: the step fails with the target's reason, as a rejected script does.
+        val adb = try {
+            env.session.adbTargetFor(script)
+        } catch (missing: LaneCapabilityMissing) {
+            return ScriptOutcome(LaneStepStatus.FAIL, "'${script.toolName}' could not run: ${missing.message}", retryable = false)
+        }
         env.transcript?.append("driver_script_started", mapOf("step" to step.id, "script" to script.toolName))
         return when (val outcome = env.scriptRunner.run(script, call.args, seq.scriptContext(), adb)) {
             is ScriptRunOutcome.Rejected -> ScriptOutcome(LaneStepStatus.FAIL, "'${script.toolName}' could not run: ${outcome.message}", retryable = false)
@@ -208,6 +217,7 @@ internal class DriverStepRunner(
 
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // Each injection failure has a distinct safe outcome; never crash the lane.
     private suspend fun replay(step: TestStep, input: RecordedInput): ReplayOutcome {
+        if (!env.session.has(LaneCapability.REPLAY)) return ReplayOutcome.Refused(env.session.missingReason(LaneCapability.REPLAY))
         // A fresh screenshot says what the device looks like now (it may have been rotated since the last one).
         val space = try {
             env.session.screenshot().space
@@ -300,7 +310,7 @@ internal class DriverStepRunner(
             stepCount = seq.spec.steps.size,
             instructions = step.action,
             expected = step.expected,
-            deviceSerial = env.session.serial,
+            deviceSerial = env.session.scriptDeviceId,
             startedAtMs = startedAt,
             deadlineAtMs = startedAt + step.timeoutMs,
             completion = completion,

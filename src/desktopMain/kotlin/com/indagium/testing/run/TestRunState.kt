@@ -2,7 +2,7 @@ package com.indagium.testing.run
 
 import com.indagium.ai.AiRun
 import com.indagium.ai.AiRunEvent
-import com.indagium.testing.device.TestDeviceSession
+import com.indagium.testing.device.LaneDevice
 import com.indagium.testing.model.CaseResult
 import com.indagium.testing.model.LaneResult
 import com.indagium.testing.model.ManualCompletion
@@ -92,7 +92,7 @@ internal class LaneHandle(val runId: String, val laneId: String) {
     /** The directory of the lane in the run folder, once known. */
     @Volatile var laneDir: File? = null
 
-    @Volatile var session: TestDeviceSession? = null
+    @Volatile var session: LaneDevice? = null
 
     private class Pause(val step: PausedStep, val decision: CompletableDeferred<PauseDecision>)
 

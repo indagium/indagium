@@ -17,6 +17,7 @@ import com.indagium.testing.model.JudgeTiming
 import com.indagium.testing.model.LaneConfig
 import com.indagium.testing.model.LaneKind
 import com.indagium.testing.model.LaneResult
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.LaneToolCall
 import com.indagium.testing.model.LaneToolCallStatus
 import com.indagium.testing.model.ManualCompletion
@@ -28,6 +29,7 @@ import com.indagium.testing.model.StepCompletion
 import com.indagium.testing.model.StepKind
 import com.indagium.testing.model.StepResult
 import com.indagium.testing.model.StepStatus
+import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.VerificationState
 import com.indagium.testing.model.aiUsage
@@ -84,6 +86,19 @@ private fun laneConfigToJson(lane: LaneConfig): JsonObject = buildJsonObject {
     put("deviceSerial", lane.deviceSerial)
     putIfNotNull("model", lane.model)
     putIfNotNull("reasoningEffort", lane.reasoningEffort)
+    // Appended last, and only for a stream target: an Android lane's JSON is exactly what builds before targets wrote.
+    (lane.target as? LaneTarget.Stream)?.let { put("target", streamTargetToJson(it)) }
+}
+
+// Ids, names and the DLT endpoint only. Script paths, interpreters and parameter values stay in settings (the capture manifest's
+// privacy rule), so nothing secret can reach run.json through a lane.
+private fun streamTargetToJson(target: LaneTarget.Stream): JsonObject = buildJsonObject {
+    put("kind", target.kind.wire)
+    put("name", target.name)
+    putIfNotNull("endpoint", target.endpoint)
+    putIfNotNull("configurationId", target.configurationId)
+    putIfNotNull("videoConfigurationId", target.videoConfigurationId)
+    putIfNotNull("controlConfigurationId", target.controlConfigurationId)
 }
 
 private fun configToJson(config: RunConfig): JsonObject = buildJsonObject {
@@ -304,15 +319,28 @@ private fun JsonObject.optLong(key: String): Long? = (this[key] as? JsonPrimitiv
 private inline fun <reified E : Enum<E>> JsonObject.optEnum(key: String): E? =
     optStr(key)?.let { name -> enumValues<E>().firstOrNull { it.name == name } }
 
-private fun decodeLaneConfig(o: JsonObject): LaneConfig? {
-    val serial = o.str("deviceSerial").takeIf { it.isNotBlank() } ?: return null
-    return LaneConfig(
-        id = o.str("id").takeIf { isSafeId(it) } ?: newLaneId(),
-        kind = o.enumOr("kind", LaneKind.AGENT_PROFILE),
-        profileId = o.optStr("profileId"),
-        deviceSerial = serial,
-        model = o.optStr("model"),
-        reasoningEffort = o.optStr("reasoningEffort"),
+// A missing or unknown `target` is an Android lane on `deviceSerial` (what every file written before targets holds). A lane with no
+// usable target at all (a blank serial and no stream target) still loads: the run dialog and validation name the problem.
+private fun decodeLaneConfig(o: JsonObject): LaneConfig = LaneConfig(
+    id = o.str("id").takeIf { isSafeId(it) } ?: newLaneId(),
+    kind = o.enumOr("kind", LaneKind.AGENT_PROFILE),
+    profileId = o.optStr("profileId"),
+    target = decodeStreamTarget(o["target"] as? JsonObject) ?: LaneTarget.AndroidDevice(o.str("deviceSerial")),
+    model = o.optStr("model"),
+    reasoningEffort = o.optStr("reasoningEffort"),
+)
+
+/** A stream target, or null when [o] is absent or names a kind this build does not know (the caller then reads an Android lane). */
+private fun decodeStreamTarget(o: JsonObject?): LaneTarget.Stream? {
+    o ?: return null
+    val kind = StreamTargetKind.fromWire(o.optStr("kind")) ?: return null
+    return LaneTarget.Stream(
+        kind = kind,
+        configurationId = o.optStr("configurationId"),
+        name = o.str("name"),
+        endpoint = o.optStr("endpoint"),
+        videoConfigurationId = o.optStr("videoConfigurationId"),
+        controlConfigurationId = o.optStr("controlConfigurationId"),
     )
 }
 
@@ -321,7 +349,7 @@ private fun decodeConfig(o: JsonObject): RunConfig {
     return RunConfig(
         suiteId = o.str("suiteId"),
         caseIds = (o["caseIds"] as? JsonArray)?.let { o.strings("caseIds") },
-        lanes = o.objects("lanes").mapNotNull { decodeLaneConfig(it) },
+        lanes = o.objects("lanes").map { decodeLaneConfig(it) },
         repeat = o.int("repeat", 1),
         caseToolCallLimit = o.int("caseToolCallLimit", DEFAULT_CASE_TOOL_CALL_LIMIT),
         evidence = EvidenceFlags(

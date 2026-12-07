@@ -1,8 +1,9 @@
 package com.indagium.testing.run
 
+import com.indagium.testing.device.LaneCapabilityMissing
+import com.indagium.testing.device.adbTargetFor
 import com.indagium.testing.model.CaseAttemptRecord
 import com.indagium.testing.model.HookItem
-import com.indagium.testing.model.ScriptTarget
 import com.indagium.testing.model.StepResult
 import com.indagium.testing.model.StepStatus
 import com.indagium.testing.model.TestRun
@@ -96,8 +97,27 @@ internal class HookRunner(
             return false
         }
         val action = "Run script ${script.toolName}"
-        val adb: AdbScriptTarget? = if (script.target == ScriptTarget.ADB_SHELL) env.session.adbTarget() else null
-        val context = ScriptRunContext(env.session.serial, env.packageName, env.laneDir, caseId, hook.id)
+        // A script that runs on the device cannot run on a target without adb: the hook fails with the target's reason, as a rejected script does.
+        val adb: AdbScriptTarget? = try {
+            env.session.adbTargetFor(script)
+        } catch (missing: LaneCapabilityMissing) {
+            record(
+                result(
+                    hook.id,
+                    number,
+                    action,
+                    StepStatus.FAIL,
+                    missing.message.orEmpty(),
+                    startedAt,
+                    caseId,
+                    iteration,
+                    caseAttempt,
+                    automaticRetryExcluded = true,
+                ),
+            )
+            return false
+        }
+        val context = ScriptRunContext(env.session.scriptDeviceId, env.packageName, env.laneDir, caseId, hook.id)
         return when (val outcome = env.scriptRunner.run(script, hook.args, context, adb)) {
             is ScriptRunOutcome.Rejected -> {
                 record(

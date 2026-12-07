@@ -53,6 +53,7 @@ private fun environmentToJson(e: IssueEnvironment): JsonObject = buildJsonObject
     put("agent", e.agent)
     put("runId", e.runId)
     put("build", e.build)
+    if (e.target.isNotEmpty()) put("target", e.target)
 }
 
 private fun draftToJson(d: IssueDraft): JsonObject = buildJsonObject {
@@ -136,7 +137,7 @@ private fun decodeEnvironment(o: JsonObject?): IssueEnvironment {
     if (o == null) return IssueEnvironment()
     return IssueEnvironment(
         appPackage = o.str("appPackage"), deviceModel = o.str("deviceModel"), deviceSerial = o.str("deviceSerial"),
-        agent = o.str("agent"), runId = o.str("runId"), build = o.str("build"),
+        agent = o.str("agent"), runId = o.str("runId"), build = o.str("build"), target = o.str("target"),
     )
 }
 

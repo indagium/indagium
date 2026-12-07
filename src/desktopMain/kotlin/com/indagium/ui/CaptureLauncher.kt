@@ -107,9 +107,11 @@ internal fun captureStartBlockedHint(
     device: CaptureDevice?,
     liveCaptureTabId: String?,
     startInProgress: Boolean,
+    /** True when the running capture belongs to an AI test lane. */
+    laneHoldsCapture: Boolean = false,
 ): String? = when {
     startInProgress -> "Starting…"
-    liveCaptureTabId != null -> "A capture is already running"
+    liveCaptureTabId != null -> if (laneHoldsCapture) STREAM_LANE_HOLDS_CAPTURE_HINT else "A capture is already running"
     device == null -> "Connect a device to start"
     !device.available -> when (device.state.lowercase()) {
         "unauthorized" -> "Device is unauthorized — allow USB debugging on the phone"
@@ -295,7 +297,9 @@ internal fun HomeCaptureSection(
                         onReclaimFocus = onReclaimFocus,
                     )
                 }
-                val startBlockedHint = captureStartBlockedHint(selectedDevice, state.manualCaptureTabId, state.captureStartInProgress)
+                val startBlockedHint = captureStartBlockedHint(
+                    selectedDevice, state.manualCaptureTabId, state.captureStartInProgress, state.streamLaneHoldsCapture,
+                )
                 AppButton(
                     "Start capture",
                     { selectedDevice?.let { state.startCaptureTab(it) }; onReclaimFocus() },

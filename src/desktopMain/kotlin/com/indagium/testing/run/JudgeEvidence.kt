@@ -1,13 +1,13 @@
 package com.indagium.testing.run
 
 import com.indagium.debug.encodeBoundedDeviceScreen
-import com.indagium.testing.device.CaptureLogReader
+import com.indagium.testing.device.LaneLogSource
 import com.indagium.testing.model.CheckResult
 import com.indagium.testing.model.StepCheck
 import com.indagium.testing.model.StepExample
 import com.indagium.testing.model.StepIntent
+import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.TestStep
-import java.io.File
 
 // The evidence a judge may look at for one step. BLIND by construction: there is no field for what the agent claimed or
 // reported, so no tool, prompt or transcript line built from this can leak it. A lane's evidence is its deterministic
@@ -65,6 +65,8 @@ internal class JudgeLaneEvidence(
     val screenshotCapturedAtMs: Long? = null,
     val startUiStructure: Map<String, Any?>? = null,
     val endUiStructure: Map<String, Any?>? = null,
+    /** The kind of DLT or script target this lane drove; null for an Android device (the judge is told nothing new then). */
+    val targetKind: StreamTargetKind? = null,
 )
 
 @Suppress("LongParameterList") // A frozen step definition and its blind evidence; keep optional execution semantics explicit.
@@ -109,19 +111,18 @@ internal fun deterministicOnly(results: List<CheckResult>): List<CheckResult> =
     results.filter { it.kind != "screenJudge" && it.kind != "askJudge" }
 
 /**
- * The rows of [file] between [start] and [end] (byte offsets), beginning [offset] bytes into that range, at most [limit]
+ * The rows of [source] between [start] and [end] (byte offsets), beginning [offset] bytes into that range, at most [limit]
  * of them. Null when the log or the range is not available (not recorded, or deleted with the run's evidence).
  */
-internal fun readStepLogSlice(file: File, start: Long?, end: Long?, offset: Long, limit: Int): StepLogSlice? {
-    if (start == null || end == null || end < start || !file.isFile) return null
-    val upper = minOf(end, file.length())
-    val reader = CaptureLogReader(file)
+internal fun readStepLogSlice(source: LaneLogSource, start: Long?, end: Long?, offset: Long, limit: Int): StepLogSlice? {
+    if (start == null || end == null || end < start || !source.isAvailable) return null
+    val upper = minOf(end, source.length())
     val wanted = limit.coerceIn(1, JUDGE_LOG_MAX_ROWS)
     val rows = ArrayList<String>()
     var cursor = start + offset.coerceAtLeast(0L)
     var done = false
     while (!done && rows.size < wanted && cursor < upper) {
-        val chunk = reader.readRows(cursor, JUDGE_LOG_CHUNK_BYTES)
+        val chunk = source.readRows(cursor, JUDGE_LOG_CHUNK_BYTES)
         if (chunk.rows.isEmpty()) break
         for (row in chunk.rows) {
             if (row.endOffset > upper) {

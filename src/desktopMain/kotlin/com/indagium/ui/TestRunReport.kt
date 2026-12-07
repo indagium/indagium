@@ -68,6 +68,7 @@ import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.agentJudgeDisagrees
 import com.indagium.testing.model.aiUsage
 import com.indagium.testing.model.driverLabel
+import com.indagium.testing.model.label
 import com.indagium.testing.model.summary
 import com.indagium.testing.run.TestRunReportExportProgress
 import com.indagium.testing.run.TestRunReportFormat
@@ -582,7 +583,7 @@ private fun ResultsTab(
         TestRunLiveView(run, runDir, tick)
     } else {
         run.lanes.forEachIndexed { index, lane ->
-            lane.error?.let { TestsErrorText("Lane ${index + 1} · ${lane.config.deviceSerial}: $it") }
+            lane.error?.let { TestsErrorText("Lane ${index + 1} · ${lane.config.target.label()}: $it") }
         }
     }
     ReportFilterPills(run, filters, onFilters)
@@ -661,7 +662,7 @@ private fun ReportMatrix(
         run.lanes.forEachIndexed { index, lane ->
             Column(Modifier.width(LANE_COLUMN)) {
                 AppText("Lane ${index + 1}", color = tc.td, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                AppText(lane.config.deviceSerial, color = tc.td, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                AppText(lane.config.target.label(), color = tc.td, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (lane.config.kind != LaneKind.EXTERNAL) {
                     val name = profiles.firstOrNull { it.id == lane.config.profileId }?.displayName
                     AppText(lane.config.driverLabel(name), color = tc.td, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1043,7 +1044,7 @@ private fun UsageTab(run: TestRun, profileNames: Map<String, String>) {
     comparisonUsage?.let { UsageRow("Lane comparison judge", formatUsage(it)) }
     run.lanes.forEachIndexed { index, lane ->
         val driver = if (lane.config.kind == LaneKind.EXTERNAL) EXTERNAL_LANE_LABEL else lane.config.driverLabel(profileNames[lane.config.profileId])
-        TestsSectionTitle("Lane ${index + 1} · " + listOf(lane.config.deviceSerial, driver).filter(String::isNotBlank).joinToString(" · "))
+        TestsSectionTitle("Lane ${index + 1} · " + listOf(lane.config.target.label(), driver).filter(String::isNotBlank).joinToString(" · "))
         UsageRow("Lane total", formatUsage(lane.aiUsage()), emphasis = true)
         lane.cases.forEach { case ->
             val parts = listOfNotNull(

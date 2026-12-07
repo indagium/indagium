@@ -5,9 +5,9 @@ import com.indagium.capture.CaptureSettings
 import com.indagium.capture.withMirrorMode
 import com.indagium.model.AiUsageStats
 import com.indagium.model.sumAiUsage
+import com.indagium.testing.device.LaneDevice
 import com.indagium.testing.device.LaneMarkerOutcome
 import com.indagium.testing.device.LaneMarkerRequest
-import com.indagium.testing.device.TestDeviceSession
 import com.indagium.testing.model.CaseAttemptRecord
 import com.indagium.testing.model.CaseResult
 import com.indagium.testing.model.CaseStatus
@@ -15,6 +15,7 @@ import com.indagium.testing.model.HookItem
 import com.indagium.testing.model.LaneConfig
 import com.indagium.testing.model.LaneKind
 import com.indagium.testing.model.LaneResult
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.RunStatus
 import com.indagium.testing.model.SUITE_SETUP_CASE_ID
 import com.indagium.testing.model.SUITE_TEARDOWN_CASE_ID
@@ -25,6 +26,7 @@ import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.TestStep
 import com.indagium.testing.model.judge
 import com.indagium.testing.model.judgeActive
+import com.indagium.testing.model.label
 import com.indagium.testing.store.LaneToolActivityWriter
 import com.indagium.testing.store.TEST_RUN_TRANSCRIPT_FILE_NAME
 import com.indagium.testing.store.TranscriptWriter
@@ -70,8 +72,11 @@ private const val MAX_MARKER_SCREENSHOT_BYTES = 16 * 1024 * 1024
 internal fun headlessCaptureSettings(video: Boolean): CaptureSettings =
     CaptureSettings(recordVideo = video, includeBufferedLogs = false).withMirrorMode(CaptureMirrorMode.DISABLED)
 
-/** The lane's recording ended on its own. Not a [CancellationException], so it fails the lane's scope instead of just ending a child. */
-private class LaneCaptureLostException : IllegalStateException(CAPTURE_LOST_ERROR)
+/**
+ * The lane's recording ended on its own. Not a [CancellationException], so it fails the lane's scope instead of just ending a child.
+ * [message] is the lane's error.
+ */
+private class LaneCaptureLostException(message: String) : IllegalStateException(message)
 
 internal class LaneRunner(
     private val runId: String,
@@ -140,10 +145,11 @@ internal class LaneRunner(
     }
 
     /** Runs [body] and fails the whole lane (not the run) when the lane's recording ends on its own while it works. */
-    private suspend fun <T> watchingCapture(session: TestDeviceSession, body: suspend () -> T): T = coroutineScope {
+    private suspend fun <T> watchingCapture(session: LaneDevice, body: suspend () -> T): T = coroutineScope {
         val watcher = launch {
-            session.capture.lost.await()
-            throw LaneCaptureLostException()
+            val reason = session.capture.lost.await()
+            // A stream target says what happened (stopped, the connection dropped, the script exited); an Android lane keeps its wording.
+            throw LaneCaptureLostException(if (lane.target is LaneTarget.Stream) "$reason The lane stopped." else CAPTURE_LOST_ERROR)
         }
         try {
             body()
@@ -158,6 +164,7 @@ internal class LaneRunner(
             runId = runId,
             laneId = lane.id,
             serial = lane.deviceSerial,
+            target = lane.target,
             laneDir = laneDir,
             agentLabel = if (lane.kind == LaneKind.EXTERNAL) "external" else deps.laneLabel(lane),
             capture = configured ?: headlessCaptureSettings(evidence.video),
@@ -167,14 +174,14 @@ internal class LaneRunner(
     }
 
     @Suppress("TooGenericExceptionCaught") // Opening a device can fail in many ways (adb, recorder, guard); all are reported as a lane error.
-    private suspend fun openSession(laneDir: File): TestDeviceSession? = try {
+    private suspend fun openSession(laneDir: File): LaneDevice? = try {
         deps.openDevice.open(openRequest(laneDir))
     } catch (stop: CancellationException) {
         cancelled = true
         updateLane { it.copy(status = RunStatus.CANCELLED, finishedAt = now()) }
         throw stop
     } catch (failure: Exception) {
-        failLane("Could not open device ${lane.deviceSerial}: ${failure.message ?: failure::class.simpleName}")
+        failLane("Could not open device ${lane.target.label()}: ${failure.message ?: failure::class.simpleName}")
         null
     }
 
@@ -182,7 +189,7 @@ internal class LaneRunner(
         updateLane { it.copy(status = RunStatus.ERROR, error = message, finishedAt = now(), currentCase = null, currentStepNumber = null) }
 
     @Suppress("TooGenericExceptionCaught") // Stopping a recording must never keep a lane from ending: whatever it throws is a diagnostic.
-    private suspend fun release(session: TestDeviceSession, agent: LaneAgent?) {
+    private suspend fun release(session: LaneDevice, agent: LaneAgent?) {
         // Markers first: their notes are written and their trailing log windows are given a moment, then the recording stops (a tab
         // stays open as a stopped capture) and the lane is over. The stop is bounded: a recording that will not finish is left to it.
         withTimeoutOrNull(MARKER_WRITE_WAIT_MS) { markerJobs.joinAll() }
@@ -196,8 +203,9 @@ internal class LaneRunner(
         }
         if (stopped == null) transcriptWriter?.append("lane_capture_stop_timeout", mapOf("waitedMs" to LANE_STOP_WAIT_MS))
         handle.session = null
-        // Without capture settings the lane recorded headlessly for evidence only; with them the log is the capture itself and stays.
-        if (!evidence.logcat && snapshot.config.capture == null) runCatching { session.logFile.delete() }
+        // Without capture settings an Android lane recorded headlessly for evidence only; with them the log is the capture itself and stays.
+        // A stream lane's recording is always its capture.
+        if (!evidence.logcat && snapshot.config.capture == null && lane.target is LaneTarget.AndroidDevice) runCatching { session.logFile.delete() }
         agent?.close()
         updateLane { lane ->
             val ended = when {
@@ -211,7 +219,7 @@ internal class LaneRunner(
         }
     }
 
-    private suspend fun execute(session: TestDeviceSession, agent: LaneAgent?, laneDir: File) {
+    private suspend fun execute(session: LaneDevice, agent: LaneAgent?, laneDir: File) {
         val runDir = deps.store.runDir(runId)
         val laneActivityFile = File(laneDir, "tool-activity.jsonl")
         activityWriter = LaneToolActivityWriter(laneActivityFile)

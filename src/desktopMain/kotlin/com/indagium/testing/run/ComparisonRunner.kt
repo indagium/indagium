@@ -3,6 +3,7 @@ package com.indagium.testing.run
 import com.indagium.debug.asObject
 import com.indagium.testing.model.JudgeComparison
 import com.indagium.testing.model.LaneResult
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.StepResult
 import com.indagium.testing.model.StepStatus
 import com.indagium.testing.model.TestCase
@@ -51,7 +52,9 @@ internal fun comparisonTargets(run: TestRun): List<ComparisonTarget> {
 internal fun comparisonEvidence(runDir: File, target: ComparisonTarget): JudgeEvidence {
     val lanes = target.results.map { laneStep ->
         val result = laneStep.result
-        val logFile = laneStep.lane.logPath?.let { File(runDir, it) }
+        // A stored Android lane's log is raw logcat; a DLT or script lane's is reopened from its recording's own manifest (its profile).
+        // A recording whose manifest is gone has no log slice (the judge's "no log" path).
+        val logSource = storedLaneLogSource(runDir, laneStep.lane)
         val start = result.logStartOffset
         val end = result.logEndOffset
         JudgeLaneEvidence(
@@ -60,10 +63,11 @@ internal fun comparisonEvidence(runDir: File, target: ComparisonTarget): JudgeEv
             deterministic = deterministicOnly(result.checks),
             screenshot = { loadScreenshot(runDir, result.screenshotPath) },
             startScreenshot = { loadScreenshot(runDir, result.startScreenshotPath) },
-            log = { offset, limit -> logFile?.let { withContext(Dispatchers.IO) { readStepLogSlice(it, start, end, offset, limit) } } },
+            log = { offset, limit -> logSource?.let { withContext(Dispatchers.IO) { readStepLogSlice(it, start, end, offset, limit) } } },
             logBytes = if (start != null && end != null) end - start else null,
             startUiStructure = loadUiStructure(runDir, result.startScreenshotPath),
             endUiStructure = loadUiStructure(runDir, result.screenshotPath),
+            targetKind = (laneStep.lane.config.target as? LaneTarget.Stream)?.kind,
         )
     }
     return JudgeEvidence(

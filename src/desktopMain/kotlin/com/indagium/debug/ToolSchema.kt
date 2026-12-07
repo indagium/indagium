@@ -27,7 +27,8 @@ import kotlinx.serialization.json.put
 // shape with a real object schema, so a client sees the actual fields it must send instead of
 // guessing (or, worse, quoting a whole object as a string).
 // `nested` replaces an "array" item property's bare `{"type":"array"}` with a real array-of-object
-// schema (a step's `checks`, a script's `params`, ...).
+// schema (a step's `checks`, a script's `params`, ...); an "object" item property listed there gets that object's properties
+// (a run lane's `target`).
 internal data class ObjectArrayItemSchema(
     val props: List<Pair<String, String>>,
     val required: List<String> = emptyList(),
@@ -76,29 +77,33 @@ private fun JsonObjectBuilder.arrayOfItems(itemType: String, itemEnum: List<Stri
 
 private fun JsonObjectBuilder.arrayOfObjectItems(item: ObjectArrayItemSchema) {
     put("type", "array")
+    put("items", buildJsonObject { objectOfProperties(item) })
+}
+
+/** `{"type":"object","properties":{...},"required":[...]}` for [item]; a property listed in `nested` gets its own array or object shape. */
+private fun JsonObjectBuilder.objectOfProperties(item: ObjectArrayItemSchema) {
+    put("type", "object")
     put(
-        "items",
+        "properties",
         buildJsonObject {
-            put("type", "object")
-            put(
-                "properties",
-                buildJsonObject {
-                    item.props.forEach { (name, type) ->
-                        put(
-                            name,
-                            buildJsonObject {
-                                val nestedItem = item.nested[name]
-                                if (type == "array" && nestedItem != null) arrayOfObjectItems(nestedItem) else put("type", type)
-                                item.enums[name]?.let { putEnum(it) }
-                                item.descriptions[name]?.let { put("description", it) }
-                            },
-                        )
-                    }
-                },
-            )
-            if (item.required.isNotEmpty()) put("required", buildJsonArray { item.required.forEach { add(it) } })
+            item.props.forEach { (name, type) ->
+                put(
+                    name,
+                    buildJsonObject {
+                        val nestedItem = item.nested[name]
+                        when {
+                            type == "array" && nestedItem != null -> arrayOfObjectItems(nestedItem)
+                            type == "object" && nestedItem != null -> objectOfProperties(nestedItem)
+                            else -> put("type", type)
+                        }
+                        item.enums[name]?.let { putEnum(it) }
+                        item.descriptions[name]?.let { put("description", it) }
+                    },
+                )
+            }
         },
     )
+    if (item.required.isNotEmpty()) put("required", buildJsonArray { item.required.forEach { add(it) } })
 }
 
 private fun JsonObjectBuilder.putEnum(values: List<String>) {

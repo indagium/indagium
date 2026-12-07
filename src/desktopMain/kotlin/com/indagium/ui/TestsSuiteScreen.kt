@@ -79,6 +79,7 @@ import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.TestSuiteHistory
 import com.indagium.testing.model.deriveCaseRunMatrix
 import com.indagium.testing.model.deriveTestSuiteHistory
+import com.indagium.testing.model.label
 import com.indagium.testing.model.summary
 import com.indagium.testing.run.failedCaseIds
 import com.indagium.testing.run.interruptedCaseIds
@@ -788,7 +789,7 @@ private fun IssuesCount(issueIds: List<String>) {
 
 private fun laneLabel(ui: TestsUi, lane: LaneConfig): String =
     if (lane.kind == LaneKind.EXTERNAL) {
-        "External · ${lane.deviceSerial}"
+        "External · ${lane.target.label()}"
     } else {
         ui.state.settings.aiProviderProfiles.firstOrNull { it.id == lane.profileId }?.displayName ?: lane.profileId.orEmpty()
     }

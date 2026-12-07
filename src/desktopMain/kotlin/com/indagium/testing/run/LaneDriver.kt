@@ -203,8 +203,9 @@ internal class LaneDriver(
                 suite, case, seq.spec.caseName, seq.spec.steps, seq.currentIndex, seq.currentAttempt, seq.results(), seq.spec.setup,
                 case?.allowedTools,
                 seq.spec.priorCaseAttempts,
+                offeredTools = laneToolNames,
             ),
-            systemPrompt = LANE_SYSTEM_PROMPT,
+            systemPrompt = handle.session?.streamGuidance?.let(::streamLaneSystemPrompt) ?: LANE_SYSTEM_PROMPT,
             context = AiInvestigationContext(tabId),
             gateway = laneGateway,
             // The sequence gateway is the single case-level dispatch gate across retries and agent restarts.

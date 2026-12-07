@@ -18,6 +18,7 @@ import com.indagium.testing.model.JudgeTiming
 import com.indagium.testing.model.JudgeVerdict
 import com.indagium.testing.model.LaneConfig
 import com.indagium.testing.model.LaneKind
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.MAX_CASE_TOOL_CALL_LIMIT
 import com.indagium.testing.model.MAX_STEP_RETRIES
 import com.indagium.testing.model.MIN_CASE_TOOL_CALL_LIMIT
@@ -33,16 +34,20 @@ import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.TestingSettings
 import com.indagium.testing.model.agentJudgeDisagrees
+import com.indagium.testing.model.androidSerialOrNull
 import com.indagium.testing.model.driverLabel
 import com.indagium.testing.model.hasUnresolvedJudgeOutcome
 import com.indagium.testing.model.judge
+import com.indagium.testing.model.label
 import com.indagium.testing.model.moveById
 import com.indagium.testing.model.newLaneId
 import com.indagium.testing.run.ComparedCasePresence
 import com.indagium.testing.run.ComparedRunStep
 import com.indagium.testing.run.ComparedStepPresence
+import com.indagium.testing.run.StreamTargetCatalog
 import com.indagium.testing.run.TestRunReportFormat
 import com.indagium.testing.run.deviceSharingWarnings
+import com.indagium.testing.run.streamLaneWarnings
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -77,6 +82,9 @@ internal fun deviceChoices(devices: List<CaptureDevice>, liveCaptureSerial: Stri
 /**
  * One lane row of the dialog. [id] is stable so the row can be reordered; it becomes the lane's id in the run. [model] and
  * [reasoningEffort] override the chosen profile's own for this lane (null: the profile's value, see [LaneConfig.model]).
+ *
+ * What the lane drives is [deviceSerial] (an Android device, exactly as before) or, instead of it, [stream] (a DLT or script
+ * capture configuration with its video and control script choices). The two are never both set: picking one clears the other.
  */
 internal data class LaneDraft(
     val id: String = newLaneId(),
@@ -85,7 +93,11 @@ internal data class LaneDraft(
     val model: String? = null,
     val reasoningEffort: String? = null,
     val modelWasDiscovered: Boolean = false,
-)
+    val stream: LaneTarget.Stream? = null,
+) {
+    /** The lane's target as the run config holds it, or null while none is chosen. */
+    fun target(): LaneTarget? = stream ?: deviceSerial?.takeIf { it.isNotBlank() }?.let(LaneTarget::AndroidDevice)
+}
 
 /**
  * The dialog's inputs as the user left them. The first lane is [choice] + [deviceSerial]; the others are [moreLanes], in
@@ -122,10 +134,16 @@ internal data class RunDialogModel(
     val judgeTiming: JudgeTiming = JudgeTiming.INLINE,
     val caseRetries: Int = 0,
     val stepRetriesOverride: Int? = null,
+    /** The first lane's DLT or script target, instead of [deviceSerial] ([moreLanes] carry their own). */
+    val firstLaneStream: LaneTarget.Stream? = null,
+    /** Sentences about targets of a re-run that no longer exist (their lanes start with no target chosen). */
+    val unavailableTargetHints: List<String> = emptyList(),
+    /** Lane id to the name of the DLT or script target its re-run lost: such a lane stays without a target until one is chosen. */
+    val staleTargets: Map<String, String> = emptyMap(),
 ) {
     /** Every lane row, first lane first. */
     fun allLanes(): List<LaneDraft> =
-        listOf(LaneDraft(firstLaneId, choice, deviceSerial, firstLaneModel, firstLaneEffort, firstLaneModelWasDiscovered)) + moreLanes
+        listOf(LaneDraft(firstLaneId, choice, deviceSerial, firstLaneModel, firstLaneEffort, firstLaneModelWasDiscovered, firstLaneStream)) + moreLanes
 
     /** The model with [lanes] as its lane rows (at least one: an empty list leaves the model as it is). */
     fun withLanes(lanes: List<LaneDraft>): RunDialogModel {
@@ -133,6 +151,7 @@ internal data class RunDialogModel(
         return copy(
             choice = first.choice,
             deviceSerial = first.deviceSerial,
+            firstLaneStream = first.stream,
             firstLaneId = first.id,
             firstLaneModel = first.model,
             firstLaneEffort = first.reasoningEffort,
@@ -150,17 +169,27 @@ internal data class RunDialogModel(
 
     fun updateLane(id: String, transform: (LaneDraft) -> LaneDraft): RunDialogModel = withLanes(allLanes().map { if (it.id == id) transform(it) else it })
 
-    /** Sentences about lanes sharing a device or more devices than run at once, for the dialog to show. */
-    fun deviceWarnings(): List<String> =
-        deviceSharingWarnings(allLanes().mapNotNull { draft -> draft.deviceSerial?.let { LaneConfig(draft.id, LaneKind.AGENT_PROFILE, null, it) } })
+    /**
+     * Sentences about lanes sharing a device or target, more devices than run at once, and stream lanes running one at a time, for the
+     * dialog to show.
+     */
+    fun deviceWarnings(): List<String> {
+        val configs = allLanes().mapNotNull { draft -> draft.target()?.let { LaneConfig(draft.id, LaneKind.AGENT_PROFILE, null, it) } }
+        return deviceSharingWarnings(configs) + streamLaneWarnings(configs)
+    }
 }
 
-/** The first thing wrong with one lane row, or null. [label] is "Lane 2" style, empty for a single lane. */
-private fun laneProblem(draft: LaneDraft, label: String): String? {
+/** The first thing wrong with one lane row, or null. [label] is "Lane 2" style, empty for a single lane; [lostTarget] names a re-run's vanished target. */
+private fun laneProblem(draft: LaneDraft, label: String, lostTarget: String?): String? {
     val prefix = if (label.isEmpty()) "" else "$label: "
     return when {
         draft.choice == null -> prefix + (if (label.isEmpty()) "Choose what drives the lane." else "choose what drives the lane.")
-        draft.deviceSerial.isNullOrBlank() -> prefix + (if (label.isEmpty()) "Choose a device." else "choose a device.")
+        draft.target() == null && lostTarget != null -> {
+            val sentence = "the target '$lostTarget' no longer exists; choose another."
+            prefix + if (label.isEmpty()) sentence.replaceFirstChar(Char::uppercase) else sentence
+        }
+        draft.target() == null ->
+            prefix + (if (label.isEmpty()) "Choose a device or a DLT or script target." else "choose a device or a DLT or script target.")
         else -> null
     }
 }
@@ -168,7 +197,9 @@ private fun laneProblem(draft: LaneDraft, label: String): String? {
 /** The model as a config, or the first thing the user still has to fix. [allCaseIds] lets "every case" be sent as null. */
 internal fun RunDialogModel.toConfig(allCaseIds: List<String>): Result<RunConfig> {
     val drafts = allLanes()
-    val laneProblem = drafts.withIndex().firstNotNullOfOrNull { (i, draft) -> laneProblem(draft, if (drafts.size == 1) "" else "Lane ${i + 1}") }
+    val laneProblem = drafts.withIndex().firstNotNullOfOrNull { (i, draft) ->
+        laneProblem(draft, if (drafts.size == 1) "" else "Lane ${i + 1}", staleTargets[draft.id])
+    }
     val unknownCases = selectedCaseIds - allCaseIds.toSet()
     val retriesProblem = retriesProblem()
     val problem = when {
@@ -190,7 +221,7 @@ internal fun RunDialogModel.toConfig(allCaseIds: List<String>): Result<RunConfig
             id = draft.id,
             kind = if (chosen.isExternal) LaneKind.EXTERNAL else LaneKind.AGENT_PROFILE,
             profileId = chosen.profileId,
-            deviceSerial = checkNotNull(draft.deviceSerial),
+            target = checkNotNull(draft.target()),
             model = draft.model?.trim()?.takeIf { it.isNotEmpty() && !chosen.isExternal },
             reasoningEffort = draft.reasoningEffort?.takeIf { !chosen.isExternal },
         )
@@ -229,15 +260,26 @@ private fun RunDialogModel.retriesProblem(): String? = when {
     else -> null
 }
 
-/** Prefills a rerun dialog from the original run while assigning new lane ids for this new run. */
-internal fun RunDialogModel.withRunConfig(config: RunConfig, choices: List<LaneChoice>): RunDialogModel {
+/**
+ * Prefills a rerun dialog from the original run while assigning new lane ids for this new run. A DLT or script lane comes back with its
+ * target when [targets] (the saved configurations) still has it, else with no target chosen and a hint in
+ * [RunDialogModel.unavailableTargetHints]; without [targets] the stored target is restored as it was.
+ */
+internal fun RunDialogModel.withRunConfig(config: RunConfig, choices: List<LaneChoice>, targets: StreamTargetCatalog? = null): RunDialogModel {
+    val hints = ArrayList<String>()
+    val stale = LinkedHashMap<String, String>()
     val lanes = config.lanes.map { lane ->
+        val id = newLaneId()
+        val storedStream = lane.target as? LaneTarget.Stream
+        val restored = storedStream?.let { restoredStream(it, targets, hints) }
+        if (storedStream != null && restored == null) stale[id] = storedStream.name
         LaneDraft(
-            id = newLaneId(),
+            id = id,
             choice = choices.firstOrNull { it.profileId == lane.profileId },
-            deviceSerial = lane.deviceSerial,
+            deviceSerial = lane.androidSerialOrNull()?.takeIf { it.isNotBlank() },
             model = lane.model,
             reasoningEffort = lane.reasoningEffort,
+            stream = restored,
         )
     }
     val first = lanes.firstOrNull() ?: allLanes().first()
@@ -246,6 +288,9 @@ internal fun RunDialogModel.withRunConfig(config: RunConfig, choices: List<LaneC
         selectedCaseIds = config.caseIds?.toSet() ?: selectedCaseIds,
         choice = first.choice,
         deviceSerial = first.deviceSerial,
+        firstLaneStream = first.stream,
+        unavailableTargetHints = hints,
+        staleTargets = stale,
         repeat = config.repeat,
         toolLimitText = config.caseToolCallLimit.toString(),
         evidence = config.evidence,
@@ -267,6 +312,24 @@ internal fun RunDialogModel.withRunConfig(config: RunConfig, choices: List<LaneC
         judgeTiming = config.judgeTiming,
         caseRetries = config.caseRetries,
         stepRetriesOverride = config.stepRetriesOverride,
+    )
+}
+
+/** The stored stream target as the dialog offers it now, or null (with a hint added) when its configuration is gone. */
+private fun restoredStream(stored: LaneTarget.Stream, targets: StreamTargetCatalog?, hints: MutableList<String>): LaneTarget.Stream? {
+    if (targets == null) return stored
+    if (!targets.contains(stored)) {
+        hints += "The target '${stored.name}' no longer exists."
+        return null
+    }
+    val video = stored.videoConfigurationId
+    val control = stored.controlConfigurationId
+    if (video != null && !targets.hasVideo(video)) hints += "The video script of '${stored.name}' no longer exists; choose another or none."
+    if (control != null && !targets.hasControl(control)) hints += "The control script of '${stored.name}' no longer exists; choose another or none."
+    return stored.copy(
+        name = targets.script(stored.configurationId)?.name ?: stored.name,
+        videoConfigurationId = video?.takeIf(targets::hasVideo),
+        controlConfigurationId = control?.takeIf(targets::hasControl),
     )
 }
 
@@ -473,7 +536,7 @@ internal fun TestRun.progressLine(laneId: String): String {
         lane.currentStepNumber?.let { "step $it" },
         lane.currentStepAction?.takeIf { it.isNotBlank() }?.let { "“${it.take(PROGRESS_ACTION_CHARS)}”" },
     ).joinToString(", ")
-    return "${lane.config.deviceSerial} · ${lane.status.label()}" + if (place.isNotEmpty() && lane.status == RunStatus.RUNNING) " · $place" else ""
+    return "${lane.config.target.label()} · ${lane.status.label()}" + if (place.isNotEmpty() && lane.status == RunStatus.RUNNING) " · $place" else ""
 }
 
 private const val PROGRESS_ACTION_CHARS = 60
@@ -877,7 +940,7 @@ internal fun runMetaLine(run: TestRun, nowMs: Long, profileName: (String?) -> St
     val cases = "$caseCount ${if (caseCount == 1) "case" else "cases"}" + if (run.config.repeat > 1) " × ${run.config.repeat} repeats" else ""
     val lanes = run.lanes.joinToString("; ") { lane ->
         val driver = if (lane.config.kind == LaneKind.EXTERNAL) EXTERNAL_LANE_LABEL else lane.config.driverLabel(profileName(lane.config.profileId))
-        listOf(lane.config.deviceSerial, driver).filter(String::isNotBlank).joinToString(" · ")
+        listOf(lane.config.target.label(), driver).filter(String::isNotBlank).joinToString(" · ")
     }
     val laneText = if (run.lanes.size == 1) "1 lane: $lanes" else "${run.lanes.size} lanes: $lanes"
     val judge = when (run.config.judge) {

@@ -219,6 +219,39 @@ internal class StreamCaptureSaves(private val appState: AppState) {
     }
 
     /**
+     * The whole recording of an AI test lane as a ZIP at [destination] (which must not exist), with [notes] and every marker among them.
+     * Blocking and interruptible: run it on an IO thread. A [live] recording (the lane still records) is saved like a live Save ZIP: every
+     * record complete so far, as a cut. A stopped one is copied whole. [rows] are the rows of the lane's tab when it is still open (the
+     * record boundaries of a text profile), else null and the file is parsed. Throws when the manifest or profile cannot be read, or there is
+     * nothing to save yet; the exporter's own exceptions otherwise.
+     */
+    fun exportLaneArchive(
+        recording: File,
+        destination: File,
+        notes: Annotations?,
+        rows: List<LogEntry>?,
+        live: Boolean,
+        pinned: LogFormatProfile? = null,
+        onStatus: ((String) -> Unit)? = null,
+    ): CaptureExportResult {
+        // A live recording's video start is the launch time until the script reports its first frame: take the reported one before reading.
+        if (live) appState.refreshLiveVideoStart(recording)
+        val manifest = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))?.takeIf { recording.isFile }
+            ?: error("The recording's manifest could not be read")
+        val profile = pinned ?: logFormatProfileFromJson(manifest.profileJson) ?: error("The recording's log format profile could not be read")
+        val rowsOfRecording = rows ?: if (recording.length() > MAX_ARCHIVE_ENTRY_BYTES) emptyList() else appState.parseStreamRecordingRows(recording, profile)
+        val index = streamRecordIndex(recording, profile, manifest, rowsOfRecording, live)
+        val records = if (live) (0 until index.size).also { check(!it.isEmpty()) { "The lane's recording has no complete record to save yet." } } else null
+        val markers = streamMarkerWindows(notes, rowsOfRecording, index, dlt = profile.engine == LogFormatEngine.DLT)
+        return StreamCaptureArchiveExporter().export(
+            StreamArchiveRequest(
+                recording, manifest, profile, index, destination, notes, records = records, live = live, markers = markers,
+            ),
+            onStatus = onStatus,
+        )
+    }
+
+    /**
      * The notes a save carries: the tab's, prepared for saving. Like a Logcat snapshot, none (neither the notes nor their markers) when
      * the capture settings keep notes out of snapshots.
      */

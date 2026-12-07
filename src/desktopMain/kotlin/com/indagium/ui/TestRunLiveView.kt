@@ -31,6 +31,7 @@ import com.indagium.testing.model.RunStatus
 import com.indagium.testing.model.StepStatus
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.judgeActive
+import com.indagium.testing.model.label
 import com.indagium.testing.run.ManualDecision
 import com.indagium.testing.run.PauseDecision
 import com.indagium.testing.run.PausedStepInfo
@@ -98,7 +99,7 @@ private fun LaneColumn(run: TestRun, column: LiveLaneColumn, runDir: File, tick:
             )
             StatusChip(column.status.label(), runColor(column.status))
         }
-        AppText(column.deviceSerial, color = tc.td, fontSize = 10.sp, fontFamily = MONO, maxLines = 1)
+        AppText(column.targetLabel, color = tc.td, fontSize = 10.sp, fontFamily = MONO, maxLines = 1)
         // The lane's capture tab was opened quietly; this is how to go and look at it (live mirror, markers, Save ZIP).
         val ui = LocalTestsUi.current
         val laneTab = ui.state.tabs.firstOrNull { it.testLane == TestLaneTabRef(run.id, column.laneId) }
@@ -250,6 +251,8 @@ private fun WaitingCard(runId: String, info: WaitingLaneInfo, tick: Int) {
     val ui = LocalTestsUi.current
     val coordinator = ui.state.testRunCoordinator
     val wait = info.wait
+    // The lane's target as a person reads it (the serial of an Android device, "DLT · host:port" or a script capture's name).
+    val where = coordinator.run(runId)?.lane(info.laneId)?.config?.target?.label()?.takeIf { it.isNotBlank() } ?: wait.deviceSerial
 
     fun answer(decision: ManualDecision) {
         coordinator.resolveManualStep(runId, info.laneId, decision)
@@ -259,7 +262,7 @@ private fun WaitingCard(runId: String, info: WaitingLaneInfo, tick: Int) {
     val now = remember(tick) { System.currentTimeMillis() }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).background(tc.warnBg, CORNER_MD).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         AppText(
-            "Waiting for you: ${wait.instructions} on ${wait.deviceSerial}",
+            "Waiting for you: ${wait.instructions} on $where",
             color = tc.tx, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 4,
         )
         if (wait.expected.isNotBlank()) AppText("Expected: ${wait.expected}", color = tc.ts, fontSize = 10.sp, maxLines = 3)

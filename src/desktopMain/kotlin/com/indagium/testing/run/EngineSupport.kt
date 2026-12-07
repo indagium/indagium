@@ -5,8 +5,9 @@ import com.indagium.ai.AiRunEvent
 import com.indagium.ai.TimedAiRunEvent
 import com.indagium.capture.CaptureSettings
 import com.indagium.model.AiProviderProfile
-import com.indagium.testing.device.TestDeviceSession
+import com.indagium.testing.device.LaneDevice
 import com.indagium.testing.model.LaneConfig
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.driverLabel
 import com.indagium.testing.script.TestScriptRunner
 import com.indagium.testing.store.IssueStore
@@ -15,6 +16,7 @@ import com.indagium.testing.store.TestRunStore
 import com.indagium.testing.store.TranscriptWriter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
 import java.io.File
 
 // Seams and small helpers of the run engine: how a lane's device is opened, the engine's timings (shortened by tests),
@@ -33,6 +35,8 @@ internal class LaneOpenRequest(
     val agentLabel: String,
     val capture: CaptureSettings,
     val openTab: Boolean,
+    /** What the lane drives. [serial] is its serial for an Android target and "" for a stream target. */
+    val target: LaneTarget = LaneTarget.AndroidDevice(serial),
 )
 
 /**
@@ -40,9 +44,13 @@ internal class LaneOpenRequest(
  * only cares about the device overrides the three-argument [open]; the engine calls [open] with the whole [LaneOpenRequest].
  */
 internal fun interface LaneDeviceOpener {
-    suspend fun open(serial: String, laneDir: File, recordVideo: Boolean): TestDeviceSession
+    suspend fun open(serial: String, laneDir: File, recordVideo: Boolean): LaneDevice
 
-    suspend fun open(request: LaneOpenRequest): TestDeviceSession = open(request.serial, request.laneDir, request.capture.recordVideo)
+    /** An opener that drives only Android devices (a test's fake adb) refuses a DLT or script target here; production overrides this. */
+    suspend fun open(request: LaneOpenRequest): LaneDevice {
+        check(request.target is LaneTarget.AndroidDevice) { "This opener cannot open DLT or script targets." }
+        return open(request.serial, request.laneDir, request.capture.recordVideo)
+    }
 }
 
 internal data class EngineTuning(
@@ -101,6 +109,12 @@ internal class EngineDeps(
     val externalDispatchAdmitted: (Job?, String?, Int) -> Unit = { _, _, _ -> },
     /** How a lane is named where a person reads it (its capture tab): the profile's name with the model and effort it runs with. */
     val laneLabel: (LaneConfig) -> String = { lane -> lane.driverLabel().ifBlank { "agent" } },
+    /**
+     * The one permit a lane that drives a DLT or script capture holds while it runs: only one stream capture can record at a time, so
+     * stream lanes (of this run and, when the owner shares the permit between its runs, of every run) go one after another, and an
+     * Android lane never touches it.
+     */
+    val streamLanePermit: Semaphore = Semaphore(1),
 )
 
 /** The first profile with [profileId], or null. */

@@ -3,7 +3,9 @@ package com.indagium.testing.run
 import com.indagium.debug.IndagiumToolGateway
 import com.indagium.model.AiUsageStats
 import com.indagium.testing.device.DeviceInputAction
-import com.indagium.testing.device.TestDeviceSession
+import com.indagium.testing.device.LaneCapability
+import com.indagium.testing.device.LaneDevice
+import com.indagium.testing.device.has
 import com.indagium.testing.model.CaseAttemptRecord
 import com.indagium.testing.model.CheckResult
 import com.indagium.testing.model.CheckStatus
@@ -179,7 +181,7 @@ internal data class SequenceSpec(
 /** What every sequence of a lane shares. [nanoTime] and [wallClock] are test seams. */
 @Suppress("LongParameterList") // Everything a lane's sequences share, built once per lane.
 internal class SequenceEnv(
-    val session: TestDeviceSession,
+    val session: LaneDevice,
     val scriptRunner: TestScriptRunner,
     val scripts: List<TestScript>,
     val runDir: File,
@@ -580,7 +582,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
     val currentIndex: Int get() = if (ended) spec.steps.size else index
 
     fun scriptContext() = ScriptRunContext(
-        deviceSerial = env.session.serial,
+        deviceSerial = env.session.scriptDeviceId,
         packageName = env.packageName,
         runDir = env.laneDir,
         caseId = spec.caseId,
@@ -928,7 +930,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
 
     private fun mutatesDevice(tool: String): Boolean = tool in setOf(
         "tap", "swipe", "gesture", "press_key", "open_system_panel", "rotate_device", "input_text", "launch_app", "open_url",
-        "perform_input_sequence",
+        "perform_input_sequence", RESET_TARGET_TOOL,
     ) || env.scripts.any { it.toolName == tool }
 
     /** Capture the actual current screen immediately before the attempt's first device mutation. */
@@ -1819,7 +1821,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
         includeImages: Boolean = true,
     ): JudgeEvidence {
         val start = attemptLogOffset
-        val logFile = env.session.readLogFile
+        val logSource = env.session.logSource
         val startShot = attemptStartShot
         val endImage = shot.jpeg?.takeIf { includeImages }
         val startImage = startShot?.jpeg?.takeIf { includeImages }
@@ -1831,13 +1833,14 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
             laneId = "",
             deterministic = deterministicOnly(automatic),
             screenshot = { endImage?.let { JudgeImage(it, SCREEN_MIME_TYPE) } },
-            log = { offset, limit -> withContext(Dispatchers.IO) { readStepLogSlice(logFile, start, logEnd, offset, limit) } },
+            log = { offset, limit -> withContext(Dispatchers.IO) { readStepLogSlice(logSource, start, logEnd, offset, limit) } },
             logBytes = logEnd?.minus(start),
             startScreenshot = { startImage?.let { JudgeImage(it, SCREEN_MIME_TYPE) } },
             startScreenshotCapturedAtMs = startShot?.capturedAtMs,
             screenshotCapturedAtMs = shot.capturedAtMs,
             startUiStructure = startShot?.uiStructure,
             endUiStructure = shot.uiStructure,
+            targetKind = env.session.streamGuidance?.kind,
             samples = frozenSamples.mapIndexed { index, sample ->
                 JudgeScreenshotSample(index + 1, sample.first) { sample.second?.let { JudgeImage(it, SCREEN_MIME_TYPE) } }
             },
@@ -1925,7 +1928,8 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
     }
 
     private suspend fun captureUiStructure(step: TestStep, screenshotPath: String?): Map<String, Any?>? {
-        if (env.judge == null || !com.indagium.testing.device.needsUiStructure(step.action, step.expected, step.condition)) return null
+        if (env.judge == null || !env.session.has(LaneCapability.UI_TREE)) return null
+        if (!com.indagium.testing.device.needsUiStructure(step.action, step.expected, step.condition)) return null
         val structure = env.session.readUiStructure()
         screenshotPath?.let { path ->
             runCatching { File(env.runDir, "$path.ui.json").writeText(com.indagium.debug.Json.encode(structure)) }

@@ -39,6 +39,7 @@ internal suspend fun collectAndroidBugreport(
             val issue = store.load(issueId)
                 ?: return@withContext Result.failure(IllegalArgumentException("Issue '$issueId' was not found."))
             require(!issue.readOnly) { "This issue was saved by a newer version and is read-only here." }
+            require(issue.draft.environment.target.isBlank()) { "Bug reports need an Android device." }
             val serial = issue.draft.environment.deviceSerial
             require(serial.isNotBlank()) { "This issue has no source Android device serial." }
             val ownedTemp = File(store.issueDir(issueId), ".bugreport-${UUID.randomUUID()}")

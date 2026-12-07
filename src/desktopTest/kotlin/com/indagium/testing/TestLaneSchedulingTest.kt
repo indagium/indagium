@@ -8,7 +8,7 @@ import com.indagium.testing.model.TestRun
 import com.indagium.testing.run.MAX_PARALLEL_DEVICES
 import com.indagium.testing.run.StartRunResult
 import com.indagium.testing.run.deviceSharingWarnings
-import com.indagium.testing.run.groupLanesBySerial
+import com.indagium.testing.run.groupLanesByTarget
 import com.indagium.testing.run.runLaneGroups
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +46,7 @@ class TestLaneSchedulingTest {
         val a1 = lane("SER-A")
         val b1 = lane("SER-B")
         val a2 = lane("SER-A")
-        assertEquals(listOf(listOf(a1, a2), listOf(b1)), groupLanesBySerial(listOf(a1, b1, a2)))
+        assertEquals(listOf(listOf(a1, a2), listOf(b1)), groupLanesByTarget(listOf(a1, b1, a2)))
     }
 
     @Test

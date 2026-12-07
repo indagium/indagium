@@ -105,7 +105,7 @@ class TestRunLiveStateTest {
         val columns = liveColumns(run(runningLaneA(), queued), profiles, { emptyList() }, emptyList(), emptyList())
 
         assertEquals(listOf("My Claude", EXTERNAL_LANE_LABEL), columns.map { it.title })
-        assertEquals(listOf("SER-A", "SER-B"), columns.map { it.deviceSerial })
+        assertEquals(listOf("SER-A", "SER-B"), columns.map { it.targetLabel })
         val a = columns.first()
         assertEquals("Case A", a.currentCase)
         assertEquals("Step 3: Done", a.currentStep)

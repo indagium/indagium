@@ -23,9 +23,12 @@ import com.indagium.model.TestLaneTabRef
 import com.indagium.testing.device.LANE_CAPTURE_DIRECTORY
 import com.indagium.testing.device.LANE_NOTES_FILE_NAME
 import com.indagium.testing.device.LaneCapture
+import com.indagium.testing.device.LaneDevice
 import com.indagium.testing.device.LaneMarkerOutcome
 import com.indagium.testing.device.LaneMarkerRequest
 import com.indagium.testing.device.TestDeviceSession
+import com.indagium.testing.model.LaneTarget
+import com.indagium.testing.model.label
 import com.indagium.testing.run.LANE_STOP_WAIT_MS
 import com.indagium.testing.run.LaneDeviceOpener
 import com.indagium.testing.run.LaneOpenRequest
@@ -474,15 +477,37 @@ internal fun readLaneNotesFile(laneDir: File): Annotations? =
     File(laneDir, LANE_NOTES_FILE_NAME).takeIf { it.isFile }?.let { file -> runCatching { file.readText().annotationsFromToken() }.getOrNull() }
 
 /** Opens the lanes of a run in production: a real capture per lane, through AppState. */
-internal class ProductionLaneOpener(private val app: AppState) : LaneDeviceOpener {
+internal class ProductionLaneOpener(
+    private val app: AppState,
+    private val streamWaits: StreamLaneWaits = StreamLaneWaits(),
+) : LaneDeviceOpener {
     override suspend fun open(serial: String, laneDir: File, recordVideo: Boolean): TestDeviceSession =
-        open(LaneOpenRequest("", "", serial, laneDir, "agent", headlessCaptureSettings(recordVideo), openTab = false))
+        openAndroid(LaneOpenRequest("", "", serial, laneDir, "agent", headlessCaptureSettings(recordVideo), openTab = false))
+
+    override suspend fun open(request: LaneOpenRequest): LaneDevice = when (val target = request.target) {
+        is LaneTarget.Stream -> openStream(request, target)
+        is LaneTarget.AndroidDevice -> openAndroid(request)
+    }
+
+    /**
+     * A DLT or script target: its capture opens in the lane's folder and in a tab of its own (a stream capture is built around its tab, so
+     * `openTab` is not consulted). NonCancellable for the same reason as an Android lane's start.
+     */
+    private suspend fun openStream(request: LaneOpenRequest, target: LaneTarget.Stream): LaneDevice = withContext(Dispatchers.IO + NonCancellable) {
+        val start = StreamLaneStart(
+            lane = TestLaneTabRef(request.runId, request.laneId),
+            target = target,
+            captureRoot = File(request.laneDir, LANE_CAPTURE_DIRECTORY),
+            title = "Test lane — ${request.agentLabel} · ${target.label()}",
+        )
+        openStreamLane(app, start, request.laneDir, streamWaits)
+    }
 
     // NonCancellable: starting a capture is a blocking sequence (adb, recorder, tab) that cannot be interrupted half way. A run that is
     // cancelled meanwhile still gets the opened capture back, and the lane's own cleanup (which runs even when cancelled) stops it;
     // dropping the result instead would leave a recording nobody owns and a device nobody can release.
     @Suppress("TooGenericExceptionCaught") // Release the device claim if borrowed session construction fails for any reason.
-    override suspend fun open(request: LaneOpenRequest): TestDeviceSession = withContext(Dispatchers.IO + NonCancellable) {
+    private suspend fun openAndroid(request: LaneOpenRequest): TestDeviceSession = withContext(Dispatchers.IO + NonCancellable) {
         val tools = app.captureToolsProvider(request.capture)
         val device = runCatching { tools.listDevices().map { it.device }.firstOrNull { it.serial == request.serial } }.getOrNull()
             ?: CaptureDevice(request.serial, state = "device")

@@ -1,0 +1,374 @@
+package com.indagium.testing.device
+
+import com.indagium.capture.DltFrameSearch
+import com.indagium.capture.StreamCaptureKind
+import com.indagium.capture.findDltStorageFrame
+import com.indagium.capture.streamHeaderLines
+import com.indagium.model.LogEntry
+import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogFormatProfile
+import com.indagium.utils.joinsContinuations
+import com.indagium.utils.parseDltContent
+import com.indagium.utils.parseProfileLines
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.RandomAccessFile
+
+// The log sources of the stream targets (DLT and script captures). Like the logcat source they read a recording another thread is
+// appending to, by byte offset, and return complete records only; the offset after the last returned record is where the next read must
+// start. Every row is parsed by the parser the saved capture and the live tab use, so a lane row shows what they show for that record.
+
+private const val HEADER_SCAN_BYTES = 64 * 1024
+private const val TAIL_SCAN_BYTES = 64L * 1024
+
+/** How long a text recording must be quiet before the record being held back is released. */
+internal const val DEFAULT_QUIET_RELEASE_MS = 1_000L
+private const val UTF8_BOM = '﻿'
+private const val LF = '\n'.code.toByte()
+private const val CR = '\r'.code.toByte()
+private const val DLT_MAGIC_BYTES = 4
+
+// A storage-header frame is at most the 16-byte storage header plus the largest declared length (a 16-bit field).
+private const val DLT_MAX_STORAGE_FRAME_BYTES = 16 + 0xFFFF
+private const val LOGCAT_SEPARATOR_PREFIX = "-----"
+
+// completeLength reads the new bytes of a DLT recording this much at a time: room for a whole frame plus the frames behind it.
+private const val DLT_SETTLE_WINDOW_BYTES = 1L shl 20
+
+/** Why a lane on a complete-file log cannot read or wait for rows. The target's [LaneDevice.missingReason] for [LaneCapability.LIVE_LOG] says it. */
+internal const val COMPLETE_FILE_LOG_REASON =
+    "This target's log is a complete file: its rows arrive when the capture ends, so the lane cannot read or wait for log rows."
+
+private fun readBytes(file: File, offset: Long, count: Int): ByteArray {
+    val buffer = ByteArray(count)
+    RandomAccessFile(file, "r").use { raf ->
+        raf.seek(offset)
+        raf.readFully(buffer)
+    }
+    return buffer
+}
+
+/**
+ * A DLT recording of storage-header frames (`DLT\u0001`, a 16-byte storage header, the standard header and the message): what a DLT TCP
+ * capture writes, byte for byte. Rows are whole frames, decoded by the decoder a saved capture opens with ([parseDltContent]), so a lane
+ * row has the saved row's tag (`ECU/APID/CTID`), message and time. Bytes between frames that are not a frame are skipped the way the
+ * record scanner skips them ([findDltStorageFrame]), without a marker row (a saved capture shows one); a frame cut at the end of the file
+ * is left for the next read, which starts at its first byte.
+ */
+internal class DltLaneLogSource(private val file: File) : LaneLogSource {
+    override val isAvailable: Boolean get() = file.isFile
+
+    override val tagStyle: LaneTagStyle get() = LaneTagStyle.DLT
+
+    override fun length(): Long = if (file.isFile) file.length() else 0L
+
+    // Everything before this offset is whole frames (or bytes between them); completeLength only ever moves it forward.
+    private var settledTo = 0L
+
+    /** The end of the last whole frame (a frame cut by the end of the file is not counted): a marker never lands inside a frame. */
+    @Synchronized
+    override fun completeLength(): Long {
+        val length = length()
+        if (length < settledTo) settledTo = 0L
+        while (settledTo < length) {
+            val window = readBytes(file, settledTo, minOf(length - settledTo, DLT_SETTLE_WINDOW_BYTES).toInt())
+            val next = findDltStorageFrame(window, 0, window.size)
+            if (next is DltFrameSearch.Found) {
+                settledTo += next.start + next.size
+            } else {
+                settledTo += (next as DltFrameSearch.NeedsMore).resumeAt
+                break
+            }
+        }
+        return settledTo
+    }
+
+    override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk {
+        require(fromOffset >= 0) { "Log offset must not be negative" }
+        val length = length()
+        if (fromOffset >= length) return LogChunk(emptyList(), fromOffset)
+        // A frame that starts inside the first maxBytes always fits the window, so a chunk never stalls on a frame the window cut.
+        val windowBytes = minOf(length - fromOffset, maxBytes.toLong().coerceAtLeast(1L) + DLT_MAX_STORAGE_FRAME_BYTES)
+        val window = readBytes(file, fromOffset, windowBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        val (frames, consumed) = scanFrames(window, maxBytes.coerceAtLeast(1))
+        if (frames.isEmpty()) return LogChunk(emptyList(), fromOffset + consumed)
+        val joined = ByteArrayOutputStream(frames.sumOf { it.size })
+        frames.forEach { joined.write(window, it.start, it.size) }
+        val entries = parseDltContent(ByteArrayInputStream(joined.toByteArray()), firstEntryId).entries
+        val rows = entries.zip(frames) { entry, frame -> LogRow(entry, fromOffset + frame.start + frame.size) }
+        return LogChunk(rows, fromOffset + consumed)
+    }
+}
+
+private data class FrameScan(val frames: List<DltFrameSearch.Found>, val consumed: Int)
+
+/** The frames that start before [limit] in [window], and how many bytes of it are done with (frames, and bytes skipped as not part of one). */
+private fun scanFrames(window: ByteArray, limit: Int): FrameScan {
+    val frames = ArrayList<DltFrameSearch.Found>()
+    var consumed = 0
+    var done = false
+    while (!done && consumed < limit) {
+        when (val next = findDltStorageFrame(window, consumed, window.size)) {
+            is DltFrameSearch.Found -> if (next.start >= limit) {
+                // Skipped bytes before a frame that belongs to the next chunk are consumed with this one: they are not part of any frame.
+                consumed = next.start
+                done = true
+            } else {
+                frames += next
+                consumed = next.start + next.size
+            }
+            is DltFrameSearch.NeedsMore -> {
+                consumed = next.resumeAt
+                done = true
+            }
+        }
+    }
+    return FrameScan(frames, consumed)
+}
+
+/**
+ * The log of a script capture whose output is complete only when the capture ends (a metadata JSON file; a DLT profile's file, see
+ * [streamLaneLogKind]): there are no rows to read while the lane runs. [isAvailable] is false, so the engine reads nothing, and a lane on
+ * it has no [LaneCapability.LIVE_LOG] (its reason is [COMPLETE_FILE_LOG_REASON]).
+ */
+internal class CompleteFileLaneLogSource : LaneLogSource {
+    override val isAvailable: Boolean get() = false
+
+    override fun length(): Long = 0L
+
+    override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk = LogChunk(emptyList(), fromOffset)
+}
+
+/** One physical line of a text recording: its text without the terminator, and the offsets of its first byte and of the byte after its terminator. */
+private class TextLine(val text: String, val start: Long, val end: Long)
+
+/**
+ * The live text recording of a script capture, read with the capture's pinned [profile] by [parseProfileLines], the parser the live tab
+ * and the saved capture use for the same lines. [recording] says the capture is still writing.
+ *
+ * - **Lines.** LF, CRLF and a lone CR end a line (as the tail and the receipt writer count them). A line without a terminator is never
+ *   read while recording; once recording is false, the unterminated last line of the file counts.
+ * - **Header.** A profile's header lines ([streamHeaderLines], the CSV header row) are never rows. A read that starts after them reads
+ *   them from the start of the file and parses them in front of its lines, so a CSV's columns map the same way.
+ * - **Records.** A record is the parser's own: the rows' `sourceStartLine..sourceEndLine`. While recording, the last record may still
+ *   grow, so it is held back (not returned, and [LogChunk.endOffset] is its first byte) when its profile joins lines into records
+ *   (multi-line regex or continuation, CRI), when it spans lines, or when a CSV or JSON Lines record is unfinished (kept as raw text).
+ *   Other records are returned as soon as their line is complete. A held record is released once the file has not grown for
+ *   [quietReleaseMs]: a log that goes quiet after its last line (a script waiting for the next event) must not hide that line from
+ *   `wait_for_log` until the next line comes, and a stack trace is written in one burst. A line that does arrive later is then a record
+ *   of its own.
+ * - **Limits.** A read must start at a record boundary: an offset taken in the middle of a multi-line record reads its continuation lines
+ *   as records of their own. Rows carry the line numbers of the chunk, not of the file.
+ */
+internal class TextProfileLaneLogSource(
+    private val file: File,
+    private val profile: LogFormatProfile,
+    private val recording: () -> Boolean,
+    private val quietReleaseMs: Long = DEFAULT_QUIET_RELEASE_MS,
+    private val now: () -> Long = System::currentTimeMillis,
+) : LaneLogSource {
+    private val headerLines = streamHeaderLines(profile)
+
+    override val isAvailable: Boolean get() = file.isFile
+
+    override fun length(): Long = if (file.isFile) file.length() else 0L
+
+    /** The end of the last complete line while recording (a line still being written counts as written after the marker); the whole file once it ended. */
+    override fun completeLength(): Long {
+        val finished = !recording()
+        val length = length()
+        if (finished || length == 0L) return length
+        val count = minOf(length, TAIL_SCAN_BYTES).toInt()
+        val tail = readBytes(file, length - count, count)
+        // A CR at the very end may be the first half of a CRLF: the line it ends is complete only with the byte after it.
+        val searched = if (tail.last() == CR) count - 1 else count
+        var lastTerminator = searched - 1
+        while (lastTerminator >= 0 && tail[lastTerminator] != LF && tail[lastTerminator] != CR) lastTerminator--
+        return when {
+            lastTerminator >= 0 -> length - count + lastTerminator + 1
+            // The whole file is one line still being written: nothing is complete yet.
+            count.toLong() == length -> 0L
+            // A line longer than the scanned tail has no terminator in it: the size itself is the best answer there is.
+            else -> length
+        }
+    }
+
+    override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk {
+        require(fromOffset >= 0) { "Log offset must not be negative" }
+        // Read before the length: a capture that has ended wrote all it ever will, so the length read next is final.
+        val finished = !recording()
+        val length = length()
+        val header = if (headerLines > 0) readHeader(finished, length) else emptyList()
+        if (header == null) return LogChunk(emptyList(), fromOffset)
+        val start = maxOf(fromOffset, header.lastOrNull()?.end ?: 0L)
+        if (start >= length) return LogChunk(emptyList(), start)
+        val window = minOf(length - start, maxBytes.toLong().coerceAtLeast(1L)).toInt()
+        val cut = start + window < length
+        val buffer = readBytes(file, start, window)
+        var lines = splitLines(buffer, start, includeUnterminated = finished && !cut)
+        // A single line longer than the whole window is taken as it is, so a read always moves on.
+        if (lines.isEmpty() && cut && window >= maxBytes) lines = listOf(TextLine(String(buffer, Charsets.UTF_8), start, start + window))
+        if (lines.isEmpty()) return LogChunk(emptyList(), start)
+        if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId)
+        val release = finished || now() - file.lastModified() >= quietReleaseMs
+        return recordRows(header, lines, firstEntryId, release, cut)
+    }
+
+    /** The header lines, or null while the file does not have all of them (terminated, unless the capture has ended). */
+    private fun readHeader(finished: Boolean, length: Long): List<TextLine>? {
+        val count = minOf(length, HEADER_SCAN_BYTES.toLong()).toInt()
+        val lines = splitLines(readBytes(file, 0L, count), 0L, includeUnterminated = finished && length <= HEADER_SCAN_BYTES)
+        return lines.take(headerLines).takeIf { it.size == headerLines }
+    }
+
+    /** A Logcat profile has no record lines: one row per line, except the blank lines and separators the Logcat parser skips. */
+    private fun logcatRows(lines: List<TextLine>, firstEntryId: Int): LogChunk {
+        val kept = lines.filter { it.text.isNotBlank() && !it.text.trim().startsWith(LOGCAT_SEPARATOR_PREFIX) }
+        val entries = parseProfileLines(kept.map { it.text }, profile, firstEntryId).entries
+        val rows = entries.mapIndexedNotNull { index, entry -> kept.getOrNull(index)?.let { LogRow(entry, it.end) } }
+        return LogChunk(rows, lines.last().end)
+    }
+
+    private fun recordRows(header: List<TextLine>, lines: List<TextLine>, firstEntryId: Int, release: Boolean, cut: Boolean): LogChunk {
+        val entries = parseProfileLines((header + lines).map { it.text }, profile, firstEntryId).entries
+        val spans = recordSpans(entries, header.size, lines.size)
+        val holdFrom = if (release || spans.isEmpty()) null else heldGroupStart(entries, spans)
+        // Holding back the only record of a window that was cut would never move on: it is returned as it stands.
+        val keep = if (holdFrom != null && (holdFrom > 0 || !cut)) holdFrom else entries.size
+        var end = 0L
+        val rows = ArrayList<LogRow>(keep)
+        for (index in 0 until keep) {
+            // An end that never goes back keeps the cursor of a row after an overlapping one (CRI) from re-reading it.
+            end = maxOf(end, lines[spans[index].last].end)
+            rows += LogRow(entries[index], end)
+        }
+        val endOffset = if (keep < entries.size) lines[spans[keep].first].start else lines.last().end
+        return LogChunk(rows, endOffset)
+    }
+
+    /** Each row's first and last chunk line (0-based, inclusive). A row that names no line follows the previous one. */
+    private fun recordSpans(entries: List<LogEntry>, headerCount: Int, lineCount: Int): List<IntRange> {
+        var previousEnd = -1
+        return entries.map { entry ->
+            val start = entry.sourceStartLine?.let { (it - 1 - headerCount).toInt() } ?: (previousEnd + 1)
+            val end = entry.sourceEndLine?.let { (it - 1 - headerCount).toInt() } ?: start
+            val first = start.coerceIn(0, lineCount - 1)
+            val last = end.coerceIn(first, lineCount - 1)
+            previousEnd = last
+            first..last
+        }
+    }
+
+    /**
+     * The index of the first row of the last record (rows whose spans overlap are one record, as CRI's are) when that record may still
+     * grow, else null.
+     */
+    private fun heldGroupStart(entries: List<LogEntry>, spans: List<IntRange>): Int? {
+        var firstEntry = 0
+        var groupEnd = spans[0].last
+        for (index in 1 until spans.size) {
+            if (spans[index].first > groupEnd) {
+                firstEntry = index
+                groupEnd = spans[index].last
+            } else {
+                groupEnd = maxOf(groupEnd, spans[index].last)
+            }
+        }
+        val spansLines = groupEnd > spans[firstEntry].first
+        val unfinished = profile.engine in UNFINISHED_AS_RAW_ENGINES &&
+            entries.subList(firstEntry, entries.size).any { it.recordMetadata?.rawFallback == true }
+        return firstEntry.takeIf { recordsMayContinue(profile) || spansLines || unfinished }
+    }
+
+    private fun recordsMayContinue(profile: LogFormatProfile): Boolean =
+        profile.engine == LogFormatEngine.CRI ||
+            (profile.engine == LogFormatEngine.REGEX && profile.multilineStartPattern.isNotBlank()) ||
+            profile.joinsContinuations()
+
+    private companion object {
+        // Engines that close a record themselves: what they keep as raw text at the end of a read may be a record still being written.
+        val UNFINISHED_AS_RAW_ENGINES = setOf(LogFormatEngine.CSV, LogFormatEngine.JSON_LINES)
+    }
+}
+
+/** Complete lines of [buffer] (which starts at file offset [base]); a byte-order mark at the start of the file is dropped. */
+private fun splitLines(buffer: ByteArray, base: Long, includeUnterminated: Boolean): List<TextLine> {
+    val lines = ArrayList<TextLine>()
+    var lineStart = 0
+    var index = 0
+
+    fun emit(textEnd: Int, next: Int) {
+        var text = String(buffer, lineStart, textEnd - lineStart, Charsets.UTF_8)
+        if (base + lineStart == 0L) text = text.removePrefix(UTF8_BOM.toString())
+        lines += TextLine(text, base + lineStart, base + next)
+        lineStart = next
+    }
+    while (index < buffer.size) {
+        when (buffer[index]) {
+            LF -> {
+                emit(index, index + 1)
+                index++
+            }
+            CR -> when {
+                index + 1 < buffer.size -> {
+                    val next = if (buffer[index + 1] == LF) index + 2 else index + 1
+                    emit(index, next)
+                    index = next
+                }
+                // A CR at the very end may be the first half of a CRLF: the line is complete only when the capture has ended.
+                includeUnterminated -> {
+                    emit(index, index + 1)
+                    index++
+                }
+                else -> index++
+            }
+            else -> index++
+        }
+    }
+    if (includeUnterminated && lineStart < buffer.size) emit(buffer.size, buffer.size)
+    return lines
+}
+
+/** What a stream target's log is. Chosen by [streamLaneLogKind]; [streamLaneLogSource] builds its source. */
+internal sealed interface StreamLaneLogKind {
+    /** A DLT recording of storage-header frames. */
+    data object Dlt : StreamLaneLogKind
+
+    /** A live text recording read with [profile]. */
+    data class Text(val profile: LogFormatProfile) : StreamLaneLogKind
+
+    /** A log that is complete only when the capture ends. */
+    data object CompleteFile : StreamLaneLogKind
+}
+
+/** The source of [kind] over [file]; [recording] says the capture is still writing it (a text source holds back an unfinished record). */
+internal fun streamLaneLogSource(kind: StreamLaneLogKind, file: File, recording: () -> Boolean): LaneLogSource = when (kind) {
+    StreamLaneLogKind.Dlt -> DltLaneLogSource(file)
+    is StreamLaneLogKind.Text -> TextProfileLaneLogSource(file, kind.profile, recording)
+    StreamLaneLogKind.CompleteFile -> CompleteFileLaneLogSource()
+}
+
+/**
+ * What the log of a stream capture is. This mirrors the output choice in `AppState.startDltCaptureTab` and `startScriptCaptureTab`
+ * (`StreamCaptureOutput`): a DLT TCP capture is decoded frames written as storage-header frames; a script capture whose profile is DLT or
+ * metadata JSON is a complete file ([StreamLaneLogKind.CompleteFile]); any other script profile is live text. The two places must agree.
+ *
+ * A script capture's file is the script's stdout copied byte for byte as it arrives, so a DLT profile's file is live too, but only the
+ * bytes say what they are: storage-header frames, raw frames, or DLT Viewer text. Pass the [recording] file once the script has written
+ * its first bytes, and a DLT script file that starts with the storage magic is read as frames ([StreamLaneLogKind.Dlt]); without it, or
+ * for any other start, it stays a complete file.
+ */
+internal fun streamLaneLogKind(kind: StreamCaptureKind, profile: LogFormatProfile, recording: File? = null): StreamLaneLogKind = when {
+    kind == StreamCaptureKind.DLT_TCP -> StreamLaneLogKind.Dlt
+    profile.engine == LogFormatEngine.DLT ->
+        if (recording != null && startsWithDltStorageMagic(recording)) StreamLaneLogKind.Dlt else StreamLaneLogKind.CompleteFile
+    profile.engine == LogFormatEngine.METADATA_JSON -> StreamLaneLogKind.CompleteFile
+    else -> StreamLaneLogKind.Text(profile)
+}
+
+private val DLT_STORAGE_MAGIC = byteArrayOf('D'.code.toByte(), 'L'.code.toByte(), 'T'.code.toByte(), 1)
+
+private fun startsWithDltStorageMagic(file: File): Boolean = runCatching {
+    file.isFile && file.length() >= DLT_MAGIC_BYTES && readBytes(file, 0L, DLT_MAGIC_BYTES).contentEquals(DLT_STORAGE_MAGIC)
+}.getOrDefault(false)

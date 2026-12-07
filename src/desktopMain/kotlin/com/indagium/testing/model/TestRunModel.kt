@@ -34,19 +34,99 @@ enum class RunStatus { QUEUED, RUNNING, PASSED, FAILED, CANCELLED, ERROR }
 /** AGENT_PROFILE: an AI profile drives the lane. EXTERNAL: nobody does; a client drives it through `test_lane_tool_call`. */
 enum class LaneKind { AGENT_PROFILE, EXTERNAL }
 
+/** Which kind of non-Android capture a [LaneTarget.Stream] lane drives. [wire] is the name written to run.json. */
+enum class StreamTargetKind(val wire: String) {
+    DLT("dlt"),
+    SCRIPT("script"),
+    ;
+
+    companion object {
+        fun fromWire(wire: String?): StreamTargetKind? = entries.firstOrNull { it.wire == wire }
+    }
+}
+
+/**
+ * What a lane drives. [AndroidDevice] is the default (and what an older run file decodes to from `deviceSerial`). [Stream] is a DLT
+ * or script capture configuration: for DLT, [Stream.endpoint] is `host:port` and [Stream.configurationId] is null; for a script
+ * capture, [Stream.configurationId] is the script capture configuration's id. Only ids, names and the DLT endpoint live here (and so
+ * in run.json): script paths, interpreters and parameter values stay in settings.
+ */
+sealed interface LaneTarget {
+    data class AndroidDevice(val serial: String) : LaneTarget
+
+    data class Stream(
+        val kind: StreamTargetKind,
+        val configurationId: String?,
+        val name: String,
+        val endpoint: String?,
+        val videoConfigurationId: String?,
+        val controlConfigurationId: String?,
+    ) : LaneTarget
+}
+
 /**
  * [profileId] is the AI profile of an AGENT_PROFILE lane and null for an EXTERNAL one. [model] and [reasoningEffort] override the
  * profile's own model and reasoning effort for this lane only; null means "the profile's value" and an empty [reasoningEffort]
  * means "the model's default effort" (it overrides a profile that sets one). Both are appended last: older run files have none.
+ *
+ * [target] is what the lane drives. [deviceSerial] is the serial of an Android lane and "" for a stream lane; it is derived from
+ * [target], so the two can never disagree. The secondary constructor takes a serial, so `LaneConfig(kind = .., deviceSerial = ..)`
+ * builds an Android lane exactly as before.
  */
 data class LaneConfig(
     val id: String = newLaneId(),
     val kind: LaneKind,
     val profileId: String? = null,
-    val deviceSerial: String,
+    val target: LaneTarget,
     val model: String? = null,
     val reasoningEffort: String? = null,
-)
+) {
+    constructor(
+        id: String = newLaneId(),
+        kind: LaneKind,
+        profileId: String? = null,
+        deviceSerial: String,
+        model: String? = null,
+        reasoningEffort: String? = null,
+    ) : this(id, kind, profileId, LaneTarget.AndroidDevice(deviceSerial), model, reasoningEffort)
+
+    /** The serial of an Android lane, "" for a stream lane. Use [targetKey] to key a lane. */
+    val deviceSerial: String get() = (target as? LaneTarget.AndroidDevice)?.serial.orEmpty()
+}
+
+/**
+ * The one key a lane is scheduled, reserved and reported under: the serial of an Android lane, `dlt:<host>:<port>` (host lower-cased)
+ * or `script:<configurationId>` of a stream lane.
+ */
+val LaneConfig.targetKey: String get() = target.key()
+
+/** The serial when the lane drives an Android device, null for a stream lane (so a serial comparison never matches it). */
+fun LaneConfig.androidSerialOrNull(): String? = (target as? LaneTarget.AndroidDevice)?.serial
+
+fun LaneTarget.key(): String = when (this) {
+    is LaneTarget.AndroidDevice -> serial
+    is LaneTarget.Stream -> when (kind) {
+        StreamTargetKind.DLT -> "dlt:" + normalizedDltEndpoint(endpoint)
+        StreamTargetKind.SCRIPT -> "script:" + configurationId.orEmpty()
+    }
+}
+
+/** What a person reads for the target: the serial, "DLT · host:port", or the script capture configuration's name. */
+fun LaneTarget.label(): String = when (this) {
+    is LaneTarget.AndroidDevice -> serial
+    is LaneTarget.Stream -> when (kind) {
+        StreamTargetKind.DLT -> endpoint?.takeIf { it.isNotBlank() }?.let { "DLT · $it" } ?: "DLT"
+        StreamTargetKind.SCRIPT -> name.ifBlank { "Script capture" }
+    }
+}
+
+/** `host:port` with the host lower-cased (a hostname is case-insensitive), so two spellings of one endpoint share a key. */
+private fun normalizedDltEndpoint(endpoint: String?): String {
+    val trimmed = endpoint.orEmpty().trim()
+    val colon = trimmed.lastIndexOf(':')
+    if (colon < 0) return trimmed.lowercase()
+    return trimmed.substring(0, colon).trim().lowercase() + ":" + trimmed.substring(colon + 1).trim()
+}
 
 /**
  * "profile · model · effort" of a lane, for the live view, the report and Markdown. [profileName] is how the profile is called

@@ -2,9 +2,12 @@ package com.indagium.testing.run
 
 import com.indagium.model.LogEntry
 import com.indagium.testing.device.DeviceStateReading
+import com.indagium.testing.device.LaneCapability
+import com.indagium.testing.device.LaneDevice
 import com.indagium.testing.device.LogAbsentResult
 import com.indagium.testing.device.LogWaitResult
-import com.indagium.testing.device.TestDeviceSession
+import com.indagium.testing.device.adbTargetFor
+import com.indagium.testing.device.has
 import com.indagium.testing.model.CheckResult
 import com.indagium.testing.model.CheckStatus
 import com.indagium.testing.model.ScriptTarget
@@ -47,7 +50,7 @@ internal fun StepCheck.kindName(): String = when (this) {
 }
 
 internal class DeterministicChecks(
-    private val session: TestDeviceSession,
+    private val session: LaneDevice,
     private val scriptRunner: TestScriptRunner,
     private val findScript: (String) -> TestScript?,
     private val scriptContext: () -> ScriptRunContext,
@@ -87,7 +90,12 @@ internal class DeterministicChecks(
 
     private class Outcome(val status: CheckStatus, val detail: String)
 
+    /** The check's answer when the target lacks [capability]: it cannot be evaluated, which is not the same as the check failing. */
+    private fun missing(capability: LaneCapability): Outcome? =
+        if (session.has(capability)) null else Outcome(CheckStatus.ERROR, session.missingReason(capability))
+
     private suspend fun logAppears(check: StepCheck.LogAppears, stepLogOffset: Long): Outcome {
+        missing(LaneCapability.LIVE_LOG)?.let { return it }
         val result = session.waitForLog(check.regex, check.tag, stepLogOffset, check.withinMs.coerceIn(0L, MAX_CHECK_WAIT_MS))
         return when (result) {
             is LogWaitResult.Matched -> Outcome(CheckStatus.PASS, "Found after ${result.waitedMs} ms: ${rowExcerpt(result.entry)}")
@@ -100,6 +108,7 @@ internal class DeterministicChecks(
     }
 
     private suspend fun logAbsent(check: StepCheck.LogAbsent, stepLogOffset: Long): Outcome {
+        missing(LaneCapability.LIVE_LOG)?.let { return it }
         val result = session.ensureAbsent(check.regex, check.tag, stepLogOffset, check.forMs.coerceIn(0L, MAX_CHECK_WAIT_MS))
         return when (result) {
             is LogAbsentResult.Absent -> Outcome(CheckStatus.PASS, "No row matching /${check.regex}/${tagPhrase(check.tag)} for ${check.forMs} ms.")
@@ -109,6 +118,7 @@ internal class DeterministicChecks(
 
     /** Reads the device property until its text matches the check's expression (searched in it) or [StepCheck.DeviceState.withinMs] is up. */
     private suspend fun deviceState(check: StepCheck.DeviceState, onProgress: (String) -> Unit): Outcome {
+        missing(LaneCapability.DEVICE_STATE)?.let { return it }
         val expected = Regex(check.expectedRegex)
         val startedNanos = System.nanoTime()
         val window = check.withinMs.coerceIn(0L, MAX_CHECK_WAIT_MS)
@@ -141,8 +151,9 @@ internal class DeterministicChecks(
 
     private suspend fun scriptResult(check: StepCheck.ScriptResult): Outcome {
         val script = findScript(check.scriptId) ?: return Outcome(CheckStatus.ERROR, "Script '${check.scriptId}' is not in the library.")
-        val adb: AdbScriptTarget? = if (script.target == ScriptTarget.ADB_SHELL) session.adbTarget() else null
-        return when (val outcome = scriptRunner.run(script, check.args, scriptContext().copy(deviceSerial = session.serial), adb)) {
+        if (script.target == ScriptTarget.ADB_SHELL) missing(LaneCapability.ADB_SHELL)?.let { return it }
+        val adb: AdbScriptTarget? = session.adbTargetFor(script)
+        return when (val outcome = scriptRunner.run(script, check.args, scriptContext().copy(deviceSerial = session.scriptDeviceId), adb)) {
             is ScriptRunOutcome.Rejected -> Outcome(CheckStatus.ERROR, outcome.message)
             is ScriptRunOutcome.Finished -> judgeScript(check, outcome.result)
         }

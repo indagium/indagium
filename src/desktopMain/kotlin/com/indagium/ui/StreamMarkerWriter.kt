@@ -59,12 +59,25 @@ internal class StreamMarkerWriter(
     }
 
     /**
+     * Step 1b, for a press that has a picture to attach (an AI test lane's step screenshot): adds [png] as an image right under the Note and
+     * returns the block id the trailing LogRef should insert after (the image's, or the Note's own when it could not be added). The picture
+     * is stored in the notes; a stream capture has no screenshot folder, so the marker header names no screenshot file.
+     */
+    fun attachScreenshot(context: StreamMarkerContext, png: ByteArray, provenance: String): String {
+        if (!target.markerNoteExists(context.noteId)) return context.noteId
+        val imageId = target.addImage(png, provenance, context.noteId, videoFrame = null) ?: return context.noteId
+        undo?.imageAdded(context.noteId, imageId, null)
+        return imageId
+    }
+
+    /**
      * Step 2: waits out `markerPostMs`, takes the rows of the full window [t - markerPreMs, t + markerPostMs] (clipped to when the
      * capture ended, which the status line then reports) and appends their LogRef under the Note. The Note's header is re-stamped
      * with the window that was actually collected: the durable record the archive import rebuilds from. Stops quietly when the
-     * notes are gone or the Note was deleted meanwhile, and adds nothing when no row falls in the window.
+     * notes are gone or the Note was deleted meanwhile, and adds nothing when no row falls in the window. The LogRef goes under [afterId]
+     * (the Note itself, or the screenshot [attachScreenshot] put under it).
      */
-    suspend fun finishWindow(context: StreamMarkerContext) {
+    suspend fun finishWindow(context: StreamMarkerContext, afterId: String = context.noteId) {
         val settings = context.settings
         delay(settings.markerPostMs)
         val requestedEnd = context.pressEpochMs + settings.markerPostMs
@@ -77,7 +90,7 @@ internal class StreamMarkerWriter(
         val held = target.heldRows()
         val logIds = window.filter { held.isEmpty() || it in held }
         if (logIds.isEmpty()) return
-        val logRefId = target.addLogRef(logIds, afterId = context.noteId, sourceEntries = null)
+        val logRefId = target.addLogRef(logIds, afterId = afterId, sourceEntries = null)
         if (logRefId != null) undo?.logRefAdded(context.noteId, logRefId)
         target.updateMarkerHeader(context.noteId) { it.copy(firstOrdinal = logIds.first(), lastOrdinal = logIds.last()) }
     }

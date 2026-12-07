@@ -13,14 +13,17 @@ import com.indagium.testing.model.ALLOWED_RUN_REPEATS
 import com.indagium.testing.model.HookItem
 import com.indagium.testing.model.JudgeMode
 import com.indagium.testing.model.LaneKind
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.MAX_CASE_TOOL_CALL_LIMIT
 import com.indagium.testing.model.MIN_CASE_TOOL_CALL_LIMIT
 import com.indagium.testing.model.ManualStepsOption
 import com.indagium.testing.model.RunConfig
 import com.indagium.testing.model.ScriptPermission
+import com.indagium.testing.model.ScriptTarget
 import com.indagium.testing.model.SharedStep
 import com.indagium.testing.model.StepCheck
 import com.indagium.testing.model.StepKind
+import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestLibrary
 import com.indagium.testing.model.TestStep
@@ -33,7 +36,7 @@ private const val MAX_EFFORT_OVERRIDE_CHARS = 16
 
 // Checks a RunConfig against the library, the edition limits and the AI profiles BEFORE anything starts. Every
 // problem is returned as data (a list of messages, plus the limit decision when the edition refused), never thrown, so
-// the UI and the MCP tool can show them all at once. Device availability is checked by the coordinator (it needs adb).
+// the UI and the MCP tool can show them all at once. Android device availability is checked by the coordinator (it needs adb).
 
 internal data class RunValidation(
     val suite: TestSuite?,
@@ -84,6 +87,18 @@ internal fun overrideProblems(label: String, profile: AiProviderProfile, model: 
     return problems
 }
 
+/** What is wrong with a lane's target. */
+private fun laneTargetProblems(label: String, target: LaneTarget): List<String> = when (target) {
+    is LaneTarget.AndroidDevice -> if (target.serial.isBlank()) listOf("$label needs a target.") else emptyList()
+    is LaneTarget.Stream -> buildList {
+        if (target.name.isBlank()) add("$label needs a target with a name.")
+        when (target.kind) {
+            StreamTargetKind.DLT -> if (target.endpoint.isNullOrBlank()) add("$label needs a DLT endpoint (host:port).")
+            StreamTargetKind.SCRIPT -> if (target.configurationId.isNullOrBlank()) add("$label needs a script capture configuration.")
+        }
+    }
+}
+
 private fun laneProblems(config: RunConfig, profiles: List<AiProviderProfile>, apiKey: (String) -> String): List<String> {
     val errors = ArrayList<String>()
     if (config.lanes.isEmpty()) errors += "A run needs at least one lane."
@@ -91,7 +106,7 @@ private fun laneProblems(config: RunConfig, profiles: List<AiProviderProfile>, a
     for ((position, lane) in config.lanes.withIndex()) {
         val label = "Lane ${position + 1}"
         if (!seenIds.add(lane.id)) errors += "$label has the same id as another lane."
-        if (lane.deviceSerial.isBlank()) errors += "$label needs a device."
+        errors += laneTargetProblems(label, lane.target)
         if (lane.kind == LaneKind.EXTERNAL) {
             if (lane.model != null || lane.reasoningEffort != null) {
                 errors += "$label: an external lane has no AI model, so a model or reasoning effort cannot be set for it."
@@ -151,12 +166,17 @@ private fun explicitJudgeSteps(suite: TestSuite, cases: List<TestCase>, library:
     }
 }
 
+/**
+ * [streamTargets], when given, is what the saved settings hold now: a DLT or script lane whose script capture, video script or control
+ * script is gone is refused with its name. Without it (a caller with no settings) those ids are not checked here.
+ */
 @Suppress("LongParameterList")
 internal fun validateRun(
     config: RunConfig,
     library: TestLibrary,
     limits: EditionLimits,
     profiles: List<AiProviderProfile>,
+    streamTargets: StreamTargetCatalog? = null,
     apiKey: (String) -> String,
 ): RunValidation {
     val errors = ArrayList<String>()
@@ -190,6 +210,8 @@ internal fun validateRun(
         warnings += manualStepWarnings(driverSteps, config.manualSteps)
     }
     warnings += deviceSharingWarnings(config.lanes)
+    warnings += streamLaneWarnings(config.lanes)
+    streamLaneChecks(config, suite, plan.cases, library, streamTargets, errors, warnings)
     if (suite != null && config.stopAfterStepId != null && plan.cases.none { case -> case.steps.any { it.id == config.stopAfterStepId } }) {
         errors += "Step '${config.stopAfterStepId}' is not in any of the cases to run."
     }
@@ -262,4 +284,99 @@ private fun manualStepWarnings(steps: List<DriverStepRef>, option: ManualStepsOp
         option == ManualStepsOption.SKIP -> listOf("$manual manual step(s) will be skipped in this run.")
         else -> listOf("$manual manual step(s): a lane waits for a tester at each (up to its time allowance) and fails it as not confirmed otherwise.")
     }
+}
+
+// ── DLT and script lanes ─────────────────────────────────────────────
+
+private const val MAX_STREAM_PROBLEMS_PER_LANE = 10
+private const val NOT_ON_A_STREAM_TARGET = "cannot run on a DLT or script target"
+
+/**
+ * What a DLT or script lane can never do, judged from the steps alone (not from a live device): errors for every Android-only use in the
+ * cases to run, each naming the lane and the case and step; errors for a configuration that is gone ([catalog]); and the warnings about a
+ * lane with no control script, no screen or a log that is a complete file.
+ */
+@Suppress("LongParameterList")
+private fun streamLaneChecks(
+    config: RunConfig,
+    suite: TestSuite?,
+    cases: List<TestCase>,
+    library: TestLibrary,
+    catalog: StreamTargetCatalog?,
+    errors: MutableList<String>,
+    warnings: MutableList<String>,
+) {
+    val streamLanes = config.lanes.withIndex().filter { it.value.target is LaneTarget.Stream }
+    if (streamLanes.isEmpty()) return
+    val usages = if (suite == null) emptyList() else androidOnlyUses(suite, cases, library, config)
+    for ((index, lane) in streamLanes) {
+        val label = "Lane ${index + 1}"
+        val target = lane.target as LaneTarget.Stream
+        usages.take(MAX_STREAM_PROBLEMS_PER_LANE).forEach { errors += "$label: $it" }
+        if (usages.size > MAX_STREAM_PROBLEMS_PER_LANE) {
+            errors += "$label: ${usages.size - MAX_STREAM_PROBLEMS_PER_LANE} more uses of Android-only features $NOT_ON_A_STREAM_TARGET."
+        }
+        if (catalog != null) errors += missingConfigurationProblems(label, target, catalog)
+        if (target.controlConfigurationId == null) {
+            warnings += "$label has no control script: the agent can only read the log; AI steps that need input will fail."
+        }
+        if (target.controlConfigurationId == null && target.videoConfigurationId == null) {
+            warnings += "$label has no screen (no control script and no video script): screen checks and golden screenshots cannot be judged."
+        }
+        catalog?.script(target.configurationId)?.takeIf { it.completeFile }?.let {
+            warnings += "$label: the log of '${it.name}' is a complete file (profile ${it.logProfileName}); its rows arrive only when the capture " +
+                "ends, so log checks and wait_for_log will report ERROR unless the script writes live DLT frames."
+        }
+    }
+}
+
+private fun missingConfigurationProblems(label: String, target: LaneTarget.Stream, catalog: StreamTargetCatalog): List<String> = buildList {
+    if (target.kind == StreamTargetKind.SCRIPT && catalog.script(target.configurationId) == null) {
+        add("$label: the script capture '${target.name}' no longer exists.")
+    }
+    target.videoConfigurationId?.takeUnless(catalog::hasVideo)?.let { add("$label: the video script '$it' no longer exists.") }
+    target.controlConfigurationId?.takeUnless(catalog::hasControl)?.let { add("$label: the control script '$it' no longer exists.") }
+}
+
+/** Every step, check and hook of the cases to run (and of the shared steps their hooks use) that needs an Android device, in a sentence each. */
+private fun androidOnlyUses(suite: TestSuite, cases: List<TestCase>, library: TestLibrary, config: RunConfig): List<String> {
+    val uses = ArrayList<String>()
+
+    fun adbScript(scriptId: String) = library.script(scriptId)?.takeIf { it.target == ScriptTarget.ADB_SHELL }
+
+    fun hooks(where: String, items: List<HookItem>) = items.filterIsInstance<HookItem.Script>().forEach { hook ->
+        adbScript(hook.scriptId)?.let { uses += "$where: the script '${it.toolName}' runs through adb shell on an Android device and $NOT_ON_A_STREAM_TARGET." }
+    }
+
+    fun steps(where: (TestStep) -> String, list: List<TestStep>) = list.forEach { step ->
+        val at = where(step)
+        if (step.kind == StepKind.REPLAY) uses += "$at: a replay step injects recorded Android input and $NOT_ON_A_STREAM_TARGET."
+        step.checks.forEach { check ->
+            when {
+                check is StepCheck.DeviceState ->
+                    uses += "$at: the device-state check '${check.key}' reads an Android device and $NOT_ON_A_STREAM_TARGET."
+                check is StepCheck.ScriptResult && adbScript(check.scriptId) != null ->
+                    uses += "$at: the check script '${adbScript(check.scriptId)?.toolName}' runs through adb shell and $NOT_ON_A_STREAM_TARGET."
+            }
+        }
+        val runsScript = step.kind == StepKind.SCRIPT || (step.kind == StepKind.MANUAL && config.manualSteps == ManualStepsOption.USE_SCRIPT_THEN_WAIT)
+        step.script?.takeIf { runsScript }?.let { call ->
+            adbScript(call.scriptId)?.let { uses += "$at: the script '${it.toolName}' runs through adb shell and $NOT_ON_A_STREAM_TARGET." }
+        }
+    }
+    hooks("suite setup", suite.setup)
+    hooks("suite teardown", suite.teardown)
+    cases.forEach { case ->
+        hooks("case '${case.name}' setup", case.setup)
+        hooks("case '${case.name}' teardown", case.teardown)
+        val stopIndex = case.steps.indexOfFirst { it.id == config.stopAfterStepId }
+        val chosen = if (stopIndex >= 0) case.steps.take(stopIndex + 1) else case.steps
+        steps({ "case '${case.name}', step '${it.action.take(MAX_REPORTED_ACTION_CHARS)}'" }, chosen)
+    }
+    val sharedIds = (suite.setup + suite.teardown + cases.flatMap { it.setup + it.teardown })
+        .filterIsInstance<HookItem.Shared>().map { it.sharedStepId }.toSet()
+    library.sharedSteps.filter { it.id in sharedIds }.forEach { shared ->
+        steps({ "shared step '${shared.name}', step '${it.action.take(MAX_REPORTED_ACTION_CHARS)}'" }, shared.steps)
+    }
+    return uses
 }

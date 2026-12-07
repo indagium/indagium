@@ -35,14 +35,20 @@ import com.indagium.testing.model.EvidenceFlags
 import com.indagium.testing.model.HookItem
 import com.indagium.testing.model.JudgeMode
 import com.indagium.testing.model.JudgeTiming
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.ManualStepsOption
 import com.indagium.testing.model.RunConfig
 import com.indagium.testing.model.StepKind
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestLibrary
 import com.indagium.testing.model.TestSuite
+import com.indagium.testing.model.key
+import com.indagium.testing.model.label
 import com.indagium.testing.run.MAX_PARALLEL_DEVICES
+import com.indagium.testing.run.NamedConfiguration
 import com.indagium.testing.run.StartRunResult
+import com.indagium.testing.run.StreamTargetCatalog
+import com.indagium.testing.run.streamTargetCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,7 +57,8 @@ import kotlinx.coroutines.withContext
 //   What   - a summary of the chosen cases ("All 5 cases · 27 steps") that opens the cases checklist in place;
 //   Where  - lane rows (what drives each lane, with which model and reasoning effort, and on which device; add, remove and
 //            reorder them). Lanes on different devices run at the same time, lanes that share a device one after another (the
-//            dialog says so);
+//            dialog says so). A lane's target is an Android device, the saved DLT endpoint or a script capture configuration; a DLT or
+//            script target also picks its video and control script. Stream lanes run one at a time;
 //   Judge  - the judge mode as a segmented control (like Settings > Test runs), then its profile, model and effort;
 //   Record - a one-line summary of the recording every lane does that opens the same "Before start" controls as a manual
 //            live capture;
@@ -93,6 +100,7 @@ internal fun TestRunDialog(target: RunDialogTarget, onDismiss: () -> Unit) {
     val settings = ui.state.settings
     val profiles = com.indagium.ai.normalizeAiProviderProfiles(settings.aiProviderProfiles)
     val choices = remember(profiles) { laneChoices(profiles) }
+    val streamTargets = streamTargetCatalog(settings, ui.state::logFormatProfile)
     var model by remember(target, choices) {
         val laneSelection = resolveAiWorkflowSelection(settings, AiWorkflow.TEST_RUN_LANE, profiles)
         val judgeSelection = resolveAiWorkflowSelection(
@@ -121,7 +129,7 @@ internal fun TestRunDialog(target: RunDialogTarget, onDismiss: () -> Unit) {
                     judgeModelWasDiscovered = judgeSelection.modelWasDiscovered,
                 )
                 .withCaptureDefaults(ui.state.settings.captureSettings, ui.state.settings.testing).let { initial ->
-                    target.initialConfig?.let { initial.withRunConfig(it, choices) } ?: initial
+                    target.initialConfig?.let { initial.withRunConfig(it, choices, streamTargets) } ?: initial
                 },
         )
     }
@@ -194,7 +202,7 @@ internal fun TestRunDialog(target: RunDialogTarget, onDismiss: () -> Unit) {
                         CasesRow(suite, runnable, model.selectedCaseIds, limits, casesOpen, { casesOpen = !casesOpen }) { model = model.copy(selectedCaseIds = it) }
                     }
                     TestsDialogRow("Where") {
-                        LanesRow(model, { model = it }, choices, profiles, catalog, devices, deviceChoices) { refresh++ }
+                        LanesRow(model, { model = it }, choices, profiles, catalog, devices, deviceChoices, streamTargets) { refresh++ }
                     }
                     TestsDialogRow("Judge") {
                         JudgeRow(model, { model = it }, choices.filterNot { it.isExternal }, profiles, catalog)
@@ -215,13 +223,16 @@ internal fun TestRunDialog(target: RunDialogTarget, onDismiss: () -> Unit) {
     }
 }
 
-/** Gives every lane row without a usable device the first free one (a device no other row uses), else the first device. */
+/**
+ * Gives every lane row without a usable device the first free one (a device no other row uses), else the first device. A row with a DLT
+ * or script target, or one whose re-run target is gone ([RunDialogModel.staleTargets]), is left as it is.
+ */
 internal fun RunDialogModel.withDefaultDevices(devices: List<DeviceChoice>): RunDialogModel {
     if (devices.isEmpty()) return this
     val lanes = allLanes()
     val taken = lanes.mapNotNull { it.deviceSerial }.filter { serial -> devices.any { it.serial == serial } }.toMutableList()
     val fixed = lanes.map { draft ->
-        if (draft.deviceSerial != null && devices.any { it.serial == draft.deviceSerial }) {
+        if (draft.stream != null || draft.id in staleTargets || (draft.deviceSerial != null && devices.any { it.serial == draft.deviceSerial })) {
             draft
         } else {
             val pick = (devices.firstOrNull { it.serial !in taken } ?: devices.first()).serial
@@ -231,6 +242,27 @@ internal fun RunDialogModel.withDefaultDevices(devices: List<DeviceChoice>): Run
     }
     return if (fixed == lanes) this else withLanes(fixed)
 }
+
+/** One entry of a lane's target picker: an Android device ([serial]) or a DLT or script target ([stream]), never both. */
+internal data class TargetChoice(val label: String, val serial: String?, val stream: LaneTarget.Stream?) {
+    /** True when [draft] has this choice selected. */
+    fun isSelectedBy(draft: LaneDraft): Boolean =
+        if (stream != null) draft.stream?.key() == stream.key() else serial != null && draft.deviceSerial == serial
+}
+
+/** The target picker's entries: the ready Android devices as before, then the saved DLT endpoint, then each script capture by name. */
+internal fun targetChoices(devices: List<DeviceChoice>, streamTargets: StreamTargetCatalog): List<TargetChoice> =
+    devices.map { TargetChoice(deviceChoiceLabel(it), it.serial, null) } +
+        streamTargets.targets().map { TargetChoice(it.label(), null, it) }
+
+/** A lane row with [choice] picked: a device clears any stream target, a stream target any device. */
+internal fun LaneDraft.withTarget(choice: TargetChoice): LaneDraft = copy(deviceSerial = choice.serial, stream = choice.stream)
+
+/** Video or control script entry of a stream lane: null [id] is "None". */
+internal data class ScriptChoice(val id: String?, val label: String)
+
+internal fun scriptChoices(configurations: List<NamedConfiguration>): List<ScriptChoice> =
+    listOf(ScriptChoice(null, "None")) + configurations.map { ScriptChoice(it.id, it.name) }
 
 private sealed interface DevicesState {
     data object Loading : DevicesState
@@ -299,10 +331,12 @@ private fun LanesRow(
     catalog: ModelCatalog,
     devices: DevicesState,
     deviceChoices: List<DeviceChoice>,
+    streamTargets: StreamTargetCatalog,
     onRefresh: () -> Unit,
 ) {
     val ui = LocalTestsUi.current
     val lanes = model.allLanes()
+    val targets = targetChoices(deviceChoices, streamTargets)
     ReorderableColumn(
         items = lanes,
         idOf = { it.id },
@@ -310,7 +344,11 @@ private fun LanesRow(
         rowGap = 6.dp,
     ) { draft, row ->
         ReorderRowCard(row, enabled = true, onRemove = if (lanes.size > 1) ({ onModel(model.removeLane(draft.id)) }) else null) {
-            LaneRow(draft, choices, profiles, catalog, deviceChoices, { updated -> onModel(model.updateLane(draft.id) { updated }) }, Modifier.weight(1f))
+            LaneRow(
+                draft, choices, profiles, catalog, targets, streamTargets,
+                { updated -> onModel(model.updateLane(draft.id) { updated }.copy(staleTargets = model.staleTargets - draft.id)) },
+                Modifier.weight(1f),
+            )
         }
     }
     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -323,6 +361,7 @@ private fun LanesRow(
         Modifier.padding(top = 6.dp),
     )
     model.deviceWarnings().forEach { TestsLockedNotice(it, Modifier.padding(top = 6.dp)) }
+    model.unavailableTargetHints.forEach { TestsLockedNotice(it, Modifier.padding(top = 6.dp)) }
     when (devices) {
         DevicesState.Loading -> TestsHint("Looking for devices…")
         is DevicesState.Failed -> TestsErrorText(devices.message)
@@ -331,14 +370,18 @@ private fun LanesRow(
     if (lanes.any { it.choice?.isExternal == true }) TestsHint("An external lane has no agent: drive it with the test_lane_tool_call MCP tool.")
 }
 
-/** One lane: what drives it and its device, then its model and effort. All four pickers are the same filled field and wrap when the row is narrow. */
+/**
+ * One lane: what drives it and its target (an Android device, or a DLT or script capture with its video and control scripts), then its
+ * model and effort. The pickers are the same filled field and wrap when the row is narrow.
+ */
 @Composable
 private fun LaneRow(
     draft: LaneDraft,
     choices: List<LaneChoice>,
     profiles: List<AiProviderProfile>,
     catalog: ModelCatalog,
-    deviceChoices: List<DeviceChoice>,
+    targets: List<TargetChoice>,
+    streamTargets: StreamTargetCatalog,
     onChange: (LaneDraft) -> Unit,
     modifier: Modifier,
 ) {
@@ -367,16 +410,25 @@ private fun LaneRow(
             filled = true,
         )
         TestsDropdown(
-            selectedLabel = deviceChoices.firstOrNull { it.serial == draft.deviceSerial }?.let(::deviceChoiceLabel) ?: "Choose a device",
-            options = deviceChoices,
-            optionLabel = ::deviceChoiceLabel,
-            onSelect = { onChange(draft.copy(deviceSerial = it.serial)) },
+            selectedLabel = draft.stream?.label() ?: targets.firstOrNull { it.isSelectedBy(draft) }?.label
+                ?: if (streamTargets.targets().isEmpty()) "Choose a device" else "Choose a device or target",
+            options = targets,
+            optionLabel = { it.label },
+            onSelect = { onChange(draft.withTarget(it)) },
             modifier = Modifier.width(LANE_FIELD_WIDTH),
             menuWidth = MENU_WIDTH,
-            isSelected = { it.serial == draft.deviceSerial },
+            isSelected = { it.isSelectedBy(draft) },
             emptyText = "No ready device found",
             filled = true,
         )
+        draft.stream?.let { stream ->
+            StreamScriptPicker("Video", scriptChoices(streamTargets.videos), stream.videoConfigurationId) {
+                onChange(draft.copy(stream = stream.copy(videoConfigurationId = it)))
+            }
+            StreamScriptPicker("Control", scriptChoices(streamTargets.controls), stream.controlConfigurationId) {
+                onChange(draft.copy(stream = stream.copy(controlConfigurationId = it)))
+            }
+        }
         if (profile != null) {
             ModelAndEffortPickers(
                 profile = profile,
@@ -394,6 +446,21 @@ private fun LaneRow(
             )
         }
     }
+}
+
+/** The video or control script a DLT or script lane uses: "None" or one saved configuration. */
+@Composable
+private fun StreamScriptPicker(kind: String, options: List<ScriptChoice>, selectedId: String?, onSelect: (String?) -> Unit) {
+    TestsDropdown(
+        selectedLabel = options.firstOrNull { it.id == selectedId }?.let { "$kind: ${it.label}" } ?: "$kind: ${selectedId ?: "None"}",
+        options = options,
+        optionLabel = { it.label },
+        onSelect = { onSelect(it.id) },
+        modifier = Modifier.width(LANE_FIELD_WIDTH),
+        menuWidth = MENU_WIDTH,
+        isSelected = { it.id == selectedId },
+        filled = true,
+    )
 }
 
 /**
@@ -605,7 +672,7 @@ private fun MoreRow(model: RunDialogModel, onModel: (RunDialogModel) -> Unit, sh
     }
 }
 
-private fun deviceChoiceLabel(choice: DeviceChoice): String =
+internal fun deviceChoiceLabel(choice: DeviceChoice): String =
     if (choice.sharesLiveCapture) "${choice.label} · share current capture" else choice.label
 
 @Composable

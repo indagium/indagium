@@ -64,7 +64,7 @@ internal class TestRunEngine(
         var judge: JudgeService? = null
         try {
             judge = prepareJudge(snapshot)
-            runLaneGroups(snapshot.lanes.map { it.config }, deps.tuning.maxParallelDevices) { config ->
+            runLaneGroups(snapshot.lanes.map { it.config }, deps.tuning.maxParallelDevices, deps.streamLanePermit) { config ->
                 runLane(snapshot, config, checkNotNull(handles[config.id]) { "No lane handle for ${config.id}" }, judge, judgeLimiter)
             }
             if (judge != null) compareLanes(judge)

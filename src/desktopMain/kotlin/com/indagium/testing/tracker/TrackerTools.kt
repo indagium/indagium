@@ -225,7 +225,7 @@ internal class TrackerTools(
                 "environment" to mapOf(
                     "appPackage" to environment.appPackage, "deviceModel" to environment.deviceModel,
                     "deviceSerial" to environment.deviceSerial, "agent" to environment.agent, "runId" to environment.runId, "build" to environment.build,
-                ),
+                ) + (if (environment.target.isNotBlank()) mapOf("target" to environment.target) else emptyMap()),
                 "markdown" to draftMarkdown,
             ),
         )

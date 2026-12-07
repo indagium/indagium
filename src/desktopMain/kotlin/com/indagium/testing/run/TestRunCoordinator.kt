@@ -7,6 +7,7 @@ import com.indagium.testing.model.HookItem
 import com.indagium.testing.model.LaneConfig
 import com.indagium.testing.model.LaneKind
 import com.indagium.testing.model.LaneResult
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.RunCaseOutcomes
 import com.indagium.testing.model.RunConfig
 import com.indagium.testing.model.RunStatus
@@ -19,8 +20,10 @@ import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.caseOutcomes
 import com.indagium.testing.model.driverLabel
 import com.indagium.testing.model.judgeActive
+import com.indagium.testing.model.label
 import com.indagium.testing.model.newRunId
 import com.indagium.testing.model.summary
+import com.indagium.testing.model.targetKey
 import com.indagium.testing.script.TestScriptRunner
 import com.indagium.testing.store.IssueStore
 import com.indagium.testing.store.RunPersister
@@ -43,6 +46,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
@@ -54,7 +58,7 @@ import java.util.concurrent.TimeUnit
 // TestRun snapshots (AppState mirrors it into Compose state); what
 // is live and not part of the stored run (pending confirmation cards, a paused lane) is read from the lane handles.
 //
-// Locks: [registryLock] only guards the check-and-register of devices in use, and the publish lock the snapshot
+// Locks: [registryLock] only guards the check-and-register of targets in use (keyed by LaneConfig.targetKey), and the publish lock the snapshot
 // assignment; both are leaves. Nothing here touches AppState.stateLock: the owner passes plain lambdas.
 
 const val COORDINATOR_CLOSE_WAIT_MS = 4_000L
@@ -71,6 +75,12 @@ private sealed interface DeviceReservationAttempt {
     data class Busy(val errors: List<String>) : DeviceReservationAttempt
 
     data class AwaitCleanup(val jobs: List<Job>, val errors: List<String>) : DeviceReservationAttempt
+}
+
+/** How a busy-target error names a lane's target: "Device <serial>" for an Android lane (as before), "Target <label>" otherwise. */
+private fun LaneConfig.busyName(): String = when (target) {
+    is LaneTarget.AndroidDevice -> "Device $deviceSerial"
+    is LaneTarget.Stream -> "Target ${target.label()}"
 }
 
 /** What answering a manual step came to: [CHECKS_ONLY] means the step completes by its checks, so only failing or skipping it is possible. */
@@ -105,6 +115,8 @@ internal class CoordinatorDeps(
     val issues: IssueStore? = null,
     /** The file of a golden-screenshot example, for the evidence of an issue. */
     val goldenFile: (suiteId: String, assetPath: String) -> java.io.File? = { _, _ -> null },
+    /** The saved DLT and script capture configurations, to refuse a lane whose configuration is gone; null (tests) checks none. */
+    val streamTargets: () -> StreamTargetCatalog? = { null },
 )
 
 private class RunEntry(
@@ -200,6 +212,9 @@ internal class TestRunCoordinator(
     private val registryLock = Any()
     private val publishLock = Any()
     private val devicesInUse = HashMap<String, String>()
+
+    /** One stream capture records at a time: the lanes of every run that drive a DLT or script target share this one permit. */
+    private val streamLanePermit = Semaphore(1)
     private val liveRuns = MutableStateFlow<List<TestRun>>(emptyList())
 
     /** Every run of this launch, newest first. */
@@ -217,15 +232,18 @@ internal class TestRunCoordinator(
     suspend fun start(config: RunConfig): StartRunResult {
         val library = deps.library()
         val profiles = deps.profiles()
-        val validation = validateRun(config, library, deps.limits(), profiles, deps.apiKey)
+        val validation = validateRun(config, library, deps.limits(), profiles, deps.streamTargets(), deps.apiKey)
         val problems = ArrayList(validation.errors)
         val suite = validation.suite
         if (problems.isEmpty() && suite != null) {
-            for (serial in config.lanes.map { it.deviceSerial }.distinct()) deps.deviceProblem(serial)?.let { problems += it }
+            // The device probe is Android-only (adb); stream lanes are not runnable yet and are refused by validation above.
+            for (serial in config.lanes.mapNotNull { (it.target as? LaneTarget.AndroidDevice)?.serial }.distinct()) {
+                deps.deviceProblem(serial)?.let { problems += it }
+            }
         }
         if (problems.isNotEmpty() || suite == null) return StartRunResult.Rejected(problems, validation.limit)
         val runId = newRunId()
-        val busy = reserveDevices(runId, config.lanes.map { it.deviceSerial }.distinct())
+        val busy = reserveDevices(runId, config.lanes.associate { it.targetKey to it.busyName() })
         if (busy.isNotEmpty()) return StartRunResult.Rejected(busy)
         launchRun(runId, suite, library, config, validation, profiles)
         return StartRunResult.Started(runId, config.lanes.map { it.id }, validation.warnings)
@@ -235,10 +253,10 @@ internal class TestRunCoordinator(
      * A finished snapshot can be published just before the coordinator finishes draining calls and releases the device. Wait briefly
      * for that terminal owner's job, then recheck and reserve under the registry lock. Active owners are refused immediately.
      */
-    private suspend fun reserveDevices(runId: String, serials: List<String>): List<String> {
+    private suspend fun reserveDevices(runId: String, targets: Map<String, String>): List<String> {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(COORDINATOR_CLOSE_WAIT_MS)
         while (true) {
-            when (val attempt = tryReserveDevices(runId, serials)) {
+            when (val attempt = tryReserveDevices(runId, targets)) {
                 DeviceReservationAttempt.Reserved -> return emptyList()
                 is DeviceReservationAttempt.Busy -> return attempt.errors
                 is DeviceReservationAttempt.AwaitCleanup -> {
@@ -255,13 +273,14 @@ internal class TestRunCoordinator(
         }
     }
 
-    private fun tryReserveDevices(runId: String, serials: List<String>): DeviceReservationAttempt = synchronized(registryLock) {
-        val taken = serials.mapNotNull { serial -> devicesInUse[serial]?.let { serial to it } }
+    /** [targets] maps each lane's target key (the serial of an Android lane) to how an error names it. */
+    private fun tryReserveDevices(runId: String, targets: Map<String, String>): DeviceReservationAttempt = synchronized(registryLock) {
+        val taken = targets.keys.mapNotNull { key -> devicesInUse[key]?.let { key to it } }
         if (taken.isEmpty()) {
-            serials.forEach { devicesInUse[it] = runId }
+            targets.keys.forEach { devicesInUse[it] = runId }
             return@synchronized DeviceReservationAttempt.Reserved
         }
-        val errors = taken.map { (serial, owner) -> "Device $serial is already used by run $owner." }
+        val errors = taken.map { (key, owner) -> "${targets.getValue(key)} is already used by run $owner." }
         val owners = taken.map { it.second }.distinct()
         val cleanupJobs = owners.mapNotNull { owner ->
             runs[owner]?.takeIf { it.state.current.isFinished }?.job?.takeUnless { it.isCompleted }
@@ -332,6 +351,7 @@ internal class TestRunCoordinator(
             goldenFile = deps.goldenFile,
             externalDispatchAdmitted = entry::markDispatched,
             laneLabel = { lane -> laneLabels[lane.id] ?: lane.driverLabel().ifBlank { "agent" } },
+            streamLanePermit = streamLanePermit,
         )
         // ATOMIC: a run cancelled before its first instruction must still reach the finally that frees its devices.
         val job = scope.launch(start = CoroutineStart.ATOMIC) {
@@ -365,7 +385,7 @@ internal class TestRunCoordinator(
     }
 
     private fun release(runId: String, config: RunConfig) {
-        synchronized(registryLock) { config.lanes.forEach { if (devicesInUse[it.deviceSerial] == runId) devicesInUse.remove(it.deviceSerial) } }
+        synchronized(registryLock) { config.lanes.forEach { if (devicesInUse[it.targetKey] == runId) devicesInUse.remove(it.targetKey) } }
         trimFinished()
         publish()
     }

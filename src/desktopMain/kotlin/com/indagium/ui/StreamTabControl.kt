@@ -1,0 +1,229 @@
+package com.indagium.ui
+
+import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.LiveRecordingPreviewState
+import com.indagium.capture.ScriptControl
+import com.indagium.capture.ScriptControlAction
+import com.indagium.capture.ScriptControlCapabilities
+import com.indagium.capture.ScriptControlResult
+import com.indagium.capture.isValidControlText
+import com.indagium.debug.BoundedDeviceScreenImage
+import com.indagium.debug.DeviceScreenCoordinateSpace
+import com.indagium.debug.encodeBoundedDeviceScreen
+import com.indagium.debug.mapDisplayedScreenCoordinatesToDevice
+import com.indagium.debug.requireDeviceSwipe
+import com.indagium.testing.run.STREAM_SCREEN_LAG_NOTE
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import javax.imageio.ImageIO
+
+// The tab-keyed core of the AI device tools on a DLT or script capture: reading the screen (the control script's screenshot action or the
+// newest frame of the live video), mapping the AI's image coordinates onto the control script's screen, and sending an action through the
+// capture's control. Two callers share it: the MCP and in-app tools ([StreamDeviceTools], which turn every failure into an error map) and
+// the lane of an AI test run ([StreamLaneSession], which turns it into an exception). Everything here throws [IllegalStateException] or
+// [IllegalArgumentException] with a sentence fit for the agent, blocks (a script run, a decoder warming up) and must run off the UI thread.
+
+internal const val STREAM_FRAME_SOURCE_SCREENSHOT = "screenshot"
+internal const val STREAM_FRAME_SOURCE_VIDEO = "live_video"
+
+/** About how far behind the target a frame of the live video is: the preview's smoothing buffer plus decoding. */
+internal const val STREAM_VIDEO_LAG_MS = 1_000
+
+/** The note the screen tools add to their coordinate instructions when the picture comes from the live video. */
+internal const val STREAM_VIDEO_LAG_NOTE = STREAM_SCREEN_LAG_NOTE
+
+internal const val STREAM_NO_SCREEN_MESSAGE =
+    "No screen is available for this capture: its control script does not declare the screenshot action " +
+        "and no live MKV video script is recording. Use a control script that supports screenshot, or add a video script with the MKV format."
+
+private const val FIRST_FRAME_WAIT_MS = 10_000L
+private const val ACTION_WAIT_SECONDS = 130L
+
+/** One screen read: the image as [bytes] (PNG), where it came from, and how stale a video frame is. */
+internal class RawScreen(val bytes: ByteArray, val source: String, val lagMs: Int?) {
+    /** The source as a phrase for a tool message. */
+    fun describe(): String =
+        if (lagMs == null) "from the control script's screenshot" else "from the live video, about a second behind the target"
+}
+
+/** A screen read made ready for an agent: the bounded JPEG it is shown and the original [raw] image. */
+internal class StreamScreenImage(val raw: RawScreen, val image: BoundedDeviceScreenImage)
+
+/** The size of the image the AI was last given for a tab, and of the picture it was made from. */
+private class ShownScreen(val imageWidth: Int, val imageHeight: Int, val sourceWidth: Int, val sourceHeight: Int)
+
+internal class StreamTabControl(private val state: AppState) {
+    private val shown = ConcurrentHashMap<String, ShownScreen>()
+
+    /** Forgets what the AI was last shown for [tabId]: its capture is over. */
+    fun forget(tabId: String) {
+        shown.remove(tabId)
+    }
+
+    /** True once [screen] has been read for [tabId], so coordinates have an image to be mapped through. */
+    fun hasShown(tabId: String): Boolean = shown.containsKey(tabId)
+
+    /** The capabilities of [tabId]'s control, once it has described itself and offers [action] (any action when null); else the reason it cannot be used. */
+    fun requireControl(tabId: String, action: ScriptControlAction? = null): ScriptControlCapabilities {
+        val control = state.liveStreamControl(tabId)
+        val capabilities = control?.capabilities
+        if (capabilities == null) error(controlProblem(tabId, control) ?: "This capture has no control script.")
+        if (action != null && !capabilities.supports(action)) {
+            error("The control script does not offer ${action.wireName}. It offers: ${capabilities.actions.joinToString(", ") { it.wireName }}.")
+        }
+        val touches = action == ScriptControlAction.TAP || action == ScriptControlAction.SWIPE
+        if (touches) check(capabilities.canTouch) { "The control script declares no screen size." }
+        return capabilities
+    }
+
+    fun controlProblem(tabId: String, control: StreamControlState?): String? = when {
+        control == null && state.isStreamCaptureActive(tabId) ->
+            "This capture has no control script. Choose one under Control before starting the capture."
+        control == null -> "This DLT or script capture has stopped; its control is only available while it records."
+        control.describing -> "The control script is still describing itself; try again in a moment."
+        control.error != null -> "The control script cannot be used: ${control.error}"
+        else -> null
+    }
+
+    fun screenSourceName(tabId: String, capabilities: ScriptControlCapabilities?): String? = when {
+        capabilities?.supports(ScriptControlAction.SCREENSHOT) == true -> STREAM_FRAME_SOURCE_SCREENSHOT
+        liveVideoFile(tabId) != null -> STREAM_FRAME_SOURCE_VIDEO
+        else -> null
+    }
+
+    /** The growing MKV recording the live picture is decoded from, or null when [tabId] has no running MKV video script. */
+    fun liveVideoFile(tabId: String): File? =
+        state.liveStreamVideo(tabId)?.takeIf { it.container == CaptureVideoContainer.MKV && !it.finishing }?.file
+
+    /**
+     * Reads [tabId]'s screen: the control script's screenshot action when it declares one, else the newest frame of the live video. Does not
+     * need a control script when a video runs.
+     */
+    fun readRawScreen(tabId: String): RawScreen {
+        val capabilities = state.liveStreamControl(tabId)?.capabilities
+        if (capabilities?.supports(ScriptControlAction.SCREENSHOT) == true) {
+            return RawScreen(scriptScreenshot(tabId), STREAM_FRAME_SOURCE_SCREENSHOT, null)
+        }
+        val file = liveVideoFile(tabId) ?: error(STREAM_NO_SCREEN_MESSAGE)
+        return RawScreen(liveVideoFrame(tabId, file), STREAM_FRAME_SOURCE_VIDEO, STREAM_VIDEO_LAG_MS)
+    }
+
+    /** Reads the screen, bounds it for an agent and remembers its size: later coordinates are pixels of this image. */
+    fun readScreen(tabId: String): StreamScreenImage {
+        val raw = readRawScreen(tabId)
+        val image = encodeBoundedDeviceScreen(raw.bytes)
+        shown[tabId] = ShownScreen(image.width, image.height, image.sourceWidth, image.sourceHeight)
+        return StreamScreenImage(raw, image)
+    }
+
+    /**
+     * For a target the agent cannot see (a control script without a screen): coordinates are then pixels of the control script's own screen,
+     * as if the agent had been shown an image of exactly that size.
+     */
+    fun assumeControlScreen(tabId: String) {
+        val capabilities = requireControl(tabId)
+        val width = checkNotNull(capabilities.screenWidth) { "The control script declares no screen size." }
+        val height = checkNotNull(capabilities.screenHeight) { "The control script declares no screen size." }
+        shown[tabId] = ShownScreen(width, height, width, height)
+    }
+
+    /** The screen position an image position maps to; sends the tap and returns that position. */
+    fun tap(tabId: String, x: Int, y: Int): Pair<Int, Int> {
+        val capabilities = requireControl(tabId, ScriptControlAction.TAP)
+        val position = mapToScreen(tabId, capabilities, x, y)
+        perform(tabId, ScriptControlAction.TAP) { it.tap(position.first, position.second) }
+        return position
+    }
+
+    /** Sends the swipe and returns its screen coordinates `x1, y1, x2, y2`. */
+    fun swipe(tabId: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): List<Int> {
+        val capabilities = requireControl(tabId, ScriptControlAction.SWIPE)
+        val last = requireShown(tabId)
+        requireDeviceSwipe(x1, y1, x2, y2, durationMs, last.imageWidth, last.imageHeight)
+        val (screenX1, screenY1) = mapToScreen(tabId, capabilities, x1, y1)
+        val (screenX2, screenY2) = mapToScreen(tabId, capabilities, x2, y2)
+        perform(tabId, ScriptControlAction.SWIPE) { it.swipe(screenX1, screenY1, screenX2, screenY2, durationMs) }
+        return listOf(screenX1, screenY1, screenX2, screenY2)
+    }
+
+    /** Presses [key] (matched ignoring case against the keys the control script declared) and returns the declared spelling. */
+    fun key(tabId: String, key: String): String {
+        val capabilities = requireControl(tabId, ScriptControlAction.KEY)
+        val declared = capabilities.keys.firstOrNull { it.equals(key.trim(), ignoreCase = true) }
+            ?: error("The control script does not declare the key \"$key\". Declared keys: ${capabilities.keys.joinToString(", ").ifEmpty { "none" }}.")
+        perform(tabId, ScriptControlAction.KEY) { it.key(declared) }
+        return declared
+    }
+
+    fun text(tabId: String, text: String) {
+        requireControl(tabId, ScriptControlAction.TEXT)
+        require(isValidControlText(text)) { "Text must be 1 to 500 characters without control characters." }
+        perform(tabId, ScriptControlAction.TEXT) { it.text(text) }
+    }
+
+    private fun requireShown(tabId: String): ShownScreen =
+        shown[tabId] ?: error("Call get_device_screen first: coordinates are pixels of the image it returns.")
+
+    private fun mapToScreen(tabId: String, capabilities: ScriptControlCapabilities, x: Int, y: Int): Pair<Int, Int> {
+        val last = requireShown(tabId)
+        val screenWidth = checkNotNull(capabilities.screenWidth)
+        val screenHeight = checkNotNull(capabilities.screenHeight)
+        return mapDisplayedScreenCoordinatesToDevice(x, y, DeviceScreenCoordinateSpace(last.imageWidth, last.imageHeight, screenWidth, screenHeight))
+    }
+
+    /** Submits an action and waits for the script to finish it; throws the script's error. */
+    private fun perform(tabId: String, action: ScriptControlAction, submit: (ScriptControl) -> CompletableFuture<ScriptControlResult>) {
+        val result = try {
+            state.streamControls.dispatch(tabId, action, submit).get(ACTION_WAIT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            error("The control script did not answer in time.")
+        } catch (failure: ExecutionException) {
+            error(failure.cause?.message ?: "The control script failed.")
+        }
+        result.error?.let { error(it) }
+    }
+
+    private fun scriptScreenshot(tabId: String): ByteArray {
+        val target = File.createTempFile("indagium-control-screen", ".png")
+        try {
+            perform(tabId, ScriptControlAction.SCREENSHOT) { it.screenshot(target) }
+            val bytes = target.readBytes()
+            check(bytes.isNotEmpty()) { "The control script's screenshot action wrote no image." }
+            return bytes
+        } finally {
+            target.delete()
+        }
+    }
+
+    private fun liveVideoFrame(tabId: String, file: File): ByteArray {
+        // Holds the picture for the AI (30 s after its last read) and waits for its first frame: a fresh decoder needs a moment.
+        val preview = state.streamLivePreviews.holdForAi(tabId, file)
+        if (preview.frame.value == null) {
+            runBlocking {
+                withTimeoutOrNull(FIRST_FRAME_WAIT_MS) {
+                    preview.state.first { it !is LiveRecordingPreviewState.Waiting && it !is LiveRecordingPreviewState.CatchingUp }
+                }
+            }
+        }
+        val frame = preview.frame.value ?: error(liveFrameProblem(preview.state.value))
+        val image = BufferedImage(frame.width, frame.height, BufferedImage.TYPE_INT_RGB)
+        image.setRGB(0, 0, frame.width, frame.height, frame.pixelsArgb, 0, frame.width)
+        return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+    }
+
+    private fun liveFrameProblem(state: LiveRecordingPreviewState): String =
+        if (state is LiveRecordingPreviewState.Failed) {
+            "The live video cannot be decoded: ${state.message}"
+        } else {
+            "The live video has no picture yet. Try again in a few seconds."
+        }
+}

@@ -18,6 +18,7 @@ import com.indagium.testing.model.StepStatus
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.TestStep
 import com.indagium.testing.model.driverLabel
+import com.indagium.testing.model.label
 import com.indagium.testing.run.PausedStepInfo
 import com.indagium.testing.run.PendingTestConfirmation
 import com.indagium.testing.run.WaitingLaneInfo
@@ -45,7 +46,8 @@ internal data class LiveLaneColumn(
     val laneId: String,
     /** The agent's name (its profile), or "External (MCP)". */
     val title: String,
-    val deviceSerial: String,
+    /** What the lane drives, for the column header: the device serial, "DLT · host:port" or a script configuration's name. */
+    val targetLabel: String,
     val status: RunStatus,
     val currentCase: String?,
     val currentStep: String?,
@@ -114,7 +116,7 @@ internal fun liveColumns(
     LiveLaneColumn(
         laneId = lane.laneId,
         title = laneTitle(lane, profiles),
-        deviceSerial = lane.config.deviceSerial,
+        targetLabel = lane.config.target.label(),
         status = lane.status,
         currentCase = lane.currentCase,
         currentStep = lane.currentStepNumber?.let { number -> "Step $number" + (lane.currentStepAction?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "") },

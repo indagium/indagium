@@ -77,7 +77,7 @@ import java.io.File
 private val GUIDE_DIALOG_WIDTH = 920.dp
 private val GUIDE_DIALOG_HEIGHT = 700.dp
 private val GUIDE_DIALOG_MARGIN = 24.dp
-private const val COPIED_FEEDBACK_MS = 1_500L
+private const val GUIDE_COPIED_FEEDBACK_MS = 1_500L
 private val GUIDE_TABLE_CELL_WIDTH = 120.dp
 private val GUIDE_TABLE_CELL_PADDING = 8.dp
 
@@ -289,7 +289,7 @@ private fun GuideCodeFenceBlock(content: String, node: ASTNode) {
     var saveMessage by remember(fence) { mutableStateOf<Pair<String, Boolean>?>(null) }
     LaunchedEffect(copied) {
         if (copied) {
-            delay(COPIED_FEEDBACK_MS)
+            delay(GUIDE_COPIED_FEEDBACK_MS)
             copied = false
         }
     }

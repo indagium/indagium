@@ -110,7 +110,7 @@ target.
 | Test source files | 380 Kotlin files in `src/desktopTest` (369 `*Test.kt` files) |
 | Test Kotlin lines | 101,251 |
 | Packages | 17 (`model`, `utils`, `ui`, `source`, `cases`, `ai`, `debug`, `diagram3`, `video`, `voice`, `proofread`, `update`, `singleinstance`, `capture`, `testing`, `edition`, `security`) |
-| MCP/automation tools exposed | 166: `MCP_TOOLS` (`debug/ControlServer.kt`) is the core list plus the log-format, shared-note, test-suite, test-run and issue catalogues appended at its end; tool schemas evolve with the application |
+| MCP/automation tools exposed | 167: `MCP_TOOLS` (`debug/ControlServer.kt`) is the core list plus the log-format, shared-note, test-suite, test-run and issue catalogues appended at its end; tool schemas evolve with the application |
 
 ### 2.3 Technology stack
 
@@ -6093,6 +6093,88 @@ corners, 20 dp padding, 14 sp title, scrolling body with a scrollbar, a centred 
 in `theme()`, runtime-only like `warn`), not `ok` (a preset's `seq1`, which can be purple); `ThemeSuccessContrastTest` pins ≥ 3:1
 against `bg` and `p` for every preset. `ui/TestsFormat.kt` holds the display formatting (`formatDuration`, `formatTokens`,
 `formatRunMoment`), so no screen prints raw milliseconds, token counts or run ids.
+
+### 26.16 DLT and script lane targets
+
+A lane drives an Android device or a **stream target**: a DLT TCP endpoint or a script capture configuration (§6.2.1), each with an
+optional video script and control script.
+
+**Model.** `LaneConfig.target` is a sealed `LaneTarget` (`testing/model/TestRunModel.kt`): `AndroidDevice(serial)` or
+`Stream(kind = DLT | SCRIPT, configurationId?, name, endpoint?, videoConfigurationId?, controlConfigurationId?)`. `deviceSerial` is derived
+(`""` for a stream lane) and the secondary constructor keeps every Android call site unchanged. `targetKey` (the serial,
+`dlt:<host>:<port>` or `script:<id>`) is the key for lane grouping, the busy registry and the device-sharing warnings. The run codec appends
+the target last, only for a stream lane. A run file holds ids and names, never a script path, interpreter or parameter value. A lane
+with a blank serial and no target still loads, and validation reports it.
+
+**The lane device.** The engine drives an interface, `LaneDevice` (`testing/device/LaneDevice.kt`), with a set of `LaneCapability`
+values: `SCREEN`, `TAP`, `SWIPE`, `KEYS`, `TEXT`, `LIVE_LOG`, the Android-only ones (`LAUNCH_APP`, `OPEN_URL`, `UI_TREE`, `DEVICE_STATE`,
+`SYSTEM_PANEL`, `ROTATE`, `GESTURE`, `INPUT_SEQUENCE`, `REPLAY`, the adb wait and shell abilities) and `RESET_TARGET` (stream only).
+`TestDeviceSession` has every capability but `RESET_TARGET`. A gated method throws `LaneCapabilityMissing`. Each agent tool declares
+what it `requires`, and the lane offers only the tools its device can serve, so the agent is never told about a tool it lacks.
+`LaneDeviceCapabilityTest` pins the Android tool names, their descriptors and the SHA-256 of the Android lane prompts, so the Android
+path stays byte-identical. Outcomes on a stream lane:
+
+| Use | Outcome |
+|---|---|
+| `DeviceState` check, check script, script hook or step that runs through adb shell, replay step | Refused by `validateRun` before the run starts, one error per use (at most 10 per lane, then a count) |
+| A check that needs `LIVE_LOG` when the log arrives only at the end | `ERROR` with the reason (never `FAIL`) |
+| A replay step that reaches the engine anyway | `BLOCKED` |
+| No control script / no screen / a complete-file log | Run-dialog and `validateRun` warnings, not errors |
+
+`StreamLaneSession` (`ui/StreamLaneSession.kt`) is the stream `LaneDevice`. It decides its capabilities
+(`decideStreamLaneAbilities`) once the capture is ready: the control script's `describe` (at most 15 s) gives the screen size, keys
+and reset ability; the screen is the control screenshot, else the live video's newest frame (`StreamScreenSource`), else none. It
+hands `LaneDriver` a `StreamLaneGuidance`, from which `streamLaneSystemPrompt` (`testing/run/LanePrompts.kt`) builds the
+screen, input, log and reset paragraphs. The Android `LANE_SYSTEM_PROMPT` is the same concatenation of shared pieces as before.
+`judgeTargetNote` adds one line to the judge header only when a lane drove a stream target.
+
+**Logs.** `LaneLogSource` (`testing/device/CaptureLogReader.kt`) is the lane's view of its recording: `isAvailable`, `length()`,
+`completeLength()`, `readRows`, `tagStyle`. `LaneLogWatcher` holds the wait and read loops shared by Android and stream lanes. The
+stream sources are in `testing/device/StreamLaneLogSources.kt`:
+
+- `DltLaneLogSource` decodes the growing `.dlt` with `parseDltContent` and reads only complete frames (`findDltStorageFrame`).
+- `TextProfileLaneLogSource` parses a live text log with its log format profile (§28). It prepends a CSV header and holds back a
+  record that may still continue, releasing it after 1 s of quiet.
+- `CompleteFileLaneLogSource`: a log that is written only at the end. It has no `LIVE_LOG`.
+
+`streamLaneLogKind` chooses among them. A script capture whose file starts with the DLT storage magic (checked for up to 3 s) counts
+as live DLT. `LaneTagStyle.DLT` matches the whole `ECU/APID/CTID` tag or its trailing `APID/CTID` or `CTID` (whole parts only).
+`StoredLaneLog.kt` reads a finished lane's log for comparisons and issues.
+
+**Capture and admission.** A stream lane records through `AppState.beginStreamLaneCapture` into `<run>/lanes/<lane>/capture`.
+`admitStreamCapture` (under `stateLock`) is the one admission for manual and lane starts. A lane never borrows a running capture: it
+is refused while a DLT, script or Logcat capture records, a capture is starting, or a capture reset runs. A manual stream capture is
+refused while a lane holds one (`streamLaneHoldsCapture`). The lane tab is a quiet `testLane` tab that always opens and that
+manual-only paths skip. `StreamTabControl` is the capture control core shared with the MCP `StreamDeviceTools`, which refuse a lane
+tab. A capture that ends on its own while the lane works (`ended` and `endedOnItsOwn`) fails that lane, as on Android (§26.5.2).
+
+**Scheduling.** `TestRunCoordinator` owns one `Semaphore(1)`, `streamLanePermit`, passed through `EngineDeps` into `runLaneGroups`.
+A stream group takes it before it starts, so stream lanes run one at a time across the coordinator. Android groups keep the
+`MAX_PARALLEL_DEVICES` semaphore (§26.5.1) and run beside them.
+
+**Evidence and issues.** Markers go through `StreamMarkIssue.begin` and `StreamMarkerWriter.attachScreenshot`. `lane-notes.ann` is
+written when the lane stops. The v6 stream archive of a lane is made on demand (`exportStreamLaneArchive`) when an issue attaches
+it. `IssueEnvironment.target` (appended last) names the target. A stream lane has no bug report ("Bug reports need an Android
+device.") and no step clip.
+
+**Reset.** `reset_target` (`RESET_TARGET`) runs the capture's reset script after an ASK-style confirmation. An external MCP lane gets
+a per-call "Reset once" approval. It goes through `beginCaptureReset` / `runCaptureReset`, the same path as the manual reset.
+`DltTcpCapture.allowReconnectUntil` opens a reconnect window: with no end while the reset script runs, then
+`RESET_RECONNECT_WINDOW_MS` (120 s) after it. Inside the window a dropped connection is retried every 2 s, and the new connection's
+frames are appended to the same recording with continuing ids. The tab shows "Reconnecting…" meanwhile. When the window passes,
+the capture ends with "The DLT connection did not come back after the reset." A manual capture never opens a window, so it ends on a
+drop as before (`DltTcpCaptureReconnectTest`). A script capture has no transport to retry: a log script that exits during the window
+ends the lane.
+
+**Run surfaces.** `StreamTargetCatalog` (`testing/run/StreamTargetCatalog.kt`) is the one list of the saved DLT endpoint, script
+captures and video and control scripts. The run dialog's picker, `validateRun` and the MCP tools all use it. `run_test_suite` takes a
+lane `target` (`{kind, host, port | configurationId, videoConfigurationId?, controlConfigurationId?}`) instead of `deviceSerial`, exactly
+one of the two (`debug/TestRunTargets.kt`). The read-only `list_test_targets` returns the devices, the endpoint and the
+configurations by id and name only. On a re-run, a target or script that is gone is not replaced by a default: the lane stays
+without a target and the dialog says what is missing.
+
+**Limits.** No borrowing of a running manual stream capture. One stream lane at a time. No DLT reconnect outside a lane reset. A
+complete-file log gives no live log checks. Text log tags have no trailing-part match.
 
 ---
 

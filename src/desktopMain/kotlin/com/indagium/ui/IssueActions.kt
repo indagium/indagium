@@ -14,6 +14,7 @@ import com.indagium.testing.run.AndroidBugreportCollector
 import com.indagium.testing.run.IssueDraftContext
 import com.indagium.testing.run.IssueStepClipExport
 import com.indagium.testing.run.IssueStepClipRequest
+import com.indagium.testing.run.StreamLaneArchiveExporter
 import com.indagium.testing.run.buildIssueDraft
 import com.indagium.testing.run.collectAndroidBugreport
 import com.indagium.testing.run.defaultIssueStepClipWindow
@@ -139,7 +140,12 @@ internal suspend fun AppState.attachIssueCaptureArchive(issueId: String, progres
     val laneDir = File(runDir, "lanes/${issue.source.laneId}")
     return exportIssueCaptureArchive(
         store = issueStore, issueId = issueId, run = run, runDir = runDir, liveExport = live,
-        notes = { laneNotesOf(run.id, issue.source.laneId, laneDir) }, progress = progress,
+        notes = { laneNotesOf(run.id, issue.source.laneId, laneDir) },
+        // A DLT or script lane's finished recording: the stream archive (log, video, the lane's notes with every marker).
+        streamExport = StreamLaneArchiveExporter { recording, notes, destination ->
+            exportStreamLaneArchive(recording, destination, notes, rows = null, live = false)
+        },
+        progress = progress,
     ).map { it.issue }
 }
 

@@ -1,0 +1,495 @@
+package com.indagium.testing
+
+import com.indagium.capture.DltRecordScanner
+import com.indagium.capture.StreamCaptureKind
+import com.indagium.dltStorageHeader
+import com.indagium.dltTestFrame
+import com.indagium.model.LogEntry
+import com.indagium.model.LogFieldRole
+import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogFormatProfile
+import com.indagium.model.LogLevel
+import com.indagium.model.ProfileTimestampKind
+import com.indagium.testing.device.COMPLETE_FILE_LOG_REASON
+import com.indagium.testing.device.CompleteFileLaneLogSource
+import com.indagium.testing.device.DltLaneLogSource
+import com.indagium.testing.device.LaneLogSource
+import com.indagium.testing.device.LaneTagStyle
+import com.indagium.testing.device.LogChunk
+import com.indagium.testing.device.LogRowMatcher
+import com.indagium.testing.device.StreamLaneLogKind
+import com.indagium.testing.device.TextProfileLaneLogSource
+import com.indagium.testing.device.streamLaneLogKind
+import com.indagium.testing.device.streamLaneLogSource
+import com.indagium.utils.parseLogContent
+import com.indagium.utils.parseProfileLines
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+@Suppress("MagicNumber")
+class StreamLaneLogSourcesTest {
+    @get:Rule val files = TemporaryFolder()
+
+    private fun file() = files.newFile()
+
+    // ── DLT frames ──────────────────────────────────────────────────
+
+    private fun frame(message: String, ecu: String = "ECU1", app: String = "NAV", ctx: String = "ROUT", micros: Long = 123_000): ByteArray =
+        dltStorageHeader(ecu, micros = micros) + dltTestFrame(message, appId = app, contextId = ctx)
+
+    private fun dlt(vararg parts: ByteArray): File = dltOf(parts.toList())
+
+    private fun dltOf(parts: List<ByteArray>): File = file().also { f -> f.outputStream().use { out -> parts.forEach(out::write) } }
+
+    private fun LaneLogSource.readAll(from: Long = 0L, maxBytes: Int = 1 shl 20): Pair<List<LogEntry>, Long> {
+        val entries = ArrayList<LogEntry>()
+        var offset = from
+        while (true) {
+            val chunk = readRows(offset, maxBytes, entries.size + 1)
+            entries += chunk.rows.map { it.entry }
+            if (chunk.endOffset == offset) break
+            offset = chunk.endOffset
+        }
+        return entries to offset
+    }
+
+    @Test
+    fun aDltLaneRowEqualsTheRowASavedCaptureShowsForThatFrame() {
+        val file = dlt(frame("one"), frame("two", app = "MED", ctx = "PLAY", micros = 456_000), frame("three", ecu = "ECU2"))
+        val saved = parseLogContent(file.inputStream(), fileName = file.name).entries
+
+        val rows = DltLaneLogSource(file).readRows(0L).rows
+
+        assertEquals(saved, rows.map { it.entry })
+        assertEquals(listOf("ECU1/NAV/ROUT", "ECU1/MED/PLAY", "ECU2/NAV/ROUT"), rows.map { it.entry.tag })
+        assertEquals(listOf("one", "two", "three"), rows.map { it.entry.msg })
+        assertEquals(file.length(), rows.last().endOffset)
+    }
+
+    @Test
+    fun theOffsetsChainAndReadingContinuesFromAnyRowEnd() {
+        val frames = listOf(frame("one"), frame("two"), frame("three"))
+        val file = dltOf(frames)
+        val source = DltLaneLogSource(file)
+        val rows = source.readRows(0L).rows
+        assertEquals(listOf(frames[0].size, frames[0].size + frames[1].size, frames.sumOf { it.size }).map { it.toLong() }, rows.map { it.endOffset })
+
+        val rest = source.readRows(rows[0].endOffset, firstEntryId = 10)
+        assertEquals(listOf("two", "three"), rest.rows.map { it.entry.msg })
+        assertEquals(listOf(10, 11), rest.rows.map { it.entry.id })
+        assertEquals(file.length(), rest.endOffset)
+        assertTrue(source.readRows(rest.endOffset).rows.isEmpty())
+        assertEquals(LogChunk(emptyList(), 999L), source.readRows(999L))
+    }
+
+    @Test
+    fun aSmallWindowReturnsWholeFramesAndTheChunksAddUpToTheFile() {
+        val frames = (1..6).map { frame("message number $it") }
+        val file = dltOf(frames)
+        val source = DltLaneLogSource(file)
+        val first = source.readRows(0L, maxBytes = frames[0].size + 1)
+        // A chunk stops starting frames at maxBytes: the second frame starts inside the window, the third does not.
+        assertEquals(listOf("message number 1", "message number 2"), first.rows.map { it.entry.msg })
+        val (all, end) = source.readAll(maxBytes = 1)
+        assertEquals((1..6).map { "message number $it" }, all.map { it.msg })
+        assertEquals((1..6).toList(), all.map { it.id })
+        assertEquals(file.length(), end)
+    }
+
+    @Test
+    fun aFrameCutAtTheEndOfTheFileIsNotReturnedUntilItIsWhole() {
+        val first = frame("first")
+        val second = frame("second")
+        val file = dlt(first, second.copyOf(second.size - 3))
+        val source = DltLaneLogSource(file)
+
+        val partial = source.readRows(0L)
+        assertEquals(listOf("first"), partial.rows.map { it.entry.msg })
+        assertEquals(first.size.toLong(), partial.endOffset)
+        assertTrue(source.readRows(partial.endOffset).rows.isEmpty())
+        assertEquals(first.size.toLong(), source.readRows(partial.endOffset).endOffset)
+
+        file.appendBytes(second.copyOfRange(second.size - 3, second.size))
+        val rest = source.readRows(partial.endOffset)
+        assertEquals(listOf("second"), rest.rows.map { it.entry.msg })
+        assertEquals(file.length(), rest.endOffset)
+    }
+
+    @Test
+    fun aCutInsideTheMagicOrTheHeaderWaitsForTheRestOfTheFrame() {
+        val first = frame("first")
+        val second = frame("second")
+        for (keep in listOf(1, 3, 4, 16, 19, 20)) {
+            val file = dlt(first, second.copyOf(keep))
+            val source = DltLaneLogSource(file)
+            val partial = source.readRows(0L)
+            assertEquals(listOf("first"), partial.rows.map { it.entry.msg }, "cut at $keep")
+            assertTrue(partial.endOffset in first.size.toLong()..first.size.toLong() + 3, "cut at $keep, offset ${partial.endOffset}")
+            file.appendBytes(second.copyOfRange(keep, second.size))
+            assertEquals(listOf("second"), source.readRows(partial.endOffset).rows.map { it.entry.msg }, "cut at $keep")
+        }
+    }
+
+    @Test
+    fun bytesBetweenFramesThatAreNotAFrameAreSkippedWithoutARow() {
+        val first = frame("first")
+        val second = frame("second")
+        // A near-miss of the magic, then a storage header whose frame is version 2 (rejected by the decoder), then plain junk.
+        val nearMiss = byteArrayOf(1, 2, 3, 'D'.code.toByte(), 'L'.code.toByte(), 'T'.code.toByte(), 9, 8)
+        val invalid = dltStorageHeader("ECU1") + byteArrayOf(0x40, 1, 0, 20) + ByteArray(8) { 7 }
+        val file = dlt(byteArrayOf(5, 5, 5), first, nearMiss, invalid, second, byteArrayOf(0, 0))
+        val source = DltLaneLogSource(file)
+
+        val chunk = source.readRows(0L)
+        assertEquals(listOf("first", "second"), chunk.rows.map { it.entry.msg })
+        assertEquals(listOf(1, 2), chunk.rows.map { it.entry.id })
+        assertEquals(3L + first.size, chunk.rows[0].endOffset)
+        assertEquals(3L + first.size + nearMiss.size + invalid.size + second.size, chunk.rows[1].endOffset)
+        assertTrue(chunk.endOffset >= chunk.rows[1].endOffset)
+    }
+
+    @Test
+    fun theLaneFindsTheSameFramesTheRecordScannerIndexes() {
+        val file = dlt(
+            byteArrayOf(5, 5), frame("a"), byteArrayOf(1, 'D'.code.toByte(), 'L'.code.toByte()), frame("b"),
+            dltStorageHeader("ECU1") + byteArrayOf(0x40, 1, 0, 20) + ByteArray(8) { 7 }, frame("c"), frame("d").copyOf(25),
+        )
+        val index = DltRecordScanner.scan(file)
+        val rows = DltLaneLogSource(file).readRows(0L).rows
+        assertEquals(index.size, rows.size)
+        assertEquals((0 until index.size).map { index.record(it).byteEnd }, rows.map { it.endOffset })
+    }
+
+    @Test
+    fun aMissingOrEmptyDltFileHasNoRows() {
+        val source = DltLaneLogSource(File(files.root, "missing.dlt"))
+        assertFalse(source.isAvailable)
+        assertEquals(0L, source.length())
+        assertEquals(LogChunk(emptyList(), 0L), source.readRows(0L))
+        assertEquals(LaneTagStyle.DLT, source.tagStyle)
+        assertEquals(LogChunk(emptyList(), 0L), DltLaneLogSource(dlt()).readRows(0L))
+    }
+
+    // ── Text recordings ─────────────────────────────────────────────
+
+    private val singleLine = LogFormatProfile(
+        id = "lane-single", name = "Single line", engine = LogFormatEngine.REGEX,
+        regexPattern = "^(\\S+) ([A-Z]+) (\\S+): (.*)$",
+        fieldMappings = mapOf(
+            LogFieldRole.TIMESTAMP to "1", LogFieldRole.SEVERITY to "2", LogFieldRole.COMPONENT to "3", LogFieldRole.MESSAGE to "4",
+        ),
+        timestampKind = ProfileTimestampKind.ISO_8601,
+        joinUnmatchedLines = false,
+    )
+
+    private val multiLine = singleLine.copy(
+        id = "lane-multi", regexPattern = "(?s)^(\\S+) ([A-Z]+) (\\S+): (.*)$", multilineStartPattern = "^\\d{4}-", joinUnmatchedLines = true,
+    )
+
+    private val csv = LogFormatProfile(
+        id = "lane-csv", name = "CSV", engine = LogFormatEngine.CSV,
+        fieldMappings = mapOf(LogFieldRole.TIMESTAMP to "time", LogFieldRole.SEVERITY to "level", LogFieldRole.MESSAGE to "message"),
+        timestampKind = ProfileTimestampKind.ISO_8601,
+    )
+
+    private fun line(second: Int, message: String, tag: String = "net") = "2024-03-01T10:00:%02dZ INFO $tag: $message".format(second)
+
+    private fun text(
+        file: File,
+        profile: LogFormatProfile,
+        recording: Boolean = true,
+        quietReleaseMs: Long = 1_000L,
+        sinceWriteMs: Long = 10L,
+    ) = TextProfileLaneLogSource(file, profile, { recording }, quietReleaseMs) { file.lastModified() + sinceWriteMs }
+
+    @Test
+    fun aTextLaneRowEqualsTheRowTheLiveTabShowsAndAPartialLastLineWaits() {
+        val file = file().also { it.writeText(line(1, "one") + "\n" + line(2, "two") + "\n" + line(3, "thr")) }
+        val source = text(file, singleLine)
+
+        val first = source.readRows(0L)
+        val expected = parseProfileLines(listOf(line(1, "one"), line(2, "two")), singleLine).entries
+        assertEquals(expected, first.rows.map { it.entry })
+        assertEquals(listOf("net", "net"), first.rows.map { it.entry.tag })
+        assertEquals((line(1, "one") + "\n" + line(2, "two") + "\n").length.toLong(), first.endOffset)
+        assertTrue(source.readRows(first.endOffset).rows.isEmpty())
+        assertEquals(first.endOffset, source.readRows(first.endOffset).endOffset)
+
+        file.appendText("ee\n")
+        val rest = source.readRows(first.endOffset, firstEntryId = 3)
+        assertEquals(listOf("three"), rest.rows.map { it.entry.msg })
+        assertEquals(listOf(3), rest.rows.map { it.entry.id })
+        assertEquals(file.length(), rest.endOffset)
+        assertEquals(LaneTagStyle.LOGCAT, source.tagStyle)
+    }
+
+    @Test
+    fun anUnterminatedLastLineCountsOnlyOnceTheCaptureHasEnded() {
+        val file = file().also { it.writeText(line(1, "one") + "\n" + line(2, "tail")) }
+        assertEquals(listOf("one"), text(file, singleLine, recording = true).readRows(0L).rows.map { it.entry.msg })
+        val ended = text(file, singleLine, recording = false).readRows(0L)
+        assertEquals(listOf("one", "tail"), ended.rows.map { it.entry.msg })
+        assertEquals(file.length(), ended.endOffset)
+    }
+
+    @Test
+    fun lineEndingsAndAByteOrderMarkDoNotChangeTheOffsets() {
+        val rows = listOf(line(1, "one") + "\r\n", line(2, "two") + "\r", line(3, "three") + "\n")
+        val file = file().also { it.writeBytes(("﻿" + rows.joinToString("")).toByteArray()) }
+        val chunk = text(file, singleLine, recording = false).readRows(0L)
+        assertEquals(listOf("one", "two", "three"), chunk.rows.map { it.entry.msg })
+        var offset = 3L
+        assertEquals(rows.map { offset += it.length; offset }, chunk.rows.map { it.endOffset })
+    }
+
+    @Test
+    fun aCsvHeaderIsNeverARowAndAReadFromAnOffsetStillMapsTheColumns() {
+        val header = "time,level,message,trace\n"
+        val rows = listOf("2024-01-01T00:00:00Z,INFO,first,t-a\n", "2024-01-01T00:00:01Z,WARN,second,t-b\n", "2024-01-01T00:00:02Z,ERROR,third,t-c\n")
+        val file = file().also { it.writeText(header + rows.joinToString("")) }
+        val source = text(file, csv)
+
+        val all = source.readRows(0L)
+        assertEquals(listOf("first", "second", "third"), all.rows.map { it.entry.msg })
+        assertEquals(listOf(LogLevel.I, LogLevel.W, LogLevel.E), all.rows.map { it.entry.level })
+
+        val fromSecond = source.readRows(header.length.toLong() + rows[0].length)
+        assertEquals(listOf("second", "third"), fromSecond.rows.map { it.entry.msg })
+        assertEquals(listOf(LogLevel.W, LogLevel.E), fromSecond.rows.map { it.entry.level })
+        // An offset inside the header starts after it; an offset at 0 of a header with no newline yet has nothing to read.
+        assertEquals(all.rows.map { it.entry }, source.readRows(3L).rows.map { it.entry })
+        val unfinished = file().also { it.writeText("time,level,mess") }
+        assertEquals(LogChunk(emptyList(), 0L), text(unfinished, csv).readRows(0L))
+    }
+
+    @Test
+    fun aQuotedCsvRecordAcrossLinesIsOneRowAndIsHeldUntilItsEndIsKnown() {
+        val header = "time,level,message\n"
+        val open = "2024-01-01T00:00:00Z,INFO,\"first line\n"
+        val file = file().also { it.writeText(header + "2024-01-01T00:00:00Z,INFO,plain\n" + open) }
+        val source = text(file, csv)
+
+        val chunk = source.readRows(0L)
+        assertEquals(listOf("plain"), chunk.rows.map { it.entry.msg })
+        assertEquals((header + "2024-01-01T00:00:00Z,INFO,plain\n").length.toLong(), chunk.endOffset)
+
+        // Its last line arrives: it spans lines, so it is still held until a record after it shows it is closed.
+        file.appendText("second line\"\n")
+        val stillHeld = source.readRows(chunk.endOffset)
+        assertTrue(stillHeld.rows.isEmpty())
+        assertEquals(chunk.endOffset, stillHeld.endOffset)
+
+        file.appendText("2024-01-01T00:00:03Z,INFO,after\n")
+        val rest = source.readRows(chunk.endOffset)
+        assertEquals(listOf("first line\nsecond line", "after"), rest.rows.map { it.entry.msg })
+        assertEquals(file.length(), rest.endOffset)
+    }
+
+    @Test
+    fun theLastRecordOfAMultiLineProfileIsHeldBackWhileRecordingAndReleasedWhenItStops() {
+        val head = line(1, "crash") + "\n" + "\tat a.b.C(C.java:1)\n"
+        val file = file().also { it.writeText(line(0, "boot") + "\n" + head) }
+
+        val recording = text(file, multiLine, recording = true).readRows(0L)
+        assertEquals(listOf("boot"), recording.rows.map { it.entry.msg })
+        assertEquals((line(0, "boot") + "\n").length.toLong(), recording.endOffset)
+
+        // More of the same record arrives: still held, and the next read picks it up whole from its first line.
+        file.appendText("\tat a.b.D(D.java:2)\n")
+        val stillHeld = text(file, multiLine, recording = true).readRows(recording.endOffset)
+        assertTrue(stillHeld.rows.isEmpty())
+        assertEquals(recording.endOffset, stillHeld.endOffset)
+
+        // The next record's first line closes it.
+        file.appendText(line(2, "next") + "\n")
+        val closed = text(file, multiLine, recording = true).readRows(recording.endOffset)
+        assertEquals(listOf("crash\n\tat a.b.C(C.java:1)\n\tat a.b.D(D.java:2)"), closed.rows.map { it.entry.msg.trimEnd() })
+        assertEquals((head + "\tat a.b.D(D.java:2)\n").length.toLong() + (line(0, "boot") + "\n").length, closed.endOffset)
+
+        // The capture ended: the last record is complete at the end of the file.
+        val ended = text(file, multiLine, recording = false).readRows(closed.endOffset)
+        assertEquals(listOf("next"), ended.rows.map { it.entry.msg })
+        assertEquals(file.length(), ended.endOffset)
+    }
+
+    @Test
+    fun aHeldRecordIsReleasedOnceTheFileHasBeenQuietForAWhile() {
+        val file = file().also { it.writeText(line(0, "boot") + "\n" + line(1, "last") + "\n") }
+        assertEquals(listOf("boot"), text(file, multiLine, sinceWriteMs = 999L).readRows(0L).rows.map { it.entry.msg })
+        val quiet = text(file, multiLine, sinceWriteMs = 1_000L).readRows(0L)
+        assertEquals(listOf("boot", "last"), quiet.rows.map { it.entry.msg })
+        assertEquals(file.length(), quiet.endOffset)
+    }
+
+    @Test
+    fun aSingleLineProfileShowsItsLastCompleteLineAtOnce() {
+        val file = file().also { it.writeText(line(1, "one") + "\n" + line(2, "two") + "\n") }
+        assertEquals(listOf("one", "two"), text(file, singleLine).readRows(0L).rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun aSmallWindowReturnsWholeLinesAndALongLineStillMovesOn() {
+        val lines = (1..4).map { line(it, "row $it") + "\n" }
+        val file = file().also { it.writeText(lines.joinToString("")) }
+        val source = text(file, singleLine)
+        val chunk = source.readRows(0L, maxBytes = lines[0].length * 2 + 3)
+        assertEquals(listOf("row 1", "row 2"), chunk.rows.map { it.entry.msg })
+        assertEquals(lines[0].length * 2L, chunk.endOffset)
+        val (all, end) = source.readAll(maxBytes = lines[0].length + 3)
+        assertEquals(listOf("row 1", "row 2", "row 3", "row 4"), all.map { it.msg })
+        assertEquals(file.length(), end)
+    }
+
+    @Test
+    fun aLogcatProfileReadsOneRowPerLineLikeTheLogcatReader() {
+        val logcat = LogFormatProfile(id = "android-logcat", name = "Logcat", engine = LogFormatEngine.LOGCAT)
+        val file = file().also {
+            it.writeText("--------- beginning of main\n\n" + logRow("one") + logRow("two", tag = "Net") + logRow("pa").dropLast(1))
+        }
+        val chunk = text(file, logcat).readRows(0L)
+        assertEquals(listOf("one", "two"), chunk.rows.map { it.entry.msg })
+        assertEquals(listOf("App", "Net"), chunk.rows.map { it.entry.tag })
+        assertEquals(file.length() - (logRow("pa").length - 1).toLong(), chunk.endOffset)
+        assertEquals(chunk.rows[1].endOffset, chunk.endOffset)
+    }
+
+    // ── Complete files and the factory ──────────────────────────────
+
+    @Test
+    fun aCompleteFileLogHasNoRowsAndIsNotAvailable() {
+        val source = CompleteFileLaneLogSource()
+        assertFalse(source.isAvailable)
+        assertEquals(0L, source.length())
+        assertEquals(LogChunk(emptyList(), 42L), source.readRows(42L))
+        assertTrue(COMPLETE_FILE_LOG_REASON.contains("complete file"))
+    }
+
+    @Test
+    fun theKindMirrorsWhatEachStreamCaptureRecords() {
+        val dltProfile = LogFormatProfile(id = "automotive-dlt", name = "DLT", engine = LogFormatEngine.DLT)
+        val json = LogFormatProfile(id = "meta", name = "Meta", engine = LogFormatEngine.METADATA_JSON)
+        assertEquals(StreamLaneLogKind.Dlt, streamLaneLogKind(StreamCaptureKind.DLT_TCP, dltProfile))
+        assertEquals(StreamLaneLogKind.CompleteFile, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile))
+        assertEquals(StreamLaneLogKind.CompleteFile, streamLaneLogKind(StreamCaptureKind.SCRIPT, json))
+        assertEquals(StreamLaneLogKind.Text(singleLine), streamLaneLogKind(StreamCaptureKind.SCRIPT, singleLine))
+        assertEquals(StreamLaneLogKind.Text(csv), streamLaneLogKind(StreamCaptureKind.SCRIPT, csv, dlt(frame("x"))))
+
+        // A script's DLT file that starts with the storage magic is live frames; any other start stays a complete file.
+        assertEquals(StreamLaneLogKind.Dlt, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, dlt(frame("x"))))
+        assertEquals(StreamLaneLogKind.CompleteFile, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, dlt(dltTestFrame("raw"))))
+        assertEquals(StreamLaneLogKind.CompleteFile, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, dlt()))
+        assertEquals(StreamLaneLogKind.CompleteFile, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, File(files.root, "nope.dlt")))
+    }
+
+    @Test
+    fun theFactoryBuildsTheSourceOfEachKind() {
+        val file = dlt(frame("x"))
+        assertIs<DltLaneLogSource>(streamLaneLogSource(StreamLaneLogKind.Dlt, file) { true })
+        assertIs<TextProfileLaneLogSource>(streamLaneLogSource(StreamLaneLogKind.Text(singleLine), file) { true })
+        assertIs<CompleteFileLaneLogSource>(streamLaneLogSource(StreamLaneLogKind.CompleteFile, file) { true })
+    }
+
+    // ── Matching a DLT tag ──────────────────────────────────────────
+
+    private fun entry(tag: String, msg: String = "m") = LogEntry(1, "10:00:00.000", LogLevel.I, tag, msg)
+
+    private fun matches(filter: String, rowTag: String, style: LaneTagStyle = LaneTagStyle.DLT) = LogRowMatcher(null, filter, style).matches(entry(rowTag))
+
+    @Test
+    fun aDltTagMatchesTheWholeTagOrATrailingPartIgnoringCase() {
+        val row = "ECU1/NAV/ROUT"
+        assertTrue(matches("ECU1/NAV/ROUT", row))
+        assertTrue(matches("ecu1/nav/rout", row))
+        assertTrue(matches("NAV/ROUT", row))
+        assertTrue(matches("rout", row))
+        assertFalse(matches("ECU1/NAV", row), "a leading part is not a trailing part")
+        assertFalse(matches("NAV", row))
+        assertFalse(matches("OUT", row), "the parts are whole: OUT is not ROUT")
+        assertFalse(matches("TID", "ECU1/APID/CTID"))
+        assertFalse(matches("ECU1/NAV/ROUT/X", row))
+    }
+
+    @Test
+    fun aDltTagWithEmptyPartsMatchesTheTrailingPartsThatAreThere() {
+        // The decoder leaves an empty part out: no ECU, no context, or none of the three.
+        assertTrue(matches("APID/CTID", "APID/CTID"))
+        assertTrue(matches("CTID", "APID/CTID"))
+        assertTrue(matches("APID", "ECU1/APID"))
+        assertFalse(matches("CTID", "ECU1/APID"))
+        assertTrue(matches("DLT", "DLT"))
+        // A tag that does carry an empty part still ends with the trailing parts.
+        assertTrue(matches("CTID", "ECU1//CTID"))
+        assertTrue(matches("ECU1//CTID", "ECU1//CTID"))
+        assertFalse(matches("ECU1/CTID", "ECU1//CTID"))
+    }
+
+    @Test
+    fun aFilterWithAnEmptyPartOrASlashAtAnEndMatchesNothingExtra() {
+        val row = "ECU1/NAV/ROUT"
+        assertFalse(matches("/ROUT", row))
+        assertFalse(matches("NAV/", row))
+        assertFalse(matches("/", row))
+        assertFalse(matches("NAV//ROUT", row))
+        assertFalse(matches("", row))
+        assertTrue(matches("/ROUT", "/ROUT"), "the whole tag still equals itself")
+        assertTrue(matches("", ""))
+    }
+
+    @Test
+    fun aLogcatTagIsStillComparedAsAWholeEvenWithASlash() {
+        assertTrue(matches("a/b", "A/B", LaneTagStyle.LOGCAT))
+        assertFalse(matches("b", "a/b", LaneTagStyle.LOGCAT))
+        assertFalse(matches("ROUT", "ECU1/NAV/ROUT", LaneTagStyle.LOGCAT))
+        assertTrue(LogRowMatcher(null, "ROUT").matches(entry("rout")))
+        assertFalse(LogRowMatcher(null, "ROUT").matches(entry("ECU1/NAV/ROUT")))
+    }
+
+    @Test
+    fun theMatcherStillAppliesTheMessageRegexToADltRow() {
+        val matcher = LogRowMatcher("button (A|B)", "NAV/ROUT", LaneTagStyle.DLT)
+        assertTrue(matcher.matches(entry("ECU1/NAV/ROUT", "button A pressed")))
+        assertFalse(matcher.matches(entry("ECU1/NAV/ROUT", "button C pressed")))
+        assertFalse(matcher.matches(entry("ECU1/MED/PLAY", "button A pressed")))
+    }
+
+    // ── Where a marker may land ─────────────────────────────────────
+
+    @Test
+    fun aDltMarkerLandsAfterTheLastWholeFrameNeverInsideOne() {
+        val first = frame("one")
+        val second = frame("two")
+        val third = frame("three")
+        val file = file().also { it.writeBytes(first + second + third.copyOf(third.size - 5)) }
+        val source = DltLaneLogSource(file)
+        assertEquals((first.size + second.size).toLong(), source.completeLength())
+
+        file.appendBytes(third.copyOfRange(third.size - 5, third.size))
+        assertEquals((first.size + second.size + third.size).toLong(), source.completeLength())
+        assertEquals(source.length(), source.completeLength())
+
+        assertEquals(0L, DltLaneLogSource(file()).completeLength())
+        assertEquals(0L, DltLaneLogSource(File(files.root, "missing.dlt")).completeLength())
+    }
+
+    @Test
+    fun aTextMarkerLandsAfterTheLastCompleteLineWhileRecordingAndAtTheEndOnceItStopped() {
+        val file = file().also { it.writeText("one\ntwo\nthr") }
+        assertEquals("one\ntwo\n".length.toLong(), text(file, singleLine).completeLength())
+
+        file.appendText("ee\n")
+        assertEquals(file.length(), text(file, singleLine).completeLength())
+
+        file.appendText("half\r")
+        assertEquals("one\ntwo\nthree\n".length.toLong(), text(file, singleLine).completeLength(), "a CR may be half of a CRLF")
+        assertEquals(file.length(), text(file, singleLine, recording = false).completeLength(), "a stopped capture wrote all it ever will")
+
+        assertEquals(0L, text(file().also { it.writeText("only a part") }, singleLine).completeLength())
+        assertEquals(0L, text(file(), singleLine).completeLength())
+    }
+}

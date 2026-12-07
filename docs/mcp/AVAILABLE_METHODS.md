@@ -578,10 +578,27 @@ each judge run closed by a `judge_finished` line with its timing breakdown (and 
 over the Codex process an earlier judge of its lane had started). The run report identifies unresolved judgment separately from
 deterministic failures and retains ordered evidence paths; capture timestamps are in judge evidence and transcript records.
 
+**DLT and script targets.** A lane's `target` is `{ "kind": "dlt", "host", "port" }` or `{ "kind": "script",
+"configurationId" }`, either with optional `videoConfigurationId` and `controlConfigurationId` (ids from
+`list_test_targets`; an MCP call does not inherit the capture launcher's current video and control choices). The lane
+starts its own capture of that target and never borrows a running one. Only one DLT or script lane runs at a time;
+Android lanes stay parallel. What the agent is offered follows what the target has: the control script's screenshot
+and input (else the live video's newest frame, else no screen) and the log. Android-only features (device-state checks,
+replay steps, scripts that run through adb shell) are refused before the run starts. Log checks on a capture whose log
+is a complete file report `ERROR`. A case may allow `reset_target`, which runs the target's reset script after a
+per-call approval; a DLT lane reconnects for up to 120 s after it. Issues from such a lane have no bug report and no step
+clip. The run file keeps the target's id and name only.
+
+- `list_test_targets` (no arguments, read-only) — what a lane can drive: `devices` (`serial`, `model`, `state`; with
+  `devicesError` when adb could not be asked), `dlt` (the saved endpoint `{ host, port }`, or null), `scripts`
+  (`configurationId`, `name`, `logProfile`), `videos` and `controls` (`id`, `name`). Ids and names only: never a script
+  path, interpreter or parameter value.
 - `run_test_suite` (`suiteId`, `lanes`; optional `caseIds`, `repeat` 1/3/5, `caseToolCallLimit`
   1..500, `evidence` `{ video, screenshots, logcat, transcript }`, `judgeProfileId` and `judgeMode`
   `off`|`failures_only`|`every_step`, `judgeInconclusivePolicy` `block`|`keep_agent_pass`, `judgeModel`, `judgeReasoningEffort`, `capture`, `openLaneTabs`) — each lane is
-  `{ "profileId": <AI profile id or "external">, "deviceSerial": ..., "model"?, "reasoningEffort"? }`. `model` and
+  `{ "profileId": <AI profile id or "external">, "deviceSerial": ..., "model"?, "reasoningEffort"? }`, or with
+  `"target"` instead of `"deviceSerial"` for a DLT or script capture (exactly one of the two; see `list_test_targets`
+  and *DLT and script targets* below). `model` and
   `reasoningEffort` override the profile's own model and effort for that lane only (an empty `reasoningEffort` asks
   for the model's default; `low`/`medium`/`high` for OpenAI-compatible, OpenAI and Anthropic profiles, also
   `xhigh`/`max` for Claude Code, free-form for Codex whose levels depend on the model; refused for an `"external"`

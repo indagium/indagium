@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.testing.model.HookItem
 import com.indagium.testing.model.RESERVED_SCRIPT_TOOL_NAMES
+import com.indagium.testing.model.STREAM_RESET_TOOL_NAME
 import com.indagium.testing.model.ScriptParam
 import com.indagium.testing.model.ScriptParamType
 import com.indagium.testing.model.ScriptPermission
@@ -313,6 +314,13 @@ internal fun ParamsEditor(scriptId: String, params: List<ScriptParam>, enabled: 
 
 // ── Allowed tools ────────────────────────────────────────────────────
 
+/** The text beside an allowed-tools checkbox: the tool's name, a plain label for the DLT/script reset tool, or a note for a tool that no longer exists. */
+internal fun allowedToolLabel(name: String, missing: Boolean): String = when {
+    missing -> "$name (missing)"
+    name == STREAM_RESET_TOOL_NAME -> "Reset target (DLT/script lanes)"
+    else -> name
+}
+
 /** The lane tools an agent may use in a case: all of them (null) or an explicit checklist. */
 @Composable
 internal fun AllowedToolsEditor(allowed: Set<String>?, enabled: Boolean, onChange: (Set<String>?) -> StoreResult<*>) {
@@ -320,7 +328,7 @@ internal fun AllowedToolsEditor(allowed: Set<String>?, enabled: Boolean, onChang
     val library = LocalTestsUi.current.library
     var error by remember { mutableStateOf<String?>(null) }
     val scriptTools = library.scripts.filter { it.permission != ScriptPermission.SETUP_TEARDOWN_ONLY }.map { it.toolName }
-    val tools = RESERVED_SCRIPT_TOOL_NAMES.toList() + scriptTools
+    val tools = RESERVED_SCRIPT_TOOL_NAMES.toList() + STREAM_RESET_TOOL_NAME + scriptTools
     val apply: (Set<String>?) -> Unit = { error = onChange(it).userMessage() }
     TestsSectionTitle("Allowed tools")
     CheckRow(checked = allowed == null, onToggle = { apply(if (allowed == null) tools.toSet() else null) }, enabled = enabled) {
@@ -341,7 +349,7 @@ internal fun AllowedToolsEditor(allowed: Set<String>?, enabled: Boolean, onChang
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     CompactCheckBox(on, onToggle = { apply(if (on) allowed - name else allowed + name) }, enabled = enabled)
-                    AppText(if (name in extra) "$name (missing)" else name, color = tc.ts, fontSize = 11.sp, fontFamily = MONO)
+                    AppText(allowedToolLabel(name, name in extra), color = tc.ts, fontSize = 11.sp, fontFamily = MONO)
                 }
             }
         }

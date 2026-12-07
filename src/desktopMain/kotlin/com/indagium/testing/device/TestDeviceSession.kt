@@ -35,10 +35,10 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
-// One device lane of an AI test run. It records through a [LaneCapture] (production: a real capture controller, with or
-// without a live tab, see ui/LaneCaptures.kt; the engine tests: a standalone CaptureRecorder in the lane's folder) and drives
-// the device through adb alone. This class touches no AppState and none of its locks: the capture implementation owns every
-// UI-side concern. A serial the live capture (or another lane) holds is refused when the capture is opened.
+// One Android device lane of an AI test run, and the one [LaneDevice] with every capability. It records through a [LaneCapture]
+// (production: a real capture controller, with or without a live tab, see ui/LaneCaptures.kt; the engine tests: a standalone
+// CaptureRecorder in the lane's folder) and drives the device through adb alone. This class touches no AppState and none of its
+// locks: the capture implementation owns every UI-side concern. A serial the live capture (or another lane) holds is refused when the capture is opened.
 //
 // Coordinates the agent uses (tap, swipe, UI-tree bounds) are in the pixel space of the LAST screenshot it was
 // given; the session maps them onto physical device pixels with the same rule device_tap uses.
@@ -55,7 +55,6 @@ private const val LAUNCH_TIMEOUT_SECONDS = 10L
 private const val MAX_SEQUENCE_ACTIONS = 8
 private const val MAX_SEQUENCE_DELAY_MS = 2_000L
 private const val MAX_SEQUENCE_ACTION_DELAY_MS = 1_000L
-private const val MAX_UI_TREE_READ_TIMEOUT_MS = 2_000L
 private const val NANOS_PER_MILLISECOND = 1_000_000L
 
 private const val DEVICE_READY_POLL_INTERVAL_MS = 500L
@@ -170,12 +169,6 @@ internal sealed interface UiTreeRead {
 private const val DEVICE_STATE_TIMEOUT_SECONDS = 8L
 private const val DEVICE_READY_PROBE_TIMEOUT_SECONDS = 3L
 private const val ADB_ERROR_MESSAGE_MAX_CHARS = 500
-private const val LOG_POLL_INTERVAL_MS = 100L
-private const val MAX_LOG_WAIT_MS = 10 * 60 * 1000L
-private const val DEFAULT_LOG_READ_ROWS = 100
-private const val MAX_LOG_READ_ROWS = 500
-private const val MAX_LOG_SCAN_BYTES = 16L * 1024 * 1024
-private const val DEFAULT_SWIPE_MS = 350
 private const val MAX_REPLAY_ACTIONS = 100
 private const val MAX_REPLAY_DELAY_MS = 10_000L
 private const val LIVE_CAPTURE_REFUSAL = "is held by the live capture in the main window; stop that capture or choose another device."
@@ -237,11 +230,12 @@ internal sealed interface LogAbsentResult {
 
 internal class TestDeviceSession private constructor(
     val serial: String,
-    val laneDir: File,
+    override val laneDir: File,
     private val tools: CaptureTools,
-    val capture: LaneCapture,
-) {
-    private val logReader = CaptureLogReader(capture.readLogFile)
+    override val capture: LaneCapture,
+) : LaneDevice {
+    // The wait and read loops keep the file the capture handed out when the lane opened (a borrowed capture's live source)...
+    private val logWatcher = LaneLogWatcher(LogcatLaneLogSource(capture.readLogFile), { capture.isRecording }, { logMarker() })
     private val inputLock = Mutex()
     private val rotationRestore = AtomicReference<RotationRestore?>(null)
 
@@ -257,18 +251,22 @@ internal class TestDeviceSession private constructor(
         lastKnownBootId = readBootId()
     }
 
-    val logFile: File get() = capture.logFile
+    /** An Android device drives every capability. */
+    override val capabilities: Set<LaneCapability> = ANDROID_LANE_CAPABILITIES
+
+    override val targetLabel: String get() = serial
+
+    override val scriptDeviceId: String get() = serial
+
+    override val supportedKeys: List<String> = DEVICE_KEY_CODES.keys.toList()
 
     /** Live source while a manual capture is borrowed; otherwise the lane's own file. */
     internal val readLogFile: File get() = capture.readLogFile
 
-    /** False once log recording ended (for example a fatal storage failure); recoverable device loss keeps it active. */
-    val isRecording: Boolean get() = capture.isRecording
+    // ...while evidence (a judge's log slice) reads whatever [LaneCapture.readLogFile] is at that moment, as it always did.
+    override val logSource: LaneLogSource get() = LogcatLaneLogSource(capture.readLogFile)
 
-    /** The recorder's own diagnostics (video start failures, adb stderr lines), for a run report. */
-    val diagnostics: List<String> get() = capture.diagnostics
-
-    fun adbTarget(): AdbScriptTarget = AdbScriptTarget(tools, serial)
+    override fun adbTarget(): AdbScriptTarget = AdbScriptTarget(tools, serial)
 
     /**
      * How a device-state check reads a property of the device (see DeviceState.kt). The default runs one bounded `adb shell` per key;
@@ -277,16 +275,16 @@ internal class TestDeviceSession private constructor(
     @Volatile
     internal var deviceStateReader: DeviceStateReader = AdbDeviceStateReader { command -> deviceShell(command) }
 
-    suspend fun readDeviceState(key: String): DeviceStateReading = deviceStateReader.read(key)
+    override suspend fun readDeviceState(key: String): DeviceStateReading = deviceStateReader.read(key)
 
     /**
      * Wait for this lane's original adb serial to be authorized, shell-responsive and fully booted.
      * Any adb or process failure means "not reachable yet": keep polling until the deadline.
      */
     @Suppress("TooGenericExceptionCaught")
-    suspend fun waitForDeviceReady(
+    override suspend fun waitForDeviceReady(
         timeoutMs: Long,
-        onProgress: (Map<String, Any?>) -> Unit = {},
+        onProgress: (Map<String, Any?>) -> Unit,
     ): Map<String, Any?> {
         val wait = DeviceReadyWait(serial, timeoutMs, lastKnownBootId)
         while (System.nanoTime() < wait.deadline) {
@@ -400,7 +398,7 @@ internal class TestDeviceSession private constructor(
 
     // ── Screen ───────────────────────────────────────────────────────
 
-    suspend fun screenshot(): SessionScreenshot {
+    override suspend fun screenshot(): SessionScreenshot {
         // readScreen waits on adb's blocking process API. Moving that wait to IO alone does not
         // make a coroutine deadline interrupt it, so use runInterruptible at the blocking edge.
         val png = runInterruptible(Dispatchers.IO) { capture.readScreen() }
@@ -415,13 +413,13 @@ internal class TestDeviceSession private constructor(
 
     // ── Input ────────────────────────────────────────────────────────
 
-    suspend fun tap(x: Int, y: Int): GestureResult {
+    override suspend fun tap(x: Int, y: Int): GestureResult {
         val (deviceX, deviceY) = mapDisplayedScreenCoordinatesToDevice(x, y, currentSpace())
         runInput(listOf("input", "tap", deviceX.toString(), deviceY.toString()))
         return GestureResult(listOf(x, y), listOf(deviceX, deviceY))
     }
 
-    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = DEFAULT_SWIPE_MS): GestureResult {
+    override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): GestureResult {
         val current = currentSpace()
         requireDeviceSwipe(x1, y1, x2, y2, durationMs, current.imageWidth, current.imageHeight)
         val (deviceX1, deviceY1) = mapDisplayedScreenCoordinatesToDevice(x1, y1, current)
@@ -430,7 +428,7 @@ internal class TestDeviceSession private constructor(
         return GestureResult(listOf(x1, y1, x2, y2), listOf(deviceX1, deviceY1, deviceX2, deviceY2))
     }
 
-    suspend fun pressKey(key: String): String {
+    override suspend fun pressKey(key: String): String {
         val name = key.trim().uppercase()
         val keyCode = DEVICE_KEY_CODES[name] ?: throw IllegalArgumentException("Supported keys are ${DEVICE_KEY_CODES.keys.joinToString(", ")}")
         runInput(listOf("input", "keyevent", keyCode))
@@ -438,7 +436,7 @@ internal class TestDeviceSession private constructor(
     }
 
     /** Opens the notification shade or quick settings, or closes them, with `cmd statusbar`. */
-    suspend fun openSystemPanel(panel: SystemPanel) {
+    override suspend fun openSystemPanel(panel: SystemPanel) {
         runInput(listOf("cmd", "statusbar", panel.command))
     }
 
@@ -448,7 +446,7 @@ internal class TestDeviceSession private constructor(
      * Refused when those settings cannot be read, since they could not be restored. The screenshot coordinate space is dropped: take a
      * new screenshot before the next tap.
      */
-    suspend fun rotateDevice(rotation: Int) {
+    override suspend fun rotateDevice(rotation: Int) {
         require(rotation in MIN_ROTATION..MAX_ROTATION) { "rotation must be 0, 1, 2 or 3 (quarter turns)" }
         inputLock.withLock {
             if (rotationRestore.get() == null) {
@@ -478,12 +476,12 @@ internal class TestDeviceSession private constructor(
         }
     }
 
-    suspend fun inputText(text: String) {
+    override suspend fun inputText(text: String) {
         requireSafeAndroidInputText(text)
         runInput(listOf("input", "text", text.replace(" ", "%s")))
     }
 
-    suspend fun launchApp(packageName: String) {
+    override suspend fun launchApp(packageName: String) {
         requireValidAndroidPackageName(packageName)
         val result = adb(listOf("shell", "monkey", "-p", packageName, "-c", "android.intent.category.LAUNCHER", "1"), LAUNCH_TIMEOUT_SECONDS)
         val output = result.stdoutText() + "\n" + result.stderrText()
@@ -494,7 +492,7 @@ internal class TestDeviceSession private constructor(
         }
     }
 
-    suspend fun openUrl(url: String) {
+    override suspend fun openUrl(url: String) {
         requireSafeDeviceUrl(url)
         // ONE remote command string with the (already validated) URL single-quoted, as device_open_url does.
         val result = adb(listOf("shell", "am start -a android.intent.action.VIEW -d '$url'"), LAUNCH_TIMEOUT_SECONDS)
@@ -518,11 +516,11 @@ internal class TestDeviceSession private constructor(
 
     /** Runs one already-parsed short input batch under one input lock, after validating every primitive and coordinate. */
     @Suppress("TooGenericExceptionCaught") // adb adapters report device-specific input and capture failures through several exception types.
-    suspend fun performInputSequence(
+    override suspend fun performInputSequence(
         actions: List<DeviceInputAction>,
-        onActionResult: (index: Int, result: DeviceInputActionResult) -> Unit = { _, _ -> },
-        onFinalCaptureAttempted: () -> Unit = {},
-        onInterrupted: (nextActionIndex: Int, reason: String) -> Unit = { _, _ -> },
+        onActionResult: (index: Int, result: DeviceInputActionResult) -> Unit,
+        onFinalCaptureAttempted: () -> Unit,
+        onInterrupted: (nextActionIndex: Int, reason: String) -> Unit,
     ): DeviceInputSequenceResult = inputLock.withLock {
         val sequenceStarted = System.nanoTime()
         require(actions.size in 1..MAX_SEQUENCE_ACTIONS) { "An input sequence must contain 1 to $MAX_SEQUENCE_ACTIONS actions." }
@@ -604,9 +602,9 @@ internal class TestDeviceSession private constructor(
      * nothing is injected when one is out of the screen. [onActionResult] hears each result as it happens.
      */
     @Suppress("TooGenericExceptionCaught") // adb adapters report device-specific input failures through several exception types.
-    suspend fun performReplay(
+    override suspend fun performReplay(
         actions: List<DeviceInputAction>,
-        onActionResult: (index: Int, result: DeviceInputActionResult) -> Unit = { _, _ -> },
+        onActionResult: (index: Int, result: DeviceInputActionResult) -> Unit,
     ): List<DeviceInputActionResult> = inputLock.withLock {
         require(actions.size in 1..MAX_REPLAY_ACTIONS) { "A replay must contain 1 to $MAX_REPLAY_ACTIONS actions." }
         val current = currentSpace()
@@ -631,7 +629,7 @@ internal class TestDeviceSession private constructor(
     }
 
     /** The coordinate space of the latest screenshot (one is taken first when there is none): what normalized positions are scaled into. */
-    suspend fun screenSpace(): DeviceScreenCoordinateSpace = currentSpace()
+    override suspend fun screenSpace(): DeviceScreenCoordinateSpace = currentSpace()
 
     // ── Gestures ─────────────────────────────────────────────────────
 
@@ -650,7 +648,7 @@ internal class TestDeviceSession private constructor(
      * an older device gets a straight `input swipe` from the first to the last point over the whole
      * time, and the result says so ([GesturePlayResult.mode], [GesturePlayResult.note]).
      */
-    suspend fun gesture(points: List<GesturePoint>): GesturePlayResult {
+    override suspend fun gesture(points: List<GesturePoint>): GesturePlayResult {
         val current = currentSpace()
         validateInputAction(DeviceInputAction.Gesture(points), current)
         return inputLock.withLock { playGestureLocked(points, current) }
@@ -782,9 +780,9 @@ internal class TestDeviceSession private constructor(
 
     /** A bounded uiautomator read for wait_for_ui; timeout/error is distinct from a successful tree with no selector. */
     @Suppress("TooGenericExceptionCaught") // Convert adapter-specific read failures to unavailable evidence, never absence.
-    suspend fun readUiTreeBounded(timeoutMs: Long = MAX_UI_TREE_READ_TIMEOUT_MS): UiTreeRead {
-        require(timeoutMs in 1..MAX_UI_TREE_READ_TIMEOUT_MS) {
-            "A UI tree read must be bounded to $MAX_UI_TREE_READ_TIMEOUT_MS ms."
+    override suspend fun readUiTreeBounded(timeoutMs: Long): UiTreeRead {
+        require(timeoutMs in 1..LANE_MAX_UI_TREE_READ_TIMEOUT_MS) {
+            "A UI tree read must be bounded to $LANE_MAX_UI_TREE_READ_TIMEOUT_MS ms."
         }
         val result = try {
             runInterruptible(Dispatchers.IO) {
@@ -804,7 +802,7 @@ internal class TestDeviceSession private constructor(
 
     /** A separate, bounded hierarchy observation near a screenshot; its own timestamp prevents treating them as one atomic frame. */
     @Suppress("TooGenericExceptionCaught") // Supplemental structure must not discard a usable screenshot when parsing fails.
-    suspend fun readUiStructure(): Map<String, Any?> {
+    override suspend fun readUiStructure(): Map<String, Any?> {
         val read = try {
             readUiTreeBounded()
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -827,7 +825,7 @@ internal class TestDeviceSession private constructor(
      * can pass a node's `tapX`/`tapY` straight to [tap]. A screenshot is taken first when the agent has none yet or the
      * screen size changed since (rotation), so the conversion is never stale.
      */
-    suspend fun dumpUiTree(): UiTreeSnapshot {
+    override suspend fun dumpUiTree(): UiTreeSnapshot {
         val result = adb(UI_DUMP_COMMAND, UI_DUMP_TIMEOUT_SECONDS, MAX_UI_DUMP_BYTES)
         check(!result.timedOut) { "The UI dump timed out" }
         val parsed = parseUiAutomatorDump(result.stdoutText())
@@ -857,7 +855,7 @@ internal class TestDeviceSession private constructor(
         if (deviceSize <= 1 || imageSize <= 1) 0 else (value.toDouble() * (imageSize - 1) / (deviceSize - 1)).roundToInt().coerceIn(0, imageSize - 1)
 
     /** Map a bounded-read node to the latest screenshot coordinate space, matching [dumpUiTree]. */
-    suspend fun mapUiNodeToScreenshot(node: UiNode, treeWidth: Int, treeHeight: Int): UiTreeNodeView {
+    override suspend fun mapUiNodeToScreenshot(node: UiNode, treeWidth: Int, treeHeight: Int): UiTreeNodeView {
         var current = currentSpace()
         if (treeWidth > 0 && treeHeight > 0 && (current.deviceWidth != treeWidth || current.deviceHeight != treeHeight)) {
             current = screenshot().space
@@ -881,101 +879,32 @@ internal class TestDeviceSession private constructor(
      * The log's size right now, after flushing the recorder's buffers, as a marker to read from later. Rows written
      * after this call have offsets at or beyond it.
      */
-    suspend fun logMarker(): Long = withContext(Dispatchers.IO) { capture.flushedLogLength() }
+    override suspend fun logMarker(): Long = withContext(Dispatchers.IO) { capture.flushedLogLength() }
 
     /** Complete rows written at or after [offset], at most [limit] (1..500), optionally only those matching [tag] and [regex]. */
-    suspend fun readLogSince(offset: Long, limit: Int = DEFAULT_LOG_READ_ROWS, tag: String? = null, regex: String? = null): LogRead =
-        withContext(Dispatchers.IO) {
-            val matcher = LogRowMatcher(regex, tag)
-            val wanted = limit.coerceIn(1, MAX_LOG_READ_ROWS)
-            val rows = ArrayList<LogEntry>()
-            var cursor = offset
-            var scanned = 0L
-            while (rows.size < wanted && scanned < MAX_LOG_SCAN_BYTES) {
-                val chunk = logReader.readRows(cursor)
-                if (chunk.rows.isEmpty()) break
-                scanned += chunk.endOffset - cursor
-                for (row in chunk.rows) {
-                    cursor = row.endOffset
-                    if (matcher.matches(row.entry)) rows += row.entry
-                    if (rows.size == wanted) break
-                }
-                if (rows.size < wanted) cursor = chunk.endOffset
-            }
-            val stoppedEarly = rows.size == wanted || scanned >= MAX_LOG_SCAN_BYTES
-            LogRead(rows, cursor, more = stoppedEarly && cursor < logReader.length())
-        }
+    override suspend fun readLogSince(offset: Long, limit: Int, tag: String?, regex: String?): LogRead =
+        logWatcher.readSince(offset, limit, tag, regex)
 
     /**
      * Waits up to [timeoutMs] for a row (written at or after [sinceOffset]) whose message matches [regex], optionally
      * restricted to [tag]. Rows already in the file count. Polls the log file; never blocks a thread while it waits.
      */
-    suspend fun waitForLog(regex: String, tag: String?, sinceOffset: Long, timeoutMs: Long): LogWaitResult {
-        require(timeoutMs in 0..MAX_LOG_WAIT_MS) { "timeoutMs must be between 0 and $MAX_LOG_WAIT_MS" }
-        val matcher = LogRowMatcher(regex, tag)
-        val startedNanos = System.nanoTime()
-        var cursor = sinceOffset
-        var flushedAtDeadline = false
-        while (true) {
-            val scan = scanForMatch(matcher, cursor)
-            cursor = scan.cursor
-            scan.match?.let { return LogWaitResult.Matched(it.entry, it.endOffset, elapsedMs(startedNanos)) }
-            if (scan.sawRows) continue
-            val remaining = timeoutMs - elapsedMs(startedNanos)
-            if (remaining <= 0) {
-                // Rows still in the recorder's buffer must count; flush once, then do a last scan.
-                if (flushedAtDeadline) return LogWaitResult.TimedOut(cursor, elapsedMs(startedNanos), isRecording)
-                logMarker()
-                flushedAtDeadline = true
-                continue
-            }
-            delay(minOf(LOG_POLL_INTERVAL_MS, remaining))
-        }
-    }
+    override suspend fun waitForLog(regex: String, tag: String?, sinceOffset: Long, timeoutMs: Long): LogWaitResult =
+        logWatcher.waitFor(regex, tag, sinceOffset, timeoutMs)
 
     /** Watches [forMs] from [sinceOffset]: fails as soon as a matching row appears, passes when none did for the whole window. */
-    suspend fun ensureAbsent(regex: String, tag: String?, sinceOffset: Long, forMs: Long): LogAbsentResult {
-        require(forMs in 0..MAX_LOG_WAIT_MS) { "forMs must be between 0 and $MAX_LOG_WAIT_MS" }
-        val matcher = LogRowMatcher(regex, tag)
-        val startedNanos = System.nanoTime()
-        var cursor = sinceOffset
-        var flushedAtDeadline = false
-        while (true) {
-            val scan = scanForMatch(matcher, cursor)
-            cursor = scan.cursor
-            scan.match?.let { return LogAbsentResult.Found(it.entry, elapsedMs(startedNanos)) }
-            if (scan.sawRows) continue
-            val remaining = forMs - elapsedMs(startedNanos)
-            if (remaining <= 0) {
-                if (flushedAtDeadline) return LogAbsentResult.Absent(cursor, elapsedMs(startedNanos))
-                logMarker()
-                flushedAtDeadline = true
-                continue
-            }
-            delay(minOf(LOG_POLL_INTERVAL_MS, remaining))
-        }
-    }
-
-    private class MatchScan(val match: LogRow?, val cursor: Long, val sawRows: Boolean)
-
-    /** Reads one chunk from [cursor]; [MatchScan.sawRows] says there may be more to read right away. */
-    private suspend fun scanForMatch(matcher: LogRowMatcher, cursor: Long): MatchScan = withContext(Dispatchers.IO) {
-        val chunk = logReader.readRows(cursor)
-        val hit = chunk.rows.firstOrNull { matcher.matches(it.entry) }
-        MatchScan(hit, if (hit != null) hit.endOffset else chunk.endOffset, chunk.rows.isNotEmpty())
-    }
-
-    private fun elapsedMs(startedNanos: Long): Long = (System.nanoTime() - startedNanos) / NANOS_PER_MILLI
+    override suspend fun ensureAbsent(regex: String, tag: String?, sinceOffset: Long, forMs: Long): LogAbsentResult =
+        logWatcher.ensureAbsent(regex, tag, sinceOffset, forMs)
 
     // ── Lifecycle ────────────────────────────────────────────────────
 
     /** Stops the recording (finalizing the log and any video) on an IO thread; interruptible, so a bounded caller can give up. Safe to call more than once. */
-    suspend fun close() {
+    override suspend fun close() {
         runInterruptible(Dispatchers.IO) { closeBlocking() }
     }
 
     /** For callers that are already off the UI and request threads (an IO lane's own cleanup, tests). */
-    fun closeBlocking() {
+    override fun closeBlocking() {
         restoreRotationBlocking()
         capture.stop()
     }
@@ -1035,5 +964,3 @@ internal class TestDeviceSession private constructor(
         }
     }
 }
-
-private const val NANOS_PER_MILLI = 1_000_000L

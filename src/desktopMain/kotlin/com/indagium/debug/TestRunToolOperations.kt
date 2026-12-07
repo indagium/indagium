@@ -11,6 +11,7 @@ import com.indagium.testing.model.JudgeTiming
 import com.indagium.testing.model.LaneConfig
 import com.indagium.testing.model.LaneKind
 import com.indagium.testing.model.LaneResult
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.MAX_STEP_RETRIES
 import com.indagium.testing.model.ManualStepsOption
 import com.indagium.testing.model.RunConfig
@@ -19,6 +20,7 @@ import com.indagium.testing.model.StepResult
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.agentJudgeDisagrees
 import com.indagium.testing.model.aiUsage
+import com.indagium.testing.model.label
 import com.indagium.testing.model.summary
 import com.indagium.testing.run.ManualDecision
 import com.indagium.testing.run.ManualResolveResult
@@ -27,6 +29,7 @@ import com.indagium.testing.run.StartRunResult
 import com.indagium.testing.run.TestRunReportFormat
 import com.indagium.testing.run.availableRunArtifactPaths
 import com.indagium.testing.run.compareTestRuns
+import com.indagium.testing.run.streamTargetCatalog
 import com.indagium.testing.run.toMarkdown
 import com.indagium.testing.store.runToJson
 import com.indagium.ui.AppState
@@ -73,6 +76,7 @@ internal class TestRunToolOperations(private val appState: AppState) {
 
     val suspendHandlers: Map<String, suspend (Map<String, Any?>) -> Any?> = mapOf(
         "run_test_suite" to suspendTool { a -> runSuite(a) },
+        "list_test_targets" to suspendTool { listTargets() },
         "get_test_run_status" to suspendTool { a -> status(a.requiredString("runId")) },
         "list_test_runs" to suspendTool { listRuns() },
         "get_test_run_report" to suspendTool { a -> report(a) },
@@ -122,6 +126,7 @@ internal class TestRunToolOperations(private val appState: AppState) {
                     put("laneId", it.id)
                     put("kind", it.kind.name)
                     put("deviceSerial", it.deviceSerial)
+                    laneTargetMap(it.target)?.let { target -> put("target", target) }
                     it.model?.let { model -> put("model", model) }
                     it.reasoningEffort?.let { effort -> put("reasoningEffort", effort) }
                 }
@@ -149,20 +154,20 @@ internal class TestRunToolOperations(private val appState: AppState) {
     }
 
     private fun parseConfig(a: ToolArgs): RunConfig {
+        val streamTargets = streamTargetCatalog(appState.settings, appState::logFormatProfile)
         val lanes = (a.objects("lanes") ?: toolArgError("lanes is required.")).mapIndexed { index, item ->
             val where = "lanes[$index]"
-            requireFieldTypes(item, where, strings = setOf("profileId", "deviceSerial", "model", "reasoningEffort"))
+            requireFieldTypes(item, where, strings = setOf("profileId", "deviceSerial", "model", "reasoningEffort"), objects = setOf("target"))
             val profileId = (item["profileId"] as? String)?.trim().orEmpty()
-            val serial = (item["deviceSerial"] as? String)?.trim().orEmpty()
             if (profileId.isEmpty()) toolArgError("$where.profileId is required (an AI profile id, or \"$EXTERNAL_LANE_PROFILE_ID\").")
-            if (serial.isEmpty()) toolArgError("$where.deviceSerial is required.")
+            val target = parseLaneTarget(where, item, streamTargets)
             val model = modelOverride(item["model"])
             val effort = effortOverride(item["reasoningEffort"])
             if (profileId.equals(EXTERNAL_LANE_PROFILE_ID, ignoreCase = true)) {
                 if (model != null || effort != null) toolArgError("$where: an external lane has no AI model, so model and reasoningEffort do not apply.")
-                LaneConfig(kind = LaneKind.EXTERNAL, profileId = null, deviceSerial = serial)
+                LaneConfig(kind = LaneKind.EXTERNAL, profileId = null, target = target)
             } else {
-                LaneConfig(kind = LaneKind.AGENT_PROFILE, profileId = profileId, deviceSerial = serial, model = model, reasoningEffort = effort)
+                LaneConfig(kind = LaneKind.AGENT_PROFILE, profileId = profileId, target = target, model = model, reasoningEffort = effort)
             }
         }
         val evidence = a.map["evidence"]?.asObject("evidence")
@@ -193,6 +198,24 @@ internal class TestRunToolOperations(private val appState: AppState) {
             caseRetries = a.int("caseRetries") ?: 0,
             stepRetriesOverride = stepRetriesOverrideOf(a),
         )
+    }
+
+    // ── list_test_targets ────────────────────────────────────────────
+
+    /** The devices adb sees and the saved DLT and script configurations a lane can drive: ids and names only. */
+    @Suppress("TooGenericExceptionCaught") // adb can fail in many ways; the message goes back as devicesError and the rest still lists.
+    private suspend fun listTargets(): Map<String, Any?> {
+        var devicesError: String? = null
+        val devices = withContext(Dispatchers.IO) {
+            try {
+                appState.aiCaptureDevices().map { mapOf("serial" to it.serial, "model" to it.model, "state" to it.state) }
+            } catch (failure: Exception) {
+                devicesError = failure.message ?: "Could not list the Android devices."
+                emptyList()
+            }
+        }
+        val listing = listTestTargetsMap(streamTargetCatalog(appState.settings, appState::logFormatProfile), devices)
+        return devicesError?.let { listing + ("devicesError" to it) } ?: listing
     }
 
     private fun judgeTimingOf(a: ToolArgs): JudgeTiming {
@@ -317,6 +340,22 @@ internal class TestRunToolOperations(private val appState: AppState) {
         usageMap(run.aiUsage())?.let { put("usage", it) }
     }
 
+    /**
+     * `{kind, name, label, endpoint?, configurationId?, videoConfigurationId?, controlConfigurationId?}` of a stream lane (names and ids
+     * only, never a script path); null for an Android lane, whose `deviceSerial` says it all.
+     */
+    private fun laneTargetMap(target: LaneTarget): Map<String, Any?>? = (target as? LaneTarget.Stream)?.let {
+        buildMap {
+            put("kind", it.kind.wire)
+            put("name", it.name)
+            put("label", it.label())
+            it.endpoint?.let { endpoint -> put("endpoint", endpoint) }
+            it.configurationId?.let { id -> put("configurationId", id) }
+            it.videoConfigurationId?.let { id -> put("videoConfigurationId", id) }
+            it.controlConfigurationId?.let { id -> put("controlConfigurationId", id) }
+        }
+    }
+
     private fun laneMap(lane: LaneResult): Map<String, Any?> = buildMap {
         put("laneId", lane.laneId)
         put("kind", lane.config.kind.name)
@@ -324,6 +363,7 @@ internal class TestRunToolOperations(private val appState: AppState) {
         lane.config.model?.let { put("model", it) }
         lane.config.reasoningEffort?.let { put("reasoningEffort", it) }
         put("deviceSerial", lane.config.deviceSerial)
+        laneTargetMap(lane.config.target)?.let { put("target", it) }
         put("status", lane.status.name)
         usageMap(lane.aiUsage())?.let { put("usage", it) }
         lane.error?.let { put("error", it) }

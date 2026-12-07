@@ -23,6 +23,50 @@ internal data class LogRow(val entry: LogEntry, val endOffset: Long)
 /** [rows] are the complete rows read; [endOffset] is where the next read must start. */
 internal data class LogChunk(val rows: List<LogRow>, val endOffset: Long)
 
+/** How a row's tag is written, which decides what a tag filter matches (see [LogRowMatcher]). */
+internal enum class LaneTagStyle {
+    /** A plain tag, compared as a whole (logcat, and every text profile's tag column). */
+    LOGCAT,
+
+    /** DLT's `ECU/APID/CTID`: a filter may also name a trailing part of it. */
+    DLT,
+}
+
+/**
+ * Where the engine reads the rows of a lane from: byte offsets into the lane's recorded log, complete rows only (see [CaptureLogReader]).
+ * [LogcatLaneLogSource] reads raw logcat; the stream targets' sources are in `StreamLaneLogSources.kt`.
+ */
+internal interface LaneLogSource {
+    /** False when the log is not there (not recorded, or deleted with the run's evidence). */
+    val isAvailable: Boolean
+
+    /** How the rows' tags are written; a tag filter is matched accordingly. */
+    val tagStyle: LaneTagStyle get() = LaneTagStyle.LOGCAT
+
+    /** The log's size in bytes right now, 0 when it is not there. */
+    fun length(): Long
+
+    /**
+     * The log's size up to the end of its last complete record: what a marker taken now should be, so that a record still being written
+     * counts as written after the marker. The default, [length], is right for a source whose writer always ends on a record.
+     */
+    fun completeLength(): Long = length()
+
+    /** Reads up to [maxBytes] of complete rows starting at [fromOffset]; empty when nothing complete has been written yet. */
+    fun readRows(fromOffset: Long, maxBytes: Int = DEFAULT_CHUNK_BYTES, firstEntryId: Int = 1): LogChunk
+}
+
+/** The rows of a raw logcat file a capture recorder appends to. */
+internal class LogcatLaneLogSource(private val file: File) : LaneLogSource {
+    private val reader = CaptureLogReader(file)
+
+    override val isAvailable: Boolean get() = file.isFile
+
+    override fun length(): Long = reader.length()
+
+    override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk = reader.readRows(fromOffset, maxBytes, firstEntryId)
+}
+
 internal class CaptureLogReader(private val file: File) {
     fun length(): Long = if (file.isFile) file.length() else 0L
 
@@ -66,17 +110,31 @@ internal class CaptureLogReader(private val file: File) {
  * Matches a parsed row by an optional tag (compared ignoring case) and a regular expression applied to the message
  * with strict regex semantics (case-sensitive unless the pattern says `(?i)`). One instance serves one operation, so
  * the backtracking budget of [RegexEvaluationContext] is per operation.
+ *
+ * With [LaneTagStyle.LOGCAT] the tag must equal the row's tag. With [LaneTagStyle.DLT] it may also name a trailing part of the
+ * row's `ECU/APID/CTID`: `APID/CTID` or `CTID`. The parts are whole (`TID` does not match `CTID`). A filter that starts or ends
+ * with `/`, or has an empty part (`//`), only ever equals the whole tag. The row's tag leaves out an empty part (`APID/CTID` with no
+ * ECU, `ECU/APID` with no context, `DLT` with none of the three), and a tag that does carry an empty part (`ECU//CTID`) still
+ * matches its trailing parts (`CTID`).
  */
-internal class LogRowMatcher(regex: String?, private val tag: String?) {
+internal class LogRowMatcher(regex: String?, private val tag: String?, style: LaneTagStyle = LaneTagStyle.LOGCAT) {
     private val pattern = regex?.takeIf { it.isNotEmpty() }
     private val context = RegexEvaluationContext()
+
+    // "/<tag>" when a DLT row's tag may end with the filter as its trailing parts; null when the filter can only equal the whole tag.
+    private val trailingPartSuffix: String? =
+        tag?.takeIf { style == LaneTagStyle.DLT && it.isNotEmpty() && !it.startsWith('/') && !it.endsWith('/') && !it.contains("//") }
+            ?.let { "/$it" }
 
     init {
         require(pattern == null || isValidRegexPattern(pattern, ignoreCase = false)) { "Invalid regular expression: $regex" }
     }
 
     fun matches(entry: LogEntry): Boolean {
-        if (tag != null && !entry.tag.equals(tag, ignoreCase = true)) return false
+        if (tag != null && !tagMatches(entry.tag)) return false
         return pattern == null || containsPattern(entry.msg, pattern, regex = true, ignoreCase = false, regexContext = context)
     }
+
+    private fun tagMatches(rowTag: String): Boolean =
+        rowTag.equals(tag, ignoreCase = true) || (trailingPartSuffix != null && rowTag.endsWith(trailingPartSuffix, ignoreCase = true))
 }

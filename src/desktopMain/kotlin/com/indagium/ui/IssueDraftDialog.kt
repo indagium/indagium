@@ -414,7 +414,8 @@ private fun FormFields(form: IssueFormModel, base: IssueDraft, targetPrefix: Str
             modifier = Modifier.fillMaxWidth(), fontSize = FIELD_FONT_SIZE.sp,
         )
     }
-    val environment = listOf(base.environment.appPackage, base.environment.deviceSerial, base.environment.agent).filter { it.isNotBlank() }.joinToString(" · ")
+    val env = base.environment
+    val environment = listOf(env.appPackage, env.deviceSerial, env.target, env.agent).filter { it.isNotBlank() }.joinToString(" · ")
     if (environment.isNotEmpty()) AppText(environment, color = tc.td, fontSize = 10.sp, maxLines = 2)
     Area("Steps to reproduce (one per line)", form.stepsText, "$targetPrefix:steps") { onForm(form.copy(stepsText = it)) }
     Area("Expected", form.expected, "$targetPrefix:expected") { onForm(form.copy(expected = it)) }

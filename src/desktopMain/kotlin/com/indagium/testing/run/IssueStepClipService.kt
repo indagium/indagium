@@ -11,7 +11,9 @@ import com.indagium.testing.model.IssueAttachment
 import com.indagium.testing.model.IssueAttachmentKind
 import com.indagium.testing.model.IssueRecord
 import com.indagium.testing.model.IssueSource
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.TestRun
+import com.indagium.testing.model.androidSerialOrNull
 import com.indagium.testing.store.IssueStore
 import com.indagium.testing.store.MAX_ISSUE_ATTACHMENT_BYTES
 import com.indagium.testing.store.StoreResult
@@ -27,6 +29,10 @@ import kotlin.math.max
 
 const val ISSUE_CLIP_PADDING_MS = 5_000L
 private const val CLIP_BYTES_PER_MEGABYTE = 1024 * 1024
+
+/** Why a DLT or script lane has no step clip: its video is part of the lane's capture archive, which an issue can carry whole. */
+const val STREAM_LANE_NO_STEP_CLIP =
+    "A step clip is cut from an Android lane's recording. A DLT or script lane's whole recording (log, video and markers) is the issue's capture archive."
 
 data class IssueStepClipRequest(val startMs: Long, val endMs: Long)
 
@@ -54,6 +60,7 @@ internal suspend fun exportIssueStepClip(
         val step = run.stepResult(issue.source.laneId, issue.source.caseId, issue.source.iteration, issue.source.stepId)
             ?: throw IllegalArgumentException("The issue's step has no saved run result.")
         val lane = run.lane(issue.source.laneId) ?: throw IllegalArgumentException("The issue's source lane is missing from the run.")
+        require(lane.config.target !is LaneTarget.Stream) { STREAM_LANE_NO_STEP_CLIP }
         val capture = resolveLaneCaptureSession(runDir, lane)
             ?: throw IllegalArgumentException("The lane recording metadata is missing or unreadable.")
         val videoStart = capture.videoStartElapsedMs
@@ -136,6 +143,7 @@ internal suspend fun defaultIssueStepClipWindow(
     probe: CaptureVideoCoverageProbe = FfmpegCaptureVideoExporter(),
 ): Result<IssueStepClipRequest> = try {
     val lane = run.lane(source.laneId) ?: error("The issue's source lane is missing from the run.")
+    require(lane.config.target !is LaneTarget.Stream) { STREAM_LANE_NO_STEP_CLIP }
     val step = run.stepResult(source.laneId, source.caseId, source.iteration, source.stepId)
         ?: error("The issue's step has no saved run result.")
     val capture = resolveLaneCaptureSession(runDir, lane) ?: error("The lane recording metadata is missing or unreadable.")
@@ -172,7 +180,7 @@ private fun resolveLaneCaptureSession(runDir: File, lane: com.indagium.testing.m
         .orEmpty().asSequence().filter { it.canonicalFile.parentFile == captureRoot }
     candidates.distinctBy { it.canonicalPath }
         .mapNotNull(::readCaptureSessionDirectory)
-        .firstOrNull { it.device.serial == lane.config.deviceSerial && it.settings.recordVideo && it.videoFile.isFile && it.videoFile.length() > 0 }
+        .firstOrNull { it.device.serial == lane.config.androidSerialOrNull() && it.settings.recordVideo && it.videoFile.isFile && it.videoFile.length() > 0 }
 }.getOrNull()
 
 /** Converts the failed step's wall-clock interval to recording PTS, pads by five seconds and clamps to known coverage. */

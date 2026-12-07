@@ -138,7 +138,7 @@ internal fun ScriptCaptureControls(state: AppState, configuration: ScriptCapture
     val profile = state.logFormatProfile(configuration.logProfileId)
     val blocked = when {
         state.captureStartInProgress -> "Starting…"
-        state.manualCaptureTabId != null -> "A capture is already running"
+        state.manualCaptureTabId != null -> if (state.streamLaneHoldsCapture) STREAM_LANE_HOLDS_CAPTURE_HINT else "A capture is already running"
         state.captureResetRunning -> "Reset script is running…"
         profile == null -> "Edit this configuration to choose an existing log profile."
         else -> configuration.validationMessage()

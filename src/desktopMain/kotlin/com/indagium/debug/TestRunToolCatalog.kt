@@ -9,23 +9,49 @@ import com.indagium.testing.model.JudgeTiming
 import com.indagium.testing.model.MAX_CASE_TOOL_CALL_LIMIT
 import com.indagium.testing.model.MIN_CASE_TOOL_CALL_LIMIT
 import com.indagium.testing.model.ManualStepsOption
+import com.indagium.testing.model.StreamTargetKind
 
 // MCP catalogue of the AI test-RUN tools. Handlers: TestRunToolOperations.kt (the gateway's init throws if the two
 // drift). A run is started with run_test_suite and then observed with get_test_run_status / get_test_run_report; an
 // "external" lane has no agent and is driven by the caller through test_lane_tool_call. apply_step_fix, mark_agent_error
 // and rerun_test_step act on a finished report.
 
+private val LANE_TARGET_SCHEMA = ObjectArrayItemSchema(
+    props = listOf(
+        "kind" to "string", "host" to "string", "port" to "integer", "configurationId" to "string",
+        "videoConfigurationId" to "string", "controlConfigurationId" to "string",
+    ),
+    required = listOf("kind"),
+    enums = mapOf("kind" to StreamTargetKind.entries.map { it.wire }),
+    descriptions = mapOf(
+        "kind" to "dlt: a DLT daemon over TCP (host and port). script: a saved script capture configuration (configurationId).",
+        "host" to "DLT only: the host name or address of the DLT daemon.",
+        "port" to "DLT only: the TCP port (1..65535).",
+        "configurationId" to "Script only: the id of a saved script capture configuration (list_test_targets, scripts).",
+        "videoConfigurationId" to "Optional: the id of a saved video script (list_test_targets, videos) that gives the lane a live screen. Omit for none.",
+        "controlConfigurationId" to "Optional: the id of a saved control script (list_test_targets, controls) that gives the lane touch, keys and text. " +
+            "Omit for none: the lane can then only read the log.",
+    ),
+)
+
 private val LANE_ITEM_SCHEMA = ObjectArrayItemSchema(
-    props = listOf("profileId" to "string", "deviceSerial" to "string", "model" to "string", "reasoningEffort" to "string"),
-    required = listOf("profileId", "deviceSerial"),
+    props = listOf(
+        "profileId" to "string", "deviceSerial" to "string", "target" to "object", "model" to "string", "reasoningEffort" to "string",
+    ),
+    required = listOf("profileId"),
     descriptions = mapOf(
         "profileId" to "The id of an AI profile configured in Settings (Claude Code, Codex or an API profile) that drives the lane, " +
             "or \"$EXTERNAL_LANE_PROFILE_ID\" for a lane nobody drives: you drive it yourself with test_lane_tool_call.",
-        "deviceSerial" to "Serial of the Android device from list_android_devices. It must not be the device of the live capture tab.",
+        "deviceSerial" to "Serial of the Android device from list_android_devices. It must not be the device of the live capture tab. " +
+            "Give exactly one of deviceSerial and target.",
+        "target" to "A DLT or script capture for the lane to drive instead of an Android device (see list_test_targets): " +
+            "{ kind: \"dlt\", host, port } or { kind: \"script\", configurationId }, each with optional videoConfigurationId and " +
+            "controlConfigurationId. Give exactly one of deviceSerial and target.",
         "model" to "Optional: the model this lane uses instead of the profile's own (a model id, or a Claude Code alias such as sonnet).",
         "reasoningEffort" to "Optional: the reasoning effort this lane uses instead of the profile's own (low, medium, high; Claude Code also " +
             "xhigh, max; Codex per model). An empty string asks for the model's default effort. Not for an external lane.",
     ),
+    nested = mapOf("target" to LANE_TARGET_SCHEMA),
 )
 
 private val DECISIONS = listOf("retry", "continue", "stop")
@@ -37,8 +63,9 @@ internal val TEST_RUN_MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     IndagiumToolDescriptor(
         "run_test_suite",
         "Start a run of a test suite (or of some of its cases) on one or more devices and return its runId and lane ids at once; " +
-            "the run continues in the background. Poll get_test_run_status, then read get_test_run_report. Each lane drives one device; " +
-            "lanes on different devices run in parallel (at most 4 devices at once), lanes that share a device run one after another. " +
+            "the run continues in the background. Poll get_test_run_status, then read get_test_run_report. Each lane drives one Android device " +
+            "(deviceSerial) or one DLT or script capture (target; list_test_targets lists the choices); lanes on different devices run in " +
+            "parallel (at most 4 devices at once), lanes that share a device run one after another, and DLT and script lanes run one at a time. " +
             "A judge (judgeProfileId + judgeMode) is a separate, blind AI run that compares each step's expected result with the " +
             "evidence; where lanes disagree a comparison judge explains why. Cases locked by the edition limit are skipped with a warning. " +
             "Refusals (unknown suite, " +
@@ -61,7 +88,7 @@ internal val TEST_RUN_MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
             descriptions = mapOf(
                 "suiteId" to "Id of the suite (list_test_suites).",
                 "caseIds" to "Only these cases (default: every case of the suite).",
-                "lanes" to "One entry per lane: { profileId, deviceSerial, model?, reasoningEffort? }.",
+                "lanes" to "One entry per lane: { profileId, deviceSerial | target, model?, reasoningEffort? }.",
                 "repeat" to "How often every case is repeated: ${ALLOWED_RUN_REPEATS.joinToString(", ")} (default 1).",
                 "caseToolCallLimit" to "Device-tool calls an agent may spend per case, $MIN_CASE_TOOL_CALL_LIMIT..$MAX_CASE_TOOL_CALL_LIMIT " +
                     "(default $DEFAULT_CASE_TOOL_CALL_LIMIT). The step protocol tools are free.",
@@ -90,6 +117,14 @@ internal val TEST_RUN_MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
             ),
             objectArrays = mapOf("lanes" to LANE_ITEM_SCHEMA),
         ),
+    ),
+    IndagiumToolDescriptor(
+        "list_test_targets",
+        "What a test lane can drive: the connected Android devices (serial, model, state), the saved DLT endpoint (host, port), the saved " +
+            "script capture configurations (configurationId, name, logProfile) and the saved video and control script configurations " +
+            "(id, name). Ids and names only: never a script path, command or parameter value. Use them in run_test_suite lanes: " +
+            "deviceSerial for a device, or target { kind: dlt | script, ... } for a DLT or script capture.",
+        schema(),
     ),
     IndagiumToolDescriptor(
         "get_test_run_status",

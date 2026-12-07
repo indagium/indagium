@@ -1,6 +1,7 @@
 package com.indagium.testing.run
 
 import com.indagium.ai.AiRun
+import com.indagium.testing.model.StreamTargetKind
 
 // The words a judge is given. Built only from the suite's own text and the shape of the evidence: never from a result,
 // so the agent's claim and observation cannot reach the judge through its prompt either.
@@ -85,6 +86,21 @@ internal fun judgePromptPreamble(run: AiRun): String =
     judgeBudgetGuidance(run) + "\n\nYou have one MCP server named indagium. It offers only the evidence tools of this judgement; use only " +
         "those tools. Do not use host shell, browser or desktop actions, and do not inspect the local workspace."
 
+/** What the judge is told when a lane drove a DLT or script target instead of an Android device; null when no lane did. */
+internal fun judgeTargetNote(evidence: JudgeEvidence): String? {
+    val kinds = evidence.lanes.mapNotNull { it.targetKind }.distinct()
+    if (kinds.isEmpty()) return null
+    val what = kinds.joinToString(" and ") { if (it == StreamTargetKind.DLT) "a DLT target" else "a script capture" }
+    val subject = if (evidence.isComparison) {
+        evidence.lanes.filter { it.targetKind != null }.joinToString(", ") { it.label } + " drove $what"
+    } else {
+        "The lane drove $what"
+    }
+    return subject +
+        ", not an Android device: its log rows are the capture's rows (DLT tags are ECU/APID/CTID) and its picture, when there is one, " +
+        "is the control script's screenshot or the live video, which can lag the target by about a second."
+}
+
 /** The first lines of a judge's first message: what is judged (one step, or the lanes that disagreed on it). */
 internal fun judgeHeader(evidence: JudgeEvidence): String = buildString {
     if (evidence.isComparison) {
@@ -101,6 +117,7 @@ internal fun judgeHeader(evidence: JudgeEvidence): String = buildString {
     append("\nIntent: ").append(evidence.intent.wire).append(".")
     evidence.precondition?.let { append(" Precondition: ").append(it).append('.') }
     if (evidence.optional) append(" Optional condition (run only when present): ").append(evidence.condition.orEmpty()).append('.')
+    judgeTargetNote(evidence)?.let { append('\n').append(it) }
     if (evidence.lanes.any { it.samples.isNotEmpty() }) {
         append(" Playback goal: compare timestamped samples; a single or identical frame does not establish a paused state.")
     }

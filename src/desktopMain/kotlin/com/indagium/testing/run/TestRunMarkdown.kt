@@ -13,6 +13,7 @@ import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.aiUsage
 import com.indagium.testing.model.judge
 import com.indagium.testing.model.judgeActive
+import com.indagium.testing.model.label
 import com.indagium.testing.model.modelAndEffortLabel
 import com.indagium.testing.model.performedByLine
 import java.text.SimpleDateFormat
@@ -136,7 +137,7 @@ private fun StringBuilder.appendFix(fix: StepFix, applied: Boolean, ref: String)
 private fun StringBuilder.comparison(run: TestRun, comparison: JudgeComparison) {
     append("- ").append(comparison.stepNumber).append(". ").append(comparison.action.trim()).append(" — ")
     append(comparison.verdicts.entries.joinToString(", ") { (laneId, verdict) ->
-        "${run.lane(laneId)?.config?.deviceSerial ?: laneId}: ${verdict.name}"
+        "${run.lane(laneId)?.config?.target?.label() ?: laneId}: ${verdict.name}"
     })
     append(" (").append(comparison.classification.name.lowercase()).append(")\n")
     comparison.error?.let { append("  - Judge problem: ").append(it).append('\n') }
@@ -165,7 +166,7 @@ private fun StringBuilder.case(case: CaseResult) {
 }
 
 private fun StringBuilder.lane(lane: LaneResult) {
-    append("\n### Lane ").append(lane.config.deviceSerial).append(" — ").append(lane.status.name).append('\n')
+    append("\n### Lane ").append(lane.config.target.label()).append(" — ").append(lane.status.name).append('\n')
     lane.aiUsage()?.let { append("Lane usage: ").append(it.summaryLabel()).append('\n') }
     append(
         if (lane.config.profileId != null) {

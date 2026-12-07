@@ -13,6 +13,7 @@ import com.indagium.testing.model.JudgeClassification
 import com.indagium.testing.model.JudgeVerdict
 import com.indagium.testing.model.LaneKind
 import com.indagium.testing.model.LaneResult
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.StepCheck
 import com.indagium.testing.model.StepExample
 import com.indagium.testing.model.StepKind
@@ -21,6 +22,7 @@ import com.indagium.testing.model.StepStatus
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.TestStep
+import com.indagium.testing.model.label
 import com.indagium.testing.model.normalizeTags
 import com.indagium.testing.store.judgementToJson
 import kotlinx.serialization.json.Json
@@ -82,7 +84,7 @@ internal fun buildIssueDraft(context: IssueDraftContext, laneId: String, caseId:
     if (step.setup || definition == null) {
         return Result.failure(IllegalArgumentException("Step '${step.stepId}' is not a step of case '${case.name}'; only case steps can become issues."))
     }
-    val logText = lane.logPath?.let { File(context.runDir, it) }?.let { readByteRangeTail(it, step.logStartOffset, step.logEndOffset, MAX_ISSUE_LOG_BYTES) }
+    val logText = storedLogTextOf(context.runDir, lane, step)
     val classification = step.judge?.classification?.takeIf { step.judge.verdict != JudgeVerdict.INCONCLUSIVE }
         ?: run.comparisons.firstOrNull { it.caseId == caseId && it.iteration == iteration && it.stepId == step.stepId }?.classification
     val draft = IssueDraft(
@@ -96,6 +98,7 @@ internal fun buildIssueDraft(context: IssueDraftContext, laneId: String, caseId:
         environment = IssueEnvironment(
             appPackage = run.suite.targetPackage,
             deviceSerial = lane.config.deviceSerial,
+            target = streamTargetDescription(lane.config.target).orEmpty(),
             agent = if (lane.config.kind == LaneKind.EXTERNAL) "an external client over MCP" else "AI agent (profile ${lane.config.profileId.orEmpty()})",
             runId = run.id,
         ),
@@ -103,6 +106,18 @@ internal fun buildIssueDraft(context: IssueDraftContext, laneId: String, caseId:
     )
     val source = IssueSource(run.id, laneId, run.suite.id, caseId, step.stepId, iteration, case.name, step.stepNumber)
     return Result.success(BuiltIssue(draft, source))
+}
+
+/**
+ * The text of the step's log range: an Android lane's raw logcat bytes, a DLT or script lane's rows as its recording's own parser reads them
+ * (its file is not text a person can read, DLT frames above all).
+ */
+private fun storedLogTextOf(runDir: File, lane: LaneResult, step: StepResult): String? {
+    if (lane.config.target is LaneTarget.AndroidDevice) {
+        return lane.logPath?.let { File(runDir, it) }?.let { readByteRangeTail(it, step.logStartOffset, step.logEndOffset, MAX_ISSUE_LOG_BYTES) }
+    }
+    val source = storedLaneLogSource(runDir, lane) ?: return null
+    return storedLogRangeTail(source, step.logStartOffset, step.logEndOffset, MAX_ISSUE_LOG_BYTES)
 }
 
 // ── Text ─────────────────────────────────────────────────────────────
@@ -230,7 +245,7 @@ private fun judgeNotesText(run: TestRun, caseId: String, iteration: Int, step: S
     run.comparisons.filter { it.caseId == caseId && it.iteration == iteration && it.stepId == step.stepId }.forEach { comparison ->
         if (isNotEmpty()) append("\n\n")
         val verdicts = comparison.verdicts.entries.joinToString(", ") { (laneId, verdict) ->
-            "${run.lane(laneId)?.config?.deviceSerial ?: laneId}: ${verdict.name}"
+            "${run.lane(laneId)?.config?.target?.label() ?: laneId}: ${verdict.name}"
         }
         append("Lanes compared (").append(verdicts).append("; ").append(comparison.classification.phrase()).append(")")
         if (comparison.explanation.isNotBlank()) append(": ").append(oneLine(comparison.explanation))

@@ -2104,7 +2104,7 @@ The cases, recording and *More* rows show a one-line summary; **Change ▸** ope
 - **Cases** — tick the cases to run.
 - **Lanes** — a lane is one device driven by one agent. Choose what drives it (a Claude Code, Codex or API
   profile from *Settings → AI → Providers*, or *External (MCP)* if a developer's AI client will drive it) and
-  which connected device it uses. Add several lanes: lanes on **different devices run at the same time** (up to
+  which connected device it uses, or a DLT or script capture target instead (see *DLT and script targets* below). Add several lanes: lanes on **different devices run at the same time** (up to
   four devices at once; the others wait), lanes that share a device run one after another. A device with an active
   step-authoring recording cannot be used until you stop and review it. A matching manual live capture is offered as a
   shared source: the lane reuses its encoder and mirror, then leaves that source recording when the lane ends. Source
@@ -2176,6 +2176,50 @@ stays once per run. They skip cases that need a tester to complete a manual step
 permanent setup/configuration failures, or a result blocked only because the judge was unavailable. Earlier failures remain
 in attempt history. A recovered pass is marked **flaky**; it remains a pass, with the prior failure visible in the report.
 A deferred judge result is provisional while pending and cannot make a case pass until it settles.
+
+#### DLT and script targets
+
+A lane can also drive a target you capture over DLT or with capture scripts (see the **Capture scripts guide** in the
+capture launcher) instead of an Android device. The lane's target picker lists the connected devices first, then
+your saved DLT endpoint (*DLT · host:port*), then each script capture by name. A DLT or script target has two more
+choices, both defaulting to what the capture launcher uses: the **Video** script (the live picture) and the
+**Control** script (taps, swipes, keys and the screenshot). Either can be *None*.
+
+What the agent can do depends on what the target has:
+
+- **With a control script** it reads the screen through the control script's screenshot and taps, swipes and presses
+  the keys the script declares. Coordinates are mapped to the target's own screen for it.
+- **With only a video script** it sees the newest live video frame (about a second behind) but cannot give input.
+- **With neither** it can only read the log. The dialog warns before the run starts. Steps that need input end
+  **Blocked**, and screen checks and golden screenshots cannot be judged.
+- **Log checks and `wait_for_log`** read the capture's rows while it records. A DLT row's tag is
+  `ECU/APID/CTID`; a check may name the whole tag or its trailing `APID/CTID` or `CTID`. A script capture whose log is
+  a complete file (not live DLT frames) delivers its rows only when the capture ends, so log checks there report
+  **Error**. The dialog warns about this too.
+
+Android-only features (device-state checks, replay steps, and scripts that run through adb shell in steps, hooks or checks) cannot run on
+these targets. The run is refused before it starts, with one line per use naming the case and step.
+
+How such lanes run:
+
+- **One DLT or script lane at a time.** Several of them in one run wait for each other; Android lanes still run in
+  parallel beside them.
+- **The lane starts its own capture.** It does not borrow a DLT, script or Logcat capture you started by hand: stop
+  that one first. While a lane records, a manual DLT or script capture cannot start.
+- The lane always opens a quiet **Test lane** tab, which stays as a stopped capture when the lane ends. The MCP tools
+  that control a DLT or script capture refuse this tab while the lane owns it.
+- **Reset target.** If the target has a reset script, a case may allow the agent the **Reset target (DLT/script lanes)**
+  tool. Every reset asks you first (an external MCP client gets a **Reset once** approval). The recording keeps running.
+  A DLT lane reconnects for up to two minutes after the reset; if the connection does not come back, the lane ends with
+  an error. On a script capture, a log script that exits during the reset ends the lane.
+- **Issues** from a DLT or script lane carry the target's name. There is no Android bug report and no step clip. The
+  lane's capture archive (the stream ZIP) is made when you attach it.
+- A saved run keeps the target's id and name, never script paths or parameters. On **Re-run**, a target or a video or
+  control script that you have deleted since is not replaced; the dialog says which one is gone and asks you to choose.
+
+An MCP client can do the same: `list_test_targets` lists the devices, the DLT endpoint and the script captures with
+their video and control scripts (ids and names only). `run_test_suite` takes `target` instead of `deviceSerial`
+for such a lane.
 
 ### Reading the report
 

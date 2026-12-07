@@ -3,8 +3,10 @@ package com.indagium.debug
 import com.indagium.testing.model.EXTERNAL_LANE_PROFILE_ID
 import com.indagium.testing.model.HookItem
 import com.indagium.testing.model.JudgeMode
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.RESERVED_SCRIPT_TOOL_NAMES
 import com.indagium.testing.model.RunConfig
+import com.indagium.testing.model.STREAM_RESET_TOOL_NAME
 import com.indagium.testing.model.ScriptPermission
 import com.indagium.testing.model.ScriptTarget
 import com.indagium.testing.model.StepCheck
@@ -12,7 +14,10 @@ import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestLibrary
 import com.indagium.testing.model.TestScript
 import com.indagium.testing.model.TestSuite
+import com.indagium.testing.model.label
+import com.indagium.testing.model.targetKey
 import com.indagium.testing.run.rerunConfig
+import com.indagium.testing.run.streamTargetCatalog
 import com.indagium.testing.script.ScriptArgsResult
 import com.indagium.testing.script.scriptArgsFromToolValues
 import com.indagium.testing.script.validateScriptArgs
@@ -29,6 +34,7 @@ private const val MAX_SCRIPT_COMMAND_CHARS = 300
 private const val MAX_CASE_NAMES_SHOWN = 12
 internal const val DECLINED_RUN_MESSAGE = "The user declined to start this test run, or did not answer in time; nothing was started."
 private const val DECLINED_LANE_SCRIPT_MESSAGE = "The user declined to run this script, or did not answer in time; nothing was run."
+private const val DECLINED_LANE_RESET_MESSAGE = "The user declined to reset the target, or did not answer in time; nothing was run."
 
 private fun TestScript.where(): String = if (target == ScriptTarget.ADB_SHELL) "on the device" else "on this computer"
 
@@ -91,11 +97,28 @@ internal fun judgeLine(
     return "AI profile $name$overrides (${mode.label.lowercase()})"
 }
 
-internal fun laneLine(appState: AppState, profileId: String, serial: String, model: String? = null, reasoningEffort: String? = null): String {
+internal fun laneLine(appState: AppState, profileId: String, serial: String, model: String? = null, reasoningEffort: String? = null): String =
+    laneLine(appState, profileId, LaneTarget.AndroidDevice(serial), model, reasoningEffort)
+
+internal fun laneLine(appState: AppState, profileId: String, target: LaneTarget, model: String? = null, reasoningEffort: String? = null): String {
     val profileName = appState.settings.aiProviderProfiles.firstOrNull { it.id == profileId }?.displayName ?: profileId
     val overrides = overrideText(model, reasoningEffort).let { if (it.isEmpty()) "" else " · $it" }
     val driver = if (profileId.equals(EXTERNAL_LANE_PROFILE_ID, ignoreCase = true)) "driven by you over MCP" else "AI profile $profileName$overrides"
-    return "device ${serial.ifBlank { "(no device)" }} — $driver"
+    val where = when (target) {
+        is LaneTarget.AndroidDevice -> "device ${target.serial.ifBlank { "(no device)" }}"
+        is LaneTarget.Stream -> "target ${target.label()}${streamScriptsText(appState, target)}"
+    }
+    return "$where — $driver"
+}
+
+/** " (video script V, control script C)" of a stream lane by the saved configurations' names; "(no video script, no control script)" when it has none. */
+private fun streamScriptsText(appState: AppState, target: LaneTarget.Stream): String {
+    val settings = appState.settings
+    val video = target.videoConfigurationId?.let { id -> "video script " + (settings.scriptVideoConfigurations.firstOrNull { it.id == id }?.name ?: id) }
+    val control = target.controlConfigurationId?.let { id ->
+        "control script " + (settings.scriptControlConfigurations.firstOrNull { it.id == id }?.name ?: id)
+    }
+    return " (${video ?: "no video script"}, ${control ?: "no control script"})"
 }
 
 internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
@@ -103,11 +126,14 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
     val suite = (arguments["suiteId"] as? String)?.let(library::suite) ?: return null
     val laneItems = (arguments["lanes"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
     if (laneItems.isEmpty()) return null
-    val laneLines = laneItems.map { item ->
-        laneLine(
-            appState, (item["profileId"] as? String).orEmpty(), (item["deviceSerial"] as? String).orEmpty(),
-            item["model"] as? String, item["reasoningEffort"] as? String,
-        )
+    val streamTargets = streamTargetCatalog(appState.settings, appState::logFormatProfile)
+    val laneLines = laneItems.mapIndexed { index, item ->
+        // The same parsing the tool does, so the dialog names the target the run would drive; a lane the tool would refuse shows what was asked.
+        val target = runCatching {
+            @Suppress("UNCHECKED_CAST")
+            parseLaneTarget("lanes[$index]", item as Map<String, Any?>, streamTargets)
+        }.getOrNull() ?: LaneTarget.AndroidDevice((item["deviceSerial"] as? String).orEmpty())
+        laneLine(appState, (item["profileId"] as? String).orEmpty(), target, item["model"] as? String, item["reasoningEffort"] as? String)
     }
     val chosen = (arguments["caseIds"] as? List<*>)?.filterIsInstance<String>()
     val caseNames = suite.cases.filter { chosen == null || it.id in chosen }.map { it.name }
@@ -166,7 +192,7 @@ internal suspend fun describeRerunStepCall(appState: AppState, arguments: Map<St
         fields = listOfNotNull(
             "Suite" to suite.name,
             "Case" to "${case.name} (steps 1–$stepNumber of ${case.steps.size})",
-            "Lane" to laneLine(appState, lane.profileId ?: EXTERNAL_LANE_PROFILE_ID, lane.deviceSerial, lane.model, lane.reasoningEffort),
+            "Lane" to laneLine(appState, lane.profileId ?: EXTERNAL_LANE_PROFILE_ID, lane.target, lane.model, lane.reasoningEffort),
             judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort)?.let { "Judge" to it },
             config.capture?.let { "Recording" to it.recordingSummary(config.openLaneTabs) },
             "Scripts that may run" to scriptLines(appState.testLibrary, suite),
@@ -176,13 +202,16 @@ internal suspend fun describeRerunStepCall(appState: AppState, arguments: Map<St
     )
 }
 
-/** The script tool a `test_lane_tool_call` names and the serial of the lane's device, or null for a built-in tool or an unknown run or lane. */
+/**
+ * The script tool a `test_lane_tool_call` names and the key of the lane's target (the serial for Android, which scripts get as DEVICE),
+ * or null for a built-in tool or an unknown run or lane.
+ */
 private fun laneScriptTarget(appState: AppState, arguments: Map<String, Any?>): Pair<TestScript, String>? {
     val tool = (arguments["tool"] as? String)?.trim().orEmpty()
     if (tool.isEmpty() || tool in RESERVED_SCRIPT_TOOL_NAMES) return null
     val run = (arguments["runId"] as? String)?.let(appState.testRunCoordinator::run) ?: return null
     val script = run.scripts.firstOrNull { it.toolName == tool } ?: return null
-    val serial = (arguments["laneId"] as? String)?.let { run.lane(it)?.config?.deviceSerial } ?: return null
+    val serial = (arguments["laneId"] as? String)?.let { run.lane(it)?.config?.targetKey } ?: return null
     return script to serial
 }
 
@@ -202,6 +231,7 @@ private fun laneScriptArguments(script: TestScript, arguments: Map<String, Any?>
 }
 
 internal fun describeLaneToolCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
+    if ((arguments["tool"] as? String)?.trim() == STREAM_RESET_TOOL_NAME) return describeLaneResetCall(appState, arguments, clientName)
     val (script, serial) = laneScriptTarget(appState, arguments) ?: return null
     val values = laneScriptArguments(script, arguments) ?: return null
     return ExternalActionDetails(
@@ -220,5 +250,22 @@ internal fun describeLaneToolCall(appState: AppState, arguments: Map<String, Any
         ),
         allowLabel = "Run once",
         declinedMessage = DECLINED_LANE_SCRIPT_MESSAGE,
+    )
+}
+
+/** `reset_target` on an external lane of a DLT or script target: it may restart the target, so it is approved per call like an ASK script. */
+private fun describeLaneResetCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
+    val run = (arguments["runId"] as? String)?.let(appState.testRunCoordinator::run) ?: return null
+    val target = (arguments["laneId"] as? String)?.let { run.lane(it)?.config?.target } as? LaneTarget.Stream ?: return null
+    return ExternalActionDetails(
+        title = "Reset a test target?",
+        summary = "$clientName wants to run the reset script of the target of an external test lane. It runs once and may restart or reboot the target; " +
+            "the lane's recording keeps running.",
+        fields = listOf(
+            "Target" to target.label(),
+            "Runs on" to "This computer (the reset script configured for the capture)",
+        ),
+        allowLabel = "Reset once",
+        declinedMessage = DECLINED_LANE_RESET_MESSAGE,
     )
 }

@@ -57,6 +57,36 @@ private class ScanWindow(private val input: InputStream, private val limit: Long
     }
 }
 
+/** The answer of [findDltStorageFrame]. */
+internal sealed interface DltFrameSearch {
+    /** A complete frame occupies `window[start, start + size)`. Everything between the search start and [start] is not part of a frame. */
+    data class Found(val start: Int, val size: Int) : DltFrameSearch
+
+    /** No complete frame in the window: nothing before [resumeAt] is part of one, and a frame (or the magic of one) may start there. */
+    data class NeedsMore(val resumeAt: Int) : DltFrameSearch
+}
+
+/**
+ * The next valid storage-header frame in `window[from, end)`, by the rules [DltRecordScanner] uses on a stream: hunt for the `DLT\u0001`
+ * magic byte by byte, skip the 20 bytes of a header the decoder rejects ([dltStorageFrameSize] is null) and hunt again, and leave a frame
+ * that is cut by [end] for later. A live reader of a growing recording (a lane's log, which reads a window at a time) shares it.
+ */
+internal fun findDltStorageFrame(window: ByteArray, from: Int, end: Int): DltFrameSearch {
+    var at = from
+    while (true) {
+        while (at + DLT_MAGIC_BYTES <= end && !hasDltMagicAt(window, at)) at++
+        if (at + DLT_PROBE_BYTES > end) return DltFrameSearch.NeedsMore(at)
+        val size = dltStorageFrameSize(window.copyOfRange(at, at + DLT_PROBE_BYTES))
+        if (size == null) {
+            at += DLT_PROBE_BYTES
+        } else {
+            return if (at + size > end) DltFrameSearch.NeedsMore(at) else DltFrameSearch.Found(at, size)
+        }
+    }
+}
+
+private fun hasDltMagicAt(window: ByteArray, at: Int): Boolean = (0 until DLT_MAGIC_BYTES).all { window[at + it] == DLT_MAGIC[it] }
+
 /** Indexes a binary DLT recording written with storage headers. */
 object DltRecordScanner {
     /**

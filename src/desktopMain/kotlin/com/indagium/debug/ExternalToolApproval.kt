@@ -320,7 +320,7 @@ private suspend fun describeRerunFailedCall(appState: AppState, arguments: Map<S
         fields = listOfNotNull(
             "Cases" to suite.cases.filter { it.id in selected }.joinToString(", ") { it.name },
             "Lanes" to config.lanes.joinToString("\n") {
-                laneLine(appState, it.profileId ?: EXTERNAL_LANE_PROFILE_ID, it.deviceSerial, it.model, it.reasoningEffort)
+                laneLine(appState, it.profileId ?: EXTERNAL_LANE_PROFILE_ID, it.target, it.model, it.reasoningEffort)
             },
             "Repeat" to config.repeat.toString(),
             judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort)?.let { "Judge" to it },

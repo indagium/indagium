@@ -730,6 +730,9 @@ private fun CheckBody(check: StepCheck, step: TestStep, editable: Boolean, updat
     }
 }
 
+/** The hint in a log check's tag field; a DLT lane's rows are tagged ECU/APID/CTID and a trailing part of it matches too. */
+internal const val LOG_CHECK_TAG_PLACEHOLDER = "tag (optional; DLT: ECU/APID/CTID, or its end APID/CTID or CTID)"
+
 @Composable
 private fun LogCheckBody(
     badge: String,
@@ -748,7 +751,7 @@ private fun LogCheckBody(
         AppText(durationLabel, color = tc().td, fontSize = 10.sp)
         CommitNumberField(durationMs, 1L, MAX_STEP_TIMEOUT_MS, onDuration, Modifier.width(NUMBER_FIELD_WIDTH), editable)
     }
-    CommitTextField(tag.orEmpty(), { onTag(it.trim().ifEmpty { null }) }, enabled = editable, placeholder = "tag (optional)", mono = true)
+    CommitTextField(tag.orEmpty(), { onTag(it.trim().ifEmpty { null }) }, enabled = editable, placeholder = LOG_CHECK_TAG_PLACEHOLDER, mono = true)
     CommitTextField(regex, onRegex, enabled = editable, placeholder = "regular expression", mono = true)
 }
 

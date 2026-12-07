@@ -54,6 +54,11 @@ data class IssueEnvironment(
     val agent: String = "",
     val runId: String = "",
     val build: String = "",
+    /**
+     * What a DLT or script lane tested, e.g. "DLT · 10.0.0.5:3490" or "Script capture · Bench"; blank for an Android lane (whose device is
+     * [deviceSerial]). Appended last: an issue file from before reads it as blank.
+     */
+    val target: String = "",
 )
 
 data class IssueDraft(

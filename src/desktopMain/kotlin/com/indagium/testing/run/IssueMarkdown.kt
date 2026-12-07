@@ -49,6 +49,7 @@ private fun StringBuilder.environment(draft: IssueDraft, source: IssueSource?) {
             else -> "${env.deviceModel} (${env.deviceSerial})"
         }
         if (device.isNotBlank()) add("- Device: $device")
+        if (env.target.isNotBlank()) add("- Target: ${env.target}")
         if (env.agent.isNotBlank()) add("- Found by: ${env.agent}")
         if (env.build.isNotBlank()) add("- Build: ${env.build}")
         if (env.runId.isNotBlank()) {

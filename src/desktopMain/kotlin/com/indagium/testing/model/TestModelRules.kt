@@ -31,6 +31,12 @@ val RESERVED_SCRIPT_TOOL_NAMES: Set<String> = setOf(
     "list_step_examples", "get_step_example", "gesture",
 )
 
+/**
+ * The built-in lane tool only a DLT or script target offers (when its capture has a reset script). It is not in [RESERVED_SCRIPT_TOOL_NAMES]
+ * (an Android lane's tool list is fixed), but a script tool may not take its name either.
+ */
+const val STREAM_RESET_TOOL_NAME = "reset_target"
+
 /** An id that is safe to use as a file name and inside a path. */
 fun isSafeId(id: String): Boolean = SAFE_ID_REGEX.matches(id)
 
@@ -59,7 +65,7 @@ fun altArrowTarget(index: Int, size: Int, up: Boolean): Int? {
 fun scriptToolNameError(name: String): String? = when {
     !SCRIPT_TOOL_NAME_REGEX.matches(name) ->
         "Tool name must start with a lowercase letter and use only lowercase letters, digits and _ (2-$MAX_SCRIPT_TOOL_NAME_CHARS characters)."
-    name in RESERVED_SCRIPT_TOOL_NAMES -> "'$name' is the name of a built-in test tool."
+    name in RESERVED_SCRIPT_TOOL_NAMES || name == STREAM_RESET_TOOL_NAME -> "'$name' is the name of a built-in test tool."
     name.startsWith(TRACKER_TOOL_PREFIX) -> "Tool names starting with '$TRACKER_TOOL_PREFIX' are reserved for the issue tracker."
     else -> null
 }

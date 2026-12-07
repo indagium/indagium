@@ -111,6 +111,7 @@ import com.indagium.testing.authoring.RecordingScreenProbe
 import com.indagium.testing.authoring.TestStepRecordingSession
 import com.indagium.testing.authoring.preflightDeviceInput
 import com.indagium.testing.model.SharedStep
+import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestLibrary
 import com.indagium.testing.model.TestRun
@@ -319,12 +320,19 @@ internal const val MAX_NOTE_TARGET_SUFFIX = 1000
 private const val MAX_CUSTOM_LOG_FORMAT_PROFILES = 200
 private const val PINNED_PROFILE_SNAPSHOT_CACHE_ENTRIES = 32
 private const val RESET_STDERR_PREVIEW_CHARS = 1_000
+
+/** What a run of a capture target's reset script came to: [exitCode] is null when it did not finish (a timeout, or it could not start). */
+internal class CaptureResetOutcome(val exitCode: Int?, val timedOut: Boolean, val outputTail: String, val message: String)
+
 private const val VIDEO_STORAGE_POLL_MS = 500L
 
 /** A running video script that has written nothing this long after its launch is reported on the Video tile. */
 private const val VIDEO_NO_OUTPUT_HINT_MS = 10_000L
 private const val STREAM_CAPTURE_MANIFEST_CACHE_LIMIT = 64
 private const val STREAM_CAPTURE_STOP_WAIT_SECONDS = 2L
+
+/** Why a capture that ran out of memory ended; a lane reports it as its capture's end. */
+internal const val STREAM_MEMORY_LIMIT_REASON = "Capture stopped because memory is low. The full recording is saved to disk."
 private const val VIDEO_STOP_WAIT_MARGIN_SECONDS = 3L
 private const val STREAM_CAPTURE_AI_STOP_WAIT_SECONDS = 60L
 private const val PROFILE_PREVIEW_SAMPLE_CHARS = 512 * 1024
@@ -3708,6 +3716,9 @@ class AppState(
     /** The AI device tools (screen, tap, swipe, key, text, screenshot) on a DLT or script capture tab: they go through its control script. */
     internal val streamDeviceTools = StreamDeviceTools(this)
 
+    /** The tab-keyed screen and input core the AI tools share with the lanes of AI test runs. */
+    internal val streamTabControl: StreamTabControl get() = streamDeviceTools.tabControl
+
     /** The control state of [tabId]'s running capture, or null when it has no control script (or has stopped). */
     internal fun liveStreamControl(tabId: String): StreamControlState? = streamControls.state(tabId)
 
@@ -6373,20 +6384,34 @@ class AppState(
     internal fun startDltCaptureTab(host: String, port: Int): String? {
         val cleanHost = host.trim()
         if (cleanHost.isEmpty() || !isValidTcpPort(port)) return null
-        val receiver = DltTcpCapture()
-        val directory = File(effectiveCaptureSessionsDir(), "dlt")
-        val limits = settings.captureSettings
-        val plan = StreamCapturePlan(
-            sourceId = "dlt", title = "DLT — $cleanHost", kind = StreamCaptureKind.DLT_TCP, endpoint = "$cleanHost:$port",
-            profile = builtinProfileFor(LogFormat.DLT), output = StreamCaptureOutput.DECODED, reset = dltResetAction(cleanHost, port), stop = receiver::close,
-            isStopping = { receiver.isStopping }, limits = limits,
-        ) { started, rows, _ -> receiver.record(cleanHost, port, directory, limits, started, rows) }
+        val plan = dltCapturePlan(cleanHost, port, File(effectiveCaptureSessionsDir(), "dlt"))
         val tabId = startStreamCapture(plan) ?: run {
-            receiver.close()
+            plan.stop()
             return null
         }
         saveDltCaptureConnection(cleanHost, port)
         return tabId
+    }
+
+    /** The plan of a DLT TCP capture of [host]:[port] recording into [directory]; a manual capture and a test lane's differ only in the directory. */
+    private fun dltCapturePlan(
+        host: String,
+        port: Int,
+        directory: File,
+        title: String = "DLT — $host",
+        laneReconnect: Boolean = false,
+    ): StreamCapturePlan {
+        val receiver = DltTcpCapture()
+        val limits = settings.captureSettings
+        val statusSink = AtomicReference<((String?) -> Unit)?>(null)
+        return StreamCapturePlan(
+            sourceId = "dlt", title = title, kind = StreamCaptureKind.DLT_TCP, endpoint = "$host:$port",
+            profile = builtinProfileFor(LogFormat.DLT), output = StreamCaptureOutput.DECODED, reset = dltResetAction(host, port), stop = receiver::close,
+            isStopping = { receiver.isStopping }, limits = limits, flush = receiver::flush,
+            // Only a test lane can ask for a reconnect (around its reset_target); a manual capture never opens the window.
+            reconnect = if (laneReconnect) receiver::allowReconnectUntil else null,
+            statusSink = statusSink,
+        ) { started, rows, _ -> receiver.record(host, port, directory, limits, started, rows) { statusSink.get()?.invoke(it) } }
     }
 
     internal fun saveDltCaptureConnection(host: String, port: Int) {
@@ -6412,31 +6437,56 @@ class AppState(
         synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId }?.plan?.reset }
 
     internal fun resetCaptureTarget(action: CaptureResetAction) {
-        synchronized(stateLock) {
-            if (closed.get() || captureResetRunning) return
-            captureResetRunning = true
-            captureResetStatus = "Resetting ${action.target}…"
-        }
-        ioScope.launch {
-            try {
-                val command = action.script.command(action.parameters)
-                val result = ProcessBuilderHostCommandRunner().run(HostCommandSpec(command.argv, command.workingDirectory))
-                captureResetStatus = when {
+        if (!beginCaptureReset(action)) return
+        ioScope.launch { captureResetStatus = runCaptureReset(action).message }
+    }
+
+    /** Takes the one reset slot (a reset and a capture start exclude each other); false while the app closes or another reset runs. */
+    private fun beginCaptureReset(action: CaptureResetAction): Boolean = synchronized(stateLock) {
+        if (closed.get() || captureResetRunning) return false
+        captureResetRunning = true
+        captureResetStatus = "Resetting ${action.target}…"
+        true
+    }
+
+    /**
+     * Runs [action]'s script (the host command runner, its timeout and parameters) and gives the slot of [beginCaptureReset] back. Never
+     * touches a recording: a running capture keeps recording through a reset. Suspends while the script runs: call off the UI thread.
+     */
+    private suspend fun runCaptureReset(action: CaptureResetAction): CaptureResetOutcome {
+        try {
+            val command = action.script.command(action.parameters)
+            val result = ProcessBuilderHostCommandRunner().run(HostCommandSpec(command.argv, command.workingDirectory))
+            val stderr = result.stderrText().trim().take(RESET_STDERR_PREVIEW_CHARS)
+            return CaptureResetOutcome(
+                exitCode = result.exitCode.takeUnless { result.timedOut },
+                timedOut = result.timedOut,
+                outputTail = result.stdoutText().trim().takeLast(RESET_STDERR_PREVIEW_CHARS).ifEmpty { stderr },
+                message = when {
                     result.timedOut -> "Reset script timed out for ${action.target}."
-                    result.exitCode != 0 -> {
-                        val detail = result.stderrText().trim().take(RESET_STDERR_PREVIEW_CHARS)
-                        "Reset script exited with code ${result.exitCode}. $detail".trimEnd()
-                    }
+                    result.exitCode != 0 -> "Reset script exited with code ${result.exitCode}. $stderr".trimEnd()
                     else -> "Reset script finished for ${action.target}."
-                }
-            } catch (failure: IOException) {
-                captureResetStatus = failure.message ?: "Could not run the reset script."
-            } catch (failure: IllegalArgumentException) {
-                captureResetStatus = failure.message ?: "Could not run the reset script."
-            } finally {
-                synchronized(stateLock) { captureResetRunning = false }
-            }
+                },
+            )
+        } catch (failure: IOException) {
+            return CaptureResetOutcome(null, false, "", failure.message ?: "Could not run the reset script.")
+        } catch (failure: IllegalArgumentException) {
+            return CaptureResetOutcome(null, false, "", failure.message ?: "Could not run the reset script.")
+        } finally {
+            synchronized(stateLock) { captureResetRunning = false }
         }
+    }
+
+    /**
+     * An AI test lane's reset of its DLT or script target: the same script, parameters and one-reset-at-a-time rule as the strip's Reset
+     * button, run to its end here so the lane gets its exit code and output. The lane's capture is not stopped and not restarted. Throws
+     * [IllegalStateException] when a reset already runs or the app is closing. Suspends while the script runs: call off the UI thread.
+     */
+    internal suspend fun resetStreamLaneTarget(action: CaptureResetAction): CaptureResetOutcome {
+        check(beginCaptureReset(action)) { "A capture target reset is already running, or the app is closing." }
+        val outcome = runCaptureReset(action)
+        captureResetStatus = outcome.message
+        return outcome
     }
 
     internal fun startScriptCaptureTab(id: String): String? {
@@ -6448,11 +6498,22 @@ class AppState(
             streamCaptureStartError = id to (error ?: "Choose an existing log profile.")
             return null
         }
-        val directory = File(effectiveCaptureSessionsDir(), "scripts")
+        return startStreamCapture(scriptCapturePlan(configuration, profile, File(effectiveCaptureSessionsDir(), "scripts")))
+    }
+
+    /** The plan of a script capture of [configuration] (its log [profile] already resolved) recording into [directory]. */
+    private fun scriptCapturePlan(
+        configuration: ScriptCaptureConfiguration,
+        profile: LogFormatProfile,
+        directory: File,
+        title: String = configuration.name,
+    ): StreamCapturePlan {
         val limits = settings.captureSettings
         val receiver = ScriptLogCapture()
-        val plan = StreamCapturePlan(
-            sourceId = id, title = configuration.name, kind = StreamCaptureKind.SCRIPT, endpoint = null, profile = profile,
+        return StreamCapturePlan(
+            sourceId = configuration.id, title = title, kind = StreamCaptureKind.SCRIPT, endpoint = null, profile = profile,
+            // An AI test lane reads this recording's rows by the same choice: testing/device/StreamLaneLogSources.kt `streamLaneLogKind`
+            // (DLT TCP: frames, DLT or metadata JSON script output: a complete file, otherwise live text). Keep the two in step.
             output = if (profile.engine in setOf(LogFormatEngine.DLT, LogFormatEngine.METADATA_JSON)) {
                 StreamCaptureOutput.COMPLETE_FILE
             } else {
@@ -6466,10 +6527,18 @@ class AppState(
                 heapPressure == HeapPressure.CRITICAL
             }
         }
-        return startStreamCapture(plan)
     }
 
+    // The lane log source of an AI test lane follows this choice (see `streamLaneLogKind` in testing/device/StreamLaneLogSources.kt): keep
+    // the two in step.
     private enum class StreamCaptureOutput { DECODED, LIVE_TEXT, COMPLETE_FILE }
+
+    /** What a recording capture's tab says while all is well (the transport's own status, such as reconnecting, replaces it for a while). */
+    private val streamRestingStatus = mapOf(
+        StreamCaptureOutput.DECODED to "Receiving DLT",
+        StreamCaptureOutput.LIVE_TEXT to "Receiving script output",
+        StreamCaptureOutput.COMPLETE_FILE to "Recording output. Rows will load when capture ends.",
+    )
 
     private class StreamCapturePlan(
         val sourceId: String,
@@ -6482,6 +6551,12 @@ class AppState(
         val stop: () -> Unit,
         val isStopping: () -> Boolean,
         val limits: CaptureSettings,
+        /** Pushes what the receiver still buffers to the recording file (a test lane reads the file); a no-op where nothing is buffered. */
+        val flush: () -> Unit = {},
+        /** Opens (until the given epoch ms) or closes the window in which a dropped connection is retried; null: the transport never reconnects. */
+        val reconnect: ((Long) -> Unit)? = null,
+        /** Where the transport reports a status of its own (null: back to the resting one); [StreamCaptureRun] sets it before recording. */
+        val statusSink: AtomicReference<((String?) -> Unit)?> = AtomicReference(null),
         val record: ((File) -> Unit, (List<LogEntry>) -> Unit, ((ByteArray, Int, Long) -> Unit)?) -> String?,
     )
 
@@ -6490,8 +6565,22 @@ class AppState(
         val plan: StreamCapturePlan,
         val video: ScriptVideoConfiguration?,
         val control: ScriptControlConfiguration? = null,
+        /** Non-null: the capture of an AI test lane (see [StreamLaneStart]), not "the manual capture". */
+        val lane: TestLaneTabRef? = null,
     ) {
         val stopped = CountDownLatch(1)
+
+        /** Completes once the capture has started everything it starts (its tab, video and control), or has ended without doing so. */
+        val ready = CompletableDeferred<Unit>()
+
+        /** Completes when the capture is over: its files are finished and [AppState.activeStreamCapture] is no longer this one. */
+        val ended = CompletableDeferred<Unit>()
+
+        /** Why the capture ended without Stop (its transport or storage message), or null when it was stopped or ended cleanly. */
+        @Volatile var endReason: String? = null
+
+        /** True when the capture ended without anyone stopping it (the server closed the connection, the log script exited, a limit). */
+        @Volatile var endedOnItsOwn = false
 
         /** The recording file, once it exists; what [AppState.refreshLiveVideoStart] matches a snapshot's recording against. */
         @Volatile var recording: File? = null
@@ -6503,28 +6592,71 @@ class AppState(
         @Volatile var quitting = false
     }
 
+    /** What a test lane changes about a stream capture start: whose it is and which video and control scripts it uses (null: none). */
+    private class StreamLaneLaunch(val lane: TestLaneTabRef, val video: ScriptVideoConfiguration?, val control: ScriptControlConfiguration?)
+
+    private sealed interface StreamCaptureAdmission {
+        class Admitted(val capture: ActiveStreamCapture) : StreamCaptureAdmission
+
+        class Refused(val reason: String) : StreamCaptureAdmission
+    }
+
     private fun startStreamCapture(plan: StreamCapturePlan): String? {
-        val capture = synchronized(stateLock) {
-            if (closed.get() || captureStartInProgress || captureResetRunning || manualCaptureTabId != null) return null
-            val video = selectedScriptVideo()
-            scriptVideoStartBlock(video)?.let {
-                streamCaptureStartError = plan.sourceId to it
-                return null
-            }
-            val control = selectedScriptControl()
-            scriptControlStartBlock(control)?.let {
-                streamCaptureStartError = plan.sourceId to it
-                return null
-            }
-            captureStartInProgress = true
-            streamCaptureStartError = null
-            ActiveStreamCapture("t${tabCounter.getAndIncrement()}", plan, video, control).also { activeStreamCapture = it }
-        }
+        val capture = (admitStreamCapture(plan, lane = null) as? StreamCaptureAdmission.Admitted)?.capture ?: return null
         val originLauncherId = activeLauncherTabId()
         val originGroupId = activeStripTabGroupId()
-        ioScope.launch { runStreamCapture(capture, originLauncherId, originGroupId) }
-            .invokeOnCompletion { capture.stopped.countDown() }
+        launchStreamCapture(capture, originLauncherId, originGroupId)
         return capture.tabId
+    }
+
+    private fun launchStreamCapture(capture: ActiveStreamCapture, originLauncherId: String?, originGroupId: String?) {
+        ioScope.launch { runStreamCapture(capture, originLauncherId, originGroupId) }
+            .invokeOnCompletion {
+                capture.stopped.countDown()
+                capture.ready.complete(Unit)
+                capture.ended.complete(Unit)
+            }
+    }
+
+    /**
+     * The one admission of every stream capture start, under [stateLock]: refuses while the app closes, another capture starts, a target
+     * reset runs or a capture (manual Logcat, or DLT or script) records; resolves the video and control scripts (a manual start: the
+     * selected ones; a lane: its own) and registers the capture as the active one. A manual start refuses silently, as it always did
+     * (the launcher shows why); a lane gets the reason.
+     */
+    private fun admitStreamCapture(plan: StreamCapturePlan, lane: StreamLaneLaunch?): StreamCaptureAdmission = synchronized(stateLock) {
+        streamStartRefusal(lane != null)?.let { return StreamCaptureAdmission.Refused(it) }
+        val video = if (lane == null) selectedScriptVideo() else lane.video
+        scriptVideoStartBlock(video)?.let {
+            if (lane == null) streamCaptureStartError = plan.sourceId to it
+            return StreamCaptureAdmission.Refused(it)
+        }
+        val control = if (lane == null) selectedScriptControl() else lane.control
+        scriptControlStartBlock(control)?.let {
+            if (lane == null) streamCaptureStartError = plan.sourceId to it
+            return StreamCaptureAdmission.Refused(it)
+        }
+        captureStartInProgress = true
+        if (lane == null) streamCaptureStartError = null
+        StreamCaptureAdmission.Admitted(
+            ActiveStreamCapture("t${tabCounter.getAndIncrement()}", plan, video, control, lane?.lane).also { activeStreamCapture = it },
+        )
+    }
+
+    /** Why a stream capture cannot start now, or null. Caller holds [stateLock]. [forLane] only changes the wording. */
+    private fun streamStartRefusal(forLane: Boolean): String? {
+        val active = activeStreamCapture
+        return when {
+            closed.get() -> "The app is closing."
+            captureStartInProgress -> "A capture is starting; try again once it has started."
+            captureResetRunning -> "A capture target reset is running; try again when it has finished."
+            active?.lane != null && forLane -> "Another AI test lane is using a DLT or script capture; wait for it to finish."
+            active != null -> "A DLT or script capture is already recording (tab '${tab(active.tabId)?.filename ?: active.plan.title}'); " +
+                "stop it before running a stream lane."
+            manualCaptureTabId != null -> "A Logcat capture is recording (tab '${manualCaptureTabId?.let { tab(it)?.filename }.orEmpty()}'); " +
+                "stop it before running a stream lane."
+            else -> null
+        }
     }
 
     private fun runStreamCapture(capture: ActiveStreamCapture, originLauncherId: String?, originGroupId: String?) =
@@ -6556,6 +6688,7 @@ class AppState(
 
         fun run() {
             var transportMessage: String? = null
+            plan.statusSink.set { message -> updateStatus { message ?: streamRestingStatus.getValue(plan.output) } }
             try {
                 transportMessage = plan.record(::onStarted, ::onRows, if (needsOutputCallback()) ::onOutput else null)
             } catch (failure: IOException) {
@@ -6590,6 +6723,8 @@ class AppState(
                 tailCoordinator.startTailing(capture.tabId, startOffset = 0L)
                 synchronized(stateLock) { if (tab(capture.tabId) == null) tailCoordinator.cancelTailingFor(capture.tabId) }
             }
+            // Everything the capture starts is running now: a test lane decides what its target can do from this point.
+            capture.ready.complete(Unit)
         }
 
         private fun onRows(rows: List<LogEntry>) {
@@ -6802,12 +6937,15 @@ class AppState(
         }
 
         private fun finish(transportMessage: String?) {
+            // Before the stop below: whether anyone asked for it is what tells a lane its capture was lost or only stopped.
+            capture.endedOnItsOwn = !plan.isStopping()
             plan.stop()
             finishing.set(true)
             // Control works only while the capture is live: nothing is sent after Stop, and a running action is killed.
             streamControls.remove(capture.tabId)
             videoStorageMonitor?.cancel()
             val finalMessage = transportMessage ?: storageLimit.get()
+            capture.endReason = finalMessage ?: STREAM_MEMORY_LIMIT_REASON.takeIf { memoryLimited }
             val endedEpochMs = System.currentTimeMillis()
             val timingFile = closeReceiptWriter()
             val file = recording?.takeIf { it.isFile && it.length() > 0 }
@@ -6844,7 +6982,7 @@ class AppState(
         }
 
         private fun finishedMessage(finalMessage: String?, parseError: String?, file: File?): String = when {
-            memoryLimited -> "Capture stopped because memory is low. The full recording is saved to disk."
+            memoryLimited -> STREAM_MEMORY_LIMIT_REASON
             parseError != null && finalMessage != null -> "$finalMessage $parseError"
             parseError != null -> parseError
             finalMessage != null -> finalMessage
@@ -6864,16 +7002,20 @@ class AppState(
             capture.tabId, plan.title, emptyList(), analysis = LogAnalysis(pending = false),
             logFormat = format, profile = plan.profile, sourceLookupSupported = sourceLookupConfigured(),
         ).copy(
+            testLane = capture.lane,
             sourcePath = file.absolutePath, tailing = true, showUnfiltered = false,
-            streamCaptureStatus = when (plan.output) {
-                StreamCaptureOutput.DECODED -> "Receiving DLT"
-                StreamCaptureOutput.LIVE_TEXT -> "Receiving script output"
-                StreamCaptureOutput.COMPLETE_FILE -> "Recording output. Rows will load when capture ends."
-            },
+            streamCaptureStatus = streamRestingStatus.getValue(plan.output),
         )
         synchronized(stateLock) {
             if (closed.get() || activeStreamCapture !== capture || plan.isStopping()) throw CancellationException("Capture start cancelled")
-            publishOpenedTab(tab, originLauncherId, originGroupId)
+            if (capture.lane == null) {
+                publishOpenedTab(tab, originLauncherId, originGroupId)
+            } else {
+                // A lane's tab opens quietly, like an Android lane's: the surface the user is looking at stays in front.
+                tabs = tabs + tab
+                commitTabOrderLocked(reconciledTabOrderLocked())
+                if (activeSurface == null) setActiveSurfaceToTab(tab.id)
+            }
             captureStartInProgress = false
         }
     }
@@ -6980,14 +7122,16 @@ class AppState(
             }
             if (closed.get()) return@synchronized false
             if (!published) {
-                streamCaptureStartError = startError?.let { capture.plan.sourceId to it }
+                // A lane's failure is reported to the lane; the launcher's start error belongs to the user's own start.
+                if (capture.lane == null) streamCaptureStartError = startError?.let { capture.plan.sourceId to it }
                 return@synchronized false
             }
             val tab = tab(capture.tabId) ?: return@synchronized false
             upTab(tab.id) { it.copy(sourcePath = file?.absolutePath, tailing = false, streamCaptureStatus = message) }
             true
         }
-        if (stillOpen) {
+        // A lane's recording belongs to its run folder: it is neither a recent file nor the workspace's concern.
+        if (stillOpen && capture.lane == null) {
             if (file != null) rememberRecentFile(file) else autosaveNow()
         }
         // The recording is no longer the one being captured: it belongs in the launcher's unfinished list now.
@@ -7058,6 +7202,127 @@ class AppState(
         val capture = synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId } }
         if (capture != null) streamControls.remove(tabId)
         capture?.plan?.stop?.invoke()
+    }
+
+    // ── Stream-capture lanes ─────────────────────────────────────────
+    // An AI test run records a lane whose target is a DLT or script capture through the SAME plan, recorder and tab code a manual stream
+    // capture uses (ui/StreamLaneCaptures.kt wraps this for the run engine). The differences are only: the recording goes to the lane's
+    // folder, the video and control scripts are the lane target's own, the tab is marked [LogTab.testLane] and opens without taking focus,
+    // and a refusal is returned as a reason (a lane has no launcher to show it). The manual one-capture rule is unchanged: a lane and a
+    // manual stream or Logcat capture exclude each other, and the engine lets one stream lane run at a time.
+
+    /** True while the running DLT or script capture belongs to an AI test lane: the launcher says why its Start is blocked. */
+    internal val streamLaneHoldsCapture: Boolean get() = activeStreamCapture?.lane != null
+
+    /**
+     * Starts the DLT or script capture of one test lane and returns what follows and stops it. Blocking only for the checks below: call on
+     * IO, never on the UI thread. Throws [IllegalStateException] with a sentence fit for the lane's error when the capture cannot start (the
+     * configuration is gone or incomplete, another capture is recording, a reset or a start is in progress, the app is closing); the
+     * lane's capture is then not running. [StreamLaneCaptureHandle.ready] says when its tab, video and control are up.
+     */
+    internal fun beginStreamLaneCapture(request: StreamLaneStart): StreamLaneCaptureHandle {
+        val saved = settings
+        val video = request.target.videoConfigurationId?.let { id ->
+            checkNotNull(saved.scriptVideoConfigurations.firstOrNull { it.id == id }) { "The video script '$id' no longer exists." }
+        }
+        val control = request.target.controlConfigurationId?.let { id ->
+            checkNotNull(saved.scriptControlConfigurations.firstOrNull { it.id == id }) { "The control script '$id' no longer exists." }
+        }
+        val plan = streamLanePlan(request)
+        val launch = StreamLaneLaunch(request.lane, video, control)
+        val capture = when (val admitted = admitStreamCapture(plan, launch)) {
+            is StreamCaptureAdmission.Refused -> error(admitted.reason)
+            is StreamCaptureAdmission.Admitted -> admitted.capture
+        }
+        launchStreamCapture(capture, originLauncherId = null, originGroupId = null)
+        return LaneStreamCaptureHandle(request.lane, plan, capture)
+    }
+
+    /** The capture plan of [request]'s target, recording into the lane's folder. Never calls [saveDltCaptureConnection]: a lane saves nothing. */
+    private fun streamLanePlan(request: StreamLaneStart): StreamCapturePlan {
+        val target = request.target
+        return when (target.kind) {
+            StreamTargetKind.DLT -> {
+                val endpoint = target.endpoint?.trim().orEmpty()
+                val host = endpoint.substringBeforeLast(':', "").trim().removeSurrounding("[", "]")
+                val port = endpoint.substringAfterLast(':', "").toIntOrNull()
+                check(host.isNotEmpty() && port != null && isValidTcpPort(port)) { "The DLT endpoint '$endpoint' is not host:port." }
+                dltCapturePlan(host, port, request.captureRoot, request.title, laneReconnect = true)
+            }
+            StreamTargetKind.SCRIPT -> {
+                val configuration = checkNotNull(settings.scriptCaptureConfigurations.firstOrNull { it.id == target.configurationId }) {
+                    "The script capture '${target.name}' no longer exists."
+                }
+                val missing = configuration.parameters.missingRequiredParameter()?.let { "Enter $it before starting capture." }
+                val problem = configuration.validationMessage() ?: missing
+                check(problem == null) { problem.orEmpty() }
+                val profile = checkNotNull(logFormatProfile(configuration.logProfileId)) {
+                    "Choose an existing log profile for the script capture '${configuration.name}'."
+                }
+                scriptCapturePlan(configuration, profile, request.captureRoot, request.title)
+            }
+        }
+    }
+
+    /**
+     * Stops a lane's capture exactly as the strip's Stop does (the control is removed, the receiver closed) and waits at most [waitMs] for
+     * its files to be finished. Blocking: call on IO, never on the UI thread (the capture's own finish runs on IO).
+     */
+    internal fun finishStreamLaneCapture(handle: StreamLaneCaptureHandle, waitMs: Long) {
+        handle.stopRequested = true
+        stopStreamCaptureTab(handle.tabId)
+        handle.awaitStopped(waitMs)
+    }
+
+    /**
+     * The whole recording of a stream lane as a ZIP at [destination]: [live] while the lane still records (every complete record so far),
+     * else from the finished files. [notes] carry every marker. Blocking: call on IO, never on the UI thread.
+     */
+    internal fun exportStreamLaneArchive(
+        recording: File,
+        destination: File,
+        notes: Annotations?,
+        rows: List<LogEntry>?,
+        live: Boolean,
+        pinned: LogFormatProfile? = null,
+    ): CaptureExportResult = streamCaptureSaves.exportLaneArchive(recording, destination, notes, rows, live, pinned)
+
+    private class LaneStreamCaptureHandle(
+        override val lane: TestLaneTabRef,
+        private val plan: StreamCapturePlan,
+        private val capture: ActiveStreamCapture,
+    ) : StreamLaneCaptureHandle {
+        override val tabId: String get() = capture.tabId
+        override val kind: StreamCaptureKind get() = plan.kind
+        override val profile: LogFormatProfile get() = plan.profile
+        override val hasVideo: Boolean get() = capture.video != null
+        override val hasControl: Boolean get() = capture.control != null
+        override val reset: CaptureResetAction? get() = plan.reset
+        override val recording: File? get() = capture.recording
+        override val ready: Deferred<Unit> get() = capture.ready
+        override val ended: Deferred<Unit> get() = capture.ended
+        override val endReason: String? get() = capture.endReason
+        override val endedOnItsOwn: Boolean get() = capture.endedOnItsOwn
+
+        @Volatile override var stopRequested = false
+
+        override fun flush() = plan.flush()
+
+        @Volatile private var resetWindowUntil = 0L
+
+        override val resetWindowOpen: Boolean get() = System.currentTimeMillis() < resetWindowUntil
+
+        override fun openResetWindow(untilEpochMs: Long) {
+            resetWindowUntil = untilEpochMs
+            plan.reconnect?.invoke(untilEpochMs)
+        }
+
+        override fun awaitStopped(waitMs: Long): Boolean = try {
+            capture.stopped.await(waitMs, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
     }
 
     /**

@@ -32,6 +32,7 @@ import com.indagium.testing.run.laneBudgetGuidance
 import com.indagium.testing.run.lanePromptPreamble
 import com.indagium.testing.run.overrideProblems
 import com.indagium.testing.run.profileProblems
+import com.indagium.testing.run.streamTargetCatalog
 import com.indagium.testing.run.withRunOverrides
 import com.indagium.testing.script.TestScriptRunner
 import com.indagium.testing.store.TestRunStore
@@ -385,6 +386,7 @@ internal fun AppState.createTestRunCoordinator(overrides: TestRunOverrides, base
             goldenImage = { suiteId, assetPath -> testGoldenImageFile(suiteId, assetPath)?.let(::readBoundedTestAsset) },
             issues = issueStore,
             goldenFile = { suiteId, assetPath -> testGoldenImageFile(suiteId, assetPath) },
+            streamTargets = { streamTargetCatalog(settings, ::logFormatProfile) },
         ),
         onChanged = onChanged,
     )

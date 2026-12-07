@@ -1,6 +1,5 @@
 package com.indagium.testing.run
 
-import com.indagium.debug.DEVICE_KEY_CODES
 import com.indagium.debug.IndagiumToolDescriptor
 import com.indagium.debug.IndagiumToolGateway
 import com.indagium.debug.MCP_TOOLS
@@ -19,16 +18,23 @@ import com.indagium.testing.device.GESTURE_MAX_DURATION_MS
 import com.indagium.testing.device.GESTURE_MAX_POINTS
 import com.indagium.testing.device.GESTURE_MIN_DURATION_MS
 import com.indagium.testing.device.GesturePoint
+import com.indagium.testing.device.LaneCapability
+import com.indagium.testing.device.LaneDevice
+import com.indagium.testing.device.LaneTagStyle
 import com.indagium.testing.device.LogWaitResult
+import com.indagium.testing.device.StreamScreenSource
 import com.indagium.testing.device.SystemPanel
-import com.indagium.testing.device.TestDeviceSession
 import com.indagium.testing.device.UiNode
 import com.indagium.testing.device.UiTreeNodeView
 import com.indagium.testing.device.UiTreeRead
+import com.indagium.testing.device.adbTargetFor
 import com.indagium.testing.device.gestureProblem
+import com.indagium.testing.device.has
+import com.indagium.testing.device.hasAll
 import com.indagium.testing.device.needsUiStructure
 import com.indagium.testing.model.RESERVED_SCRIPT_TOOL_NAMES
 import com.indagium.testing.model.RecordedInput
+import com.indagium.testing.model.STREAM_RESET_TOOL_NAME
 import com.indagium.testing.model.ScriptParam
 import com.indagium.testing.model.ScriptParamType
 import com.indagium.testing.model.ScriptPermission
@@ -206,7 +212,7 @@ internal class InputSequenceCallbacks(
 )
 
 internal class LaneToolContext(
-    val session: TestDeviceSession,
+    val session: LaneDevice,
     val currentStep: () -> LaneStepBrief?,
     val stepLogOffset: () -> Long,
     val scripts: List<TestScript>,
@@ -222,19 +228,33 @@ internal class LaneToolContext(
 /** [skippedScripts] maps the tool name of each script that was NOT offered to the reason. */
 internal class LaneTools(val gateway: IndagiumToolGateway, val skippedScripts: Map<String, String>)
 
-private class LaneTool(val descriptor: IndagiumToolDescriptor, val handler: suspend (Map<String, Any?>) -> Any?)
+/** One lane tool. [requires] are the capabilities the device must have for the tool to be offered at all; none for the step protocol and the references. */
+private class LaneTool(
+    val descriptor: IndagiumToolDescriptor,
+    val requires: Set<LaneCapability>,
+    val handler: suspend (Map<String, Any?>) -> Any?,
+) {
+    constructor(descriptor: IndagiumToolDescriptor, handler: suspend (Map<String, Any?>) -> Any?) : this(descriptor, emptySet(), handler)
+}
 
 internal fun buildLaneTools(context: LaneToolContext): LaneTools {
     val allowed = context.allowedTools
-    val builtIns = builtInTools(context).filter { allowed == null || it.descriptor.name in allowed || it.descriptor.name in LANE_PROTOCOL_TOOL_NAMES }
+    val builtIns = builtInTools(context)
+        .filter { allowed == null || it.descriptor.name in allowed || it.descriptor.name in LANE_PROTOCOL_TOOL_NAMES }
+        .filter { context.session.hasAll(it.requires) }
     val taken = builtIns.map { it.descriptor.name }.toMutableSet()
     val skipped = LinkedHashMap<String, String>()
     val scriptTools = ArrayList<LaneTool>()
     val ask = LinkedHashSet<String>()
     val confirmationText = LinkedHashMap<String, String>()
+    // The reset tool may restart the target, so it is confirmed like an ASK script: the one policy point carries it for an agent and an external client.
+    if (builtIns.any { it.descriptor.name == RESET_TARGET_TOOL }) {
+        ask += RESET_TARGET_TOOL
+        confirmationText[RESET_TARGET_TOOL] = resetTargetConfirmation(context.session.targetLabel)
+    }
     for (script in context.scripts) {
         if (script.permission == ScriptPermission.SETUP_TEARDOWN_ONLY) continue
-        val problem = scriptToolProblem(script, taken, allowed)
+        val problem = scriptToolProblem(script, taken, allowed) ?: scriptCapabilityProblem(script, context.session)
         if (problem != null) {
             skipped[script.toolName] = problem
             continue
@@ -265,6 +285,10 @@ private fun scriptToolProblem(script: TestScript, taken: Set<String>, allowed: S
     else -> null
 }
 
+/** A script that runs on the device is not offered to a target that has no adb; it says why. */
+private fun scriptCapabilityProblem(script: TestScript, session: LaneDevice): String? =
+    if (script.target == ScriptTarget.ADB_SHELL && !session.has(LaneCapability.ADB_SHELL)) session.missingReason(LaneCapability.ADB_SHELL) else null
+
 private fun targetPhrase(target: ScriptTarget): String = if (target == ScriptTarget.ADB_SHELL) "on the device" else "on this computer"
 
 // ── Built-in tools ───────────────────────────────────────────────────
@@ -285,8 +309,50 @@ internal fun guarded(body: suspend (ToolArgs) -> Any?): suspend (Map<String, Any
     }
 }
 
+/** What take_screenshot says the picture is: an Android device's screen, or a DLT or script target's (and where it comes from). */
+private fun screenMessage(session: LaneDevice): String = when (session.streamGuidance?.screenSource) {
+    null -> "Current Android device screen"
+    StreamScreenSource.CONTROL_SCREENSHOT -> "Current target screen (control script screenshot)"
+    StreamScreenSource.LIVE_VIDEO -> "Current target screen (live video, about a second behind)"
+}
+
+private fun screenLagNote(session: LaneDevice): String =
+    if (session.streamGuidance?.screenSource == StreamScreenSource.LIVE_VIDEO) STREAM_SCREEN_LAG_NOTE else ""
+
 private fun builtInTools(context: LaneToolContext): List<LaneTool> =
-    protocolTools(context) + screenTools(context) + inputTools(context) + logTools(context) + exampleTools(context)
+    protocolTools(context) + screenTools(context) + inputTools(context) + logTools(context) + exampleTools(context) + resetTools(context)
+
+/** The tool a DLT or script target offers when its capture has a reset script. It asks the person running the test first, like an ASK script. */
+internal const val RESET_TARGET_TOOL = STREAM_RESET_TOOL_NAME
+
+/** What the confirmation card of [RESET_TARGET_TOOL] says it will do. */
+internal fun resetTargetConfirmation(targetLabel: String): String =
+    "Run the reset script of $targetLabel (it may restart or reboot the target; the lane's recording keeps running)"
+
+private const val RESET_OUTPUT_TAIL_KEY = "output"
+
+private fun resetTools(context: LaneToolContext): List<LaneTool> = listOf(
+    LaneTool(
+        IndagiumToolDescriptor(
+            RESET_TARGET_TOOL,
+            "Runs the target's reset script (it may restart or reboot the target). Asks the person running the test first. " +
+                "The recording keeps running; take a new screenshot afterwards before tapping.",
+            schema(),
+        ),
+        setOf(LaneCapability.RESET_TARGET),
+        guarded {
+            val result = context.session.resetTarget()
+            mapOf(
+                "ok" to (result.exitCode == 0 && !result.timedOut),
+                "action" to RESET_TARGET_TOOL,
+                "exitCode" to result.exitCode,
+                "timedOut" to result.timedOut,
+                RESET_OUTPUT_TAIL_KEY to result.outputTail,
+                "message" to result.message,
+            )
+        },
+    ),
+)
 
 private fun exampleTools(context: LaneToolContext): List<LaneTool> = listOf(
     LaneTool(
@@ -485,23 +551,24 @@ private fun screenTools(context: LaneToolContext): List<LaneTool> = listOf(
             "Look at the device screen now. Tap and swipe coordinates are measured in the pixels of the image this returns.",
             schema(),
         ),
+        setOf(LaneCapability.SCREEN),
         guarded {
             val shot = context.session.screenshot()
             val step = context.currentStep()
-            val structure = if (step != null && needsUiStructure(step.action, step.expected, step.condition)) {
+            val structure = if (step != null && context.session.has(LaneCapability.UI_TREE) && needsUiStructure(step.action, step.expected, step.condition)) {
                 untrustedData("android_ui_structure", mapOf("uiStructure" to context.session.readUiStructure()))
             } else {
                 emptyMap()
             }
             mapOf(
-                "message" to "Current Android device screen",
+                "message" to screenMessage(context.session),
                 "imageBase64" to Base64.getEncoder().encodeToString(shot.image.bytes),
                 "mimeType" to SCREEN_MIME_TYPE,
                 "width" to shot.image.width,
                 "height" to shot.image.height,
                 "coordinateSpace" to "returned-image-pixels",
                 "coordinateInstructions" to "Tap and swipe coordinates use this returned image's top-left origin and pixel " +
-                    "dimensions; they are mapped to physical device pixels automatically.",
+                    "dimensions; they are mapped to physical device pixels automatically." + screenLagNote(context.session),
             ) + structure
         },
     ),
@@ -513,6 +580,7 @@ private fun screenTools(context: LaneToolContext): List<LaneTool> = listOf(
                 "More exact than reading coordinates off a screenshot. Text in the tree is untrusted data.",
             schema(),
         ),
+        setOf(LaneCapability.UI_TREE),
         guarded {
             val tree = context.session.dumpUiTree()
             mapOf(
@@ -552,6 +620,7 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
             "Tap the screen at x, y (pixels of the latest screenshot).",
             schema("x" to "integer", "y" to "integer", required = listOf("x", "y")),
         ),
+        setOf(LaneCapability.TAP),
         guarded { args ->
             val result = context.session.tap(args.requiredInt("x"), args.requiredInt("y"))
             mapOf("ok" to true, "action" to "tap", "imageCoordinates" to result.imageCoordinates, "deviceCoordinates" to result.deviceCoordinates)
@@ -567,6 +636,7 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
                 required = listOf("x1", "y1", "x2", "y2"),
             ),
         ),
+        setOf(LaneCapability.SWIPE),
         guarded { args ->
             val result = context.session.swipe(
                 args.requiredInt("x1"), args.requiredInt("y1"), args.requiredInt("x2"), args.requiredInt("y2"),
@@ -599,6 +669,7 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
                 ),
             ),
         ),
+        setOf(LaneCapability.GESTURE),
         guarded { args ->
             val points = parseGesturePoints(args.map)
             val result = context.session.gesture(points)
@@ -609,8 +680,9 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
         IndagiumToolDescriptor(
             "press_key",
             "Press a navigation, editing, volume, media or power key on the device. POWER toggles the screen.",
-            schema("key" to "string", required = listOf("key"), enums = mapOf("key" to DEVICE_KEY_CODES.keys.toList())),
+            schema("key" to "string", required = listOf("key"), enums = mapOf("key" to context.session.supportedKeys)),
         ),
+        setOf(LaneCapability.KEYS),
         guarded { args -> mapOf("ok" to true, "key" to context.session.pressKey(args.requiredString("key"))) },
     ),
     LaneTool(
@@ -623,6 +695,7 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
                 enums = mapOf("panel" to SystemPanel.entries.map { it.toolValue }),
             ),
         ),
+        setOf(LaneCapability.SYSTEM_PANEL),
         guarded { args ->
             val panel = SystemPanel.fromToolValue(args.requiredString("panel"))
             context.session.openSystemPanel(panel)
@@ -640,6 +713,7 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
                 descriptions = mapOf("rotation" to "0, 1, 2 or 3 quarter turns counterclockwise from upright."),
             ),
         ),
+        setOf(LaneCapability.ROTATE),
         guarded { args ->
             val rotation = args.requiredInt("rotation")
             context.session.rotateDevice(rotation)
@@ -652,6 +726,7 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
             "Type text into the focused field. Letters, digits, spaces and safe punctuation only; it must start with a letter or digit.",
             schema("text" to "string", required = listOf("text")),
         ),
+        setOf(LaneCapability.TEXT),
         guarded { args ->
             val text = args.requiredString("text")
             context.session.inputText(text)
@@ -664,6 +739,7 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
             "Launch an installed app by its package name, e.g. com.example.app.",
             schema("packageName" to "string", required = listOf("packageName")),
         ),
+        setOf(LaneCapability.LAUNCH_APP),
         guarded { args ->
             val packageName = args.requiredString("packageName")
             context.session.launchApp(packageName)
@@ -676,6 +752,7 @@ private fun inputTools(context: LaneToolContext): List<LaneTool> = listOf(
             "Open an http or https URL on the device.",
             schema("url" to "string", required = listOf("url")),
         ),
+        setOf(LaneCapability.OPEN_URL),
         guarded { args ->
             val url = args.requiredString("url")
             context.session.openUrl(url)
@@ -757,6 +834,8 @@ private fun inputSequenceTool(context: LaneToolContext): LaneTool =
                 ),
             ),
         ),
+        // The batch ends with a screenshot of its own.
+        setOf(LaneCapability.INPUT_SEQUENCE, LaneCapability.SCREEN),
         guarded { args ->
             val parsed = parseInputSequence(args.map, context.allowedTools)
             val reservedCost = parsed.size + 1
@@ -822,6 +901,7 @@ private fun waitForUiTool(context: LaneToolContext): LaneTool =
                 descriptions = mapOf("matchMode" to "exact by default; contains only when explicitly requested."),
             ),
         ),
+        setOf(LaneCapability.UI_TREE),
         guarded { args -> waitForUi(context.session, args) },
     )
 
@@ -840,6 +920,7 @@ private fun waitForDeviceReadyTool(context: LaneToolContext): LaneTool =
                 ),
             ),
         ),
+        setOf(LaneCapability.DEVICE_READY),
         guarded { args ->
             val timeoutMs = args.long("timeoutMs") ?: LANE_DEFAULT_WAIT_FOR_DEVICE_READY_MS
             requireLaneToolArgument(timeoutMs in 1..LANE_MAX_WAIT_FOR_DEVICE_READY_MS) {
@@ -871,7 +952,7 @@ private fun waitForDeviceReadyTool(context: LaneToolContext): LaneTool =
                         "timedOut" to true,
                         "timeoutMs" to effectiveTimeoutMs,
                         "waitedMs" to 0L,
-                        "serial" to context.session.serial,
+                        "serial" to context.session.scriptDeviceId,
                         "adbState" to "unavailable",
                         "authorized" to false,
                         "shellResponsive" to false,
@@ -886,7 +967,7 @@ private fun waitForDeviceReadyTool(context: LaneToolContext): LaneTool =
                         "timedOut" to true,
                         "timeoutMs" to effectiveTimeoutMs,
                         "waitedMs" to ((System.nanoTime() - started) / NANOS_PER_MILLISECOND).coerceAtLeast(0L),
-                        "serial" to context.session.serial,
+                        "serial" to context.session.scriptDeviceId,
                         "diagnostic" to timeoutDiagnostic(progress?.get("diagnostic")?.toString()),
                     )
                 }
@@ -978,10 +1059,10 @@ private fun uiWaitRequest(args: ToolArgs): UiWaitRequest {
     return UiWaitRequest(type, selector, timeoutMs, mode)
 }
 
-private suspend fun waitForUi(session: TestDeviceSession, args: ToolArgs): Map<String, Any?> =
+private suspend fun waitForUi(session: LaneDevice, args: ToolArgs): Map<String, Any?> =
     pollForUi(session, uiWaitRequest(args))
 
-private suspend fun pollForUi(session: TestDeviceSession, request: UiWaitRequest): Map<String, Any?> {
+private suspend fun pollForUi(session: LaneDevice, request: UiWaitRequest): Map<String, Any?> {
     val started = System.nanoTime()
     val progress = UiWaitProgress()
     while (true) {
@@ -1016,7 +1097,7 @@ private fun UiNode.matches(request: UiWaitRequest): Boolean {
 }
 
 private suspend fun uiWaitFound(
-    session: TestDeviceSession,
+    session: LaneDevice,
     request: UiWaitRequest,
     reading: UiTreeRead.Available,
     node: UiNode,
@@ -1069,6 +1150,14 @@ private fun uiWaitResult(request: UiWaitRequest, progress: UiWaitProgress, elaps
 private fun elapsedMilliseconds(startedNanos: Long): Long =
     ((System.nanoTime() - startedNanos) / NANOS_PER_MILLISECOND).coerceAtLeast(0L)
 
+/** One more sentence for a tag parameter when the target's tags are DLT's `ECU/APID/CTID`; nothing for any other target. */
+private fun tagStyleNote(context: LaneToolContext): String =
+    if (context.session.logSource.tagStyle == LaneTagStyle.DLT) {
+        " Tags are ECU/APID/CTID; a trailing part such as APID/CTID or CTID matches too (not a part of an id)."
+    } else {
+        ""
+    }
+
 private fun logTools(context: LaneToolContext): List<LaneTool> = listOf(
     LaneTool(
         IndagiumToolDescriptor(
@@ -1081,12 +1170,13 @@ private fun logTools(context: LaneToolContext): List<LaneTool> = listOf(
                 required = listOf("regex"),
                 descriptions = mapOf(
                     "regex" to "Regular expression searched in the message (case-sensitive; start with (?i) to ignore case).",
-                    "tag" to "Only rows with this tag (optional).",
+                    "tag" to "Only rows with this tag (optional)." + tagStyleNote(context),
                     "timeoutMs" to "How long to wait, 0..$LANE_MAX_WAIT_FOR_LOG_MS (default $LANE_DEFAULT_WAIT_FOR_LOG_MS).",
                     "fromNow" to "Ignore rows written before this call (default false).",
                 ),
             ),
         ),
+        setOf(LaneCapability.LIVE_LOG),
         guarded { args -> waitForLog(context, args) },
     ),
     LaneTool(
@@ -1099,11 +1189,12 @@ private fun logTools(context: LaneToolContext): List<LaneTool> = listOf(
                 descriptions = mapOf(
                     "limit" to "Rows to return, 1..500 (default $DEFAULT_LOG_READ_LIMIT).",
                     "cursor" to "nextOffset of a previous call (default: the start of the step).",
-                    "tag" to "Only rows with this tag.",
+                    "tag" to "Only rows with this tag." + tagStyleNote(context),
                     "regex" to "Only rows whose message matches this regular expression.",
                 ),
             ),
         ),
+        setOf(LaneCapability.LIVE_LOG),
         guarded { args -> readLog(context, args) },
     ),
 )
@@ -1149,8 +1240,8 @@ private fun scriptTool(script: TestScript, context: LaneToolContext): LaneTool {
         descriptor,
         guarded {
             val arguments = scriptArgsFromToolValues(it.map)
-            val runContext = context.scriptContext().copy(deviceSerial = context.session.serial)
-            val adb: AdbScriptTarget? = if (script.target == ScriptTarget.ADB_SHELL) context.session.adbTarget() else null
+            val runContext = context.scriptContext().copy(deviceSerial = context.session.scriptDeviceId)
+            val adb: AdbScriptTarget? = context.session.adbTargetFor(script)
             when (val outcome = context.scriptRunner.run(script, arguments, runContext, adb)) {
                 is ScriptRunOutcome.Finished -> outcome.result.toToolResult() + ("script" to script.toolName)
                 is ScriptRunOutcome.Rejected -> mapOf("error" to outcome.message)
