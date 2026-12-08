@@ -67,6 +67,19 @@ internal interface LaneLogSource {
 
     /** Reads up to [maxBytes] of complete rows starting at [fromOffset]; empty when nothing complete has been written yet. */
     fun readRows(fromOffset: Long, maxBytes: Int = DEFAULT_CHUNK_BYTES, firstEntryId: Int = 1): LogChunk
+
+    /**
+     * False while the source cannot yet tell whether its rows can be read live (a DLT script's file before its first bytes): it reads no
+     * rows then, which proves nothing about what the script will write.
+     */
+    val knowsItReadsLive: Boolean get() = true
+
+    /**
+     * [readRows], but a last record held back because it may still grow is returned as it stands. For a check that must judge every byte
+     * written so far (the end of an absence window); its offsets are not record boundaries to read on from.
+     */
+    fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int = DEFAULT_CHUNK_BYTES, firstEntryId: Int = 1): LogChunk =
+        readRows(fromOffset, maxBytes, firstEntryId)
 }
 
 /** The rows of a raw logcat file a capture recorder appends to. */

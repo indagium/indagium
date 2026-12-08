@@ -28,6 +28,7 @@ import com.indagium.capture.CaptureMirrorMode
 import com.indagium.capture.CaptureMirrorStartRoute
 import com.indagium.capture.CaptureRecordingLease
 import com.indagium.capture.CaptureResetAction
+import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureSegmentManualAnchor
 import com.indagium.capture.CaptureSession
@@ -6408,13 +6409,15 @@ class AppState(
         directory: File,
         title: String = "DLT — $host",
         laneReconnect: Boolean = false,
+        saved: AppSettings = settings,
     ): StreamCapturePlan {
         val receiver = DltTcpCapture()
-        val limits = settings.captureSettings
+        val limits = saved.captureSettings
         val statusSink = AtomicReference<((String?) -> Unit)?>(null)
         return StreamCapturePlan(
             sourceId = "dlt", title = title, kind = StreamCaptureKind.DLT_TCP, endpoint = "$host:$port",
-            profile = builtinProfileFor(LogFormat.DLT), output = StreamCaptureOutput.DECODED, reset = dltResetAction(host, port), stop = receiver::close,
+            profile = builtinProfileFor(LogFormat.DLT), output = StreamCaptureOutput.DECODED,
+            reset = dltResetAction(host, port, saved.dltResetScript), stop = receiver::close,
             isStopping = { receiver.isStopping }, limits = limits, flush = receiver::flush,
             // Only a test lane can ask for a reconnect (around its reset_target); a manual capture never opens the window.
             reconnect = if (laneReconnect) receiver::allowReconnectUntil else null,
@@ -6429,8 +6432,7 @@ class AppState(
         }
     }
 
-    internal fun dltResetAction(host: String, port: Int): CaptureResetAction? {
-        val script = settings.dltResetScript
+    internal fun dltResetAction(host: String, port: Int, script: CaptureScript = settings.dltResetScript): CaptureResetAction? {
         if (script.path.isBlank() || host.isBlank() || !isValidTcpPort(port)) return null
         return CaptureResetAction("DLT — ${host.trim()}:$port", script, listOf(
             CaptureScriptParameter("host", host.trim()), CaptureScriptParameter("port", port.toString()),
@@ -6515,8 +6517,8 @@ class AppState(
         profile: LogFormatProfile,
         directory: File,
         title: String = configuration.name,
+        limits: CaptureSettings = settings.captureSettings,
     ): StreamCapturePlan {
-        val limits = settings.captureSettings
         val receiver = ScriptLogCapture()
         return StreamCapturePlan(
             sourceId = configuration.id, title = title, kind = StreamCaptureKind.SCRIPT, endpoint = null, profile = profile,
@@ -7258,7 +7260,8 @@ class AppState(
             checkNotNull(saved.scriptControlConfigurations.firstOrNull { it.id == id }) { "The control script '$id' no longer exists." }
         }
         request.approvedScripts?.let { approved -> checkStreamLaneScriptsUnchanged(request.target, approved, saved) }
-        val plan = streamLanePlan(request)
+        // The same settings the check above read: a settings edit made since must not swap in a command nobody approved.
+        val plan = streamLanePlan(request, saved)
         val launch = StreamLaneLaunch(request.lane, video, control)
         val capture = when (val admitted = admitStreamCapture(plan, launch)) {
             is StreamCaptureAdmission.Refused -> error(admitted.reason)
@@ -7293,8 +7296,11 @@ class AppState(
         }
     }
 
-    /** The capture plan of [request]'s target, recording into the lane's folder. Never calls [saveDltCaptureConnection]: a lane saves nothing. */
-    private fun streamLanePlan(request: StreamLaneStart): StreamCapturePlan {
+    /**
+     * The capture plan of [request]'s target from [saved] (the settings its scripts were checked against), recording into the lane's folder.
+     * Never calls [saveDltCaptureConnection]: a lane saves nothing.
+     */
+    private fun streamLanePlan(request: StreamLaneStart, saved: AppSettings): StreamCapturePlan {
         val target = request.target
         return when (target.kind) {
             StreamTargetKind.DLT -> {
@@ -7302,10 +7308,10 @@ class AppState(
                 val host = endpoint.substringBeforeLast(':', "").trim().removeSurrounding("[", "]")
                 val port = endpoint.substringAfterLast(':', "").toIntOrNull()
                 check(host.isNotEmpty() && port != null && isValidTcpPort(port)) { "The DLT endpoint '$endpoint' is not host:port." }
-                dltCapturePlan(host, port, request.captureRoot, request.title, laneReconnect = true)
+                dltCapturePlan(host, port, request.captureRoot, request.title, laneReconnect = true, saved = saved)
             }
             StreamTargetKind.SCRIPT -> {
-                val configuration = checkNotNull(settings.scriptCaptureConfigurations.firstOrNull { it.id == target.configurationId }) {
+                val configuration = checkNotNull(saved.scriptCaptureConfigurations.firstOrNull { it.id == target.configurationId }) {
                     "The script capture '${target.name}' no longer exists."
                 }
                 val missing = configuration.parameters.missingRequiredParameter()?.let { "Enter $it before starting capture." }
@@ -7314,7 +7320,7 @@ class AppState(
                 val profile = checkNotNull(logFormatProfile(configuration.logProfileId)) {
                     "Choose an existing log profile for the script capture '${configuration.name}'."
                 }
-                scriptCapturePlan(configuration, profile, request.captureRoot, request.title)
+                scriptCapturePlan(configuration, profile, request.captureRoot, request.title, saved.captureSettings)
             }
         }
     }

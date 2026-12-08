@@ -168,6 +168,9 @@ internal class PendingDltLaneLogSource(private val file: File) : LaneLogSource {
 
     override val isAvailable: Boolean get() = resolve()?.isAvailable ?: file.isFile
 
+    /** Only once the first bytes said the file is storage-header frames: before that, an empty read may hide a file read only at the end. */
+    override val knowsItReadsLive: Boolean get() = resolve() is DltLaneLogSource
+
     override val tagStyle: LaneTagStyle get() = LaneTagStyle.DLT
 
     override val dataSource: String get() = "dlt"
@@ -178,6 +181,9 @@ internal class PendingDltLaneLogSource(private val file: File) : LaneLogSource {
 
     override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
         resolve()?.readRows(fromOffset, maxBytes, firstEntryId) ?: LogChunk(emptyList(), fromOffset)
+
+    override fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
+        resolve()?.readRowsIncludingHeld(fromOffset, maxBytes, firstEntryId) ?: LogChunk(emptyList(), fromOffset)
 }
 
 /** One physical line of a text recording: its text without the terminator, and the offsets of its first byte and of the byte after its terminator. */
@@ -277,10 +283,17 @@ internal class TextProfileLaneLogSource(
         return completeLinesTo
     }
 
-    override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk {
+    override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
+        read(fromOffset, maxBytes, firstEntryId, includeHeld = false)
+
+    /** The held last record too, and a last line still without its terminator: everything written so far. */
+    override fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
+        read(fromOffset, maxBytes, firstEntryId, includeHeld = true)
+
+    private fun read(fromOffset: Long, maxBytes: Int, firstEntryId: Int, includeHeld: Boolean): LogChunk {
         require(fromOffset >= 0) { "Log offset must not be negative" }
         // Read before the length: a capture that has ended wrote all it ever will, so the length read next is final.
-        val finished = !recording()
+        val finished = !recording() || includeHeld
         val length = length()
         val header = if (headerLines > 0) readHeader(finished, length) else emptyList()
         if (header == null) return LogChunk(emptyList(), fromOffset)
