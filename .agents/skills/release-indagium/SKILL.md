@@ -13,6 +13,7 @@ Follow this workflow for a release. Treat pushes, tags, and release publication 
 - Inspect `git status --short --branch`, remotes, current branch, the latest version tag, and the remote `master` tips. Preserve unrelated working-tree changes.
 - Confirm both required remotes (`origin` for GitHub and `gitlab`) exist. Stop if a release would overwrite or merge unknown remote work.
 - **Ask about a performance and resource review.** Before the version bump, ask the user whether to run one first with the `perf-review-indagium` skill: HEAD benchmarked against the previous release tag, plus a review of the new code for CPU, RAM, thread and disk waste. Say when the last review ran (results live in `temp_visuals_not_for_git/profile-bench/`), and whether product code has changed since. Run it only on a yes. If its findings lead to fixes, those fixes land and pass `./gradlew build` before the release continues.
+- **Ask about a security review.** In the same question, ask whether to run the `security-review-indagium` skill: the latest advisories and news for the bundled Java runtime, FFmpeg, whisper.cpp, scrcpy and every locked dependency, each judged for whether it affects the app. Say when the last one ran (notes live in `temp_visuals_not_for_git/security-review/`) and whether a quarterly Java Critical Patch Update has come out since. Same rule: run it only on a yes, and fixes land and pass the build before the release continues. Release notes name a vulnerability only once its fix ships in that release.
 
 ## 2. Version and validation
 

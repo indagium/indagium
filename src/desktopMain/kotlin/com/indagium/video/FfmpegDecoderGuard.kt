@@ -23,6 +23,23 @@ import java.io.InputStream
 internal val BLOCKED_FFMPEG_DECODERS: Set<String> = setOf("magicyuv", "tdsc", "cfhd")
 
 private const val CODEC_WHITELIST_OPTION = "codec_whitelist"
+private const val FORMAT_WHITELIST_OPTION = "format_whitelist"
+private const val PROTOCOL_WHITELIST_OPTION = "protocol_whitelist"
+
+// The demuxers FFmpeg may use on a video file. FFmpeg picks the demuxer from the content, not the file name, so without this
+// list a file named .mp4 could open any of the library's hundreds of demuxers, including rarely used ones with known
+// memory-safety flaws. These cover every extension Indagium plays (VIDEO_FILE_EXTENSIONS), every recording it makes, and the
+// raw H.264/H.265 streams Android tooling sometimes writes (even named .mp4; VideoPlayerController's duration scan handles
+// them). A name matches a demuxer whose comma-separated name list contains it: "mov" is FFmpeg's "mov,mp4,m4a,3gp,3g2,mj2"
+// demuxer (mp4, m4v, mov) and "matroska" its "matroska,webm" one (mkv, webm).
+internal val VIDEO_FILE_FFMPEG_FORMATS: Set<String> = setOf("mov", "matroska", "avi", "h264", "hevc")
+
+// The raw streams the embedded mirror reads from scrcpy, which it names itself (JavaCvH264Decoder): H.264, H.265 and AV1 OBUs.
+internal val MIRROR_FFMPEG_FORMATS: Set<String> = setOf("h264", "hevc", "obu")
+
+// Every input is a local file, or an InputStream that JavaCV reads through its own I/O, so no demuxer may open a URL or
+// any other protocol (an HLS or concat playlist, say).
+private const val ALLOWED_FFMPEG_PROTOCOLS = "file"
 
 // FFmpeg has no deny list, only codec_whitelist: the decoders that may be opened. This is every decoder the loaded
 // libavcodec has, minus the blocked ones, so nothing else Indagium plays changes.
@@ -50,39 +67,49 @@ internal fun allowedFfmpegDecoders(): String = allowedDecoders
 
 /**
  * Keeps [BLOCKED_FFMPEG_DECODERS] out of this grabber: as a format option for the decoders libavformat opens while probing the
- * streams (`avformat_find_stream_info`), and as a video and audio option for the decoders JavaCV opens itself (`avcodec_open2`). A
- * file that needs a blocked decoder then fails to open with FFmpeg's own error instead of being decoded.
+ * streams (`avformat_find_stream_info`), and as a video and audio option for the decoders JavaCV opens itself (`avcodec_open2`).
+ * Also lets libavformat use only the demuxers in [formats] and only the `file` protocol. A file that needs a blocked decoder,
+ * another demuxer or a protocol then fails to open with FFmpeg's own error instead of being read.
  */
-internal fun FFmpegFrameGrabber.withDecoderGuard(): FFmpegFrameGrabber = apply {
+internal fun FFmpegFrameGrabber.withDecoderGuard(formats: Set<String> = VIDEO_FILE_FFMPEG_FORMATS): FFmpegFrameGrabber = apply {
     val allowed = allowedFfmpegDecoders()
     setOption(CODEC_WHITELIST_OPTION, allowed)
+    setOption(FORMAT_WHITELIST_OPTION, formats.joinToString(","))
+    setOption(PROTOCOL_WHITELIST_OPTION, ALLOWED_FFMPEG_PROTOCOLS)
     setVideoOption(CODEC_WHITELIST_OPTION, allowed)
     setAudioOption(CODEC_WHITELIST_OPTION, allowed)
 }
 
 // The only way production code makes an FFmpegFrameGrabber (FfmpegDecoderGuardTest checks that): every one is guarded.
 
-/** A guarded grabber on the file or URL at [path]. Call [awaitFfmpegNatives] first, off the UI thread. */
+/** A guarded grabber on the video file at [path]. Call [awaitFfmpegNatives] first, off the UI thread. */
 internal fun guardedFrameGrabber(path: String): FFmpegFrameGrabber = FFmpegFrameGrabber(path).withDecoderGuard()
 
 /** A guarded grabber on [file]. Call [awaitFfmpegNatives] first, off the UI thread. */
 internal fun guardedFrameGrabber(file: File): FFmpegFrameGrabber = FFmpegFrameGrabber(file).withDecoderGuard()
 
-/** A guarded grabber on [input] (see JavaCV's `FFmpegFrameGrabber(InputStream, Int)`). Call [awaitFfmpegNatives] first. */
-internal fun guardedFrameGrabber(input: InputStream, maximumSize: Int): FFmpegFrameGrabber =
-    FFmpegFrameGrabber(input, maximumSize).withDecoderGuard()
+/**
+ * A guarded grabber on [input] (see JavaCV's `FFmpegFrameGrabber(InputStream, Int)`) that may use only the demuxers in
+ * [formats]. Call [awaitFfmpegNatives] first.
+ */
+internal fun guardedFrameGrabber(
+    input: InputStream,
+    maximumSize: Int,
+    formats: Set<String> = VIDEO_FILE_FFMPEG_FORMATS,
+): FFmpegFrameGrabber = FFmpegFrameGrabber(input, maximumSize).withDecoderGuard(formats)
 
 /**
- * `avformat_open_input(context, filename, null, options)` with the decoder guard in its options, for code that opens an input with
- * libavformat directly. libavformat keeps the list on the context and applies it to every decoder `avformat_find_stream_info` opens.
+ * `avformat_open_input(context, filename, null, options)` with the guard in its options, for code that opens a video file with
+ * libavformat directly. libavformat keeps the decoder list on the context and applies it to every decoder
+ * `avformat_find_stream_info` opens; the demuxer and protocol lists apply to the open itself.
  */
 internal fun guardedFormatOpenInput(context: PointerPointer<*>, filename: BytePointer): Int {
     val options = PointerPointer<AVDictionary>(1L)
     try {
         options.put(0L, null as Pointer?)
-        BytePointer(CODEC_WHITELIST_OPTION).use { key ->
-            BytePointer(allowedFfmpegDecoders()).use { value -> av_dict_set(options, key, value, 0) }
-        }
+        setDictionaryOption(options, CODEC_WHITELIST_OPTION, allowedFfmpegDecoders())
+        setDictionaryOption(options, FORMAT_WHITELIST_OPTION, VIDEO_FILE_FFMPEG_FORMATS.joinToString(","))
+        setDictionaryOption(options, PROTOCOL_WHITELIST_OPTION, ALLOWED_FFMPEG_PROTOCOLS)
         return avformat_open_input(context, filename, null, options)
     } finally {
         av_dict_free(options)
@@ -90,5 +117,12 @@ internal fun guardedFormatOpenInput(context: PointerPointer<*>, filename: BytePo
     }
 }
 
-/** Whether the decoder guard is on [context] (an input opened by [guardedFormatOpenInput]). */
-internal fun hasDecoderGuard(context: AVFormatContext): Boolean = context.codec_whitelist()?.string == allowedFfmpegDecoders()
+private fun setDictionaryOption(options: PointerPointer<AVDictionary>, key: String, value: String) {
+    BytePointer(key).use { k -> BytePointer(value).use { v -> av_dict_set(options, k, v, 0) } }
+}
+
+/** Whether the whole guard (decoders, demuxers, protocols) is on [context] (an input opened by [guardedFormatOpenInput]). */
+internal fun hasDecoderGuard(context: AVFormatContext): Boolean =
+    context.codec_whitelist()?.string == allowedFfmpegDecoders() &&
+        context.format_whitelist()?.string == VIDEO_FILE_FFMPEG_FORMATS.joinToString(",") &&
+        context.protocol_whitelist()?.string == ALLOWED_FFMPEG_PROTOCOLS

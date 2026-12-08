@@ -5,6 +5,7 @@ package com.indagium.capture.mirror
 import com.indagium.capture.CaptureProcessRunner
 import com.indagium.capture.CaptureTools
 import com.indagium.capture.CaptureVideoCodec
+import com.indagium.video.MIRROR_FFMPEG_FORMATS
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.guardedFrameGrabber
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGRA
@@ -672,7 +673,7 @@ internal class JavaCvH264Decoder : H264Decoder {
         // probing, so start() waits forever and the UI reports transport LIVE with no frame. A
         // zero maximum size disables that buffering, and start(false) avoids an EOF-dependent full
         // stream-info scan while still probing the H.264 codec.
-        guardedFrameGrabber(input, 0).use { grabber ->
+        guardedFrameGrabber(input, 0, MIRROR_FFMPEG_FORMATS).use { grabber ->
             grabber.format = when (codecId) {
                 CaptureVideoCodec.H264.scrcpyId -> "h264"
                 // Capture no longer requests H.265; kept so an HEVC stream still decodes.

@@ -3964,6 +3964,15 @@ the three, so Indagium never opens them: `video/FfmpegDecoderGuard.kt` sets FFmp
 checks, with synthetic MagicYUV files (and CineForm HD where the library has its encoder), that the guard refuses a file the same library otherwise decodes.
 A decoder leaves the list only when every bundled FFmpeg build has its fix and a recording could need it.
 
+The same guard limits demuxers and protocols, because FFmpeg picks the demuxer from a file's content, not its name: a file
+named `.mp4` could otherwise reach any of the library's demuxers, including rarely used ones with memory-safety flaws in the
+bundled build. Every guarded open sets `format_whitelist` to `VIDEO_FILE_FFMPEG_FORMATS` (`mov`, `matroska`, `avi` for every extension
+in `VIDEO_FILE_EXTENSIONS` and every recording Indagium makes, plus `h264` and `hevc` for the raw streams Android tooling
+sometimes writes) and `protocol_whitelist` to `file`, so no
+playlist-style demuxer can open a URL. The embedded mirror's scrcpy stream asks for `MIRROR_FFMPEG_FORMATS` (`h264`, `hevc`,
+`obu`) instead. `FfmpegDecoderGuardTest` checks each against plain FFmpeg: a VobSub index named `.mp4`, a raw MPEG-4 stream
+and a `data:` URL all open without the guard and are refused with it, while mp4, mov, Matroska and AVI still play.
+
 **Bundled JDK modules.** jpackage's jlink runtime contains only the modules `jdeps` detects, so two
 are added explicitly (`modules(...)` in `build.gradle.kts`): `jdk.httpserver`
 (`com.sun.net.httpserver`) and `jdk.management` (`com.sun.management.GarbageCollectionNotificationInfo`, read by the

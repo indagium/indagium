@@ -3,6 +3,7 @@ package com.indagium.video
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
 import org.bytedeco.ffmpeg.global.avcodec.avcodec_find_encoder_by_name
 import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
+import org.bytedeco.ffmpeg.global.avformat.avformat_open_input
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGR24
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_YUV420P
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_YUV422P10LE
@@ -14,10 +15,12 @@ import org.bytedeco.javacv.FFmpegFrameRecorder
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -68,6 +71,70 @@ class FfmpegDecoderGuardTest {
     }
 
     @Test
+    fun aGuardedGrabberPlaysEveryContainerIndagiumOpens() {
+        awaitFfmpegNatives()
+        for (container in listOf("mp4", "mov", "matroska", "avi")) {
+            val file = encode("mpeg4", container, AV_PIX_FMT_YUV420P)
+            guardedFrameGrabber(file).use { grabber ->
+                grabber.start()
+                assertNotNull(grabber.grabImage(), "$container plays through the guard")
+            }
+        }
+    }
+
+    @Test
+    fun aGuardedOpenRefusesADemuxerOutsideTheAllowList() {
+        awaitFfmpegNatives()
+        // A VobSub subtitle index (with its .sub beside it) named like a video: FFmpeg picks the demuxer from the content.
+        val dir = Files.createTempDirectory("indagium-format-guard-").toFile().apply { deleteOnExit() }
+        val index = File(dir, "clip.mp4").apply {
+            writeText("# VobSub index file, v7 (do not modify this line!)\nsize: 720x480\nid: en, index: 0\ntimestamp: 00:00:01:000, filepos: 000000000\n")
+            deleteOnExit()
+        }
+        File(dir, "clip.sub").apply { writeBytes(ByteArray(2048)); deleteOnExit() }
+        assertEquals("vobsub", unguardedFormatName(index), "without the guard FFmpeg opens it with the VobSub demuxer")
+        assertGuardedOpenFails(index)
+        // A raw MPEG-4 elementary stream: a format FFmpeg reads but no recording or video Indagium plays uses.
+        val raw = encode("mpeg4", "m4v", AV_PIX_FMT_YUV420P)
+        assertEquals("m4v", unguardedFormatName(raw))
+        assertGuardedOpenFails(raw)
+    }
+
+    @Test
+    fun aGuardedOpenRefusesEveryProtocolButFile() {
+        awaitFfmpegNatives()
+        // FFmpeg's data: protocol reads the bytes from the URL itself, so the open needs no network to show the difference.
+        val url = "data:video/mp4;base64," + Base64.getEncoder().encodeToString(encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P).readBytes())
+        FFmpegFrameGrabber(url).use { grabber ->
+            grabber.start()
+            assertNotNull(grabber.grabImage(), "the data: URL plays without the guard")
+        }
+        assertFails("a guarded grabber must not open a data: URL") { guardedFrameGrabber(url).use { it.start() } }
+        val context = PointerPointer<Pointer>(1L)
+        context.put(0L, null as Pointer?)
+        try {
+            BytePointer(url).use { name -> assertNotEquals(0, guardedFormatOpenInput(context, name)) }
+        } finally {
+            context.close()
+        }
+    }
+
+    @Test
+    fun theMirrorFormatsOpenOnlyWhereTheyAreAsked() {
+        awaitFfmpegNatives()
+        val raw = encode("mpeg4", "m4v", AV_PIX_FMT_YUV420P)
+        assertFails("a container grabber must not read a raw stream") {
+            raw.inputStream().use { input -> guardedFrameGrabber(input, 0).use { it.start(false) } }
+        }
+        raw.inputStream().use { input ->
+            guardedFrameGrabber(input, 0, setOf("m4v")).use { grabber ->
+                grabber.start(false)
+                assertNotNull(grabber.grabImage(), "a grabber reads a raw stream its formats allow")
+            }
+        }
+    }
+
+    @Test
     fun aGuardedLibavformatOpenCarriesTheGuardOnTheContext() {
         awaitFfmpegNatives()
         val file = encode("mpeg4", "avi", AV_PIX_FMT_YUV420P)
@@ -97,6 +164,30 @@ class FfmpegDecoderGuardTest {
             .toList()
         if (problems.isNotEmpty()) {
             fail("Open FFmpeg inputs with guardedFrameGrabber / guardedFormatOpenInput (FfmpegDecoderGuard.kt):\n" + problems.joinToString("\n"))
+        }
+    }
+
+    /** The demuxer plain `avformat_open_input` (no guard) picks for [file]. */
+    private fun unguardedFormatName(file: File): String {
+        val context = PointerPointer<Pointer>(1L)
+        context.put(0L, null as Pointer?)
+        try {
+            BytePointer(file.absolutePath).use { name -> assertEquals(0, avformat_open_input(context, name, null, null)) }
+            return AVFormatContext(context.get()).iformat().name().string
+        } finally {
+            avformat_close_input(context)
+            context.close()
+        }
+    }
+
+    private fun assertGuardedOpenFails(file: File) {
+        assertFails("a guarded grabber must not open ${file.name}") { guardedFrameGrabber(file).use { it.start() } }
+        val context = PointerPointer<Pointer>(1L)
+        context.put(0L, null as Pointer?)
+        try {
+            BytePointer(file.absolutePath).use { name -> assertNotEquals(0, guardedFormatOpenInput(context, name)) }
+        } finally {
+            context.close()
         }
     }
 

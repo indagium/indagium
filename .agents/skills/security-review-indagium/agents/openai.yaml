@@ -1,0 +1,4 @@
+interface:
+  display_name: "Security review Indagium"
+  short_description: "Check the latest vulnerabilities and whether they affect Indagium"
+  default_prompt: "Use $security-review-indagium to check the latest vulnerability news and advisories for Indagium's dependencies and runtime, and judge which ones affect the app."
