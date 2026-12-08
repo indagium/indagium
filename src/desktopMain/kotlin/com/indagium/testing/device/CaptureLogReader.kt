@@ -43,6 +43,9 @@ internal interface LaneLogSource {
     /** How the rows' tags are written; a tag filter is matched accordingly. */
     val tagStyle: LaneTagStyle get() = LaneTagStyle.LOGCAT
 
+    /** What the rows are, as an untrusted-data envelope's `source` names it: `logcat`, `dlt` or `log` (a script capture's profile). */
+    val dataSource: String get() = "logcat"
+
     /** The log's size in bytes right now, 0 when it is not there. */
     fun length(): Long
 

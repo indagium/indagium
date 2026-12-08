@@ -127,12 +127,14 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
     val laneItems = (arguments["lanes"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
     if (laneItems.isEmpty()) return null
     val streamTargets = streamTargetCatalog(appState.settings, appState::logFormatProfile)
-    val laneLines = laneItems.mapIndexed { index, item ->
-        // The same parsing the tool does, so the dialog names the target the run would drive; a lane the tool would refuse shows what was asked.
-        val target = runCatching {
+    // The same parsing the tool does, so the dialog names the target the run would drive; a lane the tool would refuse shows what was asked.
+    val targets = laneItems.mapIndexed { index, item ->
+        runCatching {
             @Suppress("UNCHECKED_CAST")
             parseLaneTarget("lanes[$index]", item as Map<String, Any?>, streamTargets)
         }.getOrNull() ?: LaneTarget.AndroidDevice((item["deviceSerial"] as? String).orEmpty())
+    }
+    val laneLines = laneItems.zip(targets) { item, target ->
         laneLine(appState, (item["profileId"] as? String).orEmpty(), target, item["model"] as? String, item["reasoningEffort"] as? String)
     }
     val chosen = (arguments["caseIds"] as? List<*>)?.filterIsInstance<String>()
@@ -143,9 +145,8 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
         appState, arguments["judgeProfileId"] as? String, (arguments["judgeMode"] as? String).orEmpty(),
         arguments["judgeModel"] as? String, arguments["judgeReasoningEffort"] as? String,
     )
-    val recording = runCatching {
-        parseRunCapture(arguments["capture"], appState.settings.captureSettings).recordingSummary(arguments["openLaneTabs"] as? Boolean ?: true)
-    }.getOrNull()
+    val capture = runCatching { parseRunCapture(arguments["capture"], appState.settings.captureSettings) }.getOrNull()
+    val recording = recordingFields(capture, targets, arguments["openLaneTabs"] as? Boolean ?: true)
     return ExternalActionDetails(
         title = "Start a test run?",
         summary = "$clientName wants to run the test suite \"${suite.name}\". The run drives the devices below and may run the scripts listed.",
@@ -155,7 +156,7 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
             "Lanes" to laneLines.joinToString("\n"),
             "Repeat" to ((arguments["repeat"] as? Number)?.toInt() ?: 1).toString(),
             judge?.let { "Judge" to it },
-            recording?.let { "Recording" to it },
+        ) + recording + listOf(
             "Scripts that may run" to scriptLines(library, suite),
         ),
         allowLabel = "Start run",
@@ -194,7 +195,7 @@ internal suspend fun describeRerunStepCall(appState: AppState, arguments: Map<St
             "Case" to "${case.name} (steps 1–$stepNumber of ${case.steps.size})",
             "Lane" to laneLine(appState, lane.profileId ?: EXTERNAL_LANE_PROFILE_ID, lane.target, lane.model, lane.reasoningEffort),
             judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort)?.let { "Judge" to it },
-            config.capture?.let { "Recording" to it.recordingSummary(config.openLaneTabs) },
+        ) + recordingFields(config.capture, config.lanes.map { it.target }, config.openLaneTabs) + listOf(
             "Scripts that may run" to scriptLines(appState.testLibrary, suite),
         ),
         allowLabel = "Start run",

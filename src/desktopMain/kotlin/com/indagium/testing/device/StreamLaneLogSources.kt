@@ -61,6 +61,8 @@ internal class DltLaneLogSource(private val file: File) : LaneLogSource {
 
     override val tagStyle: LaneTagStyle get() = LaneTagStyle.DLT
 
+    override val dataSource: String get() = "dlt"
+
     override fun length(): Long = if (file.isFile) file.length() else 0L
 
     // Everything before this offset is whole frames (or bytes between them); completeLength only ever moves it forward.
@@ -135,6 +137,8 @@ private fun scanFrames(window: ByteArray, limit: Int): FrameScan {
 internal class CompleteFileLaneLogSource : LaneLogSource {
     override val isAvailable: Boolean get() = false
 
+    override val dataSource: String get() = "log"
+
     override fun length(): Long = 0L
 
     override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk = LogChunk(emptyList(), fromOffset)
@@ -171,6 +175,8 @@ internal class TextProfileLaneLogSource(
     private val headerLines = streamHeaderLines(profile)
 
     override val isAvailable: Boolean get() = file.isFile
+
+    override val dataSource: String get() = "log"
 
     override fun length(): Long = if (file.isFile) file.length() else 0L
 

@@ -137,4 +137,28 @@ class TestRunTargetsTest {
         assertTrue("video script Bench camera" in text && "control script Bench control" in text, text)
         assertFalse(SECRET_PATH in text, text)
     }
+
+    @Test
+    fun theApprovalShowsTheAndroidRecordingSettingsOnlyForAndroidLanes() {
+        val suite = (state.createTestSuite("Suite") as StoreResult.Ok).value
+        (state.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok)
+        val stream = mapOf("profileId" to "external", "target" to mapOf("kind" to "script", "configurationId" to "script-1"))
+        val android = mapOf("profileId" to "external", "deviceSerial" to "SER-A")
+
+        fun recording(vararg lanes: Map<String, Any?>) =
+            assertNotNull(describeRunSuiteCall(state, mapOf("suiteId" to suite.id, "lanes" to lanes.toList()), "Developer Claude"))
+                .fields.filter { it.first.startsWith("Recording") }
+
+        val streamOnly = recording(stream)
+        assertEquals(listOf("Recording"), streamOnly.map { it.first })
+        assertTrue("the target's log" in streamOnly.single().second, streamOnly.toString())
+        assertFalse("screen video" in streamOnly.single().second || "device display" in streamOnly.single().second, streamOnly.toString())
+
+        val androidOnly = recording(android)
+        assertEquals(listOf("Recording"), androidOnly.map { it.first })
+        assertTrue("device display" in androidOnly.single().second, androidOnly.toString())
+
+        val mixed = recording(android, stream)
+        assertEquals(listOf("Recording (Android lanes)", "Recording (DLT and script lanes)"), mixed.map { it.first })
+    }
 }

@@ -10,6 +10,7 @@ import com.indagium.capture.effectiveMirrorMode
 import com.indagium.capture.videoPreset
 import com.indagium.capture.withMirrorMode
 import com.indagium.capture.withVideoPreset
+import com.indagium.testing.model.LaneTarget
 import com.indagium.ui.CAPTURE_BUFFER_NAMES
 
 // The `capture` object of run_test_suite: the same "Before start" knobs a manual live capture has, applied on top of the user's
@@ -96,6 +97,22 @@ private fun withBuffers(settings: CaptureSettings, args: ToolArgs): CaptureSetti
     if (mode == CaptureBufferMode.CUSTOM && chosen.isEmpty()) toolArgError("capture.buffers must name at least one buffer for bufferMode custom.")
     return settings.copy(bufferMode = mode, buffers = chosen.distinct())
 }
+
+/**
+ * The approval card's recording fields for a run on [targets]. The Android [capture] settings apply only to Android lanes; a DLT or script
+ * lane records its target's own log (and video, when it has a video script), so it gets its own line. Null [capture] shows no Android line.
+ */
+internal fun recordingFields(capture: CaptureSettings?, targets: List<LaneTarget>, openLaneTabs: Boolean): List<Pair<String, String>> {
+    val android = targets.any { it is LaneTarget.AndroidDevice }
+    val stream = targets.any { it is LaneTarget.Stream }
+    val androidLine = capture?.takeIf { android }?.let { (if (stream) "Recording (Android lanes)" else "Recording") to it.recordingSummary(openLaneTabs) }
+    val streamLine = if (stream) (if (android) "Recording (DLT and script lanes)" else "Recording") to streamRecordingSummary(openLaneTabs) else null
+    return listOfNotNull(androidLine, streamLine)
+}
+
+/** What a DLT or script lane records, in the words of [recordingSummary]. */
+internal fun streamRecordingSummary(openLaneTabs: Boolean): String =
+    "the target's log; video from its video script, if it has one; " + if (openLaneTabs) "a live capture tab per lane" else "no lane tabs"
 
 /** One line for an approval card or a report: what a run records, in plain words. */
 internal fun CaptureSettings.recordingSummary(openLaneTabs: Boolean): String {

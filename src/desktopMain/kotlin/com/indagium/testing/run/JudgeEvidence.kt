@@ -21,8 +21,11 @@ internal const val JUDGE_LOG_MAX_ROWS = 200
 /** A ScreenJudge or AskJudge check of the step: [text] is what the judge is asked, [exampleId] the example to compare with. */
 internal data class JudgeCheckBrief(val checkId: String, val kind: String, val text: String, val exampleId: String?)
 
-/** Rows of the step's log range, formatted for the model. [nextOffset] continues the read; offsets count from the step's start. */
-internal class StepLogSlice(val rows: List<String>, val nextOffset: Long, val more: Boolean, val totalBytes: Long)
+/**
+ * Rows of the step's log range, formatted for the model. [nextOffset] continues the read; offsets count from the step's start. [source] is
+ * the log's [LaneLogSource.dataSource], what the untrusted-data envelope calls the rows.
+ */
+internal class StepLogSlice(val rows: List<String>, val nextOffset: Long, val more: Boolean, val totalBytes: Long, val source: String = "logcat")
 
 /** An image for the model: JPEG or PNG [bytes]. */
 internal class JudgeImage(val bytes: ByteArray, val mimeType: String)
@@ -140,7 +143,9 @@ internal fun readStepLogSlice(source: LaneLogSource, start: Long?, end: Long?, o
         if (!done) cursor = chunk.endOffset
     }
     val next = minOf(cursor, upper)
-    return StepLogSlice(rows, (next - start).coerceAtLeast(0L), more = rows.size >= wanted && next < upper, totalBytes = upper - start)
+    return StepLogSlice(
+        rows, (next - start).coerceAtLeast(0L), more = rows.size >= wanted && next < upper, totalBytes = upper - start, source = source.dataSource,
+    )
 }
 
 private const val MIME_JPEG = "image/jpeg"

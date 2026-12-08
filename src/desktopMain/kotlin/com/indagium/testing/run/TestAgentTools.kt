@@ -1208,7 +1208,7 @@ private suspend fun waitForLog(context: LaneToolContext, args: ToolArgs): Map<St
             "matched" to true,
             "waitedMs" to result.waitedMs,
             "nextOffset" to result.endOffset,
-        ) + untrustedData("logcat", mapOf("row" to formatLogRow(result.entry)))
+        ) + untrustedData(context.session.logSource.dataSource, mapOf("row" to formatLogRow(result.entry)))
         is LogWaitResult.TimedOut -> mapOf(
             "matched" to false,
             "timedOut" to true,
@@ -1224,7 +1224,7 @@ private suspend fun readLog(context: LaneToolContext, args: ToolArgs): Map<Strin
     val offset = args.long("cursor") ?: context.stepLogOffset()
     val read = context.session.readLogSince(offset, args.int("limit") ?: DEFAULT_LOG_READ_LIMIT, args.string("tag"), args.string("regex"))
     return mapOf("count" to read.rows.size, "nextOffset" to read.nextOffset, "more" to read.more) +
-        untrustedData("logcat", mapOf("rows" to read.rows.map(::formatLogRow)))
+        untrustedData(context.session.logSource.dataSource, mapOf("rows" to read.rows.map(::formatLogRow)))
 }
 
 internal fun formatLogRow(entry: LogEntry): String {

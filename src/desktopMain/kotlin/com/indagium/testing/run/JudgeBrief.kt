@@ -265,7 +265,7 @@ internal fun screenshotRoleLabel(role: ScreenshotRole): String = when (role) {
 /** What read_step_log returns for [slice]: the position to continue from and the rows, which are untrusted. */
 internal fun judgeLogResult(slice: StepLogSlice): Map<String, Any?> =
     mapOf("count" to slice.rows.size, "nextOffset" to slice.nextOffset, "more" to slice.more, "totalBytes" to slice.totalBytes) +
-        untrustedData("logcat", mapOf("rows" to slice.rows))
+        untrustedData(slice.source, mapOf("rows" to slice.rows))
 
 /** What get_example returns for a reference log. */
 internal fun referenceLogResult(example: StepExample.ReferenceLog): Map<String, Any?> = mapOf("caption" to example.caption, "text" to example.text)
