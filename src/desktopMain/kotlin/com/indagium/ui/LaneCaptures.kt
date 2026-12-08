@@ -117,6 +117,8 @@ internal class AppLaneCapture(
     @Volatile
     private var borrowedEvidenceFrozen = false
 
+    private val tabNotes = LaneTabNotes(app, handle.tabId)
+
     override val lost: Deferred<String> get() = lostSignal
     override val logFile: File = handle.laneSession.logFile
     override val readLogFile: File
@@ -288,16 +290,16 @@ internal class AppLaneCapture(
             }
         } finally {
             persistNotes()
+            tabNotes.release()
             scope.cancel()
         }
         borrowedFailure?.let { throw IllegalStateException("Could not freeze the lane's borrowed capture evidence", it) }
     }
 
-    /** The lane's current notes: its tab's while the tab is open, else what the lane held or wrote at the end. */
+    /** The lane's current notes: its tab's while the tab is open (or what it held when the user closed it), else what the lane held or wrote at the end. */
     private fun currentNotes(): Annotations? {
         handle.notes?.let { return it.snapshot() }
-        handle.tabId?.let { id -> app.laneTabNotes(id)?.let { return it } }
-        return readLaneNotesFile(laneDir)
+        return tabNotes.current() ?: readLaneNotesFile(laneDir)
     }
 
     private fun persistNotes() {
@@ -471,6 +473,27 @@ internal class AppLaneCapture(
 
 private const val BORROWED_EVIDENCE_POLL_MS = 1_000L
 private const val BORROWED_EVIDENCE_COPY_BUFFER_BYTES = 64 * 1024
+
+/**
+ * The notes of a running lane's tab, kept when the user closes that tab during the run: closing it ends the lane, and the lane's end
+ * must still write the markers and screenshots the tab held ([AppState.keepLaneNotesOnClose]). [release] at the lane's end.
+ */
+internal class LaneTabNotes(private val app: AppState, private val tabId: String?) {
+    @Volatile
+    private var kept: Annotations? = null
+    private val keep: (Annotations) -> Unit = { kept = it }
+
+    init {
+        tabId?.let { app.keepLaneNotesOnClose(it, keep) }
+    }
+
+    /** The tab's notes while it is open, else what it held when it closed; null without a tab. */
+    fun current(): Annotations? = tabId?.let { app.laneTabNotes(it) ?: kept }
+
+    fun release() {
+        tabId?.let { app.forgetLaneNotesOnClose(it, keep) }
+    }
+}
 
 /** The notes a lane wrote at its end (see [AppLaneCapture.stop]), or null when it has none. */
 internal fun readLaneNotesFile(laneDir: File): Annotations? =

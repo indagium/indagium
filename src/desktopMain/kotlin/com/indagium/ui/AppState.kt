@@ -7870,6 +7870,23 @@ class AppState(
     /** The current Notes of a lane's tab, prepared like a Save ZIP prepares them; null when the tab is gone. */
     internal fun laneTabNotes(tabId: String): Annotations? = tab(tabId)?.let { it.annotations.preparedForSave(it) }
 
+    // A running lane's tab id -> what keeps that tab's notes if the user closes it during the run (see LaneTabNotes).
+    private val laneNotesOnClose = ConcurrentHashMap<String, (Annotations) -> Unit>()
+
+    /** [keep] is handed the tab's notes, prepared like [laneTabNotes], as [closeTabsById] removes the tab. It must only store them. */
+    internal fun keepLaneNotesOnClose(tabId: String, keep: (Annotations) -> Unit) {
+        laneNotesOnClose[tabId] = keep
+    }
+
+    internal fun forgetLaneNotesOnClose(tabId: String, keep: (Annotations) -> Unit) {
+        laneNotesOnClose.remove(tabId, keep)
+    }
+
+    /** Under stateLock, as [closeTabsById] removes [closing]: hands each running lane's tab its notes (see [keepLaneNotesOnClose]). */
+    private fun keepClosingLaneNotesLocked(closing: List<LogTab>) {
+        closing.forEach { tab -> laneNotesOnClose.remove(tab.id)?.invoke(tab.annotations.preparedForSave(tab)) }
+    }
+
     /**
      * The notes of a lane for an archive: its tab's current ones while that tab is open (so what the user added there travels too),
      * else what the lane wrote into its folder at its end (the markers an AI lane made without a tab, or in a tab since closed).
@@ -15206,6 +15223,8 @@ class AppState(
             }
             if (compareTabId in tabIds) compareTabId = next.firstOrNull()?.id ?: ""
             exitCompare = !canCompareTabs(next) // updateCompareMode(false) no-ops outside Compare
+            // In the same critical section as the removal: a lane stopping on another thread finds its notes either in the tab or kept.
+            keepClosingLaneNotesLocked(closing)
             tabs = next
             stripTabsClosed(tabIds)
         }

@@ -131,6 +131,7 @@ internal class StreamLaneCapture(
     private val stopped = AtomicBoolean(false)
     private val windowJobs = CopyOnWriteArrayList<Job>()
     private val markerProblems = CopyOnWriteArrayList<String>()
+    private val tabNotes = LaneTabNotes(app, handle.tabId)
 
     /** What the lane reads rows with: frames, live text or nothing (a complete file). Always over this capture's recording. */
     val logSource: LaneLogSource = streamLaneLogSource(logKind, logFile) { isRecording }
@@ -224,12 +225,13 @@ internal class StreamLaneCapture(
             app.finishStreamLaneCapture(handle, LANE_STOP_WAIT_MS)
         } finally {
             persistNotes()
+            tabNotes.release()
             scope.cancel()
         }
     }
 
-    /** The lane's current notes: its tab's while the tab is open, else what the lane wrote at its end. */
-    private fun currentNotes(): Annotations? = app.laneTabNotes(handle.tabId) ?: readLaneNotesFile(laneDir)
+    /** The lane's current notes: its tab's while the tab is open (or what it held when the user closed it), else what the lane wrote at its end. */
+    private fun currentNotes(): Annotations? = tabNotes.current() ?: readLaneNotesFile(laneDir)
 
     /** Writes `lane-notes.ann` (the lane's tab's notes with every marker), or removes it when there are none: what the report and a reopen read. */
     private fun persistNotes() {

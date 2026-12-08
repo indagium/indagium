@@ -68,20 +68,23 @@ internal class DltLaneLogSource(private val file: File) : LaneLogSource {
     // Everything before this offset is whole frames (or bytes between them); completeLength only ever moves it forward.
     private var settledTo = 0L
 
-    /** The end of the last whole frame (a frame cut by the end of the file is not counted): a marker never lands inside a frame. */
+    /**
+     * The end of the last whole frame (a frame cut by the end of the file is not counted): a marker never lands inside a frame. Each byte
+     * is read once: a window is scanned frame by frame, and only a frame the window (not the file) cut is read again, with the next window.
+     */
     @Synchronized
     override fun completeLength(): Long {
         val length = length()
         if (length < settledTo) settledTo = 0L
         while (settledTo < length) {
             val window = readBytes(file, settledTo, minOf(length - settledTo, DLT_SETTLE_WINDOW_BYTES).toInt())
-            val next = findDltStorageFrame(window, 0, window.size)
-            if (next is DltFrameSearch.Found) {
-                settledTo += next.start + next.size
-            } else {
-                settledTo += (next as DltFrameSearch.NeedsMore).resumeAt
-                break
-            }
+            var search = findDltStorageFrame(window, 0, window.size)
+            while (search is DltFrameSearch.Found) search = findDltStorageFrame(window, search.start + search.size, window.size)
+            val resumeAt = (search as DltFrameSearch.NeedsMore).resumeAt
+            val reachedEnd = settledTo + window.size >= length
+            settledTo += resumeAt
+            // The window is far larger than any frame, so a window that ends before the file always moves on; the check only guards that.
+            if (reachedEnd || resumeAt == 0) break
         }
         return settledTo
     }
@@ -180,11 +183,35 @@ internal class TextProfileLaneLogSource(
 
     override fun length(): Long = if (file.isFile) file.length() else 0L
 
-    /** The end of the last complete line while recording (a line still being written counts as written after the marker); the whole file once it ended. */
+    // Everything before this offset is whole records; completeLength moves it forward as records settle.
+    private var settledTo = 0L
+
+    /**
+     * Where a marker taken now goes: the whole file once the capture ended; while it records, the end of the last complete line for a
+     * Logcat profile, else the end of the last settled record, by the same rule a read holds back a record that may still grow (see the
+     * class). So a marker never lands inside a CSV row with an open quote, a multi-line regex record or a CRI line still being joined; a
+     * read from the marker starts at that record's first line. Each call reads only what was written since the last one.
+     */
     override fun completeLength(): Long {
         val finished = !recording()
         val length = length()
         if (finished || length == 0L) return length
+        return if (profile.engine == LogFormatEngine.LOGCAT) completeLineLength(length) else settledRecordLength(length)
+    }
+
+    @Synchronized
+    private fun settledRecordLength(length: Long): Long {
+        if (length < settledTo) settledTo = 0L
+        while (settledTo < length) {
+            val next = readRows(settledTo, SETTLE_CHUNK_BYTES, 1).endOffset
+            if (next <= settledTo) break
+            settledTo = next
+        }
+        return settledTo
+    }
+
+    /** The end of the last complete line of a file [length] bytes long (a line still being written counts as written after the marker). */
+    private fun completeLineLength(length: Long): Long {
         val count = minOf(length, TAIL_SCAN_BYTES).toInt()
         val tail = readBytes(file, length - count, count)
         // A CR at the very end may be the first half of a CRLF: the line it ends is complete only with the byte after it.
@@ -293,6 +320,9 @@ internal class TextProfileLaneLogSource(
             profile.joinsContinuations()
 
     private companion object {
+        // completeLength reads the new part of a recording this much at a time.
+        const val SETTLE_CHUNK_BYTES = 1 shl 20
+
         // Engines that close a record themselves: what they keep as raw text at the end of a read may be a record still being written.
         val UNFINISHED_AS_RAW_ENGINES = setOf(LogFormatEngine.CSV, LogFormatEngine.JSON_LINES)
     }

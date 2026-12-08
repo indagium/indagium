@@ -478,6 +478,48 @@ class StreamLaneLogSourcesTest {
     }
 
     @Test
+    fun aDltMarkerOverManyWindowsCountsEveryWholeFrameOnceAndStopsBeforeACutOne() {
+        // Over 1 MiB of frames: the marker scan crosses its read window, and a frame the window cuts is read again from its first byte.
+        val frames = (0 until 25_000).map { frame("row %05d".format(it)) }
+        val whole = frames.sumOf { it.size }.toLong()
+        assertTrue(whole > (1L shl 20), "the fixture spans more than one scan window")
+        val last = frame("last")
+        val file = dltOf(frames + listOf(last.copyOf(last.size - 4)))
+        val source = DltLaneLogSource(file)
+        assertEquals(whole, source.completeLength())
+        assertEquals(whole, source.completeLength(), "a second marker with nothing new stays put")
+
+        file.appendBytes(last.copyOfRange(last.size - 4, last.size))
+        assertEquals(file.length(), source.completeLength())
+        assertEquals(frames.size + 1, source.readAll().first.size)
+    }
+
+    @Test
+    fun aTextMarkerNeverLandsInsideAQuotedCsvRecordThatIsStillOpen() {
+        val header = "time,level,message\n"
+        val plain = "2024-01-01T00:00:00Z,INFO,plain\n"
+        val file = file().also { it.writeText(header + plain + "2024-01-01T00:00:01Z,INFO,\"first line\n") }
+        val source = text(file, csv)
+        val marker = source.completeLength()
+        assertEquals((header + plain).length.toLong(), marker, "the marker is the open record's first byte, not the end of its first line")
+
+        file.appendText("second line\"\n2024-01-01T00:00:02Z,INFO,after\n")
+        val fromMarker = source.readRows(marker)
+        assertEquals(listOf("first line\nsecond line", "after"), fromMarker.rows.map { it.entry.msg })
+        assertTrue(fromMarker.rows.none { it.entry.recordMetadata?.rawFallback == true }, "no part of the record is read as raw text")
+        assertEquals(file.length(), source.completeLength())
+    }
+
+    @Test
+    fun aTextMarkerStopsBeforeAMultiLineRecordThatMayStillGrowAndPassesItOnceItIsQuiet() {
+        val boot = line(0, "boot") + "\n"
+        val file = file().also { it.writeText(boot + line(1, "crash") + "\n\tat a.b.C(C.java:1)\n") }
+        assertEquals(boot.length.toLong(), text(file, multiLine).completeLength())
+        assertEquals(file.length(), text(file, multiLine, sinceWriteMs = 1_000L).completeLength(), "a quiet file released it, as a read does")
+        assertEquals(file.length(), text(file, multiLine, recording = false).completeLength())
+    }
+
+    @Test
     fun aTextMarkerLandsAfterTheLastCompleteLineWhileRecordingAndAtTheEndOnceItStopped() {
         val file = file().also { it.writeText("one\ntwo\nthr") }
         assertEquals("one\ntwo\n".length.toLong(), text(file, singleLine).completeLength())

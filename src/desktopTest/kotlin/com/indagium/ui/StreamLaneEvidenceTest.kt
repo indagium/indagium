@@ -186,6 +186,34 @@ class StreamLaneEvidenceTest {
     }
 
     @Test
+    fun closingTheLaneTabDuringTheRunKeepsItsMarkersForTheLanesNotesFile() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val state = appFor(directory)
+        try {
+            configure(state, directory)
+            val session = open(state, directory)
+            val tabId = assertNotNull(session.capture.tabId)
+            waitFor("some rows") { (state.tab(tabId)?.logData?.size ?: 0) >= 3 }
+            val added = assertIs<LaneMarkerOutcome.Added>(
+                runBlocking { session.capture.addMarker(LaneMarkerRequest("Step failed", "Kept after close.", pngBytes())) },
+            )
+            runBlocking { session.capture.awaitMarkers(15_000L) }
+
+            state.closeTab(tabId)
+            runBlocking { withTimeout(WAIT_MS) { session.capture.lost.await() } }
+            runBlocking { session.close() }
+
+            val written = assertNotNull(readLaneNotesFile(laneDir(directory)), "the closed tab's notes are written when the lane ends")
+            val note = assertIs<AnnBlock.Note>(written.blocks.first { it.id == added.noteId })
+            assertTrue(note.text.contains("Kept after close."), note.text)
+            assertTrue(written.blocks.any { it is AnnBlock.Image }, "the step screenshot is kept too")
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun aMarkerAfterTheRecordingStoppedIsSkippedWithAReasonAndNeverThrows() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
