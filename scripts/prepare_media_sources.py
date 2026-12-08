@@ -26,17 +26,17 @@ INVENTORY_PATH = LEGAL_ROOT / "media-components.json"
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 SUPPORTED_RUNTIME_VERSIONS = {
-    "ffmpeg": "8.0.1-1.5.13",
-    "javacv": "1.5.13",
-    "javacpp": "1.5.13",
+    "ffmpeg": "8.1.2-1.5.14",
+    "javacv": "1.5.14",
+    "javacpp": "1.5.14",
     "zstdJni": "1.5.7-4",
 }
 PLATFORM_KEYS = {"macos-arm64", "windows-x64", "linux-x64", "linux-arm64"}
 CONFIG_KEYS = {
-    "macos-arm64": "ffmpeg-8.0.1-1.5.13-macosx-arm64.jar",
-    "windows-x64": "ffmpeg-8.0.1-1.5.13-windows-x86_64.jar",
-    "linux-x64": "ffmpeg-8.0.1-1.5.13-linux-x86_64-c7137fb1948714af2be7b888641b7f8.jar",
-    "linux-arm64": "ffmpeg-8.0.1-1.5.13-linux-arm64.jar",
+    "macos-arm64": "ffmpeg-8.1.2-1.5.14-macosx-arm64.jar",
+    "windows-x64": "ffmpeg-8.1.2-1.5.14-windows-x86_64.jar",
+    "linux-x64": "ffmpeg-8.1.2-1.5.14-linux-x86_64-a6c297bf417391f4c72e882cba868af.jar",
+    "linux-arm64": "ffmpeg-8.1.2-1.5.14-linux-arm64.jar",
 }
 REQUIRED_COMPONENT_IDS = {
     "javacv", "javacpp", "ffmpeg", "zstd-jni", "zstandard-native", "libaom", "svt-av1", "zlib", "lame",
@@ -71,41 +71,41 @@ EXPECTED_PLATFORM_COMPONENT_IDS = {
     },
 }
 EXPECTED_SOURCE_VERSIONS = {
-    "alsa-lib": "1.2.14",
-    "bytedeco-recipe": "1.5.13",
-    "ffmpeg": "8.0.1",
-    "ffmpeg-binding-source": "8.0.1-1.5.13",
-    "freetype": "2.14.1",
+    "alsa-lib": "1.2.16.1",
+    "bytedeco-recipe": "1.5.14",
+    "ffmpeg": "8.1.2",
+    "ffmpeg-binding-source": "8.1.2-1.5.14",
+    "freetype": "2.14.3",
     "gcc-formula-patch": "patch commit 8bbfd6c920e63f6ed1bf143771bfbfed0a3aaa1d",
     "gcc-runtime": "13.4.0",
-    "gcc-runtime-windows": "14.1.0",
-    "harfbuzz": "12.3.0",
-    "javacpp-source": "1.5.13",
-    "javacv-source": "1.5.13",
+    "gcc-runtime-windows": "14.2.0",
+    "harfbuzz": "14.3.0",
+    "javacpp-source": "1.5.14",
+    "javacv-source": "1.5.14",
     "lame": "3.100",
-    "libaom": "3.9.1",
+    "libaom": "3.14.1",
     "libdrm-source": "2.4.113-2~ubuntu0.22.04.1",
     "libdrm-source-debian": "2.4.113-2~ubuntu0.22.04.1",
     "libdrm-source-orig": "2.4.113",
     "libva-source": "2.14.0-1",
     "libva-source-debian": "2.14.0-1",
     "libva-source-orig": "2.14.0",
-    "libvpx": "1.15.2",
+    "libvpx": "1.16.0",
     "libwebp": "1.6.0",
     "libxml2": "2.9.12",
     "mfx-dispatch": "1.35.1",
-    "mingw-w64": "commit 90abf784ac344fe558e7e22cb5411d807862888d",
-    "msys2-gcc-package": "14.1.0-3",
-    "nasm": "2.14",
-    "nv-codec-headers": "13.0.19.0",
+    "mingw-w64": "commit 1a99f85148242b15b5f1fec1d4a318c1869a5816",
+    "msys2-gcc-package": "14.2.0-3",
+    "nasm": "3.02",
+    "nv-codec-headers": "13.1.15.0",
     "opencore-amr": "0.1.6",
     "openh264": "2.6.0",
-    "openssl": "3.5.5",
+    "openssl": "3.5.7",
     "opus": "1.3.1",
     "raspberrypi-userland": "commit a54a0dbb2b8dcf9bafdddfc9a9374fb51d97e976",
     "speex": "1.2.1",
-    "srt": "1.5.4",
-    "svt-av1": "3.1.2",
+    "srt": "1.5.6",
+    "svt-av1": "4.2.0",
     "vo-amrwbenc": "0.1.3",
     "x264": "stable snapshot pinned to commit b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
     "x265": "3.4",
@@ -277,7 +277,7 @@ def validate_lock(
     archives = lock.get("sourceArchives")
     if not isinstance(recipe, dict) or not isinstance(archives, list) or not archives:
         raise BundleError("Media source lock is incomplete")
-    if recipe.get("revision") != "60df69b176e3623da1d53db432a5a3a82a13f2ea":
+    if recipe.get("revision") != "d57d8a28635211e174df378611cb1952f751c943":
         raise BundleError("Unsupported Bytedeco FFmpeg source recipe revision")
 
     by_id: dict[str, dict[str, Any]] = {}

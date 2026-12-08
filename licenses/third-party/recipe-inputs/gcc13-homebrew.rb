@@ -11,16 +11,16 @@ class GccAT13 < Formula
     regex(%r{href=["']?gcc[._-]v?(13(?:\.\d+)+)(?:/?["' >]|\.t)}i)
   end
 
-  no_autobump! because: :requires_manual_review
-
   bottle do
-    rebuild 2
-    sha256                               arm64_tahoe:   "acb8554e3046effdc5e6bf6f392ec23ae6497ea390c6695806035ebd79a5a356"
-    sha256                               arm64_sequoia: "6e9ee065698b356a687ab2268c47ed70ce2806fab091d90b5f65d3d1bb4ec3b4"
-    sha256                               arm64_sonoma:  "06a7bdccc074fedca6ebe1cd078fc8081e6df2502baccb8530bc42714e8af702"
-    sha256                               sonoma:        "b91a8be3fecf57a37d8826dc5bfa272e5c02aaab597523f1a0558a41ce650cdd"
-    sha256 cellar: :any_skip_relocation, arm64_linux:   "cb1cb06e602da4df873a698e5d702378f9056ec8c560573d2135f00fe7d05805"
-    sha256 cellar: :any_skip_relocation, x86_64_linux:  "aabbc5c7ca6bcd1cdf855f24178056af3d7d354f7a4de1ec2e0f1a48e04d803f"
+    rebuild 4
+    sha256               arm64_tahoe:   "402152114119703760e346441b301650f318be096587ed007f05bad1cd97e6f7"
+    sha256               arm64_sequoia: "7dc130fd669a72bd44b59891bbcce8996a3f69a0968ac0c1f47ff86a00c14121"
+    sha256               arm64_sonoma:  "f2db2c23a0aacfde2469ff19581157974a3c4dbacf9ebe4120589b50b3c7f29b"
+    sha256               tahoe:         "d95d4101bdb54579c9ef3c590998b47d8be23eed719df775903b86e206a5390f"
+    sha256               sequoia:       "56fdf71dec178abd306adedcd6267a95e6d758d46638f2420eb5dd2f92a57cb4"
+    sha256               sonoma:        "dabebee8c2aa218cc4be212bee1bd1b9e79809a89d03d6a61dd43551fa10ce48"
+    sha256 cellar: :any, arm64_linux:   "5ddf8de6855f7f06d31b09f40d9d038a8925e7878fc83294a3547bbd2d855878"
+    sha256 cellar: :any, x86_64_linux:  "ab2aa9152313c440c728ab34ca40ffd676fce580753ecd938c6396cffe1f7e9a"
   end
 
   # The bottles are built on systems with the CLT installed, and do not work
@@ -33,17 +33,15 @@ class GccAT13 < Formula
   depends_on "mpfr"
   depends_on "zstd"
 
-  uses_from_macos "zlib"
-
   on_linux do
     depends_on "binutils"
+    depends_on "zlib-ng-compat"
   end
 
   # Branch from the Darwin maintainer of GCC, with a few generic fixes and
   # Apple Silicon support, located at https://github.com/iains/gcc-13-branch
   patch do
-    url "https://raw.githubusercontent.com/Homebrew/formula-patches/8bbfd6c920e63f6ed1bf143771bfbfed0a3aaa1d/gcc/gcc-13.4.0.diff"
-    sha256 "60b22ae7f5f78b41e12c51d8c6e99ba933a7e124454fe8cdbff7200505167949"
+    file "Patches/gcc/gcc-13.4.0.diff"
   end
 
   def install
@@ -66,11 +64,11 @@ class GccAT13 < Formula
       --with-gcc-major-version-only
       --enable-languages=#{languages.join(",")}
       --program-suffix=-#{version.major}
-      --with-gmp=#{Formula["gmp"].opt_prefix}
-      --with-mpfr=#{Formula["mpfr"].opt_prefix}
-      --with-mpc=#{Formula["libmpc"].opt_prefix}
-      --with-isl=#{Formula["isl"].opt_prefix}
-      --with-zstd=#{Formula["zstd"].opt_prefix}
+      --with-gmp=#{formula_opt_prefix("gmp")}
+      --with-mpfr=#{formula_opt_prefix("mpfr")}
+      --with-mpc=#{formula_opt_prefix("libmpc")}
+      --with-isl=#{formula_opt_prefix("isl")}
+      --with-zstd=#{formula_opt_prefix("zstd")}
       --with-pkgversion=#{pkgversion}
       --with-bugurl=#{tap.issues_url}
       --with-system-zlib
@@ -81,13 +79,16 @@ class GccAT13 < Formula
       args << "--build=#{cpu}-apple-darwin#{OS.kernel_version.major}"
 
       # System headers may not be in /usr/include
-      sdk = MacOS.sdk_path_if_needed
+      sdk = MacOS.sdk_path
       args << "--with-sysroot=#{sdk}" if sdk
 
       # Avoid this semi-random failure:
       # "Error: Failed changing install name"
       # "Updated load commands do not fit in the header"
-      make_args = %w[BOOT_LDFLAGS=-Wl,-headerpad_max_install_names]
+      make_args = %w[
+        BOOT_LDFLAGS=-Wl,-headerpad_max_install_names
+        LDFLAGS_FOR_TARGET=-Wl,-headerpad_max_install_names
+      ]
     else
       # Fix Linux error: gnu/stubs-32.h: No such file or directory.
       args << "--disable-multilib"
@@ -100,8 +101,8 @@ class GccAT13 < Formula
       inreplace "gcc/config/i386/t-linux64", "m64=../lib64", "m64="
       inreplace "gcc/config/aarch64/t-aarch64-linux", "lp64=../lib64", "lp64="
 
-      ENV.append_path "CPATH", Formula["zlib"].opt_include
-      ENV.append_path "LIBRARY_PATH", Formula["zlib"].opt_lib
+      ENV.append_path "CPATH", formula_opt_include("zlib-ng-compat")
+      ENV.append_path "LIBRARY_PATH", formula_opt_lib("zlib-ng-compat")
     end
 
     mkdir "build" do

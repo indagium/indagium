@@ -1,0 +1,143 @@
+package com.indagium.video
+
+import org.bytedeco.ffmpeg.avformat.AVFormatContext
+import org.bytedeco.ffmpeg.global.avcodec.avcodec_find_encoder_by_name
+import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
+import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGR24
+import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_YUV420P
+import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_YUV422P10LE
+import org.bytedeco.javacpp.BytePointer
+import org.bytedeco.javacpp.Pointer
+import org.bytedeco.javacpp.PointerPointer
+import org.bytedeco.javacv.FFmpegFrameGrabber
+import org.bytedeco.javacv.FFmpegFrameRecorder
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * The decoder guard (FfmpegDecoderGuard.kt) keeps FFmpeg's MagicYUV, TDSC and CineForm HD decoders, which have known
+ * memory-safety flaws, away from every file and stream Indagium opens. The files here are synthetic: they are encoded by the
+ * test itself with FFmpeg's own encoders, so they are valid streams, not exploits.
+ */
+class FfmpegDecoderGuardTest {
+    @Test
+    fun theAllowListHasEveryDecoderButTheBlockedOnes() {
+        awaitFfmpegNatives()
+        val allowed = allowedFfmpegDecoders().split(',').toSet()
+        BLOCKED_FFMPEG_DECODERS.forEach { assertFalse(it in allowed, "$it must not be allowed") }
+        listOf("h264", "hevc", "mpeg4", "aac", "opus").forEach { assertTrue(it in allowed, "$it must stay allowed") }
+    }
+
+    @Test
+    fun aGuardedGrabberRefusesABlockedCodecThatAnUnguardedOneDecodes() {
+        awaitFfmpegNatives()
+        val encoded = blockedCodecSamples()
+        if (encoded.isEmpty()) fail("the bundled FFmpeg has no encoder for any blocked decoder; the guard is untested")
+        for ((codec, file) in encoded) {
+            // The decoder is in the bundled library: without the guard the file decodes.
+            FFmpegFrameGrabber(file).use { grabber ->
+                grabber.start()
+                assertNotNull(grabber.grabImage(), "$codec decodes without the guard")
+            }
+            assertFails("$codec must not be opened by a guarded grabber") {
+                guardedFrameGrabber(file).use { grabber ->
+                    grabber.start()
+                    grabber.grabImage()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aGuardedGrabberStillPlaysAnOrdinaryVideo() {
+        awaitFfmpegNatives()
+        val file = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
+        guardedFrameGrabber(file).use { grabber ->
+            grabber.start()
+            val image = assertNotNull(grabber.grabImage())
+            assertEquals(WIDTH, image.imageWidth)
+        }
+    }
+
+    @Test
+    fun aGuardedLibavformatOpenCarriesTheGuardOnTheContext() {
+        awaitFfmpegNatives()
+        val file = encode("mpeg4", "avi", AV_PIX_FMT_YUV420P)
+        val context = PointerPointer<Pointer>(1L)
+        context.put(0L, null as Pointer?)
+        try {
+            BytePointer(file.absolutePath).use { name -> assertEquals(0, guardedFormatOpenInput(context, name)) }
+            assertTrue(hasDecoderGuard(AVFormatContext(context.get())))
+        } finally {
+            avformat_close_input(context)
+            context.close()
+        }
+    }
+
+    @Test
+    fun productionOpensFfmpegInputsOnlyThroughTheGuard() {
+        val root = File("src/desktopMain/kotlin")
+        assertTrue(root.isDirectory, "run from the project directory: ${root.absolutePath}")
+        val problems = root.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" && it.name != GUARD_FILE }
+            .flatMap { file ->
+                file.readLines().withIndex()
+                    .filter { (_, line) -> !line.trimStart().startsWith("*") && !line.trimStart().startsWith("//") }
+                    .filter { (_, line) -> UNGUARDED_OPEN.containsMatchIn(line.replace(Regex("`[^`]*`"), "")) }
+                    .map { (index, line) -> "${file.relativeTo(root).invariantSeparatorsPath}:${index + 1}: ${line.trim()}" }
+            }
+            .toList()
+        if (problems.isNotEmpty()) {
+            fail("Open FFmpeg inputs with guardedFrameGrabber / guardedFormatOpenInput (FfmpegDecoderGuard.kt):\n" + problems.joinToString("\n"))
+        }
+    }
+
+    /** One small AVI per blocked decoder whose FFmpeg encoder the bundled library has. */
+    private fun blockedCodecSamples(): Map<String, File> = buildMap {
+        if (hasEncoder("magicyuv")) put("magicyuv", encode("magicyuv", "avi", AV_PIX_FMT_YUV420P))
+        if (hasEncoder("cfhd")) put("cfhd", encode("cfhd", "avi", AV_PIX_FMT_YUV422P10LE))
+    }
+
+    private fun hasEncoder(name: String): Boolean = avcodec_find_encoder_by_name(name)?.isNull == false
+
+    private fun encode(codecName: String, container: String, pixelFormat: Int): File {
+        val file = Files.createTempFile("indagium-decoder-guard-$codecName-", ".$container").toFile().apply { deleteOnExit() }
+        val recorder = FFmpegFrameRecorder(file, WIDTH, HEIGHT, 0).apply {
+            format = container
+            frameRate = 1.0
+            videoCodecName = codecName
+            this.pixelFormat = pixelFormat
+        }
+        try {
+            recorder.start()
+            val pixels = ByteBuffer.allocate(WIDTH * HEIGHT * 3)
+            repeat(WIDTH * HEIGHT) { pixel ->
+                pixels.put((pixel % WIDTH * 4).toByte())
+                pixels.put((pixel / WIDTH * 4).toByte())
+                pixels.put(0x40.toByte())
+            }
+            pixels.flip()
+            recorder.recordImage(WIDTH, HEIGHT, 8, 3, WIDTH * 3, AV_PIX_FMT_BGR24, pixels)
+            recorder.stop()
+        } finally {
+            runCatching { recorder.release() }
+        }
+        assertTrue(file.length() > 0, "$codecName sample was written")
+        return file
+    }
+
+    private companion object {
+        const val WIDTH = 64
+        const val HEIGHT = 48
+        const val GUARD_FILE = "FfmpegDecoderGuard.kt"
+        val UNGUARDED_OPEN = Regex("""\bFFmpegFrameGrabber\s*\(|\bFFmpegFrameGrabber\.createDefault\b|\bavformat_open_input\s*\(""")
+    }
+}

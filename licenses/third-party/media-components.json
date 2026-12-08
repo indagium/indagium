@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "inventoryDate": "2026-10-24",
+  "inventoryDate": "2026-12-08",
   "purpose": "Licences and notices for the media/compression libraries distributed by Indagium. Other application dependencies retain the notices supplied in their own JARs and runtime images.",
   "platforms": {
     "macos-arm64": {
       "ffmpegClassifier": "macosx-arm64",
       "zstdJniClassifier": "darwin_aarch64",
       "additionalRuntimeLibraries": [
-        "gcc-libatomic (Mach-O x86_64 binary; shipped inside macOS arm64 classifier, loadability not asserted)"
+        "gcc-libatomic (Mach-O arm64 binary; shipped inside macOS arm64 classifier)"
       ],
       "componentIds": [
         "ffmpeg",
@@ -40,9 +40,9 @@
       "ffmpegClassifier": "windows-x86_64",
       "zstdJniClassifier": "win_amd64",
       "additionalRuntimeLibraries": [
-        "GCC14.1.0 libgcc/libstdc++ static runtimes",
+        "GCC14.2.0 libgcc/libstdc++ static runtimes",
         "MinGW-w64 CRT",
-        "winpthreads"
+        "winpthreads (libwinpthread-1.dll bundled in the classifier)"
       ],
       "componentIds": [
         "ffmpeg",
@@ -157,7 +157,7 @@
     {
       "id": "javacv",
       "name": "JavaCV",
-      "version": "1.5.13",
+      "version": "1.5.14",
       "scope": "bundled-java",
       "license": "Apache License 2.0",
       "licenseFiles": [
@@ -182,24 +182,24 @@
       "sourceReferences": [
         {
           "sourceId": "javacv-source",
-          "version": "1.5.13",
-          "upstreamRef": "org.bytedeco:javacv:1.5.13",
-          "archive": "javacv-1.5.13-sources.jar",
-          "sha256": "f0eff2d149c4f83dc0d2340fa89f346b49116d7c022f4198bc5e45373708496f"
+          "version": "1.5.14",
+          "upstreamRef": "org.bytedeco:javacv:1.5.14",
+          "archive": "javacv-1.5.14-sources.jar",
+          "sha256": "e4a0ebd8c21aa769645945f240a7e25f16716bceb82063deddb868b7747770cf"
         },
         {
           "sourceId": "bytedeco-recipe",
-          "version": "1.5.13",
-          "upstreamRef": "60df69b176e3623da1d53db432a5a3a82a13f2ea",
-          "archive": "javacpp-presets-60df69b.tar.gz",
-          "sha256": "f859626041ab40ebf36d1a7576a95a60f47e2417bd567a3c883c3258d205f5c7"
+          "version": "1.5.14",
+          "upstreamRef": "d57d8a28635211e174df378611cb1952f751c943",
+          "archive": "javacpp-presets-d57d8a2.tar.gz",
+          "sha256": "c795c211313a73c78e112ed5226912180e0e2357b1174fb0791f19cb8ac6355d"
         }
       ]
     },
     {
       "id": "javacpp",
       "name": "JavaCPP",
-      "version": "1.5.13",
+      "version": "1.5.14",
       "scope": "bundled-java",
       "license": "Apache License 2.0",
       "licenseFiles": [
@@ -224,24 +224,24 @@
       "sourceReferences": [
         {
           "sourceId": "javacpp-source",
-          "version": "1.5.13",
-          "upstreamRef": "org.bytedeco:javacpp:1.5.13",
-          "archive": "javacpp-1.5.13-sources.jar",
-          "sha256": "c61162d99c0dde4d3af170123cb3e786abed6667cb3864db9d6408706f6d576c"
+          "version": "1.5.14",
+          "upstreamRef": "org.bytedeco:javacpp:1.5.14",
+          "archive": "javacpp-1.5.14-sources.jar",
+          "sha256": "2c634f18648ed7761b68a8d25bcbfa7c5dc2389beac5865601174f23c9d2d6d9"
         },
         {
           "sourceId": "bytedeco-recipe",
-          "version": "1.5.13",
-          "upstreamRef": "60df69b176e3623da1d53db432a5a3a82a13f2ea",
-          "archive": "javacpp-presets-60df69b.tar.gz",
-          "sha256": "f859626041ab40ebf36d1a7576a95a60f47e2417bd567a3c883c3258d205f5c7"
+          "version": "1.5.14",
+          "upstreamRef": "d57d8a28635211e174df378611cb1952f751c943",
+          "archive": "javacpp-presets-d57d8a2.tar.gz",
+          "sha256": "c795c211313a73c78e112ed5226912180e0e2357b1174fb0791f19cb8ac6355d"
         }
       ]
     },
     {
       "id": "ffmpeg",
       "name": "FFmpeg",
-      "version": "8.0.1-1.5.13",
+      "version": "8.1.2-1.5.14",
       "scope": "bundled-native",
       "license": "GNU Lesser General Public License version 3 or later",
       "licenseFiles": [
@@ -267,17 +267,17 @@
       "sourceReferences": [
         {
           "sourceId": "ffmpeg",
-          "version": "8.0.1",
-          "upstreamRef": "n8.0.1",
-          "archive": "ffmpeg-8.0.1.tar.bz2",
-          "sha256": "65ff433fab5727fb2dc41f1d508dc60e6192fea44cab2e0301194feee4bcf1d7"
+          "version": "8.1.2",
+          "upstreamRef": "n8.1.2",
+          "archive": "ffmpeg-8.1.2.tar.bz2",
+          "sha256": "b4925bd4411e654ad3884bc8da1860b0d860bd64a95a17220de48cfcd5f0a859"
         },
         {
           "sourceId": "bytedeco-recipe",
-          "version": "1.5.13",
-          "upstreamRef": "60df69b176e3623da1d53db432a5a3a82a13f2ea",
-          "archive": "javacpp-presets-60df69b.tar.gz",
-          "sha256": "f859626041ab40ebf36d1a7576a95a60f47e2417bd567a3c883c3258d205f5c7"
+          "version": "1.5.14",
+          "upstreamRef": "d57d8a28635211e174df378611cb1952f751c943",
+          "archive": "javacpp-presets-d57d8a2.tar.gz",
+          "sha256": "c795c211313a73c78e112ed5226912180e0e2357b1174fb0791f19cb8ac6355d"
         }
       ]
     },
@@ -350,7 +350,7 @@
     {
       "id": "libaom",
       "name": "libaom",
-      "version": "3.9.1",
+      "version": "3.14.1",
       "scope": "ffmpeg-linked-native",
       "license": "BSD 2-Clause plus Alliance for Open Media Patent License 1.0",
       "licenseFiles": [
@@ -380,17 +380,17 @@
       "sourceReferences": [
         {
           "sourceId": "libaom",
-          "version": "3.9.1",
-          "upstreamRef": "v3.9.1",
-          "archive": "aom-3.9.1.tar.gz",
-          "sha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e"
+          "version": "3.14.1",
+          "upstreamRef": "v3.14.1",
+          "archive": "aom-3.14.1.tar.gz",
+          "sha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5"
         }
       ]
     },
     {
       "id": "svt-av1",
       "name": "SVT-AV1",
-      "version": "3.1.2",
+      "version": "4.2.0",
       "scope": "ffmpeg-linked-native",
       "license": "BSD 3-Clause Clear plus Alliance for Open Media Patent License 1.0",
       "licenseFiles": [
@@ -417,17 +417,17 @@
       "sourceReferences": [
         {
           "sourceId": "svt-av1",
-          "version": "3.1.2",
-          "upstreamRef": "v3.1.2",
-          "archive": "SVT-AV1-3.1.2.tar.gz",
-          "sha256": "d0d73bfea42fdcc1222272bf2b0e2319e9df5574721298090c3d28315586ecb1"
+          "version": "4.2.0",
+          "upstreamRef": "v4.2.0",
+          "archive": "SVT-AV1-4.2.0.tar.gz",
+          "sha256": "c7b13c4a84bd3751aa35fcc72be13e6875467e7c2216879251a486e5b1e4e740"
         },
         {
           "sourceId": "libaom",
-          "version": "3.9.1",
-          "upstreamRef": "v3.9.1",
-          "archive": "aom-3.9.1.tar.gz",
-          "sha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e"
+          "version": "3.14.1",
+          "upstreamRef": "v3.14.1",
+          "archive": "aom-3.14.1.tar.gz",
+          "sha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5"
         }
       ]
     },
@@ -605,7 +605,7 @@
     {
       "id": "openssl",
       "name": "OpenSSL",
-      "version": "3.5.5",
+      "version": "3.5.7",
       "scope": "ffmpeg-linked-native",
       "license": "Apache License 2.0",
       "licenseFiles": [
@@ -628,10 +628,10 @@
       "sourceReferences": [
         {
           "sourceId": "openssl",
-          "version": "3.5.5",
-          "upstreamRef": "openssl-3.5.5",
-          "archive": "openssl-3.5.5.tar.gz",
-          "sha256": "b28c91532a8b65a1f983b4c28b7488174e4a01008e29ce8e69bd789f28bc2a89"
+          "version": "3.5.7",
+          "upstreamRef": "openssl-3.5.7",
+          "archive": "openssl-3.5.7.tar.gz",
+          "sha256": "a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8"
         }
       ]
     },
@@ -671,7 +671,7 @@
     {
       "id": "libvpx",
       "name": "libvpx",
-      "version": "1.15.2",
+      "version": "1.16.0",
       "scope": "ffmpeg-linked-native",
       "license": "BSD 3-Clause plus patent notice",
       "licenseFiles": [
@@ -695,17 +695,17 @@
       "sourceReferences": [
         {
           "sourceId": "libvpx",
-          "version": "1.15.2",
-          "upstreamRef": "v1.15.2",
-          "archive": "libvpx-1.15.2.tar.gz",
-          "sha256": "26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa"
+          "version": "1.16.0",
+          "upstreamRef": "v1.16.0",
+          "archive": "libvpx-1.16.0.tar.gz",
+          "sha256": "7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c"
         }
       ]
     },
     {
       "id": "alsa-lib",
       "name": "ALSA library",
-      "version": "1.2.14",
+      "version": "1.2.16.1",
       "scope": "ffmpeg-linked-native-or-platform-runtime",
       "license": "GNU Lesser General Public License version 2.1",
       "licenseFiles": [
@@ -725,17 +725,17 @@
       "sourceReferences": [
         {
           "sourceId": "alsa-lib",
-          "version": "1.2.14",
-          "upstreamRef": "v1.2.14",
-          "archive": "alsa-lib-1.2.14.tar.bz2",
-          "sha256": "be9c88a0b3604367dd74167a2b754a35e142f670292ae47a2fdef27a2ee97a32"
+          "version": "1.2.16.1",
+          "upstreamRef": "v1.2.16.1",
+          "archive": "alsa-lib-1.2.16.1.tar.bz2",
+          "sha256": "f740db7f488255944ffd4428416ee3390a96742856916433df468c281436480e"
         }
       ]
     },
     {
       "id": "freetype",
       "name": "FreeType",
-      "version": "2.14.1",
+      "version": "2.14.3",
       "scope": "ffmpeg-linked-native",
       "license": "FreeType License (FTL) with BDF, PCF, and zlib notices",
       "licenseFiles": [
@@ -763,17 +763,17 @@
       "sourceReferences": [
         {
           "sourceId": "freetype",
-          "version": "2.14.1",
-          "upstreamRef": "VER-2-14-1",
-          "archive": "freetype-2.14.1.tar.xz",
-          "sha256": "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc"
+          "version": "2.14.3",
+          "upstreamRef": "VER-2-14-3",
+          "archive": "freetype-2.14.3.tar.xz",
+          "sha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f"
         }
       ]
     },
     {
       "id": "harfbuzz",
       "name": "HarfBuzz",
-      "version": "12.3.0",
+      "version": "14.3.0",
       "scope": "ffmpeg-linked-native",
       "license": "MIT License",
       "licenseFiles": [
@@ -796,10 +796,10 @@
       "sourceReferences": [
         {
           "sourceId": "harfbuzz",
-          "version": "12.3.0",
-          "upstreamRef": "12.3.0",
-          "archive": "harfbuzz-12.3.0.tar.gz",
-          "sha256": "e93af4816128fc0a02d2e84106fdfe36a3fde01086b723be8f0656a65562ca9e"
+          "version": "14.3.0",
+          "upstreamRef": "14.3.0",
+          "archive": "harfbuzz-14.3.0.tar.gz",
+          "sha256": "566e996a1b40486954fb7110ffe6eb88a0f7958bb466cdb023b0302618acea4a"
         }
       ]
     },
@@ -872,7 +872,7 @@
     {
       "id": "srt",
       "name": "SRT",
-      "version": "1.5.4",
+      "version": "1.5.6",
       "scope": "ffmpeg-linked-native",
       "license": "Mozilla Public License 2.0",
       "licenseFiles": [
@@ -895,10 +895,10 @@
       "sourceReferences": [
         {
           "sourceId": "srt",
-          "version": "1.5.4",
-          "upstreamRef": "v1.5.4",
-          "archive": "srt-1.5.4.tar.gz",
-          "sha256": "d0a8b600fe1b4eaaf6277530e3cfc8f15b8ce4035f16af4a5eb5d4b123640cdd"
+          "version": "1.5.6",
+          "upstreamRef": "v1.5.6",
+          "archive": "srt-1.5.6.tar.gz",
+          "sha256": "2c4980c2c4cfd142d21b829d939dc51db9c6628af5967fff62fd7290769569c7"
         }
       ]
     },
@@ -973,13 +973,13 @@
       "id": "gcc-libatomic",
       "name": "GCC libatomic runtime",
       "version": "13.4.0",
-      "scope": "bundled-native-macos-arm64-classifier (observed binary is Mach-O x86_64)",
+      "scope": "bundled-native-macos-arm64-classifier (observed binary is Mach-O arm64)",
       "license": "GNU GPL version 3 or later with GCC Runtime Library Exception 3.1",
       "licenseFiles": [
         "texts/gpl-3.0.txt",
         "texts/gcc-runtime-exception-3.1.txt"
       ],
-      "summary": "The macOS arm64 FFmpeg classifier includes GCC's libatomic. The inspected file is a Mach-O x86_64 binary; this inventory records its presence without claiming it can load on Apple Silicon.",
+      "summary": "The macOS arm64 FFmpeg classifier includes GCC's libatomic. The inspected file is a Mach-O arm64 binary whose UUID and sections match the libatomic.1.dylib of the Homebrew gcc@13 13.4.0 bottle.",
       "licenseExpression": "GPL-3.0-or-later WITH GCC-exception-3.1",
       "platforms": [
         "macos-arm64"
@@ -1009,30 +1009,30 @@
         },
         {
           "sourceId": "bytedeco-recipe",
-          "version": "1.5.13",
-          "upstreamRef": "60df69b176e3623da1d53db432a5a3a82a13f2ea",
-          "archive": "javacpp-presets-60df69b.tar.gz",
-          "sha256": "f859626041ab40ebf36d1a7576a95a60f47e2417bd567a3c883c3258d205f5c7"
+          "version": "1.5.14",
+          "upstreamRef": "d57d8a28635211e174df378611cb1952f751c943",
+          "archive": "javacpp-presets-d57d8a2.tar.gz",
+          "sha256": "c795c211313a73c78e112ed5226912180e0e2357b1174fb0791f19cb8ac6355d"
         }
       ]
     },
     {
       "id": "gcc-runtime-windows",
       "name": "GCC runtime libraries (Windows)",
-      "version": "14.1.0-3 (MSYS2)",
+      "version": "14.2.0-3 (MSYS2)",
       "scope": "statically linked in Windows FFmpeg DLLs",
       "license": "GNU GPL version 3 or later with GCC Runtime Library Exception 3.1",
       "licenseFiles": [
         "texts/gpl-3.0.txt",
         "texts/gcc-runtime-exception-3.1.txt"
       ],
-      "summary": "GCC 14.1.0-3 static libgcc/libstdc++ runtime used by the Windows FFmpeg build; GPLv3 and GCC Runtime Library Exception text are reproduced.",
+      "summary": "GCC 14.2.0-3 static libgcc/libstdc++ runtime used by the Windows FFmpeg build; GPLv3 and GCC Runtime Library Exception text are reproduced.",
       "licenseExpression": "GPL-3.0-or-later WITH GCC-exception-3.1",
       "platforms": [
         "windows-x64"
       ],
       "copyrightAndAttribution": [
-        "GCC contributors; Windows FFmpeg build records GCC 14.1.0-3 inputs and statically linked runtime libraries. The GPL and Runtime Library Exception texts are included."
+        "GCC contributors; Windows FFmpeg build records GCC 14.2.0-3 inputs and statically linked runtime libraries. The GPL and Runtime Library Exception texts are included."
       ],
       "sourceIds": [
         "gcc-runtime-windows",
@@ -1042,31 +1042,31 @@
       "sourceReferences": [
         {
           "sourceId": "gcc-runtime-windows",
-          "version": "14.1.0",
-          "upstreamRef": "releases/gcc-14.1.0",
-          "archive": "gcc-14.1.0.tar.xz",
-          "sha256": "e283c654987afe3de9d8080bc0bd79534b5ca0d681a73a11ff2b5d3767426840"
+          "version": "14.2.0",
+          "upstreamRef": "releases/gcc-14.2.0",
+          "archive": "gcc-14.2.0.tar.xz",
+          "sha256": "a7b39bc69cbf9e25826c5a60ab26477001f7c08d85cec04bc0e29cabed6f3cc9"
         },
         {
           "sourceId": "msys2-gcc-package",
-          "version": "14.1.0-3",
-          "upstreamRef": "3127522154b79ff94dedc07a5c5a613c98c17a41",
-          "archive": "msys2-mingw-packages-3127522.tar.gz",
-          "sha256": "2ea4827e26e034eb9959e5002dfef91604da31aa6fbb69106bcf518c61241592"
+          "version": "14.2.0-3",
+          "upstreamRef": "28015977d025ed17e589d5a35281f3b1f6bb6117",
+          "archive": "msys2-mingw-packages-2801597.tar.gz",
+          "sha256": "0f88ba4b31bc49b3a38e00a720ce56c7644c1acdc548cd91f4c12d80f992615a"
         },
         {
           "sourceId": "mingw-w64",
-          "version": "commit 90abf784ac344fe558e7e22cb5411d807862888d",
-          "upstreamRef": "90abf784ac344fe558e7e22cb5411d807862888d",
-          "archive": "mingw-w64-90abf78.tar.gz",
-          "sha256": "38a6a3bb3468722a93594f40ae0ce337a5c3ac647e295997423576aafa1d5548"
+          "version": "commit 1a99f85148242b15b5f1fec1d4a318c1869a5816",
+          "upstreamRef": "1a99f85148242b15b5f1fec1d4a318c1869a5816",
+          "archive": "mingw-w64-1a99f85.tar.gz",
+          "sha256": "49a182c35768052439954c5078f44e0d5c55ce940f44578564976e8ad345a728"
         }
       ]
     },
     {
       "id": "mingw-w64-crt",
       "name": "MinGW-w64 C runtime and headers",
-      "version": "commit 90abf784ac344fe558e7e22cb5411d807862888d",
+      "version": "commit 1a99f85148242b15b5f1fec1d4a318c1869a5816",
       "scope": "statically linked Windows runtime inputs",
       "license": "see included upstream licence notice",
       "licenseFiles": [
@@ -1087,30 +1087,30 @@
       "sourceReferences": [
         {
           "sourceId": "mingw-w64",
-          "version": "commit 90abf784ac344fe558e7e22cb5411d807862888d",
-          "upstreamRef": "90abf784ac344fe558e7e22cb5411d807862888d",
-          "archive": "mingw-w64-90abf78.tar.gz",
-          "sha256": "38a6a3bb3468722a93594f40ae0ce337a5c3ac647e295997423576aafa1d5548"
+          "version": "commit 1a99f85148242b15b5f1fec1d4a318c1869a5816",
+          "upstreamRef": "1a99f85148242b15b5f1fec1d4a318c1869a5816",
+          "archive": "mingw-w64-1a99f85.tar.gz",
+          "sha256": "49a182c35768052439954c5078f44e0d5c55ce940f44578564976e8ad345a728"
         },
         {
           "sourceId": "msys2-gcc-package",
-          "version": "14.1.0-3",
-          "upstreamRef": "3127522154b79ff94dedc07a5c5a613c98c17a41",
-          "archive": "msys2-mingw-packages-3127522.tar.gz",
-          "sha256": "2ea4827e26e034eb9959e5002dfef91604da31aa6fbb69106bcf518c61241592"
+          "version": "14.2.0-3",
+          "upstreamRef": "28015977d025ed17e589d5a35281f3b1f6bb6117",
+          "archive": "msys2-mingw-packages-2801597.tar.gz",
+          "sha256": "0f88ba4b31bc49b3a38e00a720ce56c7644c1acdc548cd91f4c12d80f992615a"
         }
       ]
     },
     {
       "id": "winpthreads",
       "name": "winpthreads",
-      "version": "12.0.0.r81.g90abf784a-1",
-      "scope": "statically linked Windows runtime input",
+      "version": "12.0.0.r747.g1a99f8514-1",
+      "scope": "bundled-native-windows-x64-classifier (libwinpthread-1.dll)",
       "license": "see included upstream licence notice",
       "licenseFiles": [
         "texts/winpthreads-license.txt"
       ],
-      "summary": "The inspected Windows FFmpeg build enables pthreads and links winpthreads from the pinned MinGW-w64 source snapshot.",
+      "summary": "The Windows FFmpeg classifier bundles libwinpthread-1.dll, which is byte-identical to the MSYS2 mingw-w64-x86_64-libwinpthread package built from the pinned MinGW-w64 source snapshot.",
       "licenseExpression": "LicenseRef-mingw-w64",
       "platforms": [
         "windows-x64"
@@ -1125,17 +1125,17 @@
       "sourceReferences": [
         {
           "sourceId": "mingw-w64",
-          "version": "commit 90abf784ac344fe558e7e22cb5411d807862888d",
-          "upstreamRef": "90abf784ac344fe558e7e22cb5411d807862888d",
-          "archive": "mingw-w64-90abf78.tar.gz",
-          "sha256": "38a6a3bb3468722a93594f40ae0ce337a5c3ac647e295997423576aafa1d5548"
+          "version": "commit 1a99f85148242b15b5f1fec1d4a318c1869a5816",
+          "upstreamRef": "1a99f85148242b15b5f1fec1d4a318c1869a5816",
+          "archive": "mingw-w64-1a99f85.tar.gz",
+          "sha256": "49a182c35768052439954c5078f44e0d5c55ce940f44578564976e8ad345a728"
         },
         {
           "sourceId": "msys2-gcc-package",
-          "version": "14.1.0-3",
-          "upstreamRef": "3127522154b79ff94dedc07a5c5a613c98c17a41",
-          "archive": "msys2-mingw-packages-3127522.tar.gz",
-          "sha256": "2ea4827e26e034eb9959e5002dfef91604da31aa6fbb69106bcf518c61241592"
+          "version": "14.2.0-3",
+          "upstreamRef": "28015977d025ed17e589d5a35281f3b1f6bb6117",
+          "archive": "msys2-mingw-packages-2801597.tar.gz",
+          "sha256": "0f88ba4b31bc49b3a38e00a720ce56c7644c1acdc548cd91f4c12d80f992615a"
         }
       ]
     },
@@ -1372,7 +1372,7 @@
     {
       "id": "alsa-runtime",
       "name": "ALSA runtime library",
-      "version": "1.2.14",
+      "version": "1.2.16.1",
       "scope": "bundled-native-linux-arm64",
       "license": "GNU Lesser General Public License version 2.1",
       "licenseFiles": [
@@ -1392,10 +1392,10 @@
       "sourceReferences": [
         {
           "sourceId": "alsa-lib",
-          "version": "1.2.14",
-          "upstreamRef": "v1.2.14",
-          "archive": "alsa-lib-1.2.14.tar.bz2",
-          "sha256": "be9c88a0b3604367dd74167a2b754a35e142f670292ae47a2fdef27a2ee97a32"
+          "version": "1.2.16.1",
+          "upstreamRef": "v1.2.16.1",
+          "archive": "alsa-lib-1.2.16.1.tar.bz2",
+          "sha256": "f740db7f488255944ffd4428416ee3390a96742856916433df468c281436480e"
         }
       ]
     },
@@ -1433,7 +1433,7 @@
     {
       "id": "nv-codec-headers",
       "name": "NVIDIA codec headers",
-      "version": "13.0.19.0",
+      "version": "13.1.15.0",
       "scope": "pinned FFmpeg source/build input; no standalone runtime library",
       "license": "MIT License notices in the upstream headers",
       "licenseFiles": [
@@ -1460,17 +1460,17 @@
       "sourceReferences": [
         {
           "sourceId": "nv-codec-headers",
-          "version": "13.0.19.0",
-          "upstreamRef": "n13.0.19.0",
-          "archive": "nv-codec-headers-13.0.19.0.tar.gz",
-          "sha256": "86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116"
+          "version": "13.1.15.0",
+          "upstreamRef": "n13.1.15.0",
+          "archive": "nv-codec-headers-13.1.15.0.tar.gz",
+          "sha256": "2255bc74d038b95aa4be30f5f66322c2176acbdb90ada1851db6993536fbeaf7"
         }
       ]
     },
     {
       "id": "source-delivery",
       "name": "Media source and rebuild instructions",
-      "version": "2026-10-24",
+      "version": "2026-12-08",
       "scope": "source-instructions",
       "license": "Source delivery instructions",
       "licenseFiles": [
@@ -1489,7 +1489,7 @@
   "recipeOnlySources": [
     {
       "name": "NASM",
-      "version": "2.14",
+      "version": "3.02",
       "scope": "build-tool-source",
       "bundledInApp": false
     },
@@ -1507,13 +1507,13 @@
     }
   ],
   "runtimePackageResources": {
-    "javacv": "org.bytedeco:javacv:1.5.13",
-    "javacpp": "org.bytedeco:javacpp:1.5.13",
-    "ffmpeg": "org.bytedeco:ffmpeg:8.0.1-1.5.13",
+    "javacv": "org.bytedeco:javacv:1.5.14",
+    "javacpp": "org.bytedeco:javacpp:1.5.14",
+    "ffmpeg": "org.bytedeco:ffmpeg:8.1.2-1.5.14",
     "zstdJni": "com.github.luben:zstd-jni:1.5.7-4"
   },
   "licenseTextHashes": {
-    "SOURCE-BUNDLE.md": "d0e64684895c3e3cb38ec2a4d88e11938c52539b89bc71789cd02f73be9841fa",
+    "SOURCE-BUNDLE.md": "ab8d7958af59d19183839bd0382d9e4e37f2d01538d51032171d08075d9a6240",
     "texts/alsa-lib-license.txt": "32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b",
     "texts/aom-patent-license.txt": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61",
     "texts/apache-2.0.txt": "8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb",
@@ -1529,7 +1529,7 @@
     "texts/harfbuzz-license.txt": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64",
     "texts/lame-license.txt": "bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd",
     "texts/lame-notice.txt": "7a40cbd8818c57e5285e83c772a459a996d1662c824a879836b97b473c07cae4",
-    "texts/libaom-fastfeat-license.txt": "043dcfd059386f9facd376351b2bd79325778744aa442177390cdfcca54babed",
+    "texts/libaom-fastfeat-license.txt": "499041ddee5227b6f29ca06c17803e5fe24d60f243c69635cd76b7ba08d0ddd5",
     "texts/libaom-libwebm-license.txt": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
     "texts/libaom-libwebm-patents.txt": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
     "texts/libaom-libyuv-license.txt": "2b2cc1180c7e6988328ad2033b04b80117419db9c4c584918bbb3cfec7e9364f",
@@ -1547,10 +1547,10 @@
     "texts/mfx-dispatch-license.txt": "f03bff2bd2f916104d12d50caeaab41875086943ea8b88983eafa5d84890593c",
     "texts/mingw-w64-license.txt": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
     "texts/nv-codec-dynlink_cuda.h-notice.txt": "6f0d5ad2609c6fda3e0fb07fa286e7b46c2ea7b87ab12d926ab7a82c69ffe09d",
-    "texts/nv-codec-dynlink_cuviddec.h-notice.txt": "72b60be67644d841bfd54a042875b5846294d357040dd7ac8e38bde20d9e8f97",
+    "texts/nv-codec-dynlink_cuviddec.h-notice.txt": "8f115901902ad05ce3a1ba48ae15393a1853ac0a3e7835ebe986cc80e1039b19",
     "texts/nv-codec-dynlink_loader.h-notice.txt": "6f0d5ad2609c6fda3e0fb07fa286e7b46c2ea7b87ab12d926ab7a82c69ffe09d",
-    "texts/nv-codec-dynlink_nvcuvid.h-notice.txt": "72b60be67644d841bfd54a042875b5846294d357040dd7ac8e38bde20d9e8f97",
-    "texts/nv-codec-nvEncodeAPI.h-notice.txt": "72b60be67644d841bfd54a042875b5846294d357040dd7ac8e38bde20d9e8f97",
+    "texts/nv-codec-dynlink_nvcuvid.h-notice.txt": "8f115901902ad05ce3a1ba48ae15393a1853ac0a3e7835ebe986cc80e1039b19",
+    "texts/nv-codec-nvEncodeAPI.h-notice.txt": "8f115901902ad05ce3a1ba48ae15393a1853ac0a3e7835ebe986cc80e1039b19",
     "texts/opencore-amr-notice.txt": "d106802b5e406073c1d10fbe9f638234c6973ebce37df71773179642085eb489",
     "texts/openh264-license.txt": "dd5c1c9668512530fa5a96e4c29ac4033d70a7eeb0eed7a42fddb6dd794ebdbb",
     "texts/openssl-license.txt": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
@@ -1580,10 +1580,10 @@
     },
     "texts/ffmpeg-lgpl-3.0.txt": {
       "sourceId": "ffmpeg",
-      "upstreamRef": "n8.0.1",
-      "archive": "ffmpeg-8.0.1.tar.bz2",
-      "archiveSha256": "65ff433fab5727fb2dc41f1d508dc60e6192fea44cab2e0301194feee4bcf1d7",
-      "memberPath": "ffmpeg-8.0.1/COPYING.LGPLv3"
+      "upstreamRef": "n8.1.2",
+      "archive": "ffmpeg-8.1.2.tar.bz2",
+      "archiveSha256": "b4925bd4411e654ad3884bc8da1860b0d860bd64a95a17220de48cfcd5f0a859",
+      "memberPath": "ffmpeg-8.1.2/COPYING.LGPLv3"
     },
     "texts/zstd-jni-license.txt": {
       "sourceId": "zstd-jni",
@@ -1601,87 +1601,87 @@
     },
     "texts/libaom-license.txt": {
       "sourceId": "libaom",
-      "upstreamRef": "v3.9.1",
-      "archive": "aom-3.9.1.tar.gz",
-      "archiveSha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e",
-      "memberPath": "libaom-3.9.1/LICENSE"
+      "upstreamRef": "v3.14.1",
+      "archive": "aom-3.14.1.tar.gz",
+      "archiveSha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
+      "memberPath": "libaom-3.14.1/LICENSE"
     },
     "texts/aom-patent-license.txt": {
       "sourceId": "libaom",
-      "upstreamRef": "v3.9.1",
-      "archive": "aom-3.9.1.tar.gz",
-      "archiveSha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e",
-      "memberPath": "libaom-3.9.1/PATENTS"
+      "upstreamRef": "v3.14.1",
+      "archive": "aom-3.14.1.tar.gz",
+      "archiveSha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
+      "memberPath": "libaom-3.14.1/PATENTS"
     },
     "texts/libaom-fastfeat-license.txt": {
       "sourceId": "libaom",
-      "upstreamRef": "v3.9.1",
-      "archive": "aom-3.9.1.tar.gz",
-      "archiveSha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e",
-      "memberPath": "libaom-3.9.1/third_party/fastfeat/LICENSE"
+      "upstreamRef": "v3.14.1",
+      "archive": "aom-3.14.1.tar.gz",
+      "archiveSha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
+      "memberPath": "libaom-3.14.1/third_party/fastfeat/LICENSE"
     },
     "texts/libaom-libyuv-license.txt": {
       "sourceId": "libaom",
-      "upstreamRef": "v3.9.1",
-      "archive": "aom-3.9.1.tar.gz",
-      "archiveSha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e",
-      "memberPath": "libaom-3.9.1/third_party/libyuv/LICENSE"
+      "upstreamRef": "v3.14.1",
+      "archive": "aom-3.14.1.tar.gz",
+      "archiveSha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
+      "memberPath": "libaom-3.14.1/third_party/libyuv/LICENSE"
     },
     "texts/libaom-libwebm-license.txt": {
       "sourceId": "libaom",
-      "upstreamRef": "v3.9.1",
-      "archive": "aom-3.9.1.tar.gz",
-      "archiveSha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e",
-      "memberPath": "libaom-3.9.1/third_party/libwebm/LICENSE.TXT"
+      "upstreamRef": "v3.14.1",
+      "archive": "aom-3.14.1.tar.gz",
+      "archiveSha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
+      "memberPath": "libaom-3.14.1/third_party/libwebm/LICENSE.TXT"
     },
     "texts/libaom-libwebm-patents.txt": {
       "sourceId": "libaom",
-      "upstreamRef": "v3.9.1",
-      "archive": "aom-3.9.1.tar.gz",
-      "archiveSha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e",
-      "memberPath": "libaom-3.9.1/third_party/libwebm/PATENTS.TXT"
+      "upstreamRef": "v3.14.1",
+      "archive": "aom-3.14.1.tar.gz",
+      "archiveSha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
+      "memberPath": "libaom-3.14.1/third_party/libwebm/PATENTS.TXT"
     },
     "texts/libaom-vector-license.txt": {
       "sourceId": "libaom",
-      "upstreamRef": "v3.9.1",
-      "archive": "aom-3.9.1.tar.gz",
-      "archiveSha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e",
-      "memberPath": "libaom-3.9.1/third_party/vector/LICENSE"
+      "upstreamRef": "v3.14.1",
+      "archive": "aom-3.14.1.tar.gz",
+      "archiveSha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
+      "memberPath": "libaom-3.14.1/third_party/vector/LICENSE"
     },
     "texts/libaom-x86inc-license.txt": {
       "sourceId": "libaom",
-      "upstreamRef": "v3.9.1",
-      "archive": "aom-3.9.1.tar.gz",
-      "archiveSha256": "dba99fc1c28aaade28dda59821166b2fa91c06162d1bc99fde0ddaad7cecc50e",
-      "memberPath": "libaom-3.9.1/third_party/x86inc/LICENSE"
+      "upstreamRef": "v3.14.1",
+      "archive": "aom-3.14.1.tar.gz",
+      "archiveSha256": "44bf90dbd23e734d50e70a8c41c285193922938bd0d3bc2ee56764d181d55ef5",
+      "memberPath": "libaom-3.14.1/third_party/x86inc/LICENSE"
     },
     "texts/svt-av1-license.md": {
       "sourceId": "svt-av1",
-      "upstreamRef": "v3.1.2",
-      "archive": "SVT-AV1-3.1.2.tar.gz",
-      "archiveSha256": "d0d73bfea42fdcc1222272bf2b0e2319e9df5574721298090c3d28315586ecb1",
-      "memberPath": "SVT-AV1-v3.1.2/LICENSE.md"
+      "upstreamRef": "v4.2.0",
+      "archive": "SVT-AV1-4.2.0.tar.gz",
+      "archiveSha256": "c7b13c4a84bd3751aa35fcc72be13e6875467e7c2216879251a486e5b1e4e740",
+      "memberPath": "SVT-AV1-v4.2.0/LICENSE.md"
     },
     "texts/svt-av1-patents.md": {
       "sourceId": "svt-av1",
-      "upstreamRef": "v3.1.2",
-      "archive": "SVT-AV1-3.1.2.tar.gz",
-      "archiveSha256": "d0d73bfea42fdcc1222272bf2b0e2319e9df5574721298090c3d28315586ecb1",
-      "memberPath": "SVT-AV1-v3.1.2/PATENTS.md"
+      "upstreamRef": "v4.2.0",
+      "archive": "SVT-AV1-4.2.0.tar.gz",
+      "archiveSha256": "c7b13c4a84bd3751aa35fcc72be13e6875467e7c2216879251a486e5b1e4e740",
+      "memberPath": "SVT-AV1-v4.2.0/PATENTS.md"
     },
     "texts/svt-fastfeat-license.txt": {
       "sourceId": "svt-av1",
-      "upstreamRef": "v3.1.2",
-      "archive": "SVT-AV1-3.1.2.tar.gz",
-      "archiveSha256": "d0d73bfea42fdcc1222272bf2b0e2319e9df5574721298090c3d28315586ecb1",
-      "memberPath": "SVT-AV1-v3.1.2/third_party/fastfeat/LICENSE"
+      "upstreamRef": "v4.2.0",
+      "archive": "SVT-AV1-4.2.0.tar.gz",
+      "archiveSha256": "c7b13c4a84bd3751aa35fcc72be13e6875467e7c2216879251a486e5b1e4e740",
+      "memberPath": "SVT-AV1-v4.2.0/third_party/fastfeat/LICENSE"
     },
     "texts/svt-safestringlib-license.txt": {
       "sourceId": "svt-av1",
-      "upstreamRef": "v3.1.2",
-      "archive": "SVT-AV1-3.1.2.tar.gz",
-      "archiveSha256": "d0d73bfea42fdcc1222272bf2b0e2319e9df5574721298090c3d28315586ecb1",
-      "memberPath": "SVT-AV1-v3.1.2/third_party/safestringlib/LICENSE"
+      "upstreamRef": "v4.2.0",
+      "archive": "SVT-AV1-4.2.0.tar.gz",
+      "archiveSha256": "c7b13c4a84bd3751aa35fcc72be13e6875467e7c2216879251a486e5b1e4e740",
+      "memberPath": "SVT-AV1-v4.2.0/third_party/safestringlib/LICENSE"
     },
     "texts/zlib-license.txt": {
       "sourceId": "zlib",
@@ -1720,10 +1720,10 @@
     },
     "texts/openssl-license.txt": {
       "sourceId": "openssl",
-      "upstreamRef": "openssl-3.5.5",
-      "archive": "openssl-3.5.5.tar.gz",
-      "archiveSha256": "b28c91532a8b65a1f983b4c28b7488174e4a01008e29ce8e69bd789f28bc2a89",
-      "memberPath": "openssl-3.5.5/LICENSE.txt"
+      "upstreamRef": "openssl-3.5.7",
+      "archive": "openssl-3.5.7.tar.gz",
+      "archiveSha256": "a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8",
+      "memberPath": "openssl-3.5.7/LICENSE.txt"
     },
     "texts/openh264-license.txt": {
       "sourceId": "openh264",
@@ -1734,73 +1734,73 @@
     },
     "texts/libvpx-license.txt": {
       "sourceId": "libvpx",
-      "upstreamRef": "v1.15.2",
-      "archive": "libvpx-1.15.2.tar.gz",
-      "archiveSha256": "26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa",
-      "memberPath": "libvpx-1.15.2/LICENSE"
+      "upstreamRef": "v1.16.0",
+      "archive": "libvpx-1.16.0.tar.gz",
+      "archiveSha256": "7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c",
+      "memberPath": "libvpx-1.16.0/LICENSE"
     },
     "texts/libvpx-patents.txt": {
       "sourceId": "libvpx",
-      "upstreamRef": "v1.15.2",
-      "archive": "libvpx-1.15.2.tar.gz",
-      "archiveSha256": "26fcd3db88045dee380e581862a6ef106f49b74b6396ee95c2993a260b4636aa",
-      "memberPath": "libvpx-1.15.2/PATENTS"
+      "upstreamRef": "v1.16.0",
+      "archive": "libvpx-1.16.0.tar.gz",
+      "archiveSha256": "7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c",
+      "memberPath": "libvpx-1.16.0/PATENTS"
     },
     "texts/alsa-lib-license.txt": {
       "sourceId": "alsa-lib",
-      "upstreamRef": "v1.2.14",
-      "archive": "alsa-lib-1.2.14.tar.bz2",
-      "archiveSha256": "be9c88a0b3604367dd74167a2b754a35e142f670292ae47a2fdef27a2ee97a32",
-      "memberPath": "alsa-lib-1.2.14/COPYING"
+      "upstreamRef": "v1.2.16.1",
+      "archive": "alsa-lib-1.2.16.1.tar.bz2",
+      "archiveSha256": "f740db7f488255944ffd4428416ee3390a96742856916433df468c281436480e",
+      "memberPath": "alsa-lib-1.2.16.1/COPYING"
     },
     "texts/freetype-license-choice.txt": {
       "sourceId": "freetype",
-      "upstreamRef": "VER-2-14-1",
-      "archive": "freetype-2.14.1.tar.xz",
-      "archiveSha256": "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc",
-      "memberPath": "freetype-2.14.1/LICENSE.TXT"
+      "upstreamRef": "VER-2-14-3",
+      "archive": "freetype-2.14.3.tar.xz",
+      "archiveSha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+      "memberPath": "freetype-2.14.3/LICENSE.TXT"
     },
     "texts/freetype-ftl-license.txt": {
       "sourceId": "freetype",
-      "upstreamRef": "VER-2-14-1",
-      "archive": "freetype-2.14.1.tar.xz",
-      "archiveSha256": "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc",
-      "memberPath": "freetype-2.14.1/docs/FTL.TXT"
+      "upstreamRef": "VER-2-14-3",
+      "archive": "freetype-2.14.3.tar.xz",
+      "archiveSha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+      "memberPath": "freetype-2.14.3/docs/FTL.TXT"
     },
     "texts/freetype-bdf-notice.txt": {
       "sourceId": "freetype",
-      "upstreamRef": "VER-2-14-1",
-      "archive": "freetype-2.14.1.tar.xz",
-      "archiveSha256": "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc",
-      "memberPath": "freetype-2.14.1/src/bdf/bdfdrivr.c"
+      "upstreamRef": "VER-2-14-3",
+      "archive": "freetype-2.14.3.tar.xz",
+      "archiveSha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+      "memberPath": "freetype-2.14.3/src/bdf/bdflib.c"
     },
     "texts/freetype-pcf-notice.txt": {
       "sourceId": "freetype",
-      "upstreamRef": "VER-2-14-1",
-      "archive": "freetype-2.14.1.tar.xz",
-      "archiveSha256": "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc",
-      "memberPath": "freetype-2.14.1/src/pcf/pcfdrivr.c"
+      "upstreamRef": "VER-2-14-3",
+      "archive": "freetype-2.14.3.tar.xz",
+      "archiveSha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+      "memberPath": "freetype-2.14.3/src/pcf/pcfread.c"
     },
     "texts/freetype-zlib-notice.txt": {
       "sourceId": "freetype",
-      "upstreamRef": "VER-2-14-1",
-      "archive": "freetype-2.14.1.tar.xz",
-      "archiveSha256": "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc",
-      "memberPath": "freetype-2.14.1/src/gzip/zlib.h"
+      "upstreamRef": "VER-2-14-3",
+      "archive": "freetype-2.14.3.tar.xz",
+      "archiveSha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+      "memberPath": "freetype-2.14.3/src/gzip/zlib.h"
     },
     "texts/freetype-zutil-notice.txt": {
       "sourceId": "freetype",
-      "upstreamRef": "VER-2-14-1",
-      "archive": "freetype-2.14.1.tar.xz",
-      "archiveSha256": "32427e8c471ac095853212a37aef816c60b42052d4d9e48230bab3bdf2936ccc",
-      "memberPath": "freetype-2.14.1/src/gzip/zutil.h"
+      "upstreamRef": "VER-2-14-3",
+      "archive": "freetype-2.14.3.tar.xz",
+      "archiveSha256": "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f",
+      "memberPath": "freetype-2.14.3/src/gzip/zutil.h"
     },
     "texts/harfbuzz-license.txt": {
       "sourceId": "harfbuzz",
-      "upstreamRef": "12.3.0",
-      "archive": "harfbuzz-12.3.0.tar.gz",
-      "archiveSha256": "e93af4816128fc0a02d2e84106fdfe36a3fde01086b723be8f0656a65562ca9e",
-      "memberPath": "harfbuzz-12.3.0/COPYING"
+      "upstreamRef": "14.3.0",
+      "archive": "harfbuzz-14.3.0.tar.gz",
+      "archiveSha256": "566e996a1b40486954fb7110ffe6eb88a0f7958bb466cdb023b0302618acea4a",
+      "memberPath": "harfbuzz-14.3.0/COPYING"
     },
     "texts/opus-license.txt": {
       "sourceId": "opus",
@@ -1818,10 +1818,10 @@
     },
     "texts/srt-license.txt": {
       "sourceId": "srt",
-      "upstreamRef": "v1.5.4",
-      "archive": "srt-1.5.4.tar.gz",
-      "archiveSha256": "d0a8b600fe1b4eaaf6277530e3cfc8f15b8ce4035f16af4a5eb5d4b123640cdd",
-      "memberPath": "srt-1.5.4/LICENSE"
+      "upstreamRef": "v1.5.6",
+      "archive": "srt-1.5.6.tar.gz",
+      "archiveSha256": "2c4980c2c4cfd142d21b829d939dc51db9c6628af5967fff62fd7290769569c7",
+      "memberPath": "srt-1.5.6/LICENSE"
     },
     "texts/libwebp-license.txt": {
       "sourceId": "libwebp",
@@ -1860,17 +1860,17 @@
     },
     "texts/mingw-w64-license.txt": {
       "sourceId": "mingw-w64",
-      "upstreamRef": "90abf784ac344fe558e7e22cb5411d807862888d",
-      "archive": "mingw-w64-90abf78.tar.gz",
-      "archiveSha256": "38a6a3bb3468722a93594f40ae0ce337a5c3ac647e295997423576aafa1d5548",
-      "memberPath": "mingw-w64-90abf784ac344fe558e7e22cb5411d807862888d/COPYING"
+      "upstreamRef": "1a99f85148242b15b5f1fec1d4a318c1869a5816",
+      "archive": "mingw-w64-1a99f85.tar.gz",
+      "archiveSha256": "49a182c35768052439954c5078f44e0d5c55ce940f44578564976e8ad345a728",
+      "memberPath": "mingw-w64-1a99f85148242b15b5f1fec1d4a318c1869a5816/COPYING"
     },
     "texts/winpthreads-license.txt": {
       "sourceId": "mingw-w64",
-      "upstreamRef": "90abf784ac344fe558e7e22cb5411d807862888d",
-      "archive": "mingw-w64-90abf78.tar.gz",
-      "archiveSha256": "38a6a3bb3468722a93594f40ae0ce337a5c3ac647e295997423576aafa1d5548",
-      "memberPath": "mingw-w64-90abf784ac344fe558e7e22cb5411d807862888d/mingw-w64-libraries/winpthreads/COPYING"
+      "upstreamRef": "1a99f85148242b15b5f1fec1d4a318c1869a5816",
+      "archive": "mingw-w64-1a99f85.tar.gz",
+      "archiveSha256": "49a182c35768052439954c5078f44e0d5c55ce940f44578564976e8ad345a728",
+      "memberPath": "mingw-w64-1a99f85148242b15b5f1fec1d4a318c1869a5816/mingw-w64-libraries/winpthreads/COPYING"
     },
     "texts/libva-license.txt": {
       "sourceId": "libva-source-orig",
@@ -1909,38 +1909,38 @@
     },
     "texts/nv-codec-dynlink_cuda.h-notice.txt": {
       "sourceId": "nv-codec-headers",
-      "upstreamRef": "n13.0.19.0",
-      "archive": "nv-codec-headers-13.0.19.0.tar.gz",
-      "archiveSha256": "86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116",
-      "memberPath": "nv-codec-headers-n13.0.19.0/include/ffnvcodec/dynlink_cuda.h"
+      "upstreamRef": "n13.1.15.0",
+      "archive": "nv-codec-headers-13.1.15.0.tar.gz",
+      "archiveSha256": "2255bc74d038b95aa4be30f5f66322c2176acbdb90ada1851db6993536fbeaf7",
+      "memberPath": "nv-codec-headers-n13.1.15.0/include/ffnvcodec/dynlink_cuda.h"
     },
     "texts/nv-codec-dynlink_cuviddec.h-notice.txt": {
       "sourceId": "nv-codec-headers",
-      "upstreamRef": "n13.0.19.0",
-      "archive": "nv-codec-headers-13.0.19.0.tar.gz",
-      "archiveSha256": "86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116",
-      "memberPath": "nv-codec-headers-n13.0.19.0/include/ffnvcodec/dynlink_cuviddec.h"
+      "upstreamRef": "n13.1.15.0",
+      "archive": "nv-codec-headers-13.1.15.0.tar.gz",
+      "archiveSha256": "2255bc74d038b95aa4be30f5f66322c2176acbdb90ada1851db6993536fbeaf7",
+      "memberPath": "nv-codec-headers-n13.1.15.0/include/ffnvcodec/dynlink_cuviddec.h"
     },
     "texts/nv-codec-dynlink_loader.h-notice.txt": {
       "sourceId": "nv-codec-headers",
-      "upstreamRef": "n13.0.19.0",
-      "archive": "nv-codec-headers-13.0.19.0.tar.gz",
-      "archiveSha256": "86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116",
-      "memberPath": "nv-codec-headers-n13.0.19.0/include/ffnvcodec/dynlink_loader.h"
+      "upstreamRef": "n13.1.15.0",
+      "archive": "nv-codec-headers-13.1.15.0.tar.gz",
+      "archiveSha256": "2255bc74d038b95aa4be30f5f66322c2176acbdb90ada1851db6993536fbeaf7",
+      "memberPath": "nv-codec-headers-n13.1.15.0/include/ffnvcodec/dynlink_loader.h"
     },
     "texts/nv-codec-dynlink_nvcuvid.h-notice.txt": {
       "sourceId": "nv-codec-headers",
-      "upstreamRef": "n13.0.19.0",
-      "archive": "nv-codec-headers-13.0.19.0.tar.gz",
-      "archiveSha256": "86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116",
-      "memberPath": "nv-codec-headers-n13.0.19.0/include/ffnvcodec/dynlink_nvcuvid.h"
+      "upstreamRef": "n13.1.15.0",
+      "archive": "nv-codec-headers-13.1.15.0.tar.gz",
+      "archiveSha256": "2255bc74d038b95aa4be30f5f66322c2176acbdb90ada1851db6993536fbeaf7",
+      "memberPath": "nv-codec-headers-n13.1.15.0/include/ffnvcodec/dynlink_nvcuvid.h"
     },
     "texts/nv-codec-nvEncodeAPI.h-notice.txt": {
       "sourceId": "nv-codec-headers",
-      "upstreamRef": "n13.0.19.0",
-      "archive": "nv-codec-headers-13.0.19.0.tar.gz",
-      "archiveSha256": "86d15d1a7c0ac73a0eafdfc57bebfeba7da8264595bf531cf4d8db1c22940116",
-      "memberPath": "nv-codec-headers-n13.0.19.0/include/ffnvcodec/nvEncodeAPI.h"
+      "upstreamRef": "n13.1.15.0",
+      "archive": "nv-codec-headers-13.1.15.0.tar.gz",
+      "archiveSha256": "2255bc74d038b95aa4be30f5f66322c2176acbdb90ada1851db6993536fbeaf7",
+      "memberPath": "nv-codec-headers-n13.1.15.0/include/ffnvcodec/nvEncodeAPI.h"
     },
     "SOURCE-BUNDLE.md": {
       "repositoryPath": "licenses/third-party/SOURCE-BUNDLE.md",

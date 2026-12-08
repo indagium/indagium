@@ -124,7 +124,7 @@ target.
 | HTTP client | Ktor CIO | 3.4.3 | AI providers and the update checker |
 | Archives | Apache Commons Compress + XZ | 1.28.0 / 1.10 | `.zip` and `.7z` bug reports; capture archive writing |
 | Zstandard | `com.github.luben:zstd-jni` (per-platform classifier jar) | 1.5.7-4 | ZIP method 93 for the Compact capture log (`utils/CaptureZstd.kt`); native selected like the bytedeco classifier |
-| Video | bytedeco JavaCV + JavaCPP + FFmpeg | 1.5.13 / 8.0.1-1.5.13 | Per-OS native classifier resolved at configure time |
+| Video | bytedeco JavaCV + JavaCPP + FFmpeg | 1.5.14 / 8.1.2-1.5.14 | Per-OS native classifier resolved at configure time |
 | Speech | App-owned JNI bridge to pinned `whisper.cpp` | 1.9.5 (CMake source archive, SHA-256 checked) | Statically links Whisper/GGML into the generated host library; macOS embeds Metal, Linux/Windows use portable CPU kernels |
 | Markdown rendering | multiplatform-markdown-renderer (+ M3) | 0.41.0 | Renders streaming AI answers without a web view |
 | Logging binding | slf4j-nop | 2.0.17 | The app never calls SLF4J; the binding only silences the MCP SDK and Ktor |
@@ -3736,6 +3736,16 @@ installer. `zstdJniPlatform` does the same for zstd-jni (`darwin_aarch64`, `darw
 JavaCV's POM declares eleven unused native libraries (OpenCV, Tesseract, OpenBLAS, RealSense,
 FlyCapture and others) as non-optional dependencies; all are excluded, and FFmpeg is re-added as an
 explicit classifier pair.
+
+**Decoder guard.** The bundled FFmpeg (8.1.2-1.5.14) still contains decoders with known memory-safety flaws that a crafted
+file (an AVI is enough) can reach: TDSC (CVE-2026-65703, up to 8.1.2) and CineForm HD (CVE-2026-70632, fixed only in 9.0).
+MagicYUV (CVE-2026-8461) is fixed in the bundled 8.1.2 but stays blocked. No phone, screen or capture recording uses any of
+the three, so Indagium never opens them: `video/FfmpegDecoderGuard.kt` sets FFmpeg's `codec_whitelist` to every decoder of the loaded library except
+`BLOCKED_FFMPEG_DECODERS`, as a format option (decoders libavformat opens while probing) and as a video and audio option
+(the decoders JavaCV opens). Every production `FFmpegFrameGrabber` comes from `guardedFrameGrabber`, and every direct
+`avformat_open_input` goes through `guardedFormatOpenInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open and
+checks, with synthetic MagicYUV files (and CineForm HD where the library has its encoder), that the guard refuses a file the same library otherwise decodes.
+A decoder leaves the list only when every bundled FFmpeg build has its fix and a recording could need it.
 
 **Bundled JDK modules.** jpackage's jlink runtime contains only the modules `jdeps` detects, so two
 are added explicitly (`modules(...)` in `build.gradle.kts`): `jdk.httpserver`

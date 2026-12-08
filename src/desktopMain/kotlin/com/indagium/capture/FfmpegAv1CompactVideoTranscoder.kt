@@ -2,6 +2,8 @@ package com.indagium.capture
 
 import com.indagium.utils.moveReplacingAtomically
 import com.indagium.video.awaitFfmpegNatives
+import com.indagium.video.guardedFormatOpenInput
+import com.indagium.video.guardedFrameGrabber
 import org.bytedeco.ffmpeg.avcodec.AVCodec
 import org.bytedeco.ffmpeg.avcodec.AVCodecContext
 import org.bytedeco.ffmpeg.avcodec.AVPacket
@@ -38,7 +40,6 @@ import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_find_stream_info
 import org.bytedeco.ffmpeg.global.avformat.avformat_free_context
 import org.bytedeco.ffmpeg.global.avformat.avformat_new_stream
-import org.bytedeco.ffmpeg.global.avformat.avformat_open_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_write_header
 import org.bytedeco.ffmpeg.global.avformat.avio_closep
 import org.bytedeco.ffmpeg.global.avformat.avio_open
@@ -104,7 +105,7 @@ private const val COPY_BUFFER_BYTES = 64 * 1024
 private const val COMPACT_AV1_TIME_BASE_MS = 1_000
 internal const val COMPACT_AV1_KEYFRAME_INTERVAL_MS = 10_000L
 
-// JavaCV 1.5.13's FFmpegFrameGrabber.setTimestamp(long) gives up after 1000 grabs, counting audio and
+// JavaCV 1.5.14's FFmpegFrameGrabber.setTimestamp(long) gives up after 1000 grabs, counting audio and
 // video frames together (the same hazard is described in FfmpegCaptureVideoExporter). Opus adds about
 // 50 packets/s, so at most 300 video frames plus about 500 audio packets per 10 s keyframe gap is
 // roughly 800 grabs and keeps seeks under the cap. Sparse or static screens therefore get a keyframe
@@ -168,7 +169,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
     override fun isAlreadyAv1(source: File): Boolean {
         if (!source.isFile || source.length() <= 0L) return false
         awaitFfmpegNatives()
-        val grabber = FFmpegFrameGrabber(source)
+        val grabber = guardedFrameGrabber(source)
         return try {
             grabber.start(false)
             grabber.videoCodec == AV_CODEC_ID_AV1
@@ -229,7 +230,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
     // releases its resources. The explicit ownership checks account for most of this complexity.
     @Suppress("LongMethod", "CyclomaticComplexMethod", "ThrowsCount")
     private fun encodeVideo(source: File, destination: File, onProgress: (Double) -> Unit): Boolean {
-        val grabber = FFmpegFrameGrabber(source).apply {
+        val grabber = guardedFrameGrabber(source).apply {
             setVideoOption("threads", COMPACT_AV1_DECODE_THREADS.toString())
             imageMode = FrameGrabber.ImageMode.RAW
         }
@@ -687,7 +688,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
         try {
             BytePointer(file.absolutePath).use { filename ->
                 compactFfmpegCheck(
-                    avformat_open_input(inputPointer, filename, null, null),
+                    guardedFormatOpenInput(inputPointer, filename),
                     "open staged capture video",
                 )
             }

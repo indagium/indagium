@@ -2,6 +2,8 @@ package com.indagium.capture
 
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.configureCaptureMkvOpusDecoder
+import com.indagium.video.guardedFormatOpenInput
+import com.indagium.video.guardedFrameGrabber
 import com.indagium.video.seekToTimestampUs
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
@@ -24,7 +26,6 @@ import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_find_stream_info
 import org.bytedeco.ffmpeg.global.avformat.avformat_free_context
 import org.bytedeco.ffmpeg.global.avformat.avformat_new_stream
-import org.bytedeco.ffmpeg.global.avformat.avformat_open_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_write_header
 import org.bytedeco.ffmpeg.global.avformat.avio_closep
 import org.bytedeco.ffmpeg.global.avformat.avio_open
@@ -89,7 +90,7 @@ private const val SEEK_VERIFY_TOLERANCE_US = 200_000L
  * `h264_videotoolbox` is macOS's hardware encoder, tried last since the other two are portable.
  * [avcodec_find_encoder_by_name] returns a null pointer (never a Kotlin `null`) for a name this
  * FFmpeg build wasn't compiled with, so probing in order and taking the first real hit is enough —
- * no platform-sniffing needed. Verified against the bundled ffmpeg 8.0.1-1.5.13 build this project
+ * no platform-sniffing needed. Verified against the bundled ffmpeg 8.1.2-1.5.14 build this project
  * pins (build.gradle.kts): libopenh264 and h264_videotoolbox are both present, libx264 is not.
  */
 private val EXACT_START_ENCODER_CANDIDATES = listOf("libopenh264", "libx264", "h264_videotoolbox")
@@ -97,7 +98,7 @@ private const val REENCODE_FALLBACK_FRAME_RATE = 30.0
 
 /**
  * Decoder AND encoder thread count for [reencodeFromRequestedStart]. JavaCV's `FFmpegFrameGrabber`
- * and `FFmpegFrameRecorder` both hard-code `thread_count(0)` (javacv 1.5.13), i.e. FFmpeg's auto =
+ * and `FFmpegFrameRecorder` both hard-code `thread_count(0)` (javacv 1.5.14), i.e. FFmpeg's auto =
  * one thread per core, and FFmpeg's frame threading keeps a decoded frame, a packet and per-thread
  * scratch buffers alive per thread. On a 10-core Mac that turned a Save into a transient native
  * peak the allocator then held on to for the rest of the session. This is a background export, not
@@ -1077,7 +1078,7 @@ private fun reencodeWithEncoder(
 }
 
 private fun boundedSnapshotGrabber(snapshot: File): FFmpegFrameGrabber =
-    FFmpegFrameGrabber(snapshot).apply { setVideoOption("threads", EXPORT_FFMPEG_THREADS) }
+    guardedFrameGrabber(snapshot).apply { setVideoOption("threads", EXPORT_FFMPEG_THREADS) }
 
 private class PositionedGrabber(val grabber: FFmpegFrameGrabber, val usedSeek: Boolean, val landedFrame: Frame?)
 
@@ -1176,7 +1177,7 @@ private fun isMp4Destination(destination: File): Boolean = destination.extension
  * encoded frame's timestamp (microseconds), or null when nothing fell in range.
  *
  * `recorder.record(Frame)` does **not** read [org.bytedeco.javacv.Frame.timestamp] — verified
- * against javacv 1.5.13's source: it forwards straight to `recordImage`, which stamps each frame by
+ * against javacv 1.5.14's source: it forwards straight to `recordImage`, which stamps each frame by
  * auto-incrementing the recorder's own internal frame counter at a fixed `1 / recorder.frameRate`
  * spacing, entirely ignoring how far apart the *source* frames actually were. A real scrcpy
  * recording's grabbed frame rate is unreliable in exactly the way that makes this bite hardest —
@@ -1478,7 +1479,7 @@ private inline fun <T> withInput(file: File, block: (AVFormatContext) -> T): T {
     var opened = false
     try {
         BytePointer(file.absolutePath).use { filename ->
-            ffmpegCheck(avformat_open_input(inputPointer, filename, null, NO_FORMAT_OPTIONS), "open capture snapshot")
+            ffmpegCheck(guardedFormatOpenInput(inputPointer, filename), "open capture snapshot")
         }
         opened = true
         val input = AVFormatContext(inputPointer.get())
