@@ -223,7 +223,7 @@ internal class StreamTabControl(private val state: AppState) {
         }
         val frame = preview.frame.value ?: error(liveFrameProblem(preview.state.value))
         val image = BufferedImage(frame.width, frame.height, BufferedImage.TYPE_INT_RGB)
-        image.setRGB(0, 0, frame.width, frame.height, frame.pixelsArgb, 0, frame.width)
+        image.setRGB(0, 0, frame.width, frame.height, frame.argbPixels(), 0, frame.width)
         return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
     }
 

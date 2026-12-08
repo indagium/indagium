@@ -3280,6 +3280,14 @@ budgets against decompression bombs: 500 MB per entry and 20,000 entries scanned
 `BoundedInputStream` that raises `ArchiveBudgetExceededException`. Videos found inside an archive are
 extracted to `archive-cache/` under a cache budget with unreferenced-file pruning.
 
+The candidate scan reads at most 8 KB of an entry, and only when its name allows: a log, trace or
+content-typed name always (`EntrySniff.NAMED`), an unfamiliar name (no or an unknown extension) to
+look for readable text. In a solid `.7z`, opening an entry decompresses every entry before it, so
+`SevenZReadPlan` limits the unfamiliar-name reads. Those before the last entry the scan must open
+anyway are free. After it, all of them together may cost at most 64 MB of skipped data; past that,
+an entry is judged by its name alone. Commons Compress does not expose block boundaries, so the plan
+treats the archive as one solid stream.
+
 Capture archives (`.zip`/`.ind`, `CaptureArchiveReader.open`) extract into
 `archive-cache/captures/capture-<key>` where `<key>` is the first 128 bits of SHA-256 over the archive's
 canonical path, size and mtime (`capture/CaptureExtractionCache.kt`). The first open extracts into a

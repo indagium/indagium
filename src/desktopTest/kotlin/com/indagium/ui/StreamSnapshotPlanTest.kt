@@ -216,4 +216,17 @@ class StreamSnapshotPlanTest {
         assertEquals(StreamSelectionState.NEEDS_SOURCE_LINES, streamSelectionState(logcatRows, setOf(1), dlt = false))
         assertTrue(streamSelectedRows(rows, emptySet(), dlt = false).firstLine == null)
     }
+
+    @Test
+    fun selectedRowsAreFoundByIdWhenIdsHaveGapsAndIgnoredWhenNoRowHasThem() {
+        fun row(id: Int, line: Long) = LogEntry(id, "", LogLevel.I, "T", "m$id", recordMetadata = LogRecordMetadata(sourceStartLine = line))
+        // Ids rise but skip (marker rows, a trimmed start), so an id is not its position.
+        val rows = listOf(row(5, 10), row(9, 20), row(10, 30), row(40, 90), row(41, 95))
+
+        val selected = streamSelectedRows(rows, setOf(41, 9, 7, 1_000), dlt = false)
+
+        assertEquals(20L, selected.firstLine)
+        assertEquals(95L, selected.lastLine)
+        assertNull(streamSelectedRows(rows, setOf(6, 39), dlt = false).firstLine, "ids no row has select nothing")
+    }
 }

@@ -23,14 +23,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.LivePreviewFrame
 import com.indagium.capture.LiveRecordingPreview
 import com.indagium.capture.LiveRecordingPreviewState
 import com.indagium.capture.ScriptControlCapabilities
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ImageInfo
 import java.io.File
 
 /** Why a running capture's video script has no picture to show. */
@@ -194,7 +200,7 @@ private fun LivePreviewPicture(
     problemKind: LiveVideoProblemKind?,
 ) {
     val frame by preview.frame.collectAsState()
-    // Same as the device mirror: convert once per new frame, straight into a Skia bitmap.
+    // Once per new frame: its BGRA bytes go straight into a Skia bitmap, the only copy the UI makes.
     val bitmap = remember(frame) { frame?.toComposeBitmap() }
     val problemColor = if (problemKind == LiveVideoProblemKind.NO_OUTPUT) MIRROR_STATUS_PENDING else DANGER_RED
     if (bitmap != null) {
@@ -221,4 +227,16 @@ private fun LivePreviewPicture(
             modifier = Modifier.padding(12.dp).testTag("stream-live-video-problem"),
         )
     }
+}
+
+/**
+ * The frame as a Compose bitmap: [LivePreviewFrame.bgra] is already Skia's N32 layout (BGRA on a little-endian desktop), so Skia takes
+ * the bytes as they are, with no per-pixel work. OPAQUE: live video has no transparency.
+ */
+internal fun LivePreviewFrame.toComposeBitmap(): ImageBitmap {
+    val bitmap = Bitmap()
+    check(bitmap.installPixels(ImageInfo.makeN32(width, height, ColorAlphaType.OPAQUE), bgra, width * Int.SIZE_BYTES)) {
+        "could not install live preview pixels into a Skia bitmap"
+    }
+    return bitmap.asComposeImageBitmap()
 }

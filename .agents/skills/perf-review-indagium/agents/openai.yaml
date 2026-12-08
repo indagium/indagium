@@ -1,0 +1,4 @@
+interface:
+  display_name: "Performance review Indagium"
+  short_description: "Benchmark and resource-review Indagium against its last release"
+  default_prompt: "Use $perf-review-indagium to benchmark HEAD against the last release and review the new code for performance and resource waste."

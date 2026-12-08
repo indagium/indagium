@@ -115,4 +115,20 @@ class StreamLivePreviewsTest {
         old.release()
         assertSame(next.preview, hub.current("t"), "releasing the stale lease leaves the new picture alone")
     }
+
+    @Test
+    fun aPictureOnlyTheAiHoldsIsNotDisplayedAndATileDisplaysItWhileItHoldsIt() {
+        val hub = hub()
+        val preview = hub.holdForAi("t", file())
+        assertFalse(preview.isDisplayed, "the AI reads one picture on request; nobody watches the rest")
+
+        val tile = hub.acquire("t", file())
+        val secondTile = hub.acquire("t", file())
+        assertTrue(preview.isDisplayed)
+        tile.release()
+        assertTrue(preview.isDisplayed, "another tile still shows it")
+        secondTile.release()
+        assertFalse(preview.isDisplayed, "only the AI holds it again")
+        assertSame(preview, hub.current("t"))
+    }
 }

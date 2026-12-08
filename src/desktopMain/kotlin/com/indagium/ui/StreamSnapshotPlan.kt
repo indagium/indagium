@@ -8,6 +8,7 @@ import com.indagium.capture.StreamRangeWindow
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.model.LogEntry
 import com.indagium.utils.canonicalDltParsedTime
+import com.indagium.utils.indexOfEntryId
 
 private const val MILLIS_PER_MINUTE = 60_000L
 private const val FIVE_MINUTES = 5
@@ -38,15 +39,17 @@ internal class StreamSelectedRows(
     val latestEpochMs: Long?,
 )
 
-/** One pass over [rows]: the extent of the selected rows by source line and, for DLT, by storage time. */
+/** The extent of the [selected] rows of [rows] by source line and, for DLT, by storage time; ids no row has are ignored. */
 internal fun streamSelectedRows(rows: List<LogEntry>, selected: Set<Int>, dlt: Boolean): StreamSelectedRows {
     var firstLine: Long? = null
     var lastLine: Long? = null
     var earliest: Long? = null
     var latest: Long? = null
-    if (selected.isNotEmpty()) {
-        for (row in rows) {
-            if (row.id !in selected) continue
+    // By id, not by scanning the rows: the popover asks again on every live batch, and a tab can hold millions of rows.
+    for (id in selected) {
+        val index = rows.indexOfEntryId(id)
+        if (index >= 0) {
+            val row = rows[index]
             row.sourceStartLine?.let { line ->
                 firstLine = minOf(firstLine ?: line, line)
                 lastLine = maxOf(lastLine ?: line, line)

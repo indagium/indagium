@@ -210,22 +210,74 @@ private fun scanZip(zipFile: File, budget: ScanBudget, logs: MutableList<ZipLogC
 private fun scanSevenZ(archiveFile: File, budget: ScanBudget, logs: MutableList<ZipLogCandidate>, videos: MutableList<ZipLogCandidate>) {
     runCatching {
         sevenZFile(archiveFile).use { sevenZ ->
-            for (entry in sevenZ.entries) {
+            val entries = sevenZ.entries.toList()
+            val reads = SevenZReadPlan(entries.filterNot { it.isDirectory }.take(budget.remaining).map { it.name to it.size })
+            for (entry in entries) {
                 checkParserCancellation()
                 if (budget.remaining <= 0) break
                 if (entry.isDirectory) continue
                 budget.remaining--
+                val read = reads.next()
                 if (isNestedTarContainer(entry.name)) {
                     scanNestedTar(entry.name, sevenZ.getInputStream(entry), budget, logs, videos)
                 } else {
                     // Fresh per-entry stream: close it here (see classifyEntry's doc).
-                    classifyEntry(entry.name, entry.size, logs, videos) { fallback ->
+                    classifyEntry(entry.name, entry.size, logs, videos, allowUnfamiliarText = read.unfamiliarAllowed) { fallback ->
+                        read.opened()
                         sevenZ.getInputStream(entry).use { sniffLogContentKind(it, entry.name.substringAfterLast('/'), requireReadableText = fallback) }
                     }
                 }
             }
         }
     }.onFailure(::rethrowArchiveCancellation)
+}
+
+/** How much uncompressed data an unfamiliar-name sniff may cost in a 7z, all such sniffs together, beyond what the scan reads anyway. */
+internal const val SEVEN_Z_UNFAMILIAR_SNIFF_SKIP_BYTES = 64L shl 20
+
+/**
+ * Which unfamiliar-name entries a 7z scan may sniff without decompressing much more than it must. A solid 7z decompresses
+ * every entry before the one it opens, and commons-compress says nothing about block boundaries, so the plan treats the
+ * archive as one solid stream in entry order ([entries] are name and uncompressed size, directories left out):
+ * - an entry before the last NAMED entry (or nested .tar) is free: reaching that one decompresses it anyway;
+ * - after it, sniffing costs the bytes from where the decoder stands to the entry, and all those sniffs together may cost
+ *   at most [skipBudgetBytes]; past that the entry is judged by its name, as a scan without unfamiliar text does.
+ * Call [next] once per entry in order, and [Read.opened] when the entry is actually read.
+ */
+internal class SevenZReadPlan(
+    private val entries: List<Pair<String, Long>>,
+    private val skipBudgetBytes: Long = SEVEN_Z_UNFAMILIAR_SNIFF_SKIP_BYTES,
+) {
+    private val lastRequiredIndex = entries.indexOfLast { (name, _) -> isNestedTarContainer(name) || entrySniff(name) == EntrySniff.NAMED }
+    private var index = -1
+    private var start = 0L
+    private var decoderAt = 0L
+    private var spent = 0L
+
+    inner class Read internal constructor(private val entryStart: Long, private val size: Long, val unfamiliarAllowed: Boolean) {
+        /** The entry is being read: the decoder moves to just past the bytes a sniff takes from it. */
+        fun opened() {
+            decoderAt = maxOf(decoderAt, entryStart + minOf(size, CONTENT_SNIFF_BYTES.toLong()))
+        }
+    }
+
+    fun next(): Read {
+        index++
+        val (name, size) = entries.getOrNull(index) ?: return Read(start, 0L, unfamiliarAllowed = false)
+        val entryStart = start
+        start += size.coerceAtLeast(0L)
+        val allowed = when {
+            index < lastRequiredIndex -> true
+            // A video is listed by its name and never read; anything else that is not UNFAMILIAR needs no allowance.
+            isVideoEntryName(name.substringAfterLast('/')) || isNestedTarContainer(name) || entrySniff(name) != EntrySniff.UNFAMILIAR -> true
+            else -> {
+                val cost = (entryStart - decoderAt).coerceAtLeast(0L)
+                (spent + cost <= skipBudgetBytes).also { if (it) spent += cost }
+            }
+        }
+        if (isNestedTarContainer(name)) decoderAt = maxOf(decoderAt, entryStart + size.coerceAtLeast(0L))
+        return Read(entryStart, size.coerceAtLeast(0L), allowed)
+    }
 }
 
 private fun scanSequential(
@@ -305,6 +357,7 @@ private fun classifyEntry(
     size: Long,
     logs: MutableList<ZipLogCandidate>,
     videos: MutableList<ZipLogCandidate>,
+    allowUnfamiliarText: Boolean = true,
     sniffContent: (requireReadableText: Boolean) -> LogContentKind,
 ) {
     val name = entryPath.substringAfterLast('/')
@@ -312,7 +365,7 @@ private fun classifyEntry(
         videos += ZipLogCandidate(entryPath, name, size, ZipLogCandidateKind.VIDEO)
         return
     }
-    val kind = candidateKindFromContent(entryPath, allowUnfamiliarText = true, sniffContent) ?: return
+    val kind = candidateKindFromContent(entryPath, allowUnfamiliarText, sniffContent) ?: return
     logs += ZipLogCandidate(entryPath, name, size, kind)
 }
 
@@ -323,31 +376,66 @@ private fun sevenZFile(file: File): SevenZFile = SevenZFile.builder().setFile(fi
 // commons lists every entry and decodes zstd through zstd-jni.
 private fun openCommonsZip(file: File): ZipFile = ZipFile.builder().setFile(file).get()
 
+/** What [candidateKindFromContent] reads of an entry, decided by its name alone. */
+internal enum class EntrySniff {
+    /** A name that is never a log candidate (an image, a library, a nested archive…): never read. */
+    NONE,
+
+    /** Named like a log, an ANR trace, or a format told apart by content (DLT, CSV…): always read. */
+    NAMED,
+
+    /** An unfamiliar name: read only to look for readable text, where the scan allows it. */
+    UNFAMILIAR,
+}
+
+/** The filename rules of [candidateKindFromContent], kept in one place so a scan can plan its reads by name first. */
+private class EntryNameRules(entryPath: String) {
+    val ext: String
+    val isTextFile: Boolean
+    val looksLikeLog: Boolean
+    val looksLikeAnr: Boolean
+    val sniff: EntrySniff
+
+    init {
+        val name = entryPath.substringAfterLast('/')
+        val lowerPath = entryPath.lowercase()
+        val lowerName = name.lowercase()
+        ext = name.substringAfterLast('.', missingDelimiterValue = "").lowercase()
+        isTextFile = ext == "txt" || ext in STRUCTURED_LOG_EXTENSIONS
+        looksLikeLog = name.contains("log", ignoreCase = true) && (ext.isEmpty() || ext in LOG_EXTENSIONS)
+        val inAnrDir = lowerPath.contains("/anr/") || lowerPath.startsWith("anr/")
+        val looksLikeAnrTrace = lowerName.startsWith("anr_") ||
+            lowerName.startsWith("traces") ||
+            lowerName.contains("anr") && (ext.isEmpty() || ext in ANR_EXTENSIONS)
+        looksLikeAnr = (inAnrDir || looksLikeAnrTrace) && (ext.isEmpty() || ext in ANR_EXTENSIONS)
+        val knownText = looksLikeLog || looksLikeAnr || isTextFile
+        sniff = when {
+            knownText || ext in SNIFF_GATED_EXTENSIONS -> EntrySniff.NAMED
+            ext in ARCHIVE_NON_LOG_EXTENSIONS -> EntrySniff.NONE
+            else -> EntrySniff.UNFAMILIAR
+        }
+    }
+}
+
+/** What a scan reads of [entryPath] (see [EntrySniff]); a scan that allows no unfamiliar text never reads an UNFAMILIAR one. */
+internal fun entrySniff(entryPath: String): EntrySniff = EntryNameRules(entryPath).sniff
+
 /**
  * Shared name and content rules for archive and folder scanning. Archive scans also look for
  * readable text with unfamiliar suffixes and ask [sniff] to validate its encoding and characters.
  */
-@Suppress("CyclomaticComplexMethod") // Retains the explicit legacy filename rules alongside content routing.
 internal fun candidateKindFromContent(
     entryPath: String,
     allowUnfamiliarText: Boolean = false,
     sniff: (requireReadableText: Boolean) -> LogContentKind,
 ): ZipLogCandidateKind? {
-    val name = entryPath.substringAfterLast('/')
-    val lowerPath = entryPath.lowercase()
-    val lowerName = name.lowercase()
-    val ext = name.substringAfterLast('.', missingDelimiterValue = "").lowercase()
-    val isTextFile = ext == "txt" || ext in STRUCTURED_LOG_EXTENSIONS
-    val looksLikeLog = name.contains("log", ignoreCase = true) && (ext.isEmpty() || ext in LOG_EXTENSIONS)
-    val inAnrDir = lowerPath.contains("/anr/") || lowerPath.startsWith("anr/")
-    val looksLikeAnrTrace = lowerName.startsWith("anr_") ||
-        lowerName.startsWith("traces") ||
-        lowerName.contains("anr") && (ext.isEmpty() || ext in ANR_EXTENSIONS)
-    val looksLikeAnr = (inAnrDir || looksLikeAnrTrace) && (ext.isEmpty() || ext in ANR_EXTENSIONS)
-
-    val knownText = looksLikeLog || looksLikeAnr || isTextFile
-    val requireReadableText = !knownText && ext !in SNIFF_GATED_EXTENSIONS
-    if (requireReadableText && (!allowUnfamiliarText || ext in ARCHIVE_NON_LOG_EXTENSIONS)) return null
+    val rules = EntryNameRules(entryPath)
+    if (rules.sniff == EntrySniff.NONE || rules.sniff == EntrySniff.UNFAMILIAR && !allowUnfamiliarText) return null
+    val requireReadableText = rules.sniff == EntrySniff.UNFAMILIAR
+    val ext = rules.ext
+    val looksLikeLog = rules.looksLikeLog
+    val isTextFile = rules.isTextFile
+    val looksLikeAnr = rules.looksLikeAnr
     val kind = runCatching { sniff(requireReadableText) }.onFailure(::rethrowArchiveCancellation).getOrDefault(LogContentKind.OTHER)
     return when {
         kind == LogContentKind.OTHER -> null

@@ -1,0 +1,248 @@
+@file:Suppress("MagicNumber", "LongMethod", "TooManyFunctions")
+
+package com.indagium
+
+import com.indagium.model.BUILTIN_LOG_FORMAT_PROFILES
+import com.indagium.model.Filter
+import com.indagium.model.FilterMode
+import com.indagium.model.LogFieldRole
+import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogFormatProfile
+import com.indagium.model.ProfileTimestampKind
+import com.indagium.ui.buildLogAnalysis
+import com.indagium.ui.mkTab
+import com.indagium.utils.ParsedLog
+import com.indagium.utils.computeItems
+import com.indagium.utils.invalidateComputeCache
+import com.indagium.utils.parseLogFileResultWithProfiles
+import java.io.File
+import java.lang.management.ManagementFactory
+import kotlin.random.Random
+import kotlin.test.Test
+
+/**
+ * Manual benchmark: parse time, allocation and retained heap per log format profile.
+ * Skipped unless INDAGIUM_PROFILE_BENCH=<output dir> is set. Not part of the normal suite.
+ */
+class ProfileFormatsPerfHarness {
+    private val rt = Runtime.getRuntime()
+    private val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+
+    private fun usedAfterGc(): Long {
+        repeat(4) { System.gc(); Thread.sleep(60) }
+        return rt.totalMemory() - rt.freeMemory()
+    }
+
+    private data class Case(val name: String, val file: String, val profile: LogFormatProfile? = null, val write: (File, Int) -> Unit)
+
+    @Test
+    fun profileFormatsBenchmark() {
+        val outDir = System.getenv("INDAGIUM_PROFILE_BENCH")?.takeIf { it.isNotBlank() } ?: return
+        val rows = System.getenv("INDAGIUM_PROFILE_BENCH_ROWS")?.toIntOrNull() ?: 200_000
+        val only = System.getenv("INDAGIUM_PROFILE_BENCH_ONLY")?.split(',')?.map { it.trim() }?.toSet()
+        val dir = File(outDir, "fixtures-$rows").apply { mkdirs() }
+        val report = File(outDir, "profile-bench-head.csv")
+        report.writeText(
+            "case,detected,rows,fileMB,parseMs,parseAllocMB,retainedMB,bytesPerRow,analysisMs,mkTabMs,tabRetainedMB,itemsMs,kwFilterMs,kwHits\n",
+        )
+        for (case in cases()) {
+            if (only != null && case.name !in only) continue
+            val file = File(dir, case.file)
+            if (!file.isFile) case.write(file, rows)
+            val parse = { parseLogFileResultWithProfiles(file, emptyList(), case.profile) }
+            // Warm-up for the JIT.
+            repeat(2) { parse() }
+            val times = mutableListOf<Long>()
+            val allocs = mutableListOf<Long>()
+            repeat(3) {
+                val a0 = threads.currentThreadAllocatedBytes
+                val t0 = System.nanoTime()
+                parse()
+                times += (System.nanoTime() - t0) / 1_000_000
+                allocs += threads.currentThreadAllocatedBytes - a0
+            }
+            val base = usedAfterGc()
+            var parsed: ParsedLog? = parse()
+            val retained = usedAfterGc() - base
+            val p = parsed!!
+            val t1 = System.nanoTime()
+            val analysis = buildLogAnalysis(p.entries, emptyList(), p.format, profile = p.profile)
+            val analysisMs = (System.nanoTime() - t1) / 1_000_000
+            val t2 = System.nanoTime()
+            var tab: com.indagium.model.LogTab? = mkTab(
+                "bench", file.name, p.entries, analysis = analysis, logFormat = p.format, profile = p.profile, parsedLog = p,
+            )
+            val mkTabMs = (System.nanoTime() - t2) / 1_000_000
+            parsed = null
+            val tabRetained = usedAfterGc() - base
+            val t = tab!!
+            invalidateComputeCache(t.id)
+            computeItems(t, applyFilter = true)
+            invalidateComputeCache(t.id)
+            val t3 = System.nanoTime()
+            computeItems(t, applyFilter = true)
+            val itemsMs = (System.nanoTime() - t3) / 1_000_000
+            val kwTab = t.copy(filter = t.filter.copy(mode = FilterMode.KEYWORD, kwText = "timeout"))
+            invalidateComputeCache(t.id)
+            computeItems(kwTab, applyFilter = true)
+            invalidateComputeCache(t.id)
+            val t4 = System.nanoTime()
+            val hits = computeItems(kwTab, applyFilter = true).size
+            val kwMs = (System.nanoTime() - t4) / 1_000_000
+            invalidateComputeCache(t.id)
+            val n = t.logData.size
+            val line = listOf(
+                case.name, p.profile?.id ?: p.format.name, n, "%.1f".format(file.length() / 1048576.0),
+                times.sorted()[1], "%.0f".format(allocs.sorted()[1] / 1048576.0),
+                "%.1f".format(retained / 1048576.0), if (n == 0) 0 else retained / n,
+                analysisMs, mkTabMs, "%.1f".format(tabRetained / 1048576.0), itemsMs, kwMs, hits,
+            ).joinToString(",")
+            println("PROFILE_BENCH $line")
+            report.appendText(line + "\n")
+            tab = null
+            check(tab == null)
+        }
+    }
+
+    private fun cases(): List<Case> {
+        val plain = BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.PLAIN_TEXT }
+        val regexAuto = LogFormatProfile(
+            "bench-regex", "Bench regex", engine = LogFormatEngine.REGEX,
+            regexPattern = "^(\\S+ \\S+) \\[([^\\]]+)\\] (\\w+)\\s+(\\S+) - (.*)$",
+            fieldMappings = mapOf(
+                LogFieldRole.TIMESTAMP to "1", LogFieldRole.SEVERITY to "3", LogFieldRole.COMPONENT to "4", LogFieldRole.MESSAGE to "5",
+            ),
+        )
+        val regexCustomTime = regexAuto.copy(
+            id = "bench-regex-ct", timestampKind = ProfileTimestampKind.CUSTOM, timestampPattern = "yyyy-MM-dd HH:mm:ss.SSS",
+        )
+        val csv = LogFormatProfile(
+            "bench-csv", "Bench CSV", engine = LogFormatEngine.CSV,
+            fieldMappings = mapOf(
+                LogFieldRole.TIMESTAMP to "time", LogFieldRole.SEVERITY to "level",
+                LogFieldRole.COMPONENT to "logger", LogFieldRole.MESSAGE to "message",
+            ),
+            timestampKind = ProfileTimestampKind.ISO_8601,
+        )
+        return listOf(
+            Case("logcat", "threadtime.log") { f, n -> lines(f, n) { i, r -> logcatLine(i, r) } },
+            Case("dlt-binary", "trace.dlt") { f, n -> writeDlt(f, n) },
+            Case("unrecognised-text", "notes.txt") { f, n -> lines(f, n) { i, r -> msg(i, r) } },
+            Case("plain-text", "notes.txt", plain) { f, n -> lines(f, n) { i, r -> msg(i, r) } },
+            Case("json-iso-z", "app.jsonl") { f, n ->
+                lines(f, n) { i, r ->
+                    """{"timestamp":"${iso(i)}Z","level":"${lvlWord(i)}","logger":"${tag(i)}","message":"${msg(i, r)}","thread":"main-${i % 8}"}"""
+                }
+            },
+            Case("json-space-time", "app2.jsonl") { f, n ->
+                lines(f, n) { i, r ->
+                    """{"timestamp":"${iso(i).replace('T', ' ')}","level":"${lvlWord(i)}","logger":"${tag(i)}","message":"${msg(i, r)}"}"""
+                }
+            },
+            Case("pino", "pino.jsonl") { f, n ->
+                lines(f, n) { i, r ->
+                    """{"level":${listOf(20, 30, 30, 40, 50)[i % 5]},"time":${1763632800000L + i * 7L},"pid":${1000 + i % 50},"hostname":"host1","name":"${tag(i)}","msg":"${msg(i, r)}"}"""
+                }
+            },
+            Case("docker-json", "docker.log") { f, n ->
+                lines(f, n) { i, r -> """{"log":"${msg(i, r)}\n","stream":"${if (i % 9 == 0) "stderr" else "stdout"}","time":"${iso(i)}456789Z"}""" }
+            },
+            Case("journal-json", "journal.json") { f, n ->
+                lines(f, n) { i, r ->
+                    """{"__CURSOR":"s=7a1b;i=${i.toString(16)}","__REALTIME_TIMESTAMP":"${1763632800000000L + i * 7000L}","__MONOTONIC_TIMESTAMP":"${i * 7000L}","_BOOT_ID":"b0c1","PRIORITY":"${listOf(6, 6, 5, 4, 3)[i % 5]}","_SYSTEMD_UNIT":"${tag(i)}.service","_PID":"${1000 + i % 50}","_HOSTNAME":"host1","MESSAGE":"${msg(i, r)}","SYSLOG_IDENTIFIER":"${tag(i)}","_TRANSPORT":"journal"}"""
+                }
+            },
+            Case("syslog-5424", "s5424.log") { f, n ->
+                lines(f, n) { i, r ->
+                    "<165>1 ${iso(i)}Z host1 ${tag(i)} ${1000 + i % 50} ID47 [exampleSDID@32473 iut=\"3\" eventSource=\"App\"] ${msg(i, r)}"
+                }
+            },
+            Case("syslog-3164", "s3164.log") { f, n ->
+                lines(f, n) { i, r -> "<34>Nov 20 ${clock(i).substring(0, 8)} host1 ${tag(i)}[${1000 + i % 50}]: ${msg(i, r)}" }
+            },
+            Case("logfmt", "app.logfmt") { f, n ->
+                lines(f, n) { i, r -> "time=${iso(i)}Z level=${lvlWord(i).lowercase()} logger=${tag(i)} pid=${1000 + i % 50} msg=\"${msg(i, r)}\"" }
+            },
+            Case("cri", "container.log") { f, n -> lines(f, n) { i, r -> "${iso(i)}456789Z stdout F ${msg(i, r)}" } },
+            Case("dmesg", "dmesg.txt") { f, n -> lines(f, n) { i, r -> "[%6d.%06d] %s".format(i / 100, (i % 100) * 10000, msg(i, r)) } },
+            Case("http-combined", "access.log") { f, n ->
+                lines(f, n) { i, _ ->
+                    "10.0.${i % 200}.${i % 250} - frank [20/Nov/2026:${clock(i).substring(0, 8)} +0000] \"GET /api/item/$i HTTP/1.1\" " +
+                        "${if (i % 97 == 0) 504 else 200} ${2000 + i % 900} \"http://ref.example/\" \"Mozilla/5.0 timeout-test\""
+                }
+            },
+            Case("regex-auto-time", "custom.log", regexAuto) { f, n ->
+                lines(f, n) { i, r -> "${iso(i).replace('T', ' ')} [main-${i % 8}] ${lvlWord(i)}  ${tag(i)} - ${msg(i, r)}" }
+            },
+            Case("regex-custom-time", "custom.log", regexCustomTime) { f, n ->
+                lines(f, n) { i, r -> "${iso(i).replace('T', ' ')} [main-${i % 8}] ${lvlWord(i)}  ${tag(i)} - ${msg(i, r)}" }
+            },
+            Case("csv", "export.csv", csv) { f, n ->
+                f.bufferedWriter().use { w ->
+                    w.write("time,level,logger,message\n")
+                    val r = Random(42)
+                    for (i in 0 until n) w.write("${iso(i)}Z,${lvlWord(i)},${tag(i)},\"${msg(i, r)}, \"\"quoted\"\"\"\n")
+                }
+            },
+            Case("metadata-json", "capture.json") { f, n -> writeMetadataJson(f, n) },
+        )
+    }
+
+    private fun lines(file: File, n: Int, line: (Int, Random) -> String) {
+        val r = Random(42)
+        file.bufferedWriter().use { w -> for (i in 0 until n) { w.write(line(i, r)); w.write("\n") } }
+    }
+
+    private val tags = listOf(
+        "ActivityManager", "WindowManager", "NetworkStack", "AudioFlinger", "com.example.app.Sync", "Choreographer", "PackageManager",
+        "InputDispatcher",
+    )
+
+    private fun tag(i: Int) = tags[(i * 31 + i / 7) % tags.size]
+    private fun lvlWord(i: Int) = listOf("DEBUG", "INFO", "INFO", "WARN", "ERROR")[i % 5]
+    private fun msg(i: Int, r: Random) =
+        "request $i completed in ${r.nextInt(1000)} ms user=${r.nextInt(5000)} status=${if (i % 97 == 0) "timeout" else "ok"} " +
+            "payload=abcdefghij${i % 1000}"
+
+    private fun clock(i: Int): String {
+        val ms = 36_000_000L + i * 7L
+        return "%02d:%02d:%02d.%03d".format(ms / 3_600_000 % 24, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+    }
+
+    private fun iso(i: Int) = "2026-11-20T${clock(i)}"
+
+    private fun logcatLine(i: Int, r: Random) =
+        "11-20 ${clock(i)} %5d %5d %c %s: %s".format(1000 + i % 50, 1000 + i % 400, "DIIWE"[i % 5], tag(i), msg(i, r))
+
+    private fun writeDlt(file: File, n: Int) {
+        val r = Random(42)
+        file.outputStream().buffered().use { out ->
+            for (i in 0 until n) {
+                out.write(dltStorageHeader(seconds = 1_763_632_800L + i / 140, micros = (i % 140) * 7000L))
+                out.write(
+                    dltTestFrame(
+                        message = msg(i, r), ecu = "ECU1", session = 1000 + i % 50, timestamp = i * 70L,
+                        appId = "AP${i % 7}", contextId = "CT${i % 5}", msin = listOf(0x41, 0x31, 0x21)[i % 3],
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun writeMetadataJson(file: File, n: Int) {
+        val r = Random(42)
+        file.bufferedWriter().use { w ->
+            w.write("{\"Bluetooth\":{\"HCI\":[")
+            val half = n / 2
+            for (i in 0 until n) {
+                if (i == half) w.write("]},\"Wi-Fi\":{\"Network\":[") else if (i > 0) w.write(",")
+                w.write(
+                    """{"metadata":{"identity":"${tag(i)}","source":"Demo accessory","system_time":${1790000000000000000L + i * 7_000_000L},""" +
+                        """"system_time_formatted":"${clock(i)}","timestamp":${i * 1000L},"timestamp_formatted":"0.${i % 1000}","title":"00 01 02"},""" +
+                        """"Raw Bytes":"000102${(i % 256).toString(16)}","Summary":{"Note":"${msg(i, r)}"},"Extra details":{"k":"v$i"}}""",
+                )
+            }
+            w.write("]}}")
+        }
+    }
+}

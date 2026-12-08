@@ -6,10 +6,8 @@ import com.indagium.capture.mirror.LIVE_AUDIO_CHANNELS
 import com.indagium.capture.mirror.LIVE_AUDIO_SAMPLE_RATE_HZ
 import com.indagium.capture.mirror.LIVE_PCM_OUTPUT_LATENCY_MS
 import com.indagium.capture.mirror.LivePcmPlayer
-import com.indagium.capture.mirror.MirrorFrame
 import com.indagium.capture.mirror.OpenedAudioLine
 import com.indagium.capture.mirror.openDefaultAudioLine
-import com.indagium.capture.mirror.toMirrorFrame
 import com.indagium.debug.AppLogger
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.guardedFrameGrabber
@@ -25,6 +23,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.ShortBuffer
 import java.util.PriorityQueue
 import java.util.concurrent.TimeUnit
@@ -51,6 +51,12 @@ internal const val MAX_LIVE_BUFFER_MS = 1_200L
 
 private const val LATE_TOLERANCE_MS = 40L
 private const val LATE_EXTRA_MS = 60L
+
+/**
+ * While nothing displays the picture (only the AI holds it, to read the screen on request), at most one decoded frame per this many
+ * milliseconds is converted and published; the decoder still reads every frame so the picture stays in sync.
+ */
+internal const val UNDISPLAYED_FRAME_INTERVAL_MS = 250L
 
 /**
  * An [InputStream] over a file that is still being written. At the current end of the file a read waits ([pollMs] at a time,
@@ -130,6 +136,43 @@ internal sealed interface LiveRecordingPreviewState {
     data object Ended : LiveRecordingPreviewState
 
     data class Failed(val message: String) : LiveRecordingPreviewState
+}
+
+/**
+ * One picture of a live preview: [bgra] holds [width] x [height] pixels, rows packed, 4 bytes each in B, G, R, A order, which is
+ * Skia's native N32 layout on every little-endian desktop. Each frame owns its array; nothing writes to it after publication.
+ */
+internal class LivePreviewFrame(val width: Int, val height: Int, val bgra: ByteArray, val presentationTimeUs: Long) {
+    init {
+        require(width > 0 && height > 0) { "frame dimensions must be positive" }
+        require(bgra.size == width * height * Int.SIZE_BYTES) { "frame needs 4 bytes per pixel" }
+    }
+
+    /** The pixels as packed ARGB ints (what AWT's setRGB takes): a copy, for the rare reader that needs one. */
+    fun argbPixels(): IntArray {
+        val pixels = IntArray(width * height)
+        ByteBuffer.wrap(bgra).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels)
+        return pixels
+    }
+}
+
+/** Copies a decoded BGRA [Frame] into a [LivePreviewFrame]: one copy, row by row only when the decoder pads its rows. */
+internal fun Frame.toLivePreviewFrame(): LivePreviewFrame? {
+    val buffer = image?.getOrNull(0) as? ByteBuffer ?: return null
+    if (imageWidth <= 0 || imageHeight <= 0) return null
+    val rowBytes = imageWidth * Int.SIZE_BYTES
+    val pixels = ByteArray(rowBytes * imageHeight)
+    val source = buffer.duplicate()
+    if (imageStride == rowBytes) {
+        source.position(0)
+        source.get(pixels)
+    } else {
+        for (row in 0 until imageHeight) {
+            source.position(row * imageStride)
+            source.get(pixels, row * rowBytes, rowBytes)
+        }
+    }
+    return LivePreviewFrame(imageWidth, imageHeight, pixels, timestamp)
 }
 
 /**
@@ -344,7 +387,7 @@ internal class LiveRecordingPreview(
     private val audioLineFactory: (AudioFormat, Int) -> OpenedAudioLine = ::openDefaultAudioLine,
     private val audioVolume: () -> Float = { 1f },
 ) {
-    private val frames = MutableStateFlow<MirrorFrame?>(null)
+    private val frames = MutableStateFlow<LivePreviewFrame?>(null)
     private val states = MutableStateFlow<LiveRecordingPreviewState>(LiveRecordingPreviewState.Waiting)
     private val audioAvailable = MutableStateFlow(false)
     private val pause = Object()
@@ -360,12 +403,20 @@ internal class LiveRecordingPreview(
 
     @Volatile private var audioWanted = false
 
+    @Volatile private var displayed = true
+
+    // Decode thread only: when the last frame was converted (0: never), for the undisplayed rate limit.
+    private var lastConvertedAtMs = 0L
+
+    /** Whether anything displays the picture; see [setDisplayed]. */
+    internal val isDisplayed: Boolean get() = displayed
+
     @Volatile private var stream: GrowingFileInputStream? = null
 
     // Guarded by audioLock.
     private var player: LivePcmPlayer? = null
 
-    val frame: StateFlow<MirrorFrame?> = frames.asStateFlow()
+    val frame: StateFlow<LivePreviewFrame?> = frames.asStateFlow()
     val state: StateFlow<LiveRecordingPreviewState> = states.asStateFlow()
 
     /** True once the recording is known to carry an audio track. */
@@ -383,6 +434,14 @@ internal class LiveRecordingPreview(
     fun setAudioEnabled(enabled: Boolean) {
         audioWanted = enabled
         if (!enabled) dropAudio()
+    }
+
+    /**
+     * Whether anything displays the picture (the default). While nothing does, at most one frame per [UNDISPLAYED_FRAME_INTERVAL_MS]
+     * is converted, enough for a screen read on request; every frame is converted again from the next one after it is displayed.
+     */
+    fun setDisplayed(on: Boolean) {
+        displayed = on
     }
 
     /** The recording has ended: the stream drains and the state becomes Ended, keeping the last frame. */
@@ -540,12 +599,15 @@ internal class LiveRecordingPreview(
     }
 
     private fun present(frame: Frame) {
-        val mirrorFrame = frame.toMirrorFrame() ?: return
         val now = System.currentTimeMillis()
-        val dueMs = if (finished) now else pacer.dueAtMs(mirrorFrame.presentationTimeUs / 1_000L, now)
+        // The pacer sees every frame, converted or not, so its anchor stays right for the frames that are shown.
+        val dueMs = if (finished) now else pacer.dueAtMs(frame.timestamp / 1_000L, now)
+        if (!displayed && !finished && now - lastConvertedAtMs < UNDISPLAYED_FRAME_INTERVAL_MS) return
+        val picture = frame.toLivePreviewFrame() ?: return
+        lastConvertedAtMs = now
         presenter.postVideo(dueMs) {
             if (!ended) {
-                frames.value = mirrorFrame
+                frames.value = picture
                 states.value = LiveRecordingPreviewState.Live
             }
         }

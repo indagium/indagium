@@ -12,6 +12,7 @@ Follow this workflow for a release. Treat pushes, tags, and release publication 
 - Read `CLAUDE.md` and `.github/workflows/build.yml` before changing version or release state.
 - Inspect `git status --short --branch`, remotes, current branch, the latest version tag, and the remote `master` tips. Preserve unrelated working-tree changes.
 - Confirm both required remotes (`origin` for GitHub and `gitlab`) exist. Stop if a release would overwrite or merge unknown remote work.
+- **Ask about a performance and resource review.** Before the version bump, ask the user whether to run one first with the `perf-review-indagium` skill: HEAD benchmarked against the previous release tag, plus a review of the new code for CPU, RAM, thread and disk waste. Say when the last review ran (results live in `temp_visuals_not_for_git/profile-bench/`), and whether product code has changed since. Run it only on a yes. If its findings lead to fixes, those fixes land and pass `./gradlew build` before the release continues.
 
 ## 2. Version and validation
 

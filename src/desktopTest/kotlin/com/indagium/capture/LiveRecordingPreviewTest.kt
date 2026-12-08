@@ -18,6 +18,7 @@ private const val WAIT_MS = 10_000L
 private const val FRAMES_PER_BATCH = 4
 private const val BATCH_MS = 160L
 private const val MICROS_PER_MS = 1_000L
+private const val UNDISPLAYED_SETTLE_MS = 500L
 
 /** Real FFmpeg: the preview follows a Matroska file that a [StreamingMkvWriter] is still writing. */
 class LiveRecordingPreviewTest {
@@ -86,6 +87,47 @@ class LiveRecordingPreviewTest {
             assertEquals(fixture.width, preview.frame.value?.width)
             assertFalse(preview.hasAudio.value, "a video-only recording has no audio")
             assertTrue(preview.awaitStopped(WAIT_MS), "the decode thread ends after finish()")
+        } finally {
+            preview.close()
+            writer.close()
+        }
+    }
+
+    @Test
+    fun anUndisplayedPictureConvertsAFewFramesASecondAndEveryFrameOnceDisplayed() {
+        val file = File(files.root, "undisplayed.mkv")
+        val preview = LiveRecordingPreview(file, "live-preview-test-undisplayed").apply { setDisplayed(false) }
+        val writer = newWriter(file)
+        val failed = AtomicBoolean()
+        val split = 50
+        try {
+            val seen = sortedSetOf<Long>()
+            val sampler = thread(isDaemon = true, name = "live-preview-test-undisplayed-sampler") {
+                while (preview.state.value != LiveRecordingPreviewState.Ended && !failed.get()) {
+                    preview.frame.value?.let { synchronized(seen) { seen += it.presentationTimeUs } }
+                    Thread.sleep(2)
+                }
+            }
+            // About 2 s of frames while nothing displays the picture (only the AI would hold it), then a moment to show them.
+            writeInBackground(writer, 0, split, failed).join(WAIT_MS)
+            Thread.sleep(UNDISPLAYED_SETTLE_MS)
+            val undisplayed = synchronized(seen) { seen.toList() }
+            preview.setDisplayed(true)
+            writeInBackground(writer, split, fixture.samples.size, failed).join(WAIT_MS)
+            Thread.sleep(1_000) // every displayed frame is shown at its time, before finish() flushes the rest at once
+            writer.finish()
+            preview.finish()
+            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            sampler.join(WAIT_MS)
+            assertTrue(!failed.get(), "the writer failed")
+            val undisplayedMs = split / FRAMES_PER_BATCH * BATCH_MS + UNDISPLAYED_SETTLE_MS
+            val most = (undisplayedMs / UNDISPLAYED_FRAME_INTERVAL_MS).toInt() + 1
+            assertTrue(undisplayed.size in 1..most, "an undisplayed picture shows at most $most frames in $undisplayedMs ms: $undisplayed")
+            // Frames the decoder still held at the switch come out displayed too: the decoder gives a frame out only after later packets.
+            val stamps = synchronized(seen) { seen.toList() }
+            val displayed = stamps.count { it > (undisplayed.lastOrNull() ?: -1L) }
+            assertTrue(displayed >= 15, "a displayed picture shows every frame: $displayed in $stamps")
+            assertTrue(preview.isDisplayed)
         } finally {
             preview.close()
             writer.close()

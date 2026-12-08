@@ -27,7 +27,8 @@ internal fun standaloneLivePreviewLease(file: File): LivePreviewLease =
 /**
  * The live pictures of the running DLT or script captures' growing video recordings: at most one [LiveRecordingPreview] per tab, shared
  * by everything that wants to look at it (the Video tile's card, the AI's screen reads) and kept alive by a reference count, so a hidden
- * tile with no AI reader decodes nothing. Owned by [AppState]. [factory] makes a preview for a recording file (tests replace it).
+ * tile with no AI reader decodes nothing. A preview only the AI holds converts few frames ([LiveRecordingPreview.setDisplayed]): the AI
+ * reads one picture on request, nobody watches the rest. Owned by [AppState]. [factory] makes a preview for a recording file (tests replace it).
  *
  * Nothing here waits for a decode thread: creating a preview only starts its thread, and closing one never waits for it. Each call
  * holds the hub's lock only for map updates, so it is safe from the UI thread.
@@ -44,6 +45,9 @@ internal class StreamLivePreviews(
 
     private class Entry(val file: File, val preview: LiveRecordingPreview) {
         var holders = 0
+
+        /** The holders that display the picture: every holder but the AI's. */
+        var displays = 0
     }
 
     private class AiHold(val lease: LivePreviewLease, var expiry: Job?)
@@ -52,10 +56,13 @@ internal class StreamLivePreviews(
     private val entries = HashMap<String, Entry>()
     private val aiHolds = HashMap<String, AiHold>()
 
-    /** A lease on [tabId]'s live picture of [file]: the shared preview is created by the first and stopped by the last release. */
-    fun acquire(tabId: String, file: File): LivePreviewLease = synchronized(lock) { acquireLocked(tabId, file) }
+    /**
+     * A lease on [tabId]'s live picture of [file], for a holder that displays it: the shared preview is created by the first and
+     * stopped by the last release.
+     */
+    fun acquire(tabId: String, file: File): LivePreviewLease = synchronized(lock) { acquireLocked(tabId, file, display = true) }
 
-    private fun acquireLocked(tabId: String, file: File): LivePreviewLease {
+    private fun acquireLocked(tabId: String, file: File, display: Boolean): LivePreviewLease {
         var entry = entries[tabId]
         if (entry != null && entry.file != file) {
             // A different recording for the same tab: the old picture is stale, whoever still holds it.
@@ -64,13 +71,17 @@ internal class StreamLivePreviews(
         }
         if (entry == null) entry = Entry(file, factory(file)).also { entries[tabId] = it }
         entry.holders++
+        if (display) entry.displays++
+        entry.preview.setDisplayed(entry.displays > 0)
         val held = entry
-        return LivePreviewLease(held.preview) { release(tabId, held) }
+        return LivePreviewLease(held.preview) { release(tabId, held, display) }
     }
 
-    private fun release(tabId: String, entry: Entry) {
+    private fun release(tabId: String, entry: Entry, display: Boolean) {
         val stop = synchronized(lock) {
             entry.holders--
+            if (display) entry.displays--
+            entry.preview.setDisplayed(entry.displays > 0)
             (entry.holders <= 0).also { if (it && entries[tabId] === entry) entries.remove(tabId) }
         }
         if (stop) entry.preview.close()
@@ -94,7 +105,7 @@ internal class StreamLivePreviews(
             existing
         } else {
             existing?.let { dropAiHold(tabId) }
-            AiHold(acquireLocked(tabId, file), null).also { aiHolds[tabId] = it }
+            AiHold(acquireLocked(tabId, file, display = false), null).also { aiHolds[tabId] = it }
         }
         hold.expiry?.cancel()
         hold.expiry = scope.launch {
