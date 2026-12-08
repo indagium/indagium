@@ -448,11 +448,12 @@ private fun LaneRow(
     }
 }
 
-/** The video or control script a DLT or script lane uses: "None" or one saved configuration. */
+/** The video or control script a DLT or script lane uses: "None" or one saved configuration ("deleted" for a re-run's script that is gone). */
 @Composable
 private fun StreamScriptPicker(kind: String, options: List<ScriptChoice>, selectedId: String?, onSelect: (String?) -> Unit) {
     TestsDropdown(
-        selectedLabel = options.firstOrNull { it.id == selectedId }?.let { "$kind: ${it.label}" } ?: "$kind: ${selectedId ?: "None"}",
+        selectedLabel = options.firstOrNull { it.id == selectedId }?.let { "$kind: ${it.label}" }
+            ?: if (selectedId == null) "$kind: None" else "$kind: deleted, choose again",
         options = options,
         optionLabel = { it.label },
         onSelect = { onSelect(it.id) },

@@ -13,6 +13,7 @@ import com.indagium.testing.device.LaneResetResult
 import com.indagium.testing.device.LogAbsentResult
 import com.indagium.testing.device.LogRead
 import com.indagium.testing.device.LogWaitResult
+import com.indagium.testing.device.PendingDltLaneLogSource
 import com.indagium.testing.device.SessionScreenshot
 import com.indagium.testing.device.StreamLaneGuidance
 import com.indagium.testing.device.StreamLaneLogKind
@@ -146,7 +147,11 @@ internal class StreamLaneSession(
     /** The `DEVICE` value scripts get: the target's own key (`dlt:<host>:<port>` or `script:<configurationId>`). */
     override val scriptDeviceId: String = target.key()
 
-    override val capabilities: Set<LaneCapability> = abilities.capabilities
+    /** The capabilities decided at open, less the live log once a DLT script's first bytes said its file is complete only at the end. */
+    override val capabilities: Set<LaneCapability>
+        get() = if (logTurnedComplete) abilities.capabilities - LaneCapability.LIVE_LOG else abilities.capabilities
+
+    private val logTurnedComplete: Boolean get() = (capture.logSource as? PendingDltLaneLogSource)?.isCompleteFile == true
 
     override val supportedKeys: List<String> = abilities.keys
 
@@ -154,7 +159,12 @@ internal class StreamLaneSession(
 
     override val logSource: LaneLogSource get() = capture.logSource
 
-    override fun missingReason(capability: LaneCapability): String = abilities.reasonFor(capability) ?: super.missingReason(capability)
+    override fun missingReason(capability: LaneCapability): String =
+        if (capability == LaneCapability.LIVE_LOG && logTurnedComplete) {
+            COMPLETE_FILE_LOG_REASON
+        } else {
+            abilities.reasonFor(capability) ?: super.missingReason(capability)
+        }
 
     private fun needs(capability: LaneCapability) {
         if (capability !in capabilities) throw LaneCapabilityMissing(capability, missingReason(capability))

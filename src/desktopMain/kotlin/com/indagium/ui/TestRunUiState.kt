@@ -140,6 +140,11 @@ internal data class RunDialogModel(
     val unavailableTargetHints: List<String> = emptyList(),
     /** Lane id to the name of the DLT or script target its re-run lost: such a lane stays without a target until one is chosen. */
     val staleTargets: Map<String, String> = emptyMap(),
+    /**
+     * Lane id to the ids of the video and control scripts its re-run named that no longer exist. The lane keeps those ids (its pickers
+     * show them as deleted) and cannot start until another script or None is chosen for each, so a re-run never silently drops one.
+     */
+    val missingScripts: Map<String, Set<String>> = emptyMap(),
 ) {
     /** Every lane row, first lane first. */
     fun allLanes(): List<LaneDraft> =
@@ -179,9 +184,19 @@ internal data class RunDialogModel(
     }
 }
 
-/** The first thing wrong with one lane row, or null. [label] is "Lane 2" style, empty for a single lane; [lostTarget] names a re-run's vanished target. */
-private fun laneProblem(draft: LaneDraft, label: String, lostTarget: String?): String? {
+/**
+ * The first thing wrong with one lane row, or null. [label] is "Lane 2" style, empty for a single lane; [lostTarget] names a re-run's
+ * vanished target; [missingScripts] are the ids of its re-run's deleted video and control scripts.
+ */
+private fun laneProblem(draft: LaneDraft, label: String, lostTarget: String?, missingScripts: Set<String>): String? {
     val prefix = if (label.isEmpty()) "" else "$label: "
+    val missingScript = draft.stream?.let { stream ->
+        when {
+            stream.videoConfigurationId?.let { it in missingScripts } == true -> "video"
+            stream.controlConfigurationId?.let { it in missingScripts } == true -> "control"
+            else -> null
+        }
+    }
     return when {
         draft.choice == null -> prefix + (if (label.isEmpty()) "Choose what drives the lane." else "choose what drives the lane.")
         draft.target() == null && lostTarget != null -> {
@@ -190,6 +205,10 @@ private fun laneProblem(draft: LaneDraft, label: String, lostTarget: String?): S
         }
         draft.target() == null ->
             prefix + (if (label.isEmpty()) "Choose a device or a DLT or script target." else "choose a device or a DLT or script target.")
+        missingScript != null -> {
+            val sentence = "the $missingScript script of '${draft.stream?.name}' no longer exists; choose another or none."
+            prefix + if (label.isEmpty()) sentence.replaceFirstChar(Char::uppercase) else sentence
+        }
         else -> null
     }
 }
@@ -198,7 +217,7 @@ private fun laneProblem(draft: LaneDraft, label: String, lostTarget: String?): S
 internal fun RunDialogModel.toConfig(allCaseIds: List<String>): Result<RunConfig> {
     val drafts = allLanes()
     val laneProblem = drafts.withIndex().firstNotNullOfOrNull { (i, draft) ->
-        laneProblem(draft, if (drafts.size == 1) "" else "Lane ${i + 1}", staleTargets[draft.id])
+        laneProblem(draft, if (drafts.size == 1) "" else "Lane ${i + 1}", staleTargets[draft.id], missingScripts[draft.id].orEmpty())
     }
     val unknownCases = selectedCaseIds - allCaseIds.toSet()
     val retriesProblem = retriesProblem()
@@ -268,11 +287,19 @@ private fun RunDialogModel.retriesProblem(): String? = when {
 internal fun RunDialogModel.withRunConfig(config: RunConfig, choices: List<LaneChoice>, targets: StreamTargetCatalog? = null): RunDialogModel {
     val hints = ArrayList<String>()
     val stale = LinkedHashMap<String, String>()
+    val missing = LinkedHashMap<String, Set<String>>()
     val lanes = config.lanes.map { lane ->
         val id = newLaneId()
         val storedStream = lane.target as? LaneTarget.Stream
         val restored = storedStream?.let { restoredStream(it, targets, hints) }
         if (storedStream != null && restored == null) stale[id] = storedStream.name
+        if (restored != null && targets != null) {
+            val gone = listOfNotNull(
+                restored.videoConfigurationId?.takeUnless(targets::hasVideo),
+                restored.controlConfigurationId?.takeUnless(targets::hasControl),
+            )
+            if (gone.isNotEmpty()) missing[id] = gone.toSet()
+        }
         LaneDraft(
             id = id,
             choice = choices.firstOrNull { it.profileId == lane.profileId },
@@ -291,6 +318,7 @@ internal fun RunDialogModel.withRunConfig(config: RunConfig, choices: List<LaneC
         firstLaneStream = first.stream,
         unavailableTargetHints = hints,
         staleTargets = stale,
+        missingScripts = missing,
         repeat = config.repeat,
         toolLimitText = config.caseToolCallLimit.toString(),
         evidence = config.evidence,
@@ -315,7 +343,10 @@ internal fun RunDialogModel.withRunConfig(config: RunConfig, choices: List<LaneC
     )
 }
 
-/** The stored stream target as the dialog offers it now, or null (with a hint added) when its configuration is gone. */
+/**
+ * The stored stream target as the dialog offers it now, or null (with a hint added) when its configuration is gone. A deleted video or
+ * control script keeps its id (with a hint): the lane must choose again ([RunDialogModel.missingScripts]), never run without it unasked.
+ */
 private fun restoredStream(stored: LaneTarget.Stream, targets: StreamTargetCatalog?, hints: MutableList<String>): LaneTarget.Stream? {
     if (targets == null) return stored
     if (!targets.contains(stored)) {
@@ -326,11 +357,7 @@ private fun restoredStream(stored: LaneTarget.Stream, targets: StreamTargetCatal
     val control = stored.controlConfigurationId
     if (video != null && !targets.hasVideo(video)) hints += "The video script of '${stored.name}' no longer exists; choose another or none."
     if (control != null && !targets.hasControl(control)) hints += "The control script of '${stored.name}' no longer exists; choose another or none."
-    return stored.copy(
-        name = targets.script(stored.configurationId)?.name ?: stored.name,
-        videoConfigurationId = video?.takeIf(targets::hasVideo),
-        controlConfigurationId = control?.takeIf(targets::hasControl),
-    )
+    return stored.copy(name = targets.script(stored.configurationId)?.name ?: stored.name)
 }
 
 /**

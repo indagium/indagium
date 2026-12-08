@@ -126,6 +126,30 @@ class StreamRecordingCatalogTest {
     }
 
     @Test
+    fun anExportWaitsForTheCaptureToFinishItsFilesAndGivesUpWhileItStillHoldsTheLease() {
+        val root = files.newFolder()
+        val finishing = script(root, "finishing.log", StreamCaptureState.RECORDING)
+        val owner = requireNotNull(CaptureRecordingLease.createForFile(streamRecordingLeaseFile(finishing)))
+        // Still finalizing its video: the wait ends with false, and only after the time it was given.
+        val started = System.nanoTime()
+        assertFalse(awaitStreamRecordingFinished(finishing, waitMs = 300L))
+        assertTrue(System.nanoTime() - started >= 300_000_000L)
+
+        // The capture lets go while an export waits: the wait ends then, well before its limit.
+        val release = Thread {
+            Thread.sleep(200L)
+            owner.closeDeletingFile()
+        }.apply { start() }
+        val waitStarted = System.nanoTime()
+        assertTrue(awaitStreamRecordingFinished(finishing, waitMs = 10_000L))
+        assertTrue(System.nanoTime() - waitStarted < 5_000_000_000L)
+        release.join()
+
+        // A recording nobody holds (a finished one, or one an older build left without a lease file) never waits.
+        assertTrue(awaitStreamRecordingFinished(finishing, waitMs = 0L))
+    }
+
+    @Test
     fun aLeaseFileACrashLeftBehindNeitherHidesTheRecordingNorOutlivesItsDiscard() {
         val root = files.newFolder()
         val crashed = script(root, "crashed.log", StreamCaptureState.RECORDING)

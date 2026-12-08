@@ -20,6 +20,7 @@ import com.indagium.testing.device.LogChunk
 import com.indagium.testing.device.LogRow
 import com.indagium.testing.device.LogRowMatcher
 import com.indagium.testing.device.LogWaitResult
+import com.indagium.testing.device.PendingDltLaneLogSource
 import com.indagium.testing.device.StreamLaneLogKind
 import com.indagium.testing.device.TextProfileLaneLogSource
 import com.indagium.testing.device.streamLaneLogKind
@@ -390,8 +391,39 @@ class StreamLaneLogSourcesTest {
         // A script's DLT file that starts with the storage magic is live frames; any other start stays a complete file.
         assertEquals(StreamLaneLogKind.Dlt, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, dlt(frame("x"))))
         assertEquals(StreamLaneLogKind.CompleteFile, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, dlt(dltTestFrame("raw"))))
-        assertEquals(StreamLaneLogKind.CompleteFile, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, dlt()))
-        assertEquals(StreamLaneLogKind.CompleteFile, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, File(files.root, "nope.dlt")))
+        // No first bytes yet (a script quiet at the start): decided when they arrive, not now.
+        assertEquals(StreamLaneLogKind.PendingDlt, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, dlt()))
+        assertEquals(StreamLaneLogKind.PendingDlt, streamLaneLogKind(StreamCaptureKind.SCRIPT, dltProfile, File(files.root, "nope.dlt")))
+    }
+
+    @Test
+    fun aQuietDltScriptBecomesLiveFramesWhenItsFirstBytesAreTheStorageMagic() {
+        val file = File(files.root, "quiet.dlt")
+        val source = assertIs<PendingDltLaneLogSource>(streamLaneLogSource(StreamLaneLogKind.PendingDlt, file) { true })
+        // Nothing written yet: no rows, a marker of 0, and not (yet) a complete file.
+        assertEquals(0L, source.completeLength())
+        assertEquals(LogChunk(emptyList(), 0L), source.readRows(0L))
+        assertFalse(source.isCompleteFile)
+
+        file.writeBytes(frame("first") + frame("second"))
+        assertEquals(listOf("first", "second"), source.readRows(0L).rows.map { it.entry.msg })
+        assertEquals(file.length(), source.completeLength())
+        assertFalse(source.isCompleteFile)
+        assertEquals(LaneTagStyle.DLT, source.tagStyle)
+    }
+
+    @Test
+    fun aQuietDltScriptWhoseFirstBytesAreNotFramesTurnsIntoACompleteFileForGood() {
+        val file = File(files.root, "raw.dlt")
+        val source = PendingDltLaneLogSource(file)
+        assertFalse(source.isCompleteFile)
+        file.writeBytes(dltTestFrame("raw"))
+        assertTrue(source.isCompleteFile)
+        assertFalse(source.isAvailable)
+        assertEquals(LogChunk(emptyList(), 0L), source.readRows(0L))
+        // Once decided it stays decided, whatever comes later.
+        file.writeBytes(frame("late"))
+        assertTrue(source.isCompleteFile)
     }
 
     @Test
@@ -499,6 +531,34 @@ class StreamLaneLogSourcesTest {
         file.appendBytes(last.copyOfRange(last.size - 4, last.size))
         assertEquals(file.length(), source.completeLength())
         assertEquals(frames.size + 1, source.readAll().first.size)
+    }
+
+    @Test
+    fun aLogcatMarkerNeverLandsInsideAnUnfinishedLineLongerThanTheTailItScans() {
+        val logcat = LogFormatProfile(id = "android-logcat", name = "Logcat", engine = LogFormatEngine.LOGCAT)
+        val first = logRow("one")
+        // A row far longer than the 64 KiB tail, its terminator not written yet; the text a check wants is at its start.
+        val longRow = logRow("needle " + "x".repeat(200_000)).dropLast(1)
+        val file = file().also { it.writeText(first + longRow) }
+        val source = text(file, logcat)
+        assertEquals(first.length.toLong(), source.completeLength(), "the marker is the unfinished row's first byte")
+        assertEquals(first.length.toLong(), source.completeLength(), "a second marker with nothing new stays put")
+
+        // More of the same line, then its end: the read from the marker has the whole row, its start included.
+        file.appendText("y".repeat(70_000))
+        assertEquals(first.length.toLong(), source.completeLength())
+        file.appendText("\n")
+        assertEquals(file.length(), source.completeLength())
+        val (rows, _) = source.readAll(from = first.length.toLong(), maxBytes = 512 * 1024)
+        assertEquals(1, rows.size)
+        assertTrue(rows.single().msg.startsWith("needle "), rows.single().msg.take(20))
+
+        // A CR at the very end may be half a CRLF: the line it ends is not complete yet.
+        val end = file.length()
+        file.appendText(logRow("two").dropLast(1) + "\r")
+        assertEquals(end, source.completeLength())
+        file.appendText("\n")
+        assertEquals(file.length(), source.completeLength())
     }
 
     @Test

@@ -259,7 +259,12 @@ internal class StreamLaneCapture(
      */
     override fun exportArchive(destination: File): CaptureExportResult {
         val live = isRecording
-        if (!live) handle.awaitStopped(LANE_STOP_WAIT_MS)
+        // Until the capture has finished, its manifest still names the video being written, which is not playable yet.
+        if (!live) {
+            check(handle.awaitStopped(LANE_STOP_WAIT_MS)) {
+                "The lane's recording is still being finished (its video is being finalized). Try again in a moment."
+            }
+        }
         return app.exportStreamLaneArchive(
             recording = logFile,
             destination = destination,

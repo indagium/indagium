@@ -1,5 +1,6 @@
 package com.indagium.ui
 
+import com.indagium.capture.awaitStreamRecordingFinished
 import com.indagium.testing.model.IssueDestination
 import com.indagium.testing.model.IssueDestinationResult
 import com.indagium.testing.model.IssueDraft
@@ -14,6 +15,7 @@ import com.indagium.testing.run.AndroidBugreportCollector
 import com.indagium.testing.run.IssueDraftContext
 import com.indagium.testing.run.IssueStepClipExport
 import com.indagium.testing.run.IssueStepClipRequest
+import com.indagium.testing.run.LANE_STOP_WAIT_MS
 import com.indagium.testing.run.StreamLaneArchiveExporter
 import com.indagium.testing.run.buildIssueDraft
 import com.indagium.testing.run.collectAndroidBugreport
@@ -38,6 +40,8 @@ import com.indagium.testing.run.exportIssueStepClip as exportIssueStepClipServic
 
 private const val MAX_DESTINATION_RESULTS = 20
 private const val MAX_BUGREPORT_ERROR_DETAIL_CHARS = 500
+private const val STREAM_RECORDING_STILL_FINISHING =
+    "The lane's recording is still being finished (its video is being finalized). Try again in a moment."
 private const val SAVED_MESSAGE = "Saved locally."
 private const val MARKDOWN_COPIED_MESSAGE = "The issue as Markdown was copied to the clipboard."
 private const val MARKDOWN_RENDERED_MESSAGE = "The issue was rendered as Markdown."
@@ -142,7 +146,9 @@ internal suspend fun AppState.attachIssueCaptureArchive(issueId: String, progres
         store = issueStore, issueId = issueId, run = run, runDir = runDir, liveExport = live,
         notes = { laneNotesOf(run.id, issue.source.laneId, laneDir) },
         // A DLT or script lane's finished recording: the stream archive (log, video, the lane's notes with every marker).
+        // A lane that just stopped may still be finalizing its video: wait for it, so the archive never holds an unplayable copy.
         streamExport = StreamLaneArchiveExporter { recording, notes, destination ->
+            check(awaitStreamRecordingFinished(recording, LANE_STOP_WAIT_MS)) { STREAM_RECORDING_STILL_FINISHING }
             exportStreamLaneArchive(recording, destination, notes, rows = null, live = false)
         },
         progress = progress,

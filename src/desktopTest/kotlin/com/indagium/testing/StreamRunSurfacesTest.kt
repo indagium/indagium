@@ -119,9 +119,33 @@ class StreamRunSurfacesTest {
 
         val noVideo = StreamTargetCatalog(null, catalog.scripts, emptyList(), catalog.controls)
         val partial = base.withRunConfig(config, listOf(agent), noVideo)
-        assertNull(partial.firstLaneStream?.videoConfigurationId)
         assertEquals("control-1", partial.firstLaneStream?.controlConfigurationId)
         assertTrue(partial.unavailableTargetHints.single().contains("video script"), partial.unavailableTargetHints.toString())
+        // The deleted video script stays named on the lane, and the run cannot start until the lane chooses again.
+        assertEquals("video-1", partial.firstLaneStream?.videoConfigurationId)
+        assertEquals(
+            "Lane 1: the video script of 'Bench rig' no longer exists; choose another or none.",
+            partial.toConfig(all).exceptionOrNull()?.message,
+        )
+        val choseNone = partial.updateLane(partial.firstLaneId) { it.copy(stream = it.stream?.copy(videoConfigurationId = null)) }
+        assertEquals(null, choseNone.toConfig(all).getOrThrow().lanes.first().target.let { it as LaneTarget.Stream }.videoConfigurationId)
+    }
+
+    @Test
+    fun aRerunWhoseControlScriptWasDeletedNeverStartsWithoutIt() {
+        val script = catalog.scriptTarget("script-1", "video-1", "control-1")!!
+        val config = RunConfig("suite-1", null, listOf(LaneConfig(kind = LaneKind.AGENT_PROFILE, profileId = "p1", target = script)))
+        val noControl = StreamTargetCatalog(null, catalog.scripts, catalog.videos, emptyList())
+        val restored = RunDialogModel("suite-1", setOf("case-1"), agent, null).withRunConfig(config, listOf(agent), noControl)
+        assertEquals(
+            "The control script of 'Bench rig' no longer exists; choose another or none.",
+            restored.toConfig(all).exceptionOrNull()?.message,
+        )
+        // Another saved control script is a choice too.
+        val other = StreamTargetCatalog(null, catalog.scripts, catalog.videos, listOf(catalog.controls.single().copy(id = "control-2")))
+        val again = RunDialogModel("suite-1", setOf("case-1"), agent, null).withRunConfig(config, listOf(agent), other)
+            .let { model -> model.updateLane(model.firstLaneId) { it.copy(stream = it.stream?.copy(controlConfigurationId = "control-2")) } }
+        assertEquals("control-2", (again.toConfig(all).getOrThrow().lanes.single().target as LaneTarget.Stream).controlConfigurationId)
     }
 
     // ── Validation ──────────────────────────────────────────────────

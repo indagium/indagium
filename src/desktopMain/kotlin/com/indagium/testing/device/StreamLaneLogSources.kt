@@ -147,6 +147,39 @@ internal class CompleteFileLaneLogSource : LaneLogSource {
     override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk = LogChunk(emptyList(), fromOffset)
 }
 
+/**
+ * The log of a DLT script whose file had no first bytes when the lane opened ([StreamLaneLogKind.PendingDlt]). Until the first four bytes
+ * are written there are no rows (and the marker is 0); then, once and for good, it becomes [DltLaneLogSource] when they are the storage
+ * magic, else [CompleteFileLaneLogSource] ([isCompleteFile]: the lane loses its live log from then on, with [COMPLETE_FILE_LOG_REASON]).
+ */
+internal class PendingDltLaneLogSource(private val file: File) : LaneLogSource {
+    @Volatile private var resolved: LaneLogSource? = null
+
+    private fun resolve(): LaneLogSource? = resolved ?: synchronized(this) {
+        resolved ?: if (hasDltMagicBytes(file)) {
+            (if (startsWithDltStorageMagic(file)) DltLaneLogSource(file) else CompleteFileLaneLogSource()).also { resolved = it }
+        } else {
+            null
+        }
+    }
+
+    /** True once the first bytes said the file is not storage-header frames: it has no rows until the capture ends. */
+    val isCompleteFile: Boolean get() = resolve() is CompleteFileLaneLogSource
+
+    override val isAvailable: Boolean get() = resolve()?.isAvailable ?: file.isFile
+
+    override val tagStyle: LaneTagStyle get() = LaneTagStyle.DLT
+
+    override val dataSource: String get() = "dlt"
+
+    override fun length(): Long = resolve()?.length() ?: 0L
+
+    override fun completeLength(): Long = resolve()?.completeLength() ?: 0L
+
+    override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
+        resolve()?.readRows(fromOffset, maxBytes, firstEntryId) ?: LogChunk(emptyList(), fromOffset)
+}
+
 /** One physical line of a text recording: its text without the terminator, and the offsets of its first byte and of the byte after its terminator. */
 private class TextLine(val text: String, val start: Long, val end: Long)
 
@@ -210,21 +243,38 @@ internal class TextProfileLaneLogSource(
         return settledTo
     }
 
-    /** The end of the last complete line of a file [length] bytes long (a line still being written counts as written after the marker). */
+    // completeLineLength's memory: the end of the last complete line it found, and how far past it the bytes are known to hold no
+    // terminator. Lines only grow, so a later call scans only what was written since; a file that shrank starts over.
+    private var completeLinesTo = 0L
+    private var noTerminatorTo = 0L
+
+    /**
+     * The end of the last complete line of a file [length] bytes long (a line still being written counts as written after the marker).
+     * It scans back from the end as far as it must, however long the unfinished line is: a marker never lands inside a line, so a read
+     * from it always starts at a line's first byte and never loses the text in front of the marker.
+     */
+    @Synchronized
     private fun completeLineLength(length: Long): Long {
-        val count = minOf(length, TAIL_SCAN_BYTES).toInt()
-        val tail = readBytes(file, length - count, count)
-        // A CR at the very end may be the first half of a CRLF: the line it ends is complete only with the byte after it.
-        val searched = if (tail.last() == CR) count - 1 else count
-        var lastTerminator = searched - 1
-        while (lastTerminator >= 0 && tail[lastTerminator] != LF && tail[lastTerminator] != CR) lastTerminator--
-        return when {
-            lastTerminator >= 0 -> length - count + lastTerminator + 1
-            // The whole file is one line still being written: nothing is complete yet.
-            count.toLong() == length -> 0L
-            // A line longer than the scanned tail has no terminator in it: the size itself is the best answer there is.
-            else -> length
+        if (length < noTerminatorTo) {
+            completeLinesTo = 0L
+            noTerminatorTo = 0L
         }
+        // A CR at the very end may be the first half of a CRLF: the line it ends is complete only with the byte after it.
+        val searchedEnd = if (readBytes(file, length - 1, 1)[0] == CR) length - 1 else length
+        var end = searchedEnd
+        while (end > noTerminatorTo) {
+            val count = minOf(end - noTerminatorTo, TAIL_SCAN_BYTES).toInt()
+            val window = readBytes(file, end - count, count)
+            var index = count - 1
+            while (index >= 0 && window[index] != LF && window[index] != CR) index--
+            if (index >= 0) {
+                completeLinesTo = end - count + index + 1
+                break
+            }
+            end -= count
+        }
+        noTerminatorTo = maxOf(noTerminatorTo, searchedEnd)
+        return completeLinesTo
     }
 
     override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk {
@@ -395,6 +445,12 @@ internal sealed interface StreamLaneLogKind {
 
     /** A log that is complete only when the capture ends. */
     data object CompleteFile : StreamLaneLogKind
+
+    /**
+     * A DLT script's file that has no first bytes yet: whether it is storage-header frames (live) or a complete file is decided by its
+     * first four bytes when they arrive ([PendingDltLaneLogSource]). A script quiet at the start keeps its live log until then.
+     */
+    data object PendingDlt : StreamLaneLogKind
 }
 
 /** The source of [kind] over [file]; [recording] says the capture is still writing it (a text source holds back an unfinished record). */
@@ -402,6 +458,7 @@ internal fun streamLaneLogSource(kind: StreamLaneLogKind, file: File, recording:
     StreamLaneLogKind.Dlt -> DltLaneLogSource(file)
     is StreamLaneLogKind.Text -> TextProfileLaneLogSource(file, kind.profile, recording)
     StreamLaneLogKind.CompleteFile -> CompleteFileLaneLogSource()
+    StreamLaneLogKind.PendingDlt -> PendingDltLaneLogSource(file)
 }
 
 /**
@@ -411,18 +468,25 @@ internal fun streamLaneLogSource(kind: StreamLaneLogKind, file: File, recording:
  *
  * A script capture's file is the script's stdout copied byte for byte as it arrives, so a DLT profile's file is live too, but only the
  * bytes say what they are: storage-header frames, raw frames, or DLT Viewer text. Pass the [recording] file once the script has written
- * its first bytes, and a DLT script file that starts with the storage magic is read as frames ([StreamLaneLogKind.Dlt]); without it, or
- * for any other start, it stays a complete file.
+ * its first bytes, and a DLT script file that starts with the storage magic is read as frames ([StreamLaneLogKind.Dlt]); any other start
+ * is a complete file. A [recording] without its first four bytes yet is [StreamLaneLogKind.PendingDlt]: decided when they arrive. Without a
+ * [recording] (the target catalog, before any capture) it is a complete file.
  */
 internal fun streamLaneLogKind(kind: StreamCaptureKind, profile: LogFormatProfile, recording: File? = null): StreamLaneLogKind = when {
     kind == StreamCaptureKind.DLT_TCP -> StreamLaneLogKind.Dlt
-    profile.engine == LogFormatEngine.DLT ->
-        if (recording != null && startsWithDltStorageMagic(recording)) StreamLaneLogKind.Dlt else StreamLaneLogKind.CompleteFile
+    profile.engine == LogFormatEngine.DLT -> when {
+        recording == null -> StreamLaneLogKind.CompleteFile
+        !hasDltMagicBytes(recording) -> StreamLaneLogKind.PendingDlt
+        startsWithDltStorageMagic(recording) -> StreamLaneLogKind.Dlt
+        else -> StreamLaneLogKind.CompleteFile
+    }
     profile.engine == LogFormatEngine.METADATA_JSON -> StreamLaneLogKind.CompleteFile
     else -> StreamLaneLogKind.Text(profile)
 }
 
 private val DLT_STORAGE_MAGIC = byteArrayOf('D'.code.toByte(), 'L'.code.toByte(), 'T'.code.toByte(), 1)
+
+private fun hasDltMagicBytes(file: File): Boolean = file.isFile && file.length() >= DLT_MAGIC_BYTES
 
 private fun startsWithDltStorageMagic(file: File): Boolean = runCatching {
     file.isFile && file.length() >= DLT_MAGIC_BYTES && readBytes(file, 0L, DLT_MAGIC_BYTES).contentEquals(DLT_STORAGE_MAGIC)

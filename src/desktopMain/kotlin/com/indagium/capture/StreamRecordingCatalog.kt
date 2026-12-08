@@ -66,6 +66,24 @@ internal fun streamRecordingLeaseHeld(recording: File): Boolean =
         CaptureRecordingLease.Attempt.Absent, CaptureRecordingLease.Attempt.Unavailable -> false
     }
 
+private const val LEASE_POLL_MS = 100L
+
+/**
+ * Waits up to [waitMs] for the capture writing [recording] (in this process or another) to finish its files: its lease is held until
+ * the video is finalized and the manifest says STOPPED, so a copy taken before then can hold a half-written video. False when the
+ * lease is still held at the end. Blocking and interruptible: call on IO.
+ */
+internal fun awaitStreamRecordingFinished(recording: File, waitMs: Long): Boolean {
+    val deadline = System.nanoTime() + waitMs * NANOS_PER_MILLI
+    while (streamRecordingLeaseHeld(recording)) {
+        if (System.nanoTime() - deadline >= 0) return false
+        Thread.sleep(LEASE_POLL_MS)
+    }
+    return true
+}
+
+private const val NANOS_PER_MILLI = 1_000_000L
+
 /**
  * The files that belong to [entry] besides the recording and its manifest: the receipt timing, the video its manifest names (and
  * the file the video script writes its first-frame time to), and, for a recording that never got its video named, the video the
