@@ -1,5 +1,6 @@
 package com.indagium.video
 
+import com.indagium.debug.AppLogger
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
 import org.bytedeco.ffmpeg.avutil.AVDictionary
 import org.bytedeco.ffmpeg.global.avcodec.av_codec_is_decoder
@@ -14,12 +15,25 @@ import org.bytedeco.javacv.FFmpegFrameGrabber
 import java.io.File
 import java.io.InputStream
 
-// Decoders FFmpeg must never open on a file or stream Indagium reads. Each has a known memory-safety flaw in the bundled FFmpeg
-// that a crafted file (an AVI is enough) can reach, and none is used by a phone, screen or capture recording:
+// The decoders FFmpeg may open on a file or stream Indagium reads. The bundled FFmpeg has hundreds, many for rare formats, and a
+// crafted file (an AVI is enough) can ask for any of them; several have known memory-safety flaws. These cover what phones,
+// screen recorders, cameras and Indagium's own captures write: H.264, H.265, AV1, VP8/VP9, MPEG-4 Part 2 and Motion JPEG
+// video; AAC, Opus, MP3, FLAC, Vorbis, AMR and plain PCM sound. Both FFmpeg's own decoder and the library one are listed where
+// the build has both, because FFmpeg (not Indagium) picks which one opens a stream. A video whose sound needs another decoder
+// still plays, silently ([startWithSilentFallback]); one whose picture does fails to open.
+internal val ALLOWED_FFMPEG_DECODERS: Set<String> = setOf(
+    "h264", "libopenh264", "hevc", "av1", "libaom-av1", "libdav1d", "vp8", "libvpx", "vp9", "libvpx-vp9", "mpeg4", "mjpeg",
+    "aac", "aac_fixed", "opus", "libopus", "mp3float", "mp3", "flac", "vorbis", "libvorbis",
+    "amrnb", "amrwb", "libopencore_amrnb", "libopencore_amrwb",
+    "pcm_s16le", "pcm_s16be", "pcm_s24le", "pcm_s24be", "pcm_s32le", "pcm_s32be", "pcm_f32le", "pcm_f32be", "pcm_u8",
+    "pcm_alaw", "pcm_mulaw",
+)
+
+// Decoders that must stay out even if someone adds them to the list above: each has a known memory-safety flaw in the bundled
+// FFmpeg that a crafted file can reach, and none is used by a phone, screen or capture recording:
 // - magicyuv: CVE-2026-8461 ("PixelSmash"), fixed in FFmpeg 8.0.3 / 8.1.2;
 // - tdsc: CVE-2026-65703, affects FFmpeg up to 8.1.2;
 // - cfhd (CineForm HD): CVE-2026-70632, fixed only in FFmpeg 9.0.
-// Keep a decoder here until every bundled FFmpeg build has the fix and the build is upgraded.
 internal val BLOCKED_FFMPEG_DECODERS: Set<String> = setOf("magicyuv", "tdsc", "cfhd")
 
 private const val CODEC_WHITELIST_OPTION = "codec_whitelist"
@@ -41,8 +55,7 @@ internal val MIRROR_FFMPEG_FORMATS: Set<String> = setOf("h264", "hevc", "obu")
 // any other protocol (an HLS or concat playlist, say).
 private const val ALLOWED_FFMPEG_PROTOCOLS = "file"
 
-// FFmpeg has no deny list, only codec_whitelist: the decoders that may be opened. This is every decoder the loaded
-// libavcodec has, minus the blocked ones, so nothing else Indagium plays changes.
+// codec_whitelist names the decoders that may be opened: the allowed ones the loaded libavcodec has (the builds differ by OS).
 private val allowedDecoders: String by lazy {
     awaitFfmpegNatives()
     val names = ArrayList<String>()
@@ -52,24 +65,26 @@ private val allowedDecoders: String by lazy {
         var codec = av_codec_iterate(opaque)
         while (codec != null && !codec.isNull) {
             val name = codec.name()?.string
-            if (av_codec_is_decoder(codec) != 0 && name != null && name !in BLOCKED_FFMPEG_DECODERS) names += name
+            if (av_codec_is_decoder(codec) != 0 && name in ALLOWED_FFMPEG_DECODERS && name !in BLOCKED_FFMPEG_DECODERS) {
+                names += requireNotNull(name)
+            }
             codec = av_codec_iterate(opaque)
         }
     } finally {
         opaque.close()
     }
-    check(names.isNotEmpty()) { "FFmpeg reported no decoders" }
+    check(names.isNotEmpty()) { "FFmpeg has none of the allowed decoders" }
     names.distinct().joinToString(",")
 }
 
-/** The `codec_whitelist` value Indagium opens every input with: all decoders of the loaded FFmpeg except [BLOCKED_FFMPEG_DECODERS]. */
+/** The `codec_whitelist` value Indagium opens every input with: the [ALLOWED_FFMPEG_DECODERS] the loaded FFmpeg has. */
 internal fun allowedFfmpegDecoders(): String = allowedDecoders
 
 /**
- * Keeps [BLOCKED_FFMPEG_DECODERS] out of this grabber: as a format option for the decoders libavformat opens while probing the
- * streams (`avformat_find_stream_info`), and as a video and audio option for the decoders JavaCV opens itself (`avcodec_open2`).
- * Also lets libavformat use only the demuxers in [formats] and only the `file` protocol. A file that needs a blocked decoder,
- * another demuxer or a protocol then fails to open with FFmpeg's own error instead of being read.
+ * Lets this grabber open only the [ALLOWED_FFMPEG_DECODERS]: as a format option for the decoders libavformat opens while
+ * probing the streams (`avformat_find_stream_info`), and as a video and audio option for the decoders JavaCV opens itself
+ * (`avcodec_open2`). Also lets libavformat use only the demuxers in [formats] and only the `file` protocol. A file that needs
+ * another decoder, demuxer or protocol then fails to open with FFmpeg's own error instead of being read.
  */
 internal fun FFmpegFrameGrabber.withDecoderGuard(formats: Set<String> = VIDEO_FILE_FFMPEG_FORMATS): FFmpegFrameGrabber = apply {
     val allowed = allowedFfmpegDecoders()
@@ -119,6 +134,29 @@ internal fun guardedFormatOpenInput(context: PointerPointer<*>, filename: BytePo
 
 private fun setDictionaryOption(options: PointerPointer<AVDictionary>, key: String, value: String) {
     BytePointer(key).use { k -> BytePointer(value).use { v -> av_dict_set(options, k, v, 0) } }
+}
+
+/**
+ * [FFmpegFrameGrabber.start], except that a video whose sound track needs a decoder outside [ALLOWED_FFMPEG_DECODERS] opens
+ * without its sound instead of not at all: JavaCV fails the whole start when it cannot open the audio decoder. Any other
+ * failure, a refused video decoder included, is rethrown.
+ */
+internal fun FFmpegFrameGrabber.startWithSilentFallback() {
+    try {
+        start()
+    } catch (e: FFmpegFrameGrabber.Exception) {
+        if (!e.isAudioDecoderFailure()) throw e
+        AppLogger.warn("video", "opening the video without sound: ${e.message}")
+        runCatching { release() }
+        // JavaCV takes the audio stream whose index matches when one is set; no stream has this index, so it takes none.
+        audioStream = Int.MAX_VALUE
+        start()
+    }
+}
+
+private fun FFmpegFrameGrabber.Exception.isAudioDecoderFailure(): Boolean {
+    val text = message ?: return false
+    return "Could not open audio codec" in text || "Unsupported audio format" in text
 }
 
 /** Whether the whole guard (decoders, demuxers, protocols) is on [context] (an input opened by [guardedFormatOpenInput]). */

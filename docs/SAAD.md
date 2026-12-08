@@ -3954,24 +3954,29 @@ JavaCV's POM declares eleven unused native libraries (OpenCV, Tesseract, OpenBLA
 FlyCapture and others) as non-optional dependencies; all are excluded, and FFmpeg is re-added as an
 explicit classifier pair.
 
-**Decoder guard.** The bundled FFmpeg (8.1.2-1.5.14) still contains decoders with known memory-safety flaws that a crafted
-file (an AVI is enough) can reach: TDSC (CVE-2026-65703, up to 8.1.2) and CineForm HD (CVE-2026-70632, fixed only in 9.0).
-MagicYUV (CVE-2026-8461) is fixed in the bundled 8.1.2 but stays blocked. No phone, screen or capture recording uses any of
-the three, so Indagium never opens them: `video/FfmpegDecoderGuard.kt` sets FFmpeg's `codec_whitelist` to every decoder of the loaded library except
-`BLOCKED_FFMPEG_DECODERS`, as a format option (decoders libavformat opens while probing) and as a video and audio option
-(the decoders JavaCV opens). Every production `FFmpegFrameGrabber` comes from `guardedFrameGrabber`, and every direct
-`avformat_open_input` goes through `guardedFormatOpenInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open and
-checks, with synthetic MagicYUV files (and CineForm HD where the library has its encoder), that the guard refuses a file the same library otherwise decodes.
-A decoder leaves the list only when every bundled FFmpeg build has its fix and a recording could need it.
+**Decoder guard.** The bundled FFmpeg (8.1.2-1.5.14) has hundreds of decoders and demuxers, many for rare formats, and a
+crafted file (an AVI is enough) can ask for any of them; several have known memory-safety flaws in that build.
+`video/FfmpegDecoderGuard.kt` therefore lets FFmpeg use only what Indagium's videos need, on every file and stream it opens:
 
-The same guard limits demuxers and protocols, because FFmpeg picks the demuxer from a file's content, not its name: a file
-named `.mp4` could otherwise reach any of the library's demuxers, including rarely used ones with memory-safety flaws in the
-bundled build. Every guarded open sets `format_whitelist` to `VIDEO_FILE_FFMPEG_FORMATS` (`mov`, `matroska`, `avi` for every extension
-in `VIDEO_FILE_EXTENSIONS` and every recording Indagium makes, plus `h264` and `hevc` for the raw streams Android tooling
-sometimes writes) and `protocol_whitelist` to `file`, so no
-playlist-style demuxer can open a URL. The embedded mirror's scrcpy stream asks for `MIRROR_FFMPEG_FORMATS` (`h264`, `hevc`,
-`obu`) instead. `FfmpegDecoderGuardTest` checks each against plain FFmpeg: a VobSub index named `.mp4`, a raw MPEG-4 stream
-and a `data:` URL all open without the guard and are refused with it, while mp4, mov, Matroska and AVI still play.
+- **Decoders:** `codec_whitelist` is `ALLOWED_FFMPEG_DECODERS`, the codecs phones, screen recorders, cameras and Indagium's
+  own captures write (H.264, H.265, AV1, VP8/VP9, MPEG-4 Part 2 and Motion JPEG video; AAC, Opus, MP3, FLAC, Vorbis, AMR
+  and plain PCM sound), both FFmpeg's own decoder and the library one where the build has both. It is set as a format option
+  (decoders libavformat opens while probing) and as a video and audio option (the decoders JavaCV opens).
+  `BLOCKED_FFMPEG_DECODERS` (MagicYUV CVE-2026-8461, TDSC CVE-2026-65703, CineForm HD CVE-2026-70632) can never be added to
+  it. A video whose picture needs another decoder fails to open. One whose sound does plays silently: JavaCV fails the whole
+  start when the audio decoder is refused, so the player starts it through `startWithSilentFallback`, which retries without
+  the audio stream.
+- **Demuxers:** FFmpeg picks the demuxer from a file's content, not its name, so a file named `.mp4` could otherwise reach any
+  of them. `format_whitelist` is `VIDEO_FILE_FFMPEG_FORMATS` (`mov`, `matroska`, `avi` for every extension in
+  `VIDEO_FILE_EXTENSIONS` and every recording Indagium makes, plus `h264` and `hevc` for the raw streams Android tooling
+  sometimes writes). The embedded mirror's scrcpy stream asks for `MIRROR_FFMPEG_FORMATS` (`h264`, `hevc`, `obu`) instead.
+- **Protocols:** `protocol_whitelist` is `file`, so no playlist-style demuxer can open a URL.
+
+Every production `FFmpegFrameGrabber` comes from `guardedFrameGrabber`, and every direct `avformat_open_input` goes through
+`guardedFormatOpenInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open, and checks each list against plain FFmpeg
+with synthetic files: MagicYUV, CineForm HD and FFV1 video, a VobSub index named `.mp4`, a raw MPEG-4 stream and a `data:`
+URL all open without the guard and are refused with it; AC-3 sound is dropped while its picture plays; mp4, mov, Matroska
+and AVI still play. Widen a list only for a format a real recording uses.
 
 **Bundled JDK modules.** jpackage's jlink runtime contains only the modules `jdeps` detects, so two
 are added explicitly (`modules(...)` in `build.gradle.kts`): `jdk.httpserver`

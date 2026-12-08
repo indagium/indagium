@@ -14,6 +14,7 @@ import org.bytedeco.javacv.FFmpegFrameGrabber
 import org.bytedeco.javacv.FFmpegFrameRecorder
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ShortBuffer
 import java.nio.file.Files
 import java.util.Base64
 import kotlin.test.Test
@@ -26,17 +27,51 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * The decoder guard (FfmpegDecoderGuard.kt) keeps FFmpeg's MagicYUV, TDSC and CineForm HD decoders, which have known
- * memory-safety flaws, away from every file and stream Indagium opens. The files here are synthetic: they are encoded by the
- * test itself with FFmpeg's own encoders, so they are valid streams, not exploits.
+ * The decoder guard (FfmpegDecoderGuard.kt) lets FFmpeg open only the allowed decoders, demuxers and protocols on every file
+ * and stream Indagium opens, and never MagicYUV, TDSC or CineForm HD, which have known memory-safety flaws. The files here are
+ * synthetic: they are encoded by the test itself with FFmpeg's own encoders, so they are valid streams, not exploits.
  */
 class FfmpegDecoderGuardTest {
     @Test
-    fun theAllowListHasEveryDecoderButTheBlockedOnes() {
+    fun theAllowListHasOnlyTheCommonDecoders() {
         awaitFfmpegNatives()
         val allowed = allowedFfmpegDecoders().split(',').toSet()
+        assertTrue(ALLOWED_FFMPEG_DECODERS.containsAll(allowed), "only listed decoders: ${allowed - ALLOWED_FFMPEG_DECODERS}")
         BLOCKED_FFMPEG_DECODERS.forEach { assertFalse(it in allowed, "$it must not be allowed") }
-        listOf("h264", "hevc", "mpeg4", "aac", "opus").forEach { assertTrue(it in allowed, "$it must stay allowed") }
+        listOf("adpcm_adx", "mace6", "rasc", "rscc", "tiff", "dvbsub", "ffv1", "ac3").forEach {
+            assertFalse(it in allowed, "$it must not be allowed")
+        }
+        listOf("h264", "hevc", "mpeg4", "mjpeg", "vp9", "aac", "opus", "mp3float", "pcm_s16le").forEach {
+            assertTrue(it in allowed, "$it must stay allowed")
+        }
+    }
+
+    @Test
+    fun aGuardedGrabberRefusesAVideoDecoderOutsideTheAllowList() {
+        awaitFfmpegNatives()
+        val file = encode("ffv1", "matroska", AV_PIX_FMT_YUV420P)
+        FFmpegFrameGrabber(file).use { grabber ->
+            grabber.start()
+            assertNotNull(grabber.grabImage(), "FFV1 decodes without the guard")
+        }
+        assertFails("a guarded grabber must not open FFV1") { guardedFrameGrabber(file).use { it.startWithSilentFallback() } }
+    }
+
+    @Test
+    fun aVideoWhoseSoundNeedsAnUnlistedDecoderPlaysSilently() {
+        awaitFfmpegNatives()
+        // AC-3 sound: FFmpeg has its encoder and decoder, but the decoder is not on the allow list.
+        val file = encode("mpeg4", "matroska", AV_PIX_FMT_YUV420P, audioCodec = "ac3")
+        FFmpegFrameGrabber(file).use { grabber ->
+            grabber.start()
+            assertTrue(grabber.hasAudio(), "the sample has sound")
+        }
+        assertFails("a plain start fails on the refused sound decoder") { guardedFrameGrabber(file).use { it.start() } }
+        guardedFrameGrabber(file).use { grabber ->
+            grabber.startWithSilentFallback()
+            assertFalse(grabber.hasAudio(), "the sound is left out")
+            assertEquals(WIDTH, assertNotNull(grabber.grabImage()).imageWidth)
+        }
     }
 
     @Test
@@ -199,16 +234,21 @@ class FfmpegDecoderGuardTest {
 
     private fun hasEncoder(name: String): Boolean = avcodec_find_encoder_by_name(name)?.isNull == false
 
-    private fun encode(codecName: String, container: String, pixelFormat: Int): File {
+    private fun encode(codecName: String, container: String, pixelFormat: Int, audioCodec: String? = null): File {
         val file = Files.createTempFile("indagium-decoder-guard-$codecName-", ".$container").toFile().apply { deleteOnExit() }
-        val recorder = FFmpegFrameRecorder(file, WIDTH, HEIGHT, 0).apply {
+        val recorder = FFmpegFrameRecorder(file, WIDTH, HEIGHT, if (audioCodec == null) 0 else 1).apply {
             format = container
             frameRate = 1.0
             videoCodecName = codecName
             this.pixelFormat = pixelFormat
+            if (audioCodec != null) {
+                audioCodecName = audioCodec
+                sampleRate = SAMPLE_RATE
+            }
         }
         try {
             recorder.start()
+            if (audioCodec != null) recorder.recordSamples(ShortBuffer.wrap(ShortArray(SAMPLE_RATE)))
             val pixels = ByteBuffer.allocate(WIDTH * HEIGHT * 3)
             repeat(WIDTH * HEIGHT) { pixel ->
                 pixels.put((pixel % WIDTH * 4).toByte())
@@ -228,6 +268,7 @@ class FfmpegDecoderGuardTest {
     private companion object {
         const val WIDTH = 64
         const val HEIGHT = 48
+        const val SAMPLE_RATE = 44_100
         const val GUARD_FILE = "FfmpegDecoderGuard.kt"
         val UNGUARDED_OPEN = Regex("""\bFFmpegFrameGrabber\s*\(|\bFFmpegFrameGrabber\.createDefault\b|\bavformat_open_input\s*\(""")
     }

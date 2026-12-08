@@ -858,7 +858,7 @@ internal fun scanPackets(path: String, isCancelled: () -> Boolean = { false }): 
     awaitFfmpegNatives()
     guardedFrameGrabber(path).use { grabber ->
         grabber.boundDecoderThreads(PACKET_SCAN_DECODE_THREADS)
-        grabber.start()
+        grabber.startWithSilentFallback()
         var lastEndUs = 0L
         var videoPacketCount = 0L
         while (!isCancelled()) {
@@ -940,7 +940,7 @@ internal fun scanDecodedTimestampDurationMs(path: String, isCancelled: () -> Boo
     guardedFrameGrabber(path).use { grabber ->
         configureCaptureMkvOpusDecoder(grabber, path)
         grabber.boundDecoderThreads(ONE_SHOT_DECODE_THREADS)
-        grabber.start()
+        grabber.startWithSilentFallback()
         var latestTimestampUs = 0L
         while (!isCancelled()) {
             val frame = grabber.grabImage() ?: break
@@ -1472,7 +1472,7 @@ private class FfmpegVideoPlayerController(
         guardedFrameGrabber(path).use { g ->
             configureCaptureMkvOpusDecoder(g, path)
             g.boundDecoderThreads(ONE_SHOT_DECODE_THREADS)
-            g.start()
+            g.startWithSilentFallback()
             publishUiState { sourceRotationDegreesState = detectDisplayRotation(g) }
             val targetUs = (ms * MICROS_PER_MS).coerceAtLeast(0)
             g.seekToTimestampUs(targetUs)
@@ -1825,7 +1825,7 @@ private class FfmpegVideoPlayerController(
         grabber.setSampleFormat(avutil.AV_SAMPLE_FMT_S16)
         configureCaptureMkvOpusDecoder(grabber, path)
         grabber.boundDecoderThreads(PLAYBACK_DECODE_THREADS)
-        grabber.start()
+        grabber.startWithSilentFallback()
         AppLogger.info("video", "openGrabber: grabber.start() returned")
         // FFmpegFrameGrabber's image conversion does not apply the stream Display Matrix; it
         // exposes it separately. Keep decoded pixels raw and rotate only at presentation/capture.
