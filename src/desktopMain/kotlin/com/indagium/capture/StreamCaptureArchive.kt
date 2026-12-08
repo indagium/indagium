@@ -129,6 +129,8 @@ class StreamCaptureArchiveExporter(
             return CaptureExportResult(
                 file = destination, logCoveredEndMs = descriptor.logEndMs, videoCoveredEndMs = null, videoActualStartMs = null,
                 message = resultMessage(destination, records, staged, videoOffered = request.includeVideo && inputs.video != null, logCodec),
+                // What was written, not what the manifest names: a video left out (not wanted, unusable, a failed cut) is not claimed.
+                videoIncluded = staged.video != null,
             )
         } finally {
             staging.deleteRecursively()

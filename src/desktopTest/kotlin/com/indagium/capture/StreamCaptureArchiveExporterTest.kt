@@ -128,7 +128,7 @@ class StreamCaptureArchiveExporterTest {
         val index = TextRecordScanner.scan(recording, ScriptLogReceiptTiming.read(timing), BASE_EPOCH_MS, headerLines = 1, includeUnterminatedLastLine = true)
         val destination = File(root, "csv.zip")
 
-        exporter.export(request(recording, manifest, csvProfile, index, destination, notes))
+        assertTrue(exporter.export(request(recording, manifest, csvProfile, index, destination, notes)).videoIncluded)
 
         CaptureArchiveReader.open(destination, File(root, "cache")).use { imported ->
             val descriptor = imported.descriptor
@@ -170,7 +170,7 @@ class StreamCaptureArchiveExporterTest {
         val index = TextRecordScanner.scan(recording, null, BASE_EPOCH_MS, includeUnterminatedLastLine = true)
         val destination = File(root, "plain.zip")
 
-        exporter.export(request(recording, manifest, plainProfile(), index, destination, notes))
+        assertFalse(exporter.export(request(recording, manifest, plainProfile(), index, destination, notes)).videoIncluded, "never claims a video it left out")
 
         CaptureArchiveReader.open(destination, File(root, "cache")).use { imported ->
             assertNull(imported.videoFile)
@@ -192,7 +192,7 @@ class StreamCaptureArchiveExporterTest {
         val index = TextRecordScanner.scan(recording, null, BASE_EPOCH_MS, includeUnterminatedLastLine = true)
         val destination = File(root, "no-video.zip")
 
-        exporter.export(request(recording, manifest, plainProfile(), index, destination, notes).copy(includeVideo = false))
+        assertFalse(exporter.export(request(recording, manifest, plainProfile(), index, destination, notes).copy(includeVideo = false)).videoIncluded)
 
         CaptureArchiveReader.open(destination, File(root, "cache")).use { imported ->
             assertNull(imported.videoFile)
@@ -200,6 +200,24 @@ class StreamCaptureArchiveExporterTest {
             assertNull(requireNotNull(imported.notes).blocks.filterIsInstance<AnnBlock.Image>().single().videoFrame)
         }
         assertFalse(entryNames(destination).any { it.startsWith("video/") })
+    }
+
+    @Test
+    fun aRecordingWithoutLogRowsIsStillSavedWithItsVideo() {
+        val root = files.newFolder()
+        val recording = File(root, "script-capture.log").apply { writeText("") }
+        val videoBytes = videoFixture()
+        val video = File(root, "script-capture-video.mkv").apply { writeBytes(videoBytes) }
+        val manifest = manifest(StreamCaptureKind.SCRIPT, recording, plainProfile(), video = video.name, videoStart = BASE_EPOCH_MS)
+        val index = TextRecordScanner.scan(recording, null, BASE_EPOCH_MS, includeUnterminatedLastLine = true)
+        val destination = File(root, "video-only.zip")
+
+        assertTrue(exporter.export(request(recording, manifest, plainProfile(), index, destination)).videoIncluded)
+
+        CaptureArchiveReader.open(destination, File(root, "cache")).use { imported ->
+            assertContentEquals(videoBytes, requireNotNull(imported.videoFile).readBytes())
+            assertEquals(0, imported.descriptor.recordCount)
+        }
     }
 
     @Test

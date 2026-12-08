@@ -57,6 +57,8 @@ internal class StreamLaneStart(
     val captureRoot: File,
     /** The title of the lane's capture tab. */
     val title: String,
+    /** The capture-script fingerprints the run started with; the lane refuses a script changed since. Null checks none (tests). */
+    val approvedScripts: Map<String, String>? = null,
 )
 
 /** What a lane holds of its running stream capture, as the engine's capture adapter needs it (AppState implements it over its private run state). */

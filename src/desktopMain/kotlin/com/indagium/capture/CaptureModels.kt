@@ -462,6 +462,11 @@ data class CaptureExportResult(
     val logCoveredEndRowOrdinal: Int? = null,
     /** Appended last. True for an "Extract from this archive" copy: [file] is the extracted folder or file, not an archive. */
     val extracted: Boolean = false,
+    /**
+     * Appended last. True when the written archive holds a video. A stream archive says so here (it has no [videoCoveredEndMs]); a
+     * Logcat archive says so through [videoCoveredEndMs].
+     */
+    val videoIncluded: Boolean = false,
 )
 
 /** Read-only coverage and overwrite information shown before a live snapshot is saved. */

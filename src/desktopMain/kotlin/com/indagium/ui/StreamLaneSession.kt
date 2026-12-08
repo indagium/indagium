@@ -137,7 +137,7 @@ internal class StreamLaneSession(
     private val abilities: StreamLaneAbilities,
 ) : LaneDevice {
     private val tabId: String get() = handle.tabId
-    private val logWatcher = LaneLogWatcher(capture.logSource, { capture.isRecording }, { logMarker() })
+    private val logWatcher = LaneLogWatcher(capture.logSource, { capture.isRecording }, { needs(LaneCapability.LIVE_LOG) }) { logMarker() }
 
     @Volatile
     private var space: DeviceScreenCoordinateSpace? = null

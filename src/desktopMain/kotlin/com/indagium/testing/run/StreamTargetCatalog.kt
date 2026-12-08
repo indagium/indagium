@@ -7,6 +7,7 @@ import com.indagium.testing.device.StreamLaneLogKind
 import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.StreamTargetKind
+import java.security.MessageDigest
 
 // The DLT and script capture configurations a test lane may drive, as the run surfaces (the run dialog, the MCP tools, validation) see
 // them: ids and names only, never a script path, interpreter or parameter value. A snapshot of the settings, built by
@@ -35,6 +36,11 @@ internal class StreamTargetCatalog(
     /** The capture launcher's current video and control choices: what a newly picked target starts with. */
     val defaultVideoId: String? = null,
     val defaultControlId: String? = null,
+    /**
+     * A digest of what each capture script runs ([streamScriptFingerprints]): a run keeps the ones it started with, and a lane that opens
+     * later refuses a script changed since. Never shown anywhere.
+     */
+    val scriptFingerprints: Map<String, String> = emptyMap(),
 ) {
     fun script(id: String?): ScriptTargetEntry? = scripts.firstOrNull { it.id == id }
 
@@ -87,7 +93,33 @@ internal fun streamTargetCatalog(settings: AppSettings, logProfile: (String) -> 
         controls = settings.scriptControlConfigurations.map { NamedConfiguration(it.id, it.name.ifBlank { it.id }) },
         defaultVideoId = settings.selectedScriptVideoId,
         defaultControlId = settings.selectedScriptControlId,
+        scriptFingerprints = streamScriptFingerprints(settings),
     )
 }
+
+/** The fingerprint key of the DLT target reset script (shared by every DLT target). */
+internal const val DLT_RESET_FINGERPRINT_KEY = "dlt-reset"
+
+internal fun scriptCaptureFingerprintKey(id: String) = "script:$id"
+
+internal fun videoScriptFingerprintKey(id: String) = "video:$id"
+
+internal fun controlScriptFingerprintKey(id: String) = "control:$id"
+
+/**
+ * A SHA-256 digest of everything each saved capture script runs with: its script and interpreter, parameters, reset script, profile,
+ * container, timeout (all but its name, which runs nothing). Keyed by [scriptCaptureFingerprintKey], [videoScriptFingerprintKey],
+ * [controlScriptFingerprintKey] and [DLT_RESET_FINGERPRINT_KEY]. A run binds to the digests it started with, so a lane that opens later
+ * never launches a command edited after the run was approved.
+ */
+internal fun streamScriptFingerprints(settings: AppSettings): Map<String, String> = buildMap {
+    put(DLT_RESET_FINGERPRINT_KEY, fingerprint(settings.dltResetScript.toString()))
+    settings.scriptCaptureConfigurations.forEach { put(scriptCaptureFingerprintKey(it.id), fingerprint(it.copy(name = "").toString())) }
+    settings.scriptVideoConfigurations.forEach { put(videoScriptFingerprintKey(it.id), fingerprint(it.copy(name = "").toString())) }
+    settings.scriptControlConfigurations.forEach { put(controlScriptFingerprintKey(it.id), fingerprint(it.copy(name = "").toString())) }
+}
+
+private fun fingerprint(text: String): String =
+    MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
 private const val MAX_PORT = 65_535

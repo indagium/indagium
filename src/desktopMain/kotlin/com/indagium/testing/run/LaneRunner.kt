@@ -176,6 +176,7 @@ internal class LaneRunner(
             capture = configured ?: headlessCaptureSettings(evidence.video),
             // A run without capture settings (an older run file, a test) never had lane tabs; one with them opens a tab unless told not to.
             openTab = configured != null && snapshot.config.openLaneTabs,
+            approvedStreamScripts = deps.approvedStreamScripts,
         )
     }
 

@@ -112,6 +112,7 @@ import com.indagium.testing.authoring.RecordingEnvironmentWatcher
 import com.indagium.testing.authoring.RecordingScreenProbe
 import com.indagium.testing.authoring.TestStepRecordingSession
 import com.indagium.testing.authoring.preflightDeviceInput
+import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.SharedStep
 import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.TestCase
@@ -122,7 +123,12 @@ import com.indagium.testing.model.TestStep
 import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.recordingRefs
 import com.indagium.testing.model.withFreshId
+import com.indagium.testing.run.DLT_RESET_FINGERPRINT_KEY
 import com.indagium.testing.run.TestRunCoordinator
+import com.indagium.testing.run.controlScriptFingerprintKey
+import com.indagium.testing.run.scriptCaptureFingerprintKey
+import com.indagium.testing.run.streamScriptFingerprints
+import com.indagium.testing.run.videoScriptFingerprintKey
 import com.indagium.testing.script.HostCommandSpec
 import com.indagium.testing.script.ProcessBuilderHostCommandRunner
 import com.indagium.testing.store.DEFAULT_TEST_ISSUES_FOLDER_NAME
@@ -6924,15 +6930,20 @@ class AppState(
             }
         }
 
-        /** Completes the manifest and keeps the receipt file with a kept recording; removes both without one. */
+        /**
+         * Completes the manifest and keeps the receipt file with a kept recording; removes both without one. A recording without log rows
+         * is still kept (empty, with its manifest) when its video was saved: the video is the evidence, and a lane's issue export, a
+         * reopen and the unfinished list all find the video through that manifest.
+         */
         private fun finishRecordingFiles(file: File?, timingFile: File?, endedEpochMs: Long, videoResult: ScriptVideoCapture.Result?) {
-            if (file == null) {
+            val savedVideo = videoResult?.takeIf { it.video != null }
+            val kept = file ?: recording?.takeIf { savedVideo != null && (it.isFile || runCatching { it.createNewFile() }.getOrDefault(false)) }
+            if (kept == null) {
                 timingFile?.delete()
                 recording?.let(::deleteManifest)
                 return
             }
-            val savedVideo = videoResult?.takeIf { it.video != null }
-            writeManifest(file, update = true) {
+            writeManifest(kept, update = true) {
                 it.copy(
                     endedEpochMs = endedEpochMs,
                     state = StreamCaptureState.STOPPED,
@@ -7246,6 +7257,7 @@ class AppState(
         val control = request.target.controlConfigurationId?.let { id ->
             checkNotNull(saved.scriptControlConfigurations.firstOrNull { it.id == id }) { "The control script '$id' no longer exists." }
         }
+        request.approvedScripts?.let { approved -> checkStreamLaneScriptsUnchanged(request.target, approved, saved) }
         val plan = streamLanePlan(request)
         val launch = StreamLaneLaunch(request.lane, video, control)
         val capture = when (val admitted = admitStreamCapture(plan, launch)) {
@@ -7254,6 +7266,31 @@ class AppState(
         }
         launchStreamCapture(capture, originLauncherId = null, originGroupId = null)
         return LaneStreamCaptureHandle(request.lane, plan, capture)
+    }
+
+    /**
+     * Refuses a lane whose capture scripts changed after its run started ([approved] are the fingerprints taken then): a run that waits its
+     * turn must launch the commands that were approved, never ones edited meanwhile. The message names the script, never its path.
+     */
+    private fun checkStreamLaneScriptsUnchanged(target: LaneTarget.Stream, approved: Map<String, String>, saved: AppSettings) {
+        val current = streamScriptFingerprints(saved)
+        val used = buildList {
+            when (target.kind) {
+                StreamTargetKind.DLT -> add(DLT_RESET_FINGERPRINT_KEY to "The DLT reset script")
+                StreamTargetKind.SCRIPT -> target.configurationId?.let { add(scriptCaptureFingerprintKey(it) to "The script capture '${target.name}'") }
+            }
+            target.videoConfigurationId?.let { id ->
+                val name = saved.scriptVideoConfigurations.firstOrNull { it.id == id }?.name?.ifBlank { null } ?: id
+                add(videoScriptFingerprintKey(id) to "The video script '$name'")
+            }
+            target.controlConfigurationId?.let { id ->
+                val name = saved.scriptControlConfigurations.firstOrNull { it.id == id }?.name?.ifBlank { null } ?: id
+                add(controlScriptFingerprintKey(id) to "The control script '$name'")
+            }
+        }
+        used.firstOrNull { (key, _) -> approved[key] == null || approved[key] != current[key] }?.let { (_, what) ->
+            error("$what was changed after this run started, so the lane does not run it. Start the run again to use the changed script.")
+        }
     }
 
     /** The capture plan of [request]'s target, recording into the lane's folder. Never calls [saveDltCaptureConnection]: a lane saves nothing. */

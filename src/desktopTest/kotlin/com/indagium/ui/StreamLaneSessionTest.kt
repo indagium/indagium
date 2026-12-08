@@ -3,6 +3,7 @@
 package com.indagium.ui
 
 import com.indagium.capture.CaptureScript
+import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlAction
 import com.indagium.capture.ScriptControlCapabilities
@@ -16,6 +17,7 @@ import com.indagium.testing.device.LogWaitResult
 import com.indagium.testing.device.StreamLaneLogKind
 import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.StreamTargetKind
+import com.indagium.testing.run.streamScriptFingerprints
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
@@ -90,9 +92,15 @@ class StreamLaneSessionTest {
         }
     }
 
-    private fun open(state: AppState, directory: File, target: LaneTarget.Stream, lane: TestLaneTabRef = LANE_REF): StreamLaneSession {
+    private fun open(
+        state: AppState,
+        directory: File,
+        target: LaneTarget.Stream,
+        lane: TestLaneTabRef = LANE_REF,
+        approved: Map<String, String>? = null,
+    ): StreamLaneSession {
         val laneDir = File(directory, "lanes/${lane.laneId}").also { it.mkdirs() }
-        val start = StreamLaneStart(lane, target, File(laneDir, "capture"), "Test lane — ${target.name}")
+        val start = StreamLaneStart(lane, target, File(laneDir, "capture"), "Test lane — ${target.name}", approved)
         return runBlocking { withTimeout(WAIT_MS) { openStreamLane(state, start, laneDir, TEST_WAITS) } }
     }
 
@@ -126,6 +134,42 @@ class StreamLaneSessionTest {
             assertTrue(state.streamLaneHoldsCapture)
             assertEquals("script:logs", session.scriptDeviceId)
             runBlocking { session.close() }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aLaneNeverRunsACaptureScriptThatWasEditedAfterItsRunStarted() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val state = appForRecording(directory)
+        try {
+            configure(state, directory, describeTapOnly)
+            // What the run was approved with; a new name runs nothing new, so the lane still opens.
+            val approved = streamScriptFingerprints(state.settings)
+            val control = state.settings.scriptControlConfigurations.single()
+            state.saveScriptControlConfiguration(control.copy(name = "HMI (renamed)"))
+            runBlocking { open(state, directory, scriptTarget(control = true), approved = approved).close() }
+
+            // The control script now runs another file: the lane refuses it by name, before any capture starts.
+            val other = File(directory, "other-control.sh").apply { writeText("exit 0\n") }
+            state.saveScriptControlConfiguration(control.copy(script = CaptureScript(other.path)))
+            val refused = assertFailsWith<IllegalStateException> { open(state, directory, scriptTarget(control = true), approved = approved) }
+            assertEquals(
+                "The control script 'HMI' was changed after this run started, so the lane does not run it. " +
+                    "Start the run again to use the changed script.",
+                refused.message,
+            )
+            assertFalse(refused.message.orEmpty().contains(other.path))
+            assertFalse(state.streamLaneHoldsCapture)
+
+            // So does the log script itself.
+            state.saveScriptControlConfiguration(control)
+            val logs = state.settings.scriptCaptureConfigurations.single()
+            state.saveScriptCaptureConfiguration(logs.copy(parameters = listOf(CaptureScriptParameter("mode", "verbose"))))
+            val changedLogs = assertFailsWith<IllegalStateException> { open(state, directory, scriptTarget(control = true), approved = approved) }
+            assertTrue(changedLogs.message.orEmpty().startsWith("The script capture 'Bench' was changed after this run started"), changedLogs.message)
         } finally {
             state.close()
         }

@@ -286,16 +286,22 @@ internal class TextProfileLaneLogSource(
         if (header == null) return LogChunk(emptyList(), fromOffset)
         val start = maxOf(fromOffset, header.lastOrNull()?.end ?: 0L)
         if (start >= length) return LogChunk(emptyList(), start)
-        val window = minOf(length - start, maxBytes.toLong().coerceAtLeast(1L)).toInt()
-        val cut = start + window < length
-        val buffer = readBytes(file, start, window)
-        var lines = splitLines(buffer, start, includeUnterminated = finished && !cut)
-        // A single line longer than the whole window is taken as it is, so a read always moves on.
-        if (lines.isEmpty() && cut && window >= maxBytes) lines = listOf(TextLine(String(buffer, Charsets.UTF_8), start, start + window))
-        if (lines.isEmpty()) return LogChunk(emptyList(), start)
-        if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId)
-        val release = finished || now() - file.lastModified() >= quietReleaseMs
-        return recordRows(header, lines, firstEntryId, release, cut)
+        var windowBytes = maxBytes.toLong().coerceAtLeast(1L)
+        while (true) {
+            val window = minOf(length - start, windowBytes).toInt()
+            val cut = start + window < length
+            val buffer = readBytes(file, start, window)
+            var lines = splitLines(buffer, start, includeUnterminated = finished && !cut)
+            // A single line longer than the whole window is taken as it is, so a read always moves on.
+            if (lines.isEmpty() && cut && window >= maxBytes) lines = listOf(TextLine(String(buffer, Charsets.UTF_8), start, start + window))
+            if (lines.isEmpty()) return LogChunk(emptyList(), start)
+            if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId)
+            val release = finished || now() - file.lastModified() >= quietReleaseMs
+            val lastTry = !cut || windowBytes >= MAX_RECORD_WINDOW_BYTES
+            recordRows(header, lines, firstEntryId, release, cut, lastTry)?.let { return it }
+            // The window held only part of one record: read it again with room for the rest.
+            windowBytes = minOf(windowBytes * 2, MAX_RECORD_WINDOW_BYTES)
+        }
     }
 
     /** The header lines, or null while the file does not have all of them (terminated, unless the capture has ended). */
@@ -313,11 +319,24 @@ internal class TextProfileLaneLogSource(
         return LogChunk(rows, lines.last().end)
     }
 
-    private fun recordRows(header: List<TextLine>, lines: List<TextLine>, firstEntryId: Int, release: Boolean, cut: Boolean): LogChunk {
+    /**
+     * The rows of one window's [lines]. The last record is held back (not returned; the chunk ends at its first byte) when it may still grow:
+     * at the end of the file while recording and not yet [release]d, and always at the end of a [cut] window, whose next bytes may be more
+     * of it. When that record is the window's only one, the window is too small: null asks for a bigger one, unless this is the [lastTry],
+     * where it is returned as it stands so a read always moves on.
+     */
+    private fun recordRows(
+        header: List<TextLine>,
+        lines: List<TextLine>,
+        firstEntryId: Int,
+        release: Boolean,
+        cut: Boolean,
+        lastTry: Boolean,
+    ): LogChunk? {
         val entries = parseProfileLines((header + lines).map { it.text }, profile, firstEntryId).entries
         val spans = recordSpans(entries, header.size, lines.size)
-        val holdFrom = if (release || spans.isEmpty()) null else heldGroupStart(entries, spans)
-        // Holding back the only record of a window that was cut would never move on: it is returned as it stands.
+        val holdFrom = if ((release && !cut) || spans.isEmpty()) null else heldGroupStart(entries, spans)
+        if (holdFrom == 0 && cut && !lastTry) return null
         val keep = if (holdFrom != null && (holdFrom > 0 || !cut)) holdFrom else entries.size
         val ends = groupEnds(spans, keep)
         val rows = ArrayList<LogRow>(keep)
@@ -391,6 +410,9 @@ internal class TextProfileLaneLogSource(
     private companion object {
         // completeLength reads the new part of a recording this much at a time.
         const val SETTLE_CHUNK_BYTES = 1 shl 20
+
+        // How far a read widens its window for one record that does not fit (a stack trace, a long quoted CSV field).
+        const val MAX_RECORD_WINDOW_BYTES = 8L shl 20
 
         // Engines that close a record themselves: what they keep as raw text at the end of a read may be a record still being written.
         val UNFINISHED_AS_RAW_ENGINES = setOf(LogFormatEngine.CSV, LogFormatEngine.JSON_LINES)

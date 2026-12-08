@@ -17,11 +17,13 @@ private const val NANOS_PER_MILLI = 1_000_000L
  *
  * [flush] flushes the recorder's buffers and returns the log's size then (the device's `logMarker`): it runs once at the end of a wait,
  * so rows still in the recorder's buffer count. [isRecording] is read when a wait times out, to tell the agent whether more rows can
- * still arrive.
+ * still arrive. [ensureLive] throws (a [LaneCapabilityMissing]) once the log cannot be read live any more (a DLT script's file that turned
+ * out to be complete only at the end): it runs after every scan, so no read, wait or watch ends on rows it could not see.
  */
 internal class LaneLogWatcher(
     private val source: LaneLogSource,
     private val isRecording: () -> Boolean,
+    private val ensureLive: () -> Unit = {},
     private val flush: suspend () -> Long,
 ) {
     /** Complete rows written at or after [offset], at most [limit] (1..500), optionally only those matching [tag] and [regex]. */
@@ -45,6 +47,7 @@ internal class LaneLogWatcher(
                 }
                 if (rows.size < wanted) cursor = chunk.endOffset
             }
+            ensureLive()
             val stoppedEarly = rows.size >= wanted || scanned >= MAX_LOG_SCAN_BYTES
             LogRead(rows, cursor, more = stoppedEarly && cursor < source.length())
         }
@@ -63,6 +66,7 @@ internal class LaneLogWatcher(
             val scan = scanForMatch(matcher, cursor)
             cursor = scan.cursor
             scan.match?.let { return LogWaitResult.Matched(it.entry, it.endOffset, elapsedMs(startedNanos)) }
+            ensureLive()
             if (scan.sawRows) continue
             val remaining = timeoutMs - elapsedMs(startedNanos)
             if (remaining <= 0) {
@@ -87,6 +91,8 @@ internal class LaneLogWatcher(
             val scan = scanForMatch(matcher, cursor)
             cursor = scan.cursor
             scan.match?.let { return LogAbsentResult.Found(it.entry, elapsedMs(startedNanos)) }
+            // An empty scan of a log that is no longer live proves nothing: never "absent" on rows nobody could read.
+            ensureLive()
             if (scan.sawRows) continue
             val remaining = forMs - elapsedMs(startedNanos)
             if (remaining <= 0) {

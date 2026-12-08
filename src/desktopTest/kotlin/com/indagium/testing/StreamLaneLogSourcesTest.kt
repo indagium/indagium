@@ -342,6 +342,25 @@ class StreamLaneLogSourcesTest {
     }
 
     @Test
+    fun aMultiLineRecordCutByTheReadWindowIsReadWholeEvenOnceTheCaptureHasEnded() {
+        val boot = line(0, "boot") + "\n"
+        val crash = line(1, "crash") + "\n\tat a.b.C(C.java:1)\n\tat d.e.F(F.java:2)\n"
+        val after = line(2, "after") + "\n"
+        val file = file().also { it.writeText(boot + crash + after) }
+        val expected = listOf("boot", "crash\n\tat a.b.C(C.java:1)\n\tat d.e.F(F.java:2)", "after")
+        // Finished and quiet alike: the window ends inside the crash's stack, and the stack still comes with it, never as rows of its own.
+        for (source in listOf(text(file, multiLine, recording = false), text(file, multiLine, sinceWriteMs = 5_000L))) {
+            val first = source.readRows(0L, maxBytes = boot.length + line(1, "crash").length + 5)
+            assertEquals(listOf("boot"), first.rows.map { it.entry.msg }, "the cut record is held back")
+            assertEquals(boot.length.toLong(), first.endOffset)
+            // A window that holds only part of its one record is widened until the record fits.
+            val (all, end) = source.readAll(maxBytes = 8)
+            assertEquals(expected, all.map { it.msg })
+            assertEquals(file.length(), end)
+        }
+    }
+
+    @Test
     fun aSmallWindowReturnsWholeLinesAndALongLineStillMovesOn() {
         val lines = (1..4).map { line(it, "row $it") + "\n" }
         val file = file().also { it.writeText(lines.joinToString("")) }

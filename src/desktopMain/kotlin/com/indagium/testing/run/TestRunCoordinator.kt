@@ -232,7 +232,9 @@ internal class TestRunCoordinator(
     suspend fun start(config: RunConfig): StartRunResult {
         val library = deps.library()
         val profiles = deps.profiles()
-        val validation = validateRun(config, library, deps.limits(), profiles, deps.streamTargets(), deps.apiKey)
+        // The scripts the run is approved with: a stream lane that opens later (they run one at a time) never runs one edited since.
+        val streamTargets = deps.streamTargets()
+        val validation = validateRun(config, library, deps.limits(), profiles, streamTargets, deps.apiKey)
         val problems = ArrayList(validation.errors)
         val suite = validation.suite
         if (problems.isEmpty() && suite != null) {
@@ -245,7 +247,7 @@ internal class TestRunCoordinator(
         val runId = newRunId()
         val busy = reserveDevices(runId, config.lanes.associate { it.targetKey to it.busyName() })
         if (busy.isNotEmpty()) return StartRunResult.Rejected(busy)
-        launchRun(runId, suite, library, config, validation, profiles)
+        launchRun(runId, suite, library, config, validation, profiles, streamTargets?.scriptFingerprints)
         return StartRunResult.Started(runId, config.lanes.map { it.id }, validation.warnings)
     }
 
@@ -300,6 +302,7 @@ internal class TestRunCoordinator(
         config: RunConfig,
         validation: RunValidation,
         profiles: List<AiProviderProfile>,
+        approvedStreamScripts: Map<String, String>?,
     ) {
         val frozenSuite = suite.truncatedAfter(config.stopAfterStepId)
         val plan = validation.plan.truncatedAfter(config.stopAfterStepId)
@@ -352,6 +355,7 @@ internal class TestRunCoordinator(
             externalDispatchAdmitted = entry::markDispatched,
             laneLabel = { lane -> laneLabels[lane.id] ?: lane.driverLabel().ifBlank { "agent" } },
             streamLanePermit = streamLanePermit,
+            approvedStreamScripts = approvedStreamScripts,
         )
         // ATOMIC: a run cancelled before its first instruction must still reach the finally that frees its devices.
         val job = scope.launch(start = CoroutineStart.ATOMIC) {

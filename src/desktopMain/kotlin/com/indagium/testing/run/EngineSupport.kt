@@ -37,6 +37,8 @@ internal class LaneOpenRequest(
     val openTab: Boolean,
     /** What the lane drives. [serial] is its serial for an Android target and "" for a stream target. */
     val target: LaneTarget = LaneTarget.AndroidDevice(serial),
+    /** The capture-script fingerprints the run started with (see [streamScriptFingerprints]); null checks none (tests). */
+    val approvedStreamScripts: Map<String, String>? = null,
 )
 
 /**
@@ -115,6 +117,8 @@ internal class EngineDeps(
      * Android lane never touches it.
      */
     val streamLanePermit: Semaphore = Semaphore(1),
+    /** The capture-script fingerprints the run started with: a stream lane refuses a script changed since. Null checks none (tests). */
+    val approvedStreamScripts: Map<String, String>? = null,
 )
 
 /** The first profile with [profileId], or null. */

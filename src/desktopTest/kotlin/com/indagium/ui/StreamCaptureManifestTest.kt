@@ -21,6 +21,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -162,6 +163,40 @@ class StreamCaptureManifestTest {
             val videoStart = requireNotNull(manifest.videoStartEpochMs)
             assertTrue(videoStart in manifest.startedEpochMs..requireNotNull(manifest.endedEpochMs), "Video start $videoStart")
             assertNotNull(manifest.lineTimingFileName)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aSavedVideoKeepsTheRecordingAndItsManifestEvenWithoutLogRows() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() }
+        File(directory, "sample.mkv").writeBytes(fixture)
+        val logs = File(directory, "logs.sh").apply { writeText("exec sleep 30\n") }
+        val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\ncp sample.mkv \"${'$'}{1#--output=}\"\n") }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Quiet logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            // Recording (its manifest is written) with the video running, before any log row.
+            rule.waitUntil(5_000) { File(directory, "scripts").list().orEmpty().any { it.endsWith(".capture.json") } }
+            rule.waitUntil(5_000) { state.liveStreamVideo(tabId) != null }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+
+            // The log stayed empty, the video did not: the recording and a STOPPED manifest naming the video stay beside it.
+            val manifests = File(directory, "scripts").listFiles().orEmpty().filter { it.name.endsWith(".capture.json") }
+            val manifestFile = manifests.single()
+            val manifest = requireNotNull(StreamCaptureManifest.read(manifestFile))
+            assertEquals(StreamCaptureState.STOPPED, manifest.state)
+            val recording = File(directory, "scripts/${manifest.recordingFileName}")
+            assertTrue(recording.isFile && recording.length() == 0L)
+            assertEquals(manifestFile, StreamCaptureManifest.fileFor(recording))
+            val savedVideo = File(directory, "scripts/${requireNotNull(manifest.videoFileName)}")
+            assertContentEquals(fixture, savedVideo.readBytes())
         } finally {
             state.close()
         }

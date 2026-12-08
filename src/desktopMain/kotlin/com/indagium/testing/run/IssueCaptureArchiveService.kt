@@ -83,9 +83,6 @@ internal fun estimateStreamArchiveBytes(recording: File): Long {
     return recording.length() + (video?.length() ?: 0L)
 }
 
-private fun streamRecordingHasVideo(recording: File): Boolean =
-    StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))?.videoFileName != null
-
 /** What the archive of [session] will roughly weigh: its raw log and video (screenshots and the notes are small beside them). */
 internal fun estimateCaptureArchiveBytes(session: CaptureSession): Long =
     session.logFile.length() + session.videoFile.takeIf { it.isFile }?.length().let { it ?: 0L }
@@ -114,7 +111,6 @@ private fun mb(bytes: Long) = "%.1f MB".format(java.util.Locale.ROOT, bytes.toDo
 private class ArchiveSubject(
     val estimateBytes: Long,
     val reserveBytes: Long,
-    val hasVideo: Boolean,
     val exportFinished: (destination: File) -> CaptureExportResult,
 )
 
@@ -128,7 +124,7 @@ private fun streamArchiveSubject(
 ): ArchiveSubject {
     val recording = streamLaneRecording(runDir, lane) ?: throw IllegalArgumentException(RECORDING_GONE_MESSAGE)
     val export = requireNotNull(streamExport) { "This lane's recording cannot be exported here." }
-    return ArchiveSubject(estimateStreamArchiveBytes(recording), 0L, streamRecordingHasVideo(recording)) { destination ->
+    return ArchiveSubject(estimateStreamArchiveBytes(recording), 0L) { destination ->
         export.export(recording, notes(), destination)
     }
 }
@@ -145,7 +141,7 @@ private fun archiveSubject(
     val directory = laneCaptureSessionDirectory(runDir, lane) ?: throw IllegalArgumentException(RECORDING_GONE_MESSAGE)
     val session = readCaptureSessionDirectory(directory)
         ?: throw IllegalArgumentException("The lane's recording metadata is missing or unreadable.")
-    return ArchiveSubject(estimateCaptureArchiveBytes(session), session.settings.freeSpaceReserveBytes, hasVideo = false) { destination ->
+    return ArchiveSubject(estimateCaptureArchiveBytes(session), session.settings.freeSpaceReserveBytes) { destination ->
         val request = CaptureExportRequest(
             destination = destination,
             range = CaptureRange.ALL,
@@ -215,6 +211,8 @@ internal suspend fun exportIssueCaptureArchive(
             "The capture archive could not be saved within the ${mb(MAX_ISSUE_CAPTURE_ARCHIVE_BYTES)} limit."
         }
         progress("Saving the capture archive (${mb(archive.length())}) with the issue…")
+        // Whether the archive that was written holds a video (a Logcat one reports its coverage, a stream one says so outright).
+        val withVideo = result.videoCoveredEndMs != null || result.videoIncluded
         val name = "capture-archive-${UUID.randomUUID()}.zip"
         val attachment = IssueAttachment(
             kind = IssueAttachmentKind.CAPTURE_ARCHIVE,
@@ -223,7 +221,7 @@ internal suspend fun exportIssueCaptureArchive(
             sizeBytes = archive.length(),
             include = true,
             sourcePath = archive.absolutePath,
-            note = "The whole lane recording" + (if (result.videoCoveredEndMs != null || subject.hasVideo) " with video" else "") +
+            note = "The whole lane recording" + (if (withVideo) " with video" else "") +
                 ". Open it in Indagium with Bug report / archive; the AI markers are in its notes.",
         )
         currentCoroutineContext().ensureActive()
@@ -233,7 +231,7 @@ internal suspend fun exportIssueCaptureArchive(
                 require(saved?.storedPath != null && store.attachmentFile(stored.value, saved)?.isFile == true) {
                     "The capture archive could not be verified in the issue folder."
                 }
-                Result.success(IssueCaptureArchiveExport(stored.value, saved.sizeBytes, includedVideo = result.videoCoveredEndMs != null || subject.hasVideo))
+                Result.success(IssueCaptureArchiveExport(stored.value, saved.sizeBytes, includedVideo = withVideo))
             }
             is StoreResult.Invalid -> Result.failure(IOException(stored.reason))
             is StoreResult.NotFound -> Result.failure(IOException(stored.message))

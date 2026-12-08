@@ -522,6 +522,7 @@ internal class ProductionLaneOpener(
             target = target,
             captureRoot = File(request.laneDir, LANE_CAPTURE_DIRECTORY),
             title = "Test lane — ${request.agentLabel} · ${target.label()}",
+            approvedScripts = request.approvedStreamScripts,
         )
         openStreamLane(app, start, request.laneDir, streamWaits)
     }
