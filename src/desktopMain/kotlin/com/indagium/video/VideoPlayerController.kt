@@ -59,7 +59,7 @@ private const val MICROS_PER_MS = 1_000L
 // milliseconds — kept distinct from MICROS_PER_MS so that conversion's intent reads standalone.
 private const val MICROS_PER_SECOND = 1_000_000L
 
-// JavaCV's FFmpegFrameGrabber hard-codes `thread_count(0)` on every decoder it opens (javacv 1.5.13),
+// JavaCV's FFmpegFrameGrabber hard-codes `thread_count(0)` on every decoder it opens (javacv 1.5.14),
 // i.e. FFmpeg auto = one thread per core, and FFmpeg frame threading keeps a frame, a packet and
 // scratch buffers alive per thread. Passing the "threads" AVOption in the grabber's option map wins
 // over that (JavaCV hands the map to avcodec_open2 after setting thread_count). The values below

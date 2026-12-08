@@ -6,7 +6,7 @@ import org.bytedeco.javacv.FFmpegFrameGrabber
 private const val MICROS_PER_SECOND = 1_000_000L
 
 /**
- * `FFmpegFrameGrabber.setTimestamp(t)` in JavaCV 1.5.13 seeks to `t + AVFormatContext.start_time` and
+ * `FFmpegFrameGrabber.setTimestamp(t)` in JavaCV 1.5.14 seeks to `t + AVFormatContext.start_time` and
  * then first grabs (up to 1000 times, audio and video together) until a grabbed timestamp is no
  * later than that target. A container's `start_time` is the minimum over ALL streams, and libopus'
  * pre-skip makes ffmpeg-made MKV/MP4 files start their audio a few milliseconds BEFORE the video

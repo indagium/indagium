@@ -127,7 +127,7 @@ media-sources:
     - final_desktop_file=$(find "$finaldir/opt" -maxdepth 3 -type f -name '*.desktop')
     - desktop-file-validate "$final_desktop_file"
     - app_version=$(sed -n 's/^app.version=//p' gradle.properties)
-    - python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.0.1-1.5.13 --javacv-version 1.5.13 --javacpp-version 1.5.13 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform "$MEDIA_PLATFORM" --package-root "$finaldir"
+    - python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform "$MEDIA_PLATFORM" --package-root "$finaldir"
     - grep -q '^Exec=.* %F$' "$final_desktop_file"
     # The menu/taskbar icon must be ours, not jpackage's default Duke (see packageDeb in build.gradle.kts).
     - cmp icons/indagium.png "$finaldir$(sed -n 's/^Icon=//p' "$final_desktop_file")"
@@ -210,7 +210,7 @@ package-windows-msi:
     - $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/a', "`"$msi`"", '/qn', "TARGETDIR=`"$expanded`"") -Wait -PassThru
     - if ($process.ExitCode -ne 0) { throw "MSI administrative extraction failed with exit code $($process.ExitCode)." }
     - $appVersion = (Select-String -Path 'gradle.properties' -Pattern '^app\.version=(.+)$').Matches[0].Groups[1].Value
-    - python scripts/prepare_media_sources.py --app-version $appVersion --ffmpeg-version 8.0.1-1.5.13 --javacv-version 1.5.13 --javacpp-version 1.5.13 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform windows-x64 --package-root $expanded
+    - python scripts/prepare_media_sources.py --app-version $appVersion --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform windows-x64 --package-root $expanded
   artifacts:
     name: "Indagium-windows-x64-$CI_COMMIT_TAG"
     paths:
@@ -248,7 +248,7 @@ package-macos-dmg:
       dmg=$(find build/compose/binaries/main/dmg -maxdepth 1 -type f -name '*.dmg' -print -quit)
       test -n "$dmg"
       gradle_user_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
-      ffmpeg_jar=$(find "$gradle_user_home/caches/modules-2/files-2.1/org.bytedeco/ffmpeg/8.0.1-1.5.13" -type f -name 'ffmpeg-8.0.1-1.5.13-macosx-arm64.jar' -print -quit)
+      ffmpeg_jar=$(find "$gradle_user_home/caches/modules-2/files-2.1/org.bytedeco/ffmpeg/8.1.2-1.5.14" -type f -name 'ffmpeg-8.1.2-1.5.14-macosx-arm64.jar' -print -quit)
       zstd_jar=$(find "$gradle_user_home/caches/modules-2/files-2.1/com.github.luben/zstd-jni/1.5.7-4" -type f -name 'zstd-jni-1.5.7-4-darwin_aarch64.jar' -print -quit)
       test -n "$ffmpeg_jar" && test -n "$zstd_jar"
       mountpoint=$(mktemp -d)
@@ -262,7 +262,7 @@ package-macos-dmg:
       app=$(find "$mountpoint" -maxdepth 2 -type d -name 'Indagium.app' -print -quit)
       test -n "$app"
       app_version=$(sed -n 's/^app.version=//p' gradle.properties)
-      python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.0.1-1.5.13 --javacv-version 1.5.13 --javacpp-version 1.5.13 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform macos-arm64 --package-root "$app" --ffmpeg-jar "$ffmpeg_jar" --zstd-jar "$zstd_jar"
+      python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform macos-arm64 --package-root "$app" --ffmpeg-jar "$ffmpeg_jar" --zstd-jar "$zstd_jar"
   artifacts:
     name: "Indagium-macos-arm64-$CI_COMMIT_TAG"
     paths:

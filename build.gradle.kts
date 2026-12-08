@@ -28,7 +28,7 @@ plugins {
 // it exposes the mcpStreamableHttp {} Ktor helper the older 0.8.x line lacked.
 val ktorVersion = "3.4.3"
 
-// bytedeco/javacv 1.5.13 (com.indagium.video.VideoPlayerController) — FFmpeg natives ship inside
+// bytedeco/javacv 1.5.14 (com.indagium.video.VideoPlayerController) — FFmpeg natives ship inside
 // the jar (no user install) and decode phone recordings including HEVC/.mov/WebM. The inspected
 // FFmpeg classifier is shared and LGPLv3+; see the canonical media inventory and
 // THIRD_PARTY_NOTICES.md for its complete component closure and redistribution rights.
@@ -36,9 +36,9 @@ val ktorVersion = "3.4.3"
 // a per-OS runtime install). javacppVersion tracks javacvVersion — bytedeco releases them in
 // lockstep — while ffmpegVersion is "<ffmpeg-release>-<javacv-release>", bytedeco's own scheme for
 // pinning which FFmpeg build a given javacv/javacpp pair was tested against.
-val javacvVersion = "1.5.13"
-val javacppVersion = "1.5.13"
-val ffmpegVersion = "8.0.1-1.5.13"
+val javacvVersion = "1.5.14"
+val javacppVersion = "1.5.14"
+val ffmpegVersion = "8.1.2-1.5.14"
 
 // One native classifier per OS/arch, matching the packaging story already established for
 // compose.desktop.currentOs/skiko below (each installer bundles only ITS OWN OS's natives — see
@@ -212,8 +212,9 @@ val compileMacMirrorNative by tasks.registering(Exec::class) {
 }
 
 // Linux mirror decode stays in the FFmpeg version already bundled by JavaCPP. The JNI bridge does
-// not link to FFmpeg; it imports AVVAAPIDeviceContext from the pinned public 8.0.1 header, exports
-// the VA surface as DRM PRIME, and presents it through EGL without a CPU pixel transfer.
+// not link to FFmpeg; it imports AVVAAPIDeviceContext from the vendored public FFmpeg header (the
+// struct is the same in 8.0.1 and 8.1.2), exports the VA surface as DRM PRIME, and presents it
+// through EGL without a CPU pixel transfer.
 val compileLinuxMirrorNative by tasks.registering(Exec::class) {
     onlyIf { isLinuxHost }
     val output = generatedNativeResourcesDir.get().file("native/linux/libindagium_mirror.so").asFile

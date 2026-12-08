@@ -105,7 +105,7 @@ private const val COPY_BUFFER_BYTES = 64 * 1024
 private const val COMPACT_AV1_TIME_BASE_MS = 1_000
 internal const val COMPACT_AV1_KEYFRAME_INTERVAL_MS = 10_000L
 
-// JavaCV 1.5.13's FFmpegFrameGrabber.setTimestamp(long) gives up after 1000 grabs, counting audio and
+// JavaCV 1.5.14's FFmpegFrameGrabber.setTimestamp(long) gives up after 1000 grabs, counting audio and
 // video frames together (the same hazard is described in FfmpegCaptureVideoExporter). Opus adds about
 // 50 packets/s, so at most 300 video frames plus about 500 audio packets per 10 s keyframe gap is
 // roughly 800 grabs and keeps seeks under the cap. Sparse or static screens therefore get a keyframe

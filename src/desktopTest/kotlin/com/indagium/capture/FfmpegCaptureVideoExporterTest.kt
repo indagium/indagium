@@ -205,7 +205,7 @@ class FfmpegCaptureVideoExporterTest {
                 frames++
             }
             // Regression coverage for a real bug this test previously missed: FFmpegFrameRecorder
-            // .record(Frame) ignores Frame.timestamp entirely (verified against javacv 1.5.13
+            // .record(Frame) ignores Frame.timestamp entirely (verified against javacv 1.5.14
             // source) and auto-increments at 1/recorder.frameRate per call unless the recorder's
             // own `timestamp` is set explicitly first — without that, a source whose grabbed frame
             // rate doesn't reflect real spacing (an emulator/device recording routinely doesn't)

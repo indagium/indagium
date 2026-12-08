@@ -28,7 +28,9 @@ import kotlin.test.assertTrue
  * before the first video frame (-7 ms vs 0), so the container's `start_time` is negative. JavaCV's
  * `setTimestamp(t)` then aims at `t + start_time`, which for t < 7 ms is a time nothing can satisfy;
  * it burns its 1000-grab fallback and lands near the end of a short file (about 12 s into a longer one).
- * App-recorded captures start their audio at pts 0, so only imported files are exposed.
+ * App-recorded captures start their audio at pts 0, so only imported files are exposed. FFmpeg 8.1's demuxer no longer
+ * lets that packet pull the container's `start_time` below 0, so with it the seeks cannot miss any more; the tests stay as
+ * the guard for both behaviours.
  */
 @Suppress("MagicNumber")
 class VideoNegativeAudioStartSeekTest {
@@ -37,7 +39,12 @@ class VideoNegativeAudioStartSeekTest {
         FFmpegFrameGrabber(fixture.absolutePath).use { grabber ->
             grabber.start()
             val format = assertNotNull(grabber.formatContext)
-            assertTrue(format.start_time() < 0L, "container start_time ${format.start_time()} must be negative")
+            // FFmpeg 8.0 reported the container start_time as -7 ms here; 8.1 reports 0 although the first packet is still
+            // audio at pts -7 ms, so the fixture is checked by that packet and the seek tests below stay the guard.
+            val firstPacket = assertNotNull(grabber.grabPacket())
+            assertEquals(grabber.audioStream, firstPacket.stream_index(), "the first packet is the audio one")
+            assertTrue(firstPacket.pts() < 0L, "the first audio packet's pts ${firstPacket.pts()} must be negative")
+            assertTrue(format.start_time() <= 0L, "container start_time ${format.start_time()} must not be positive")
             assertEquals(0L, format.streams(grabber.videoStream).start_time(), "the video itself starts at 0")
         }
     }
