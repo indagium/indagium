@@ -353,7 +353,7 @@ jobs:
           }
           if (-not $found) { throw "The packaged MSI is missing $resource." }
           $appVersion = (Select-String -Path 'gradle.properties' -Pattern '^app\.version=(.+)$').Matches[0].Groups[1].Value
-          python scripts/prepare_media_sources.py --app-version $appVersion --ffmpeg-version 8.0.1-1.5.13 --javacv-version 1.5.13 --javacpp-version 1.5.13 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform ${{ matrix.media_platform }} --package-root $expanded
+          python scripts/prepare_media_sources.py --app-version $appVersion --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform ${{ matrix.media_platform }} --package-root $expanded
 
       - name: Validate final macOS DMG media binaries and legal resources
         if: startsWith(matrix.os, 'macos')
@@ -361,7 +361,7 @@ jobs:
           set -euo pipefail
           dmg=$(find build/compose/binaries/main/dmg -maxdepth 1 -type f -name '*.dmg' -print -quit)
           test -n "$dmg"
-          ffmpeg_jar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.bytedeco/ffmpeg/8.0.1-1.5.13" -type f -name 'ffmpeg-8.0.1-1.5.13-macosx-arm64.jar' -print -quit)
+          ffmpeg_jar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.bytedeco/ffmpeg/8.1.2-1.5.14" -type f -name 'ffmpeg-8.1.2-1.5.14-macosx-arm64.jar' -print -quit)
           zstd_jar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.github.luben/zstd-jni/1.5.7-4" -type f -name 'zstd-jni-1.5.7-4-darwin_aarch64.jar' -print -quit)
           test -n "$ffmpeg_jar"
           test -n "$zstd_jar"
@@ -377,7 +377,7 @@ jobs:
           app=$(find "$mountpoint" -maxdepth 2 -type d -name 'Indagium.app' -print -quit)
           test -n "$app"
           app_version=$(sed -n 's/^app.version=//p' gradle.properties)
-          python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.0.1-1.5.13 --javacv-version 1.5.13 --javacpp-version 1.5.13 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform macos-arm64 --package-root "$app" --ffmpeg-jar "$ffmpeg_jar" --zstd-jar "$zstd_jar"
+          python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform macos-arm64 --package-root "$app" --ffmpeg-jar "$ffmpeg_jar" --zstd-jar "$zstd_jar"
 
       # jpackage doesn't emit StartupWMClass in the .desktop file it generates (no Gradle DSL
       # hook for it either), so docks/taskbars can't match the running window (WM_CLASS set to
@@ -458,7 +458,7 @@ jobs:
           cmp icons/indagium.png "$workdir$(sed -n 's/^Icon=//p' "$desktop_file")"
           bash scripts/validate-native-mirror-package.sh "$workdir" native/linux/libindagium_mirror.so
           app_version=$(sed -n 's/^app.version=//p' gradle.properties)
-          python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.0.1-1.5.13 --javacv-version 1.5.13 --javacpp-version 1.5.13 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform '${{ matrix.media_platform }}' --package-root "$workdir"
+          python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform '${{ matrix.media_platform }}' --package-root "$workdir"
           rm -rf "$workdir"
 
       # Verify every Linux artifact has the architecture suffix required by its packaging format
@@ -500,7 +500,7 @@ jobs:
             xmllint --noout "$mimeinfo_file"
             bash "$GITHUB_WORKSPACE/scripts/validate-native-mirror-package.sh" squashfs-root native/linux/libindagium_mirror.so
             app_version=$(sed -n 's/^app.version=//p' "$GITHUB_WORKSPACE/gradle.properties")
-            python3 "$GITHUB_WORKSPACE/scripts/prepare_media_sources.py" --app-version "$app_version" --ffmpeg-version 8.0.1-1.5.13 --javacv-version 1.5.13 --javacpp-version 1.5.13 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform '${{ matrix.media_platform }}' --package-root squashfs-root
+            python3 "$GITHUB_WORKSPACE/scripts/prepare_media_sources.py" --app-version "$app_version" --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform '${{ matrix.media_platform }}' --package-root squashfs-root
           )
           rm -rf "$appimage_workdir"
 
@@ -519,7 +519,7 @@ jobs:
           deployment_dir=$(flatpak info --user --show-location com.indagium.Indagium)
           bash scripts/validate-native-mirror-package.sh "$deployment_dir/files" native/linux/libindagium_mirror.so
           app_version=$(sed -n 's/^app.version=//p' gradle.properties)
-          python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.0.1-1.5.13 --javacv-version 1.5.13 --javacpp-version 1.5.13 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform '${{ matrix.media_platform }}' --package-root "$deployment_dir/files"
+          python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform '${{ matrix.media_platform }}' --package-root "$deployment_dir/files"
           bash scripts/validate-flatpak-install.sh
           flatpak uninstall --user -y com.indagium.Indagium
 

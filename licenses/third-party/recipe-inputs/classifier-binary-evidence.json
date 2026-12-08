@@ -1,7 +1,7 @@
 {
   "linux-x86_64": {
-    "coordinate": "org.bytedeco:ffmpeg:8.0.1-1.5.13:linux-x86_64",
-    "sha256": "01da6cce8fb8686abd4a0be940edafcc199255cc97b37b28c49d4f696c1d9ef3",
+    "coordinate": "org.bytedeco:ffmpeg:8.1.2-1.5.14:linux-x86_64",
+    "sha256": "6d0f000c4ddede3b669aa7c5c585e9b71f69b7f621fed7ab28ec01045dc336d0",
     "extraRuntimeEntries": {
       "org/bytedeco/ffmpeg/linux-x86_64/libdrm.so.2": {
         "size": 84592,
@@ -18,39 +18,44 @@
     }
   },
   "linux-arm64": {
-    "coordinate": "org.bytedeco:ffmpeg:8.0.1-1.5.13:linux-arm64",
-    "sha256": "2810546c9c82154ba9a389cdbdb1135db138604b04735806caa8b3cd5211aa50",
+    "coordinate": "org.bytedeco:ffmpeg:8.1.2-1.5.14:linux-arm64",
+    "sha256": "c8729978c862b0e2e5643ade1b41266c5ba8c34b791f41104e5794ad3cefd0bf",
     "extraRuntimeEntries": {
       "org/bytedeco/ffmpeg/linux-arm64/libbcm_host.so": {
-        "size": 119104,
-        "sha256": "f6c9d6438f7ef3a691613e4b7666c932848f69e296ca05c1e425bc491df062e7"
+        "size": 119176,
+        "sha256": "6e57c6f5d364fa050296710e32511c8d2c50398972b5ddf2a6e65897466e729d"
       },
       "org/bytedeco/ffmpeg/linux-arm64/libasound.so.2": {
-        "size": 1690336,
-        "sha256": "04a4925d4861fa42c2cf1f5c63546d07561df8237f1b1d7d54ed3ed58b1b961d"
+        "size": 1722760,
+        "sha256": "a769073d9735b6dc08fcdc212cd420b1d2bc3abf21abc8eadaad9e3bd37ffc48"
       },
       "org/bytedeco/ffmpeg/linux-arm64/libvchiq_arm.so": {
         "size": 38392,
-        "sha256": "44f68865f23652f01f5fd6cb56df0b0bc5be5be1cb3e346362828b22dc20a859"
+        "sha256": "95f85908fad6a3ed8ca7e38297867d157c6de4b1d06407f36041212e0f82acd0"
       },
       "org/bytedeco/ffmpeg/linux-arm64/libvcos.so": {
-        "size": 197648,
-        "sha256": "46c8d8f738bbafe58fffc9fd0e73e645e4a07986b079054211a4f97aad1b6266"
+        "size": 202240,
+        "sha256": "381eee50d8a15d4d6a59409ef80f4bd62d3926ebff24f22647ca457f3b518c09"
       }
     }
   },
   "windows-x86_64": {
-    "coordinate": "org.bytedeco:ffmpeg:8.0.1-1.5.13:windows-x86_64",
-    "sha256": "cb570de36a555156e22cac3ddb21be9051e6b3df05142a29445773ea0e7fedb9",
-    "extraRuntimeEntries": {}
+    "coordinate": "org.bytedeco:ffmpeg:8.1.2-1.5.14:windows-x86_64",
+    "sha256": "67ebc3e6940add83b1b8a9dfd337a5c67556f2b72cb3225efe91a26874445c8e",
+    "extraRuntimeEntries": {
+      "org/bytedeco/ffmpeg/windows-x86_64/libwinpthread-1.dll": {
+        "size": 64409,
+        "sha256": "d662e103f9ef08e4d1a959a81b483802cec098400d12ca3dcf0194c3e3014952"
+      }
+    }
   },
   "macosx-arm64": {
-    "coordinate": "org.bytedeco:ffmpeg:8.0.1-1.5.13:macosx-arm64",
-    "sha256": "57b4cb109b60e246e0d55734bf83c9883bf9424df42816fa06af945549dba094",
+    "coordinate": "org.bytedeco:ffmpeg:8.1.2-1.5.14:macosx-arm64",
+    "sha256": "af57468c0bb7b2e9c8c93547e6d599e2b4faa4117118555be92675850972420c",
     "extraRuntimeEntries": {
       "org/bytedeco/ffmpeg/macosx-arm64/libatomic.1.dylib": {
-        "size": 74064,
-        "sha256": "06760924e25764c7957d72e27c6d8c01fc7acbbefd3e5871665537d9b8b04566"
+        "size": 115360,
+        "sha256": "81072db5df948dc00ba7cb8ee965c9d11341463a3f73b66bf6fa8c121f2e1d05"
       }
     }
   }

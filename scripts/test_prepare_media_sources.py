@@ -45,7 +45,7 @@ class MediaSourceValidationTest(unittest.TestCase):
             media.validate_lock(modified, "1.8.15", self.runtime_versions, self.inventory)
 
     def test_unknown_runtime_version_is_rejected(self) -> None:
-        changed = dict(self.runtime_versions, ffmpeg="8.0.2-1.5.13")
+        changed = dict(self.runtime_versions, ffmpeg="8.1.3-1.5.14")
         with self.assertRaisesRegex(media.BundleError, "Unsupported runtime version"):
             media.validate_lock(self.lock, "1.8.15", changed, self.inventory)
 
@@ -76,8 +76,8 @@ class MediaSourceValidationTest(unittest.TestCase):
             custom_gradle_home = root / "custom gradle home"
             relative_jars = (
                 (
-                    "org.bytedeco/ffmpeg/8.0.1-1.5.13",
-                    "ffmpeg-8.0.1-1.5.13-macosx-arm64.jar",
+                    "org.bytedeco/ffmpeg/8.1.2-1.5.14",
+                    "ffmpeg-8.1.2-1.5.14-macosx-arm64.jar",
                 ),
                 (
                     "com.github.luben/zstd-jni/1.5.7-4",

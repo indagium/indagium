@@ -14,7 +14,7 @@ import java.time.Duration
 data class NativeMediaSupport(val available: Boolean, val detectedGlibc: String? = null, val reason: String? = null)
 
 /**
- * The minimum glibc bytedeco 1.5.13's `linux-x86_64` natives need: `libavutil`/`avcodec`/
+ * The minimum glibc bytedeco 1.5.14's `linux-x86_64` natives need: `libavutil`/`avcodec`/
  * `avformat.so` want `GLIBC_2.35`, and `GLIBCXX_3.4.29` (even `libjnijavacpp.so` wants `2.34`).
  * Re-check this whenever `javacvVersion` in build.gradle.kts changes — the requirement moves with
  * the bundled natives, not with any Indagium code; bytedeco 1.5.11 needed only glibc 2.14.

@@ -59,7 +59,7 @@ private const val MICROS_PER_MS = 1_000L
 // milliseconds — kept distinct from MICROS_PER_MS so that conversion's intent reads standalone.
 private const val MICROS_PER_SECOND = 1_000_000L
 
-// JavaCV's FFmpegFrameGrabber hard-codes `thread_count(0)` on every decoder it opens (javacv 1.5.13),
+// JavaCV's FFmpegFrameGrabber hard-codes `thread_count(0)` on every decoder it opens (javacv 1.5.14),
 // i.e. FFmpeg auto = one thread per core, and FFmpeg frame threading keeps a frame, a packet and
 // scratch buffers alive per thread. Passing the "threads" AVOption in the grabber's option map wins
 // over that (JavaCV hands the map to avcodec_open2 after setting thread_count). The values below
@@ -856,7 +856,7 @@ internal data class DurationRecoveryResult(
 internal fun scanPackets(path: String, isCancelled: () -> Boolean = { false }): PacketScanResult {
     if (isCancelled()) return PacketScanResult(0L, 0L, 0.0)
     awaitFfmpegNatives()
-    FFmpegFrameGrabber(path).use { grabber ->
+    guardedFrameGrabber(path).use { grabber ->
         grabber.boundDecoderThreads(PACKET_SCAN_DECODE_THREADS)
         grabber.start()
         var lastEndUs = 0L
@@ -937,7 +937,7 @@ internal fun scanDurationMs(path: String, isCancelled: () -> Boolean = { false }
 internal fun scanDecodedTimestampDurationMs(path: String, isCancelled: () -> Boolean = { false }): Long {
     if (isCancelled()) return 0L
     awaitFfmpegNatives()
-    FFmpegFrameGrabber(path).use { grabber ->
+    guardedFrameGrabber(path).use { grabber ->
         configureCaptureMkvOpusDecoder(grabber, path)
         grabber.boundDecoderThreads(ONE_SHOT_DECODE_THREADS)
         grabber.start()
@@ -1192,7 +1192,7 @@ private class FfmpegVideoPlayerController(
     private val beforeGrab: (() -> Unit)? = null,
     private val grabberFactory: (String) -> FFmpegFrameGrabber = {
         awaitFfmpegNatives()
-        FFmpegFrameGrabber(it)
+        guardedFrameGrabber(it)
     },
 ) : VideoPlayerController,
     SeekReadinessAwareVideoPlayerController,
@@ -1469,7 +1469,7 @@ private class FfmpegVideoPlayerController(
 
     override fun grabFrameAt(ms: Long): ByteArray? = runCatching {
         awaitFfmpegNatives()
-        FFmpegFrameGrabber(path).use { g ->
+        guardedFrameGrabber(path).use { g ->
             configureCaptureMkvOpusDecoder(g, path)
             g.boundDecoderThreads(ONE_SHOT_DECODE_THREADS)
             g.start()
