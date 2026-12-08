@@ -3737,6 +3737,16 @@ JavaCV's POM declares eleven unused native libraries (OpenCV, Tesseract, OpenBLA
 FlyCapture and others) as non-optional dependencies; all are excluded, and FFmpeg is re-added as an
 explicit classifier pair.
 
+**Decoder guard.** The bundled FFmpeg contains decoders with known memory-safety flaws that a crafted file (an AVI is
+enough) can reach: MagicYUV (CVE-2026-8461, fixed in FFmpeg 8.0.3/8.1.2), TDSC (CVE-2026-65703, up to 8.1.2) and
+CineForm HD (CVE-2026-70632, fixed only in 9.0). No phone, screen or capture recording uses them, so Indagium never opens
+them: `video/FfmpegDecoderGuard.kt` sets FFmpeg's `codec_whitelist` to every decoder of the loaded library except
+`BLOCKED_FFMPEG_DECODERS`, as a format option (decoders libavformat opens while probing) and as a video and audio option
+(the decoders JavaCV opens). Every production `FFmpegFrameGrabber` comes from `guardedFrameGrabber`, and every direct
+`avformat_open_input` goes through `guardedFormatOpenInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open and
+checks, with synthetic MagicYUV files (and CineForm HD where the library has its encoder), that the guard refuses a file the same library otherwise decodes.
+A decoder leaves the list only when every bundled FFmpeg build has its fix.
+
 **Bundled JDK modules.** jpackage's jlink runtime contains only the modules `jdeps` detects, so two
 are added explicitly (`modules(...)` in `build.gradle.kts`): `jdk.httpserver`
 (`com.sun.net.httpserver`) and `jdk.management` (`com.sun.management.GarbageCollectionNotificationInfo`, read by the

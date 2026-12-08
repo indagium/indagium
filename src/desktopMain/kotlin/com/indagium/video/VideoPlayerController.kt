@@ -856,7 +856,7 @@ internal data class DurationRecoveryResult(
 internal fun scanPackets(path: String, isCancelled: () -> Boolean = { false }): PacketScanResult {
     if (isCancelled()) return PacketScanResult(0L, 0L, 0.0)
     awaitFfmpegNatives()
-    FFmpegFrameGrabber(path).use { grabber ->
+    guardedFrameGrabber(path).use { grabber ->
         grabber.boundDecoderThreads(PACKET_SCAN_DECODE_THREADS)
         grabber.start()
         var lastEndUs = 0L
@@ -937,7 +937,7 @@ internal fun scanDurationMs(path: String, isCancelled: () -> Boolean = { false }
 internal fun scanDecodedTimestampDurationMs(path: String, isCancelled: () -> Boolean = { false }): Long {
     if (isCancelled()) return 0L
     awaitFfmpegNatives()
-    FFmpegFrameGrabber(path).use { grabber ->
+    guardedFrameGrabber(path).use { grabber ->
         configureCaptureMkvOpusDecoder(grabber, path)
         grabber.boundDecoderThreads(ONE_SHOT_DECODE_THREADS)
         grabber.start()
@@ -1192,7 +1192,7 @@ private class FfmpegVideoPlayerController(
     private val beforeGrab: (() -> Unit)? = null,
     private val grabberFactory: (String) -> FFmpegFrameGrabber = {
         awaitFfmpegNatives()
-        FFmpegFrameGrabber(it)
+        guardedFrameGrabber(it)
     },
 ) : VideoPlayerController,
     SeekReadinessAwareVideoPlayerController,
@@ -1469,7 +1469,7 @@ private class FfmpegVideoPlayerController(
 
     override fun grabFrameAt(ms: Long): ByteArray? = runCatching {
         awaitFfmpegNatives()
-        FFmpegFrameGrabber(path).use { g ->
+        guardedFrameGrabber(path).use { g ->
             configureCaptureMkvOpusDecoder(g, path)
             g.boundDecoderThreads(ONE_SHOT_DECODE_THREADS)
             g.start()

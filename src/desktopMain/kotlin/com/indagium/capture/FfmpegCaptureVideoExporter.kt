@@ -2,6 +2,8 @@ package com.indagium.capture
 
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.configureCaptureMkvOpusDecoder
+import com.indagium.video.guardedFormatOpenInput
+import com.indagium.video.guardedFrameGrabber
 import com.indagium.video.seekToTimestampUs
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
@@ -24,7 +26,6 @@ import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_find_stream_info
 import org.bytedeco.ffmpeg.global.avformat.avformat_free_context
 import org.bytedeco.ffmpeg.global.avformat.avformat_new_stream
-import org.bytedeco.ffmpeg.global.avformat.avformat_open_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_write_header
 import org.bytedeco.ffmpeg.global.avformat.avio_closep
 import org.bytedeco.ffmpeg.global.avformat.avio_open
@@ -1077,7 +1078,7 @@ private fun reencodeWithEncoder(
 }
 
 private fun boundedSnapshotGrabber(snapshot: File): FFmpegFrameGrabber =
-    FFmpegFrameGrabber(snapshot).apply { setVideoOption("threads", EXPORT_FFMPEG_THREADS) }
+    guardedFrameGrabber(snapshot).apply { setVideoOption("threads", EXPORT_FFMPEG_THREADS) }
 
 private class PositionedGrabber(val grabber: FFmpegFrameGrabber, val usedSeek: Boolean, val landedFrame: Frame?)
 
@@ -1478,7 +1479,7 @@ private inline fun <T> withInput(file: File, block: (AVFormatContext) -> T): T {
     var opened = false
     try {
         BytePointer(file.absolutePath).use { filename ->
-            ffmpegCheck(avformat_open_input(inputPointer, filename, null, NO_FORMAT_OPTIONS), "open capture snapshot")
+            ffmpegCheck(guardedFormatOpenInput(inputPointer, filename), "open capture snapshot")
         }
         opened = true
         val input = AVFormatContext(inputPointer.get())

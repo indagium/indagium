@@ -2,6 +2,8 @@ package com.indagium.capture
 
 import com.indagium.utils.moveReplacingAtomically
 import com.indagium.video.awaitFfmpegNatives
+import com.indagium.video.guardedFormatOpenInput
+import com.indagium.video.guardedFrameGrabber
 import org.bytedeco.ffmpeg.avcodec.AVCodec
 import org.bytedeco.ffmpeg.avcodec.AVCodecContext
 import org.bytedeco.ffmpeg.avcodec.AVPacket
@@ -38,7 +40,6 @@ import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_find_stream_info
 import org.bytedeco.ffmpeg.global.avformat.avformat_free_context
 import org.bytedeco.ffmpeg.global.avformat.avformat_new_stream
-import org.bytedeco.ffmpeg.global.avformat.avformat_open_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_write_header
 import org.bytedeco.ffmpeg.global.avformat.avio_closep
 import org.bytedeco.ffmpeg.global.avformat.avio_open
@@ -168,7 +169,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
     override fun isAlreadyAv1(source: File): Boolean {
         if (!source.isFile || source.length() <= 0L) return false
         awaitFfmpegNatives()
-        val grabber = FFmpegFrameGrabber(source)
+        val grabber = guardedFrameGrabber(source)
         return try {
             grabber.start(false)
             grabber.videoCodec == AV_CODEC_ID_AV1
@@ -229,7 +230,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
     // releases its resources. The explicit ownership checks account for most of this complexity.
     @Suppress("LongMethod", "CyclomaticComplexMethod", "ThrowsCount")
     private fun encodeVideo(source: File, destination: File, onProgress: (Double) -> Unit): Boolean {
-        val grabber = FFmpegFrameGrabber(source).apply {
+        val grabber = guardedFrameGrabber(source).apply {
             setVideoOption("threads", COMPACT_AV1_DECODE_THREADS.toString())
             imageMode = FrameGrabber.ImageMode.RAW
         }
@@ -687,7 +688,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
         try {
             BytePointer(file.absolutePath).use { filename ->
                 compactFfmpegCheck(
-                    avformat_open_input(inputPointer, filename, null, null),
+                    guardedFormatOpenInput(inputPointer, filename),
                     "open staged capture video",
                 )
             }
