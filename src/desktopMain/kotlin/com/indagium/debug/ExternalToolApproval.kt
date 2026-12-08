@@ -325,7 +325,7 @@ private suspend fun describeRerunFailedCall(appState: AppState, arguments: Map<S
             "Repeat" to config.repeat.toString(),
             judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort)?.let { "Judge" to it },
         ) + recordingFields(config.capture, config.lanes.map { it.target }, config.openLaneTabs) + listOf(
-            "Scripts that may run" to scriptLines(appState.testLibrary, suite),
+            "Scripts that may run" to scriptLines(appState.testLibrary, suite, streamCaptureScriptLines(appState.settings, config.lanes.map { it.target })),
         ),
         allowLabel = "Start run",
         declinedMessage = DECLINED_RUN_MESSAGE,

@@ -146,7 +146,8 @@ fun isValidControlKey(key: String): Boolean = controlKeyName.matches(key)
 
 /**
  * Runs a [ScriptControlConfiguration]'s script, one process per action, strictly one at a time and in order on its own lane thread.
- * Nothing here blocks the caller: each action returns a future. A bounded queue ([SCRIPT_CONTROL_QUEUE_LIMIT] waiting behind the running
+ * Nothing here blocks the caller: each action returns a future. Cancelling that future withdraws the action: one still queued never
+ * runs, and a running one's process is killed. A bounded queue ([SCRIPT_CONTROL_QUEUE_LIMIT] waiting behind the running
  * one) refuses more with [SCRIPT_CONTROL_BUSY]. A run that outlives the configured timeout is killed with its descendants (the
  * [ControlCommandRunner] does that), and [close] kills the running process and fails everything still waiting.
  *
@@ -230,9 +231,14 @@ class ScriptControl(
         val outputCap: Int,
     ) : Runnable {
         override fun run() {
+            // Cancelled while it waited in the queue (its caller stopped waiting): it never runs.
+            if (future.isDone) {
+                pendingChanged(pending.decrementAndGet())
+                return
+            }
             var result: ScriptControlResult? = null
             try {
-                result = execute(extra, outputCap)
+                result = execute(extra, outputCap, future)
             } catch (_: CancellationException) {
                 result = ScriptControlResult(STOPPED)
             } catch (_: InterruptedException) {
@@ -249,12 +255,19 @@ class ScriptControl(
         }
     }
 
-    private fun execute(extra: List<CaptureScriptParameter>, outputCap: Int): ScriptControlResult {
+    private fun execute(extra: List<CaptureScriptParameter>, outputCap: Int, future: CompletableFuture<ScriptControlResult>): ScriptControlResult {
         if (closed) return ScriptControlResult(STOPPED)
         val command = configuration.script.command(configuration.parameters + extra)
         val timeoutMs = configuration.timeoutSeconds.coerceIn(1, MAX_SCRIPT_CONTROL_TIMEOUT_SECONDS) * MILLIS_PER_SECOND
-        val outcome = runBlocking(scope) { runner.run(command.argv, command.workingDirectory, timeoutMs, outputCap) }
-        return outcome.toControlResult(configuration.timeoutSeconds, outputCap == DESCRIBE_CAP)
+        // Cancelling the action's future (its caller stopped waiting) kills the running process and its descendants, like [close].
+        val run = Job(scope)
+        future.whenComplete { _, _ -> if (future.isCancelled) run.cancel() }
+        try {
+            val outcome = runBlocking(run) { runner.run(command.argv, command.workingDirectory, timeoutMs, outputCap) }
+            return outcome.toControlResult(configuration.timeoutSeconds, outputCap == DESCRIBE_CAP)
+        } finally {
+            run.complete()
+        }
     }
 
     private fun pendingChanged(count: Int) {

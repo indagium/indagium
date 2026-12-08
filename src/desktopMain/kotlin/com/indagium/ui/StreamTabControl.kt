@@ -180,14 +180,21 @@ internal class StreamTabControl(private val state: AppState) {
         return mapDisplayedScreenCoordinatesToDevice(x, y, DeviceScreenCoordinateSpace(last.imageWidth, last.imageHeight, screenWidth, screenHeight))
     }
 
-    /** Submits an action and waits for the script to finish it; throws the script's error. */
+    /**
+     * Submits an action and waits for the script to finish it; throws the script's error. An action this stops waiting for (it timed out, or
+     * the calling step was cancelled and this thread interrupted) is withdrawn: still queued, it never runs; running, its process is killed.
+     * So it can never reach the target later, during another step.
+     */
     private fun perform(tabId: String, action: ScriptControlAction, submit: (ScriptControl) -> CompletableFuture<ScriptControlResult>) {
+        val pending = state.streamControls.dispatch(tabId, action, submit)
         val result = try {
-            state.streamControls.dispatch(tabId, action, submit).get(ACTION_WAIT_SECONDS, TimeUnit.SECONDS)
+            pending.get(ACTION_WAIT_SECONDS, TimeUnit.SECONDS)
         } catch (_: TimeoutException) {
             error("The control script did not answer in time.")
         } catch (failure: ExecutionException) {
             error(failure.cause?.message ?: "The control script failed.")
+        } finally {
+            if (!pending.isDone) pending.cancel(true)
         }
         result.error?.let { error(it) }
     }

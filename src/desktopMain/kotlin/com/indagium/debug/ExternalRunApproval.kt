@@ -1,5 +1,7 @@
 package com.indagium.debug
 
+import com.indagium.capture.CaptureScript
+import com.indagium.model.AppSettings
 import com.indagium.testing.model.EXTERNAL_LANE_PROFILE_ID
 import com.indagium.testing.model.HookItem
 import com.indagium.testing.model.JudgeMode
@@ -10,6 +12,7 @@ import com.indagium.testing.model.STREAM_RESET_TOOL_NAME
 import com.indagium.testing.model.ScriptPermission
 import com.indagium.testing.model.ScriptTarget
 import com.indagium.testing.model.StepCheck
+import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestLibrary
 import com.indagium.testing.model.TestScript
@@ -54,9 +57,13 @@ private fun TestSuite.hookAndCheckScripts(): Map<String, MutableSet<String>> {
     return reasons
 }
 
-internal fun scriptLines(library: TestLibrary, suite: TestSuite): String {
+/**
+ * Every script the run may execute, with its command: first the saved capture scripts the stream lanes start ([captureScripts], see
+ * [streamCaptureScriptLines]), then the suite's scripts. "(none)" only when there are neither.
+ */
+internal fun scriptLines(library: TestLibrary, suite: TestSuite, captureScripts: List<String> = emptyList()): String {
     val fixed = suite.hookAndCheckScripts()
-    val lines = ArrayList<String>()
+    val lines = ArrayList<String>(captureScripts)
     val shown = LinkedHashSet<String>()
     library.scripts.forEach { script ->
         val why = ArrayList<String>()
@@ -74,6 +81,36 @@ internal fun scriptLines(library: TestLibrary, suite: TestSuite): String {
     val more = lines.size - MAX_SCRIPTS_SHOWN
     val text = lines.take(MAX_SCRIPTS_SHOWN).joinToString("\n")
     return if (more > 0) "$text\n+ $more more" else text
+}
+
+/**
+ * The saved capture scripts that approving a run with [targets] launches on this computer, one line each: a script target's log script,
+ * the video and control scripts of each stream lane, and the reset script a lane may run (the DLT reset script or the script capture's
+ * own). By their saved names only, like every run surface (see StreamTargetCatalog): never a path, interpreter or parameter value. A
+ * script several lanes share is listed once; a configuration that no longer exists is left out (the run refuses that lane).
+ */
+internal fun streamCaptureScriptLines(settings: AppSettings, targets: List<LaneTarget>): List<String> {
+    val lines = LinkedHashSet<String>()
+
+    fun add(name: String, role: String, script: CaptureScript) {
+        if (script.path.isNotBlank()) lines += "$name ($role, on this computer)"
+    }
+    targets.filterIsInstance<LaneTarget.Stream>().forEach { target ->
+        when (target.kind) {
+            StreamTargetKind.DLT -> add("DLT reset script", "target reset", settings.dltResetScript)
+            StreamTargetKind.SCRIPT -> settings.scriptCaptureConfigurations.firstOrNull { it.id == target.configurationId }?.let {
+                add(it.name, "log script, runs for the whole lane", it.script)
+                add("${it.name} reset script", "target reset", it.resetScript)
+            }
+        }
+        settings.scriptVideoConfigurations.firstOrNull { it.id == target.videoConfigurationId }?.let {
+            add(it.name, "video script, runs for the whole lane", it.script)
+        }
+        settings.scriptControlConfigurations.firstOrNull { it.id == target.controlConfigurationId }?.let {
+            add(it.name, "control script, runs for each input action", it.script)
+        }
+    }
+    return lines.toList()
 }
 
 /** "model · effort" of an override pair, or an empty string when neither was given (the profile's own values then apply). */
@@ -157,7 +194,7 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
             "Repeat" to ((arguments["repeat"] as? Number)?.toInt() ?: 1).toString(),
             judge?.let { "Judge" to it },
         ) + recording + listOf(
-            "Scripts that may run" to scriptLines(library, suite),
+            "Scripts that may run" to scriptLines(library, suite, streamCaptureScriptLines(appState.settings, targets)),
         ),
         allowLabel = "Start run",
         declinedMessage = DECLINED_RUN_MESSAGE,
@@ -196,7 +233,7 @@ internal suspend fun describeRerunStepCall(appState: AppState, arguments: Map<St
             "Lane" to laneLine(appState, lane.profileId ?: EXTERNAL_LANE_PROFILE_ID, lane.target, lane.model, lane.reasoningEffort),
             judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort)?.let { "Judge" to it },
         ) + recordingFields(config.capture, config.lanes.map { it.target }, config.openLaneTabs) + listOf(
-            "Scripts that may run" to scriptLines(appState.testLibrary, suite),
+            "Scripts that may run" to scriptLines(appState.testLibrary, suite, streamCaptureScriptLines(appState.settings, config.lanes.map { it.target })),
         ),
         allowLabel = "Start run",
         declinedMessage = DECLINED_RUN_MESSAGE,

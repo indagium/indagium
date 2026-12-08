@@ -17,8 +17,18 @@ private const val DEFAULT_CHUNK_BYTES = 1024 * 1024
 private const val NEWLINE = '\n'.code.toByte()
 private const val CARRIAGE_RETURN = '\r'.code.toByte()
 
-/** One parsed row and the offset of the first byte after it. */
+/**
+ * One complete row and the offset a read resumes from after it (the first byte after it). Rows that share an [endOffset] are one group
+ * (CRI's interleaved stdout and stderr records): resuming from that offset continues after ALL of them, so a reader that stops after a
+ * number of rows takes the rest of the group too (see [takesRow]).
+ */
 internal data class LogRow(val entry: LogEntry, val endOffset: Long)
+
+/**
+ * Whether a reader that already holds [taken] of the [wanted] rows and stands at [cursor] must still take [row]: while it has fewer than
+ * it wants, and after that only for the rest of the group it is in (rows that end at [cursor]), which a read from [cursor] would skip.
+ */
+internal fun takesRow(row: LogRow, taken: Int, wanted: Int, cursor: Long): Boolean = taken < wanted || row.endOffset == cursor
 
 /** [rows] are the complete rows read; [endOffset] is where the next read must start. */
 internal data class LogChunk(val rows: List<LogRow>, val endOffset: Long)

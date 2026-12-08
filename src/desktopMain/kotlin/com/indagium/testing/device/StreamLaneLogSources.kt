@@ -269,13 +269,9 @@ internal class TextProfileLaneLogSource(
         val holdFrom = if (release || spans.isEmpty()) null else heldGroupStart(entries, spans)
         // Holding back the only record of a window that was cut would never move on: it is returned as it stands.
         val keep = if (holdFrom != null && (holdFrom > 0 || !cut)) holdFrom else entries.size
-        var end = 0L
+        val ends = groupEnds(spans, keep)
         val rows = ArrayList<LogRow>(keep)
-        for (index in 0 until keep) {
-            // An end that never goes back keeps the cursor of a row after an overlapping one (CRI) from re-reading it.
-            end = maxOf(end, lines[spans[index].last].end)
-            rows += LogRow(entries[index], end)
-        }
+        for (index in 0 until keep) rows += LogRow(entries[index], lines[ends[index]].end)
         val endOffset = if (keep < entries.size) lines[spans[keep].first].start else lines.last().end
         return LogChunk(rows, endOffset)
     }
@@ -291,6 +287,29 @@ internal class TextProfileLaneLogSource(
             previousEnd = last
             first..last
         }
+    }
+
+    /**
+     * For each of the first [count] rows, the last chunk line of its group: rows whose spans overlap (CRI's interleaved stdout and stderr
+     * records) are one group and all end where the group ends. No offset inside a group can resume a read (it would skip the rest of an
+     * earlier row's lines, or a later row that started before it), so every row of a group carries the same end and a reader that pages
+     * by rows never stops inside one (see [LogRow]).
+     */
+    private fun groupEnds(spans: List<IntRange>, count: Int): IntArray {
+        val ends = IntArray(count)
+        var groupStart = 0
+        var groupEnd = -1
+        for (index in 0..count) {
+            if (index == count || (index > 0 && spans[index].first > groupEnd)) {
+                for (member in groupStart until index) ends[member] = groupEnd
+                groupStart = index
+                if (index == count) break
+                groupEnd = spans[index].last
+            } else {
+                groupEnd = maxOf(groupEnd, spans[index].last)
+            }
+        }
+        return ends
     }
 
     /**

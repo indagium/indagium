@@ -144,19 +144,25 @@ internal class LaneRunner(
         }
     }
 
-    /** Runs [body] and fails the whole lane (not the run) when the lane's recording ends on its own while it works. */
+    /**
+     * Runs [body] and fails the whole lane (not the run) when the lane's recording ends on its own while it works, including in the moment
+     * between the last step ending and the watcher seeing the loss: a lane whose recording was already lost never passes.
+     */
     private suspend fun <T> watchingCapture(session: LaneDevice, body: suspend () -> T): T = coroutineScope {
-        val watcher = launch {
-            val reason = session.capture.lost.await()
-            // A stream target says what happened (stopped, the connection dropped, the script exited); an Android lane keeps its wording.
-            throw LaneCaptureLostException(if (lane.target is LaneTarget.Stream) "$reason The lane stopped." else CAPTURE_LOST_ERROR)
-        }
+        val watcher = launch { throw captureLostError(session.capture.lost.await()) }
         try {
-            body()
+            body().also {
+                val lost = session.capture.lost
+                if (lost.isCompleted) throw captureLostError(lost.await())
+            }
         } finally {
             watcher.cancel()
         }
     }
+
+    // A stream target says what happened (stopped, the connection dropped, the script exited); an Android lane keeps its wording.
+    private fun captureLostError(reason: String) =
+        LaneCaptureLostException(if (lane.target is LaneTarget.Stream) "$reason The lane stopped." else CAPTURE_LOST_ERROR)
 
     private fun openRequest(laneDir: File): LaneOpenRequest {
         val configured = snapshot.config.capture

@@ -48,7 +48,8 @@ internal fun storedLogRangeTail(source: LaneLogSource, start: Long?, end: Long?,
     var cursor: Long = start
     while (cursor < upper) {
         val chunk = source.readRows(cursor, STORED_LOG_CHUNK_BYTES)
-        if (chunk.rows.isEmpty()) break
+        // A chunk without rows that still moves on (only blank lines or frames that are no rows) is skipped, not the end.
+        if (chunk.rows.isEmpty() && chunk.endOffset <= cursor) break
         for (row in chunk.rows) {
             if (row.endOffset > upper) {
                 cursor = upper

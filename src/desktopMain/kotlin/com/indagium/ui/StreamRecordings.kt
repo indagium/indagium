@@ -3,8 +3,9 @@ package com.indagium.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.indagium.capture.StreamRecordingDiscard
 import com.indagium.capture.StreamRecordingEntry
-import com.indagium.capture.discardStreamRecording
+import com.indagium.capture.discardUnlessLive
 import com.indagium.capture.scanStreamRecordings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -43,7 +44,8 @@ internal class StreamRecordings(
 
     /**
      * Deletes [targets] and their sidecars on [scope], refreshes the list and then reports each one that was not deleted with why
-     * ([onDone]; empty when all went). A recording a tab shows, or the one being recorded, is never deleted.
+     * ([onDone]; empty when all went). A recording a tab shows, or one being recorded (here, or by another app process sharing the
+     * capture folder, which holds its lease), is never deleted.
      */
     fun discard(targets: List<StreamRecordingEntry>, onDone: (Map<StreamRecordingEntry, String>) -> Unit) {
         val open = openRecordingPaths()
@@ -54,8 +56,11 @@ internal class StreamRecordings(
                 val reason = when {
                     target.recording.absolutePath in open -> STREAM_RECORDING_CLOSE_TAB_FIRST
                     target.recording.absoluteFile == active -> STREAM_RECORDING_BEING_RECORDED
-                    !discardStreamRecording(target) -> STREAM_RECORDING_NOT_DELETED
-                    else -> null
+                    else -> when (discardUnlessLive(target)) {
+                        StreamRecordingDiscard.DELETED -> null
+                        StreamRecordingDiscard.LIVE -> STREAM_RECORDING_BEING_RECORDED
+                        StreamRecordingDiscard.NOT_DELETED -> STREAM_RECORDING_NOT_DELETED
+                    }
                 }
                 if (reason != null) failures[target] = reason
             }

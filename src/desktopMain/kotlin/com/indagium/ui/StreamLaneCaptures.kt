@@ -80,6 +80,12 @@ internal interface StreamLaneCaptureHandle {
     /** Completes when the capture is over and its files are finished. */
     val ended: Deferred<Unit>
 
+    /**
+     * Completes as soon as the capture stops recording, before its files are finished; [endReason] and [endedOnItsOwn] are final by
+     * then. The default is [ended] (a fake in a test).
+     */
+    val stoppedRecording: Deferred<Unit> get() = ended
+
     /** The transport's or storage's own message for why the capture ended without Stop, or null. */
     val endReason: String?
 
@@ -106,7 +112,8 @@ internal interface StreamLaneCaptureHandle {
     fun awaitStopped(waitMs: Long): Boolean
 }
 
-internal val StreamLaneCaptureHandle.hasEnded: Boolean get() = ended.isCompleted
+/** True once the capture records no more (its files may still be being finished; see [StreamLaneCaptureHandle.stoppedRecording]). */
+internal val StreamLaneCaptureHandle.hasStoppedRecording: Boolean get() = stoppedRecording.isCompleted
 
 /** How long a lane waits for each part of opening a stream target; tests shorten them. */
 internal data class StreamLaneWaits(
@@ -142,7 +149,7 @@ internal class StreamLaneCapture(
     override val lost: Deferred<String> get() = lostSignal
 
     /** False once Stop was asked (by the lane or by anyone) or the capture is over: rows stop arriving. */
-    override val isRecording: Boolean get() = !handle.stopRequested && !handle.hasEnded
+    override val isRecording: Boolean get() = !handle.stopRequested && !handle.hasStoppedRecording
 
     override val diagnostics: List<String>
         get() = buildList {
@@ -151,15 +158,16 @@ internal class StreamLaneCapture(
                 control.lastError?.let { add("Control script: $it") }
             }
             app.liveStreamVideo(handle.tabId)?.problem?.let { add("Video script: $it") }
-            if (handle.hasEnded) handle.endReason?.let { add("Capture: $it") }
+            if (handle.hasStoppedRecording) handle.endReason?.let { add("Capture: $it") }
             markerProblems.forEach { add("Marker: $it") }
         }
 
     init {
         // The capture ending without our asking (Stop on the lane's tab, its tab closed, the DLT connection dropped, the log script
-        // exited) ends the lane: nobody records any more, so its evidence would silently stop.
-        scope.launch {
-            handle.ended.await()
+        // exited) ends the lane: nobody records any more, so its evidence would silently stop. Signalled on the capture's own thread the
+        // moment it stops recording, before it finishes its files (seconds with a video), so the step running then is never judged on a
+        // recording that has already ended.
+        handle.stoppedRecording.invokeOnCompletion {
             if (!handle.stopRequested) lostSignal.complete(lostReason())
         }
     }
@@ -280,7 +288,7 @@ internal suspend fun openStreamLane(
         checkNotNull(withTimeoutOrNull(waits.readyMs) { handle.ready.await() }) {
             "The $kind capture did not start within ${waits.readyMs / MILLIS_PER_SECOND} s."
         }
-        val recording = checkNotNull(handle.recording?.takeUnless { handle.hasEnded }) {
+        val recording = checkNotNull(handle.recording?.takeUnless { handle.hasStoppedRecording }) {
             handle.endReason ?: "The $kind capture ended before it started recording."
         }
         if (handle.hasControl) awaitControlDescribed(app, handle, waits.describeMs)
@@ -305,13 +313,13 @@ private const val MILLIS_PER_SECOND = 1_000L
 /** Waits for the control script's `describe` to answer (or fail), up to [waitMs]; what it said decides the lane's input tools. */
 private suspend fun awaitControlDescribed(app: AppState, handle: StreamLaneCaptureHandle, waitMs: Long) {
     withTimeoutOrNull(waitMs) {
-        while (!handle.hasEnded && app.liveStreamControl(handle.tabId)?.describing != false) delay(OPEN_POLL_MS)
+        while (!handle.hasStoppedRecording && app.liveStreamControl(handle.tabId)?.describing != false) delay(OPEN_POLL_MS)
     }
 }
 
 /** Waits for a script that records DLT to write its first bytes, up to [waitMs]; without them its file stays a complete file. */
 private suspend fun awaitFirstBytes(handle: StreamLaneCaptureHandle, recording: File, waitMs: Long) {
     withTimeoutOrNull(waitMs) {
-        while (!handle.hasEnded && (!recording.isFile || recording.length() < DLT_MAGIC_BYTES)) delay(OPEN_POLL_MS)
+        while (!handle.hasStoppedRecording && (!recording.isFile || recording.length() < DLT_MAGIC_BYTES)) delay(OPEN_POLL_MS)
     }
 }

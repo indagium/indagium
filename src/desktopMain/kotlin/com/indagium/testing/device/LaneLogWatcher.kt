@@ -34,16 +34,18 @@ internal class LaneLogWatcher(
             var scanned = 0L
             while (rows.size < wanted && scanned < MAX_LOG_SCAN_BYTES) {
                 val chunk = source.readRows(cursor)
-                if (chunk.rows.isEmpty()) break
+                // A chunk without rows that still moves on (only blank lines or frames that are no rows) is skipped, not the end.
+                if (chunk.rows.isEmpty() && chunk.endOffset <= cursor) break
                 scanned += chunk.endOffset - cursor
                 for (row in chunk.rows) {
+                    // Never stops inside a group of rows that share an end (see LogRow): the next read would skip the rest of it.
+                    if (!takesRow(row, rows.size, wanted, cursor)) break
                     cursor = row.endOffset
                     if (matcher.matches(row.entry)) rows += row.entry
-                    if (rows.size == wanted) break
                 }
                 if (rows.size < wanted) cursor = chunk.endOffset
             }
-            val stoppedEarly = rows.size == wanted || scanned >= MAX_LOG_SCAN_BYTES
+            val stoppedEarly = rows.size >= wanted || scanned >= MAX_LOG_SCAN_BYTES
             LogRead(rows, cursor, more = stoppedEarly && cursor < source.length())
         }
 
@@ -99,11 +101,11 @@ internal class LaneLogWatcher(
 
     private class MatchScan(val match: LogRow?, val cursor: Long, val sawRows: Boolean)
 
-    /** Reads one chunk from [cursor]; [MatchScan.sawRows] says there may be more to read right away. */
+    /** Reads one chunk from [cursor]; [MatchScan.sawRows] says there may be more to read right away (it had rows, or it moved on). */
     private suspend fun scanForMatch(matcher: LogRowMatcher, cursor: Long): MatchScan = withContext(Dispatchers.IO) {
         val chunk = source.readRows(cursor)
         val hit = chunk.rows.firstOrNull { matcher.matches(it.entry) }
-        MatchScan(hit, if (hit != null) hit.endOffset else chunk.endOffset, chunk.rows.isNotEmpty())
+        MatchScan(hit, if (hit != null) hit.endOffset else chunk.endOffset, chunk.rows.isNotEmpty() || chunk.endOffset > cursor)
     }
 
     private fun elapsedMs(startedNanos: Long): Long = (System.nanoTime() - startedNanos) / NANOS_PER_MILLI

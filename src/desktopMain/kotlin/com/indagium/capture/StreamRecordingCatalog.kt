@@ -6,6 +6,7 @@ private const val DLT_FOLDER = "dlt"
 private const val SCRIPTS_FOLDER = "scripts"
 private const val MANIFEST_SUFFIX = ".capture.json"
 private const val START_TIME_SUFFIX = ".start-time"
+private const val LEASE_SUFFIX = ".lock"
 private val VIDEO_CONTAINER_EXTENSIONS = CaptureVideoContainer.entries.map { it.extension }
 
 /**
@@ -24,7 +25,8 @@ data class StreamRecordingEntry(
 /**
  * Every valid manifest under `<sessionsRoot>/dlt` and `<sessionsRoot>/scripts` whose recording file exists, newest first. A STOPPED
  * recording is listed as it is; one still marked RECORDING is listed as interrupted, except [activeRecording], the file being
- * captured right now. A manifest that names a file outside its folder is ignored. Blocking directory and file reads: run it on IO.
+ * captured right now, and a recording whose lease ([streamRecordingLeaseFile]) another app process holds: it is being recorded there.
+ * A manifest that names a file outside its folder is ignored. Blocking directory and file reads: run it on IO.
  */
 fun scanStreamRecordings(sessionsRoot: File, activeRecording: File?): List<StreamRecordingEntry> {
     val active = activeRecording?.absoluteFile
@@ -41,8 +43,28 @@ private fun entryOf(manifestFile: File, directory: File, active: File?): StreamR
     // The manifest must be the one that sits beside this recording, not a copy that points at another file.
     if (!recording.isFile || StreamCaptureManifest.fileFor(recording).name != manifestFile.name) return null
     if (recording == active) return null
-    return StreamRecordingEntry(recording, manifest, interrupted = manifest.state == StreamCaptureState.RECORDING)
+    val recordingState = manifest.state == StreamCaptureState.RECORDING
+    if (recordingState && streamRecordingLeaseHeld(recording)) return null
+    return StreamRecordingEntry(recording, manifest, interrupted = recordingState)
 }
+
+/**
+ * The lease file of a DLT or script [recording]: `.<name>.lock` beside it. The capture that writes the recording holds an OS lock on it
+ * from before the manifest first says RECORDING until the manifest says STOPPED (see [CaptureRecordingLease.createForFile]), so another
+ * app process sharing the folder can tell a live recording from one a crash left behind.
+ */
+internal fun streamRecordingLeaseFile(recording: File): File {
+    val absolute = recording.absoluteFile
+    return File(absolute.parentFile, ".${absolute.name}$LEASE_SUFFIX")
+}
+
+/** True when another capture (in this process or another) holds [recording]'s lease: it is being recorded right now. Never waits. */
+internal fun streamRecordingLeaseHeld(recording: File): Boolean =
+    when (val attempt = CaptureRecordingLease.tryTakeOverFile(streamRecordingLeaseFile(recording))) {
+        CaptureRecordingLease.Attempt.Held -> true
+        is CaptureRecordingLease.Attempt.Acquired -> false.also { attempt.lease.close() }
+        CaptureRecordingLease.Attempt.Absent, CaptureRecordingLease.Attempt.Unavailable -> false
+    }
 
 /**
  * The files that belong to [entry] besides the recording and its manifest: the receipt timing, the video its manifest names (and
@@ -69,12 +91,35 @@ internal fun streamRecordingSidecars(entry: StreamRecordingEntry): List<File> {
 /**
  * Deletes the recording, its manifest and its sidecars ([streamRecordingSidecars]). The sidecars go first and the manifest last,
  * so a recording that could not be deleted stays listed and can be discarded again. True when the recording and the manifest are
- * both gone. Blocking: run it on IO.
+ * both gone; false, with nothing deleted, when another capture (another app process) holds the recording's lease: it is being
+ * recorded. The lease is held while deleting, so no capture can take the recording back meanwhile. Blocking: run it on IO.
  */
-fun discardStreamRecording(entry: StreamRecordingEntry): Boolean {
+fun discardStreamRecording(entry: StreamRecordingEntry): Boolean = discardUnlessLive(entry) == StreamRecordingDiscard.DELETED
+
+/** What [discardUnlessLive] did. */
+internal enum class StreamRecordingDiscard { DELETED, LIVE, NOT_DELETED }
+
+/** [discardStreamRecording], telling a recording that is live elsewhere (left untouched) from one whose files could not all go. */
+internal fun discardUnlessLive(entry: StreamRecordingEntry): StreamRecordingDiscard {
+    val leaseFile = streamRecordingLeaseFile(entry.recording)
+    return when (val attempt = CaptureRecordingLease.tryTakeOverFile(leaseFile)) {
+        CaptureRecordingLease.Attempt.Held -> StreamRecordingDiscard.LIVE
+        is CaptureRecordingLease.Attempt.Acquired -> attempt.lease.let { lease ->
+            try {
+                deleteRecordingFiles(entry)
+            } finally {
+                lease.closeDeletingFile()
+            }
+        }
+        // No lease (an older build's recording) or one that cannot be tested (no file locks): discarded as before.
+        CaptureRecordingLease.Attempt.Absent, CaptureRecordingLease.Attempt.Unavailable -> deleteRecordingFiles(entry).also { leaseFile.delete() }
+    }
+}
+
+private fun deleteRecordingFiles(entry: StreamRecordingEntry): StreamRecordingDiscard {
     streamRecordingSidecars(entry).forEach { it.delete() }
     val recordingGone = !entry.recording.exists() || entry.recording.delete()
-    if (!recordingGone) return false
+    if (!recordingGone) return StreamRecordingDiscard.NOT_DELETED
     val manifest = StreamCaptureManifest.fileFor(entry.recording)
-    return !manifest.exists() || manifest.delete()
+    return if (!manifest.exists() || manifest.delete()) StreamRecordingDiscard.DELETED else StreamRecordingDiscard.NOT_DELETED
 }

@@ -14,15 +14,21 @@ import com.indagium.testing.device.COMPLETE_FILE_LOG_REASON
 import com.indagium.testing.device.CompleteFileLaneLogSource
 import com.indagium.testing.device.DltLaneLogSource
 import com.indagium.testing.device.LaneLogSource
+import com.indagium.testing.device.LaneLogWatcher
 import com.indagium.testing.device.LaneTagStyle
 import com.indagium.testing.device.LogChunk
+import com.indagium.testing.device.LogRow
 import com.indagium.testing.device.LogRowMatcher
+import com.indagium.testing.device.LogWaitResult
 import com.indagium.testing.device.StreamLaneLogKind
 import com.indagium.testing.device.TextProfileLaneLogSource
 import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.device.streamLaneLogSource
+import com.indagium.testing.run.readStepLogSlice
+import com.indagium.testing.run.storedLogRangeTail
 import com.indagium.utils.parseLogContent
 import com.indagium.utils.parseProfileLines
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import java.io.File
@@ -30,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 @Suppress("MagicNumber")
@@ -533,5 +540,74 @@ class StreamLaneLogSourcesTest {
 
         assertEquals(0L, text(file().also { it.writeText("only a part") }, singleLine).completeLength())
         assertEquals(0L, text(file(), singleLine).completeLength())
+    }
+
+    // ── Paging ──────────────────────────────────────────────────────
+
+    private val cri = LogFormatProfile(
+        id = "lane-cri", name = "CRI", engine = LogFormatEngine.CRI,
+        fieldMappings = mapOf(LogFieldRole.TIMESTAMP to "time", LogFieldRole.STREAM to "stream", LogFieldRole.MESSAGE to "message"),
+        timestampKind = ProfileTimestampKind.ISO_8601,
+    )
+
+    // stdout's record is split by a P fragment, and stderr writes a whole record between its two halves.
+    private fun interleavedCri(): File = file().also {
+        it.writeText(
+            "2024-01-01T00:00:00.000000000Z stdout P first half \n" +
+                "2024-01-01T00:00:00.100000000Z stderr F boom\n" +
+                "2024-01-01T00:00:00.200000000Z stdout F second half\n" +
+                "2024-01-01T00:00:01.000000000Z stdout F after\n",
+        )
+    }
+
+    @Test
+    fun interleavedCriRowsShareOneResumePointAndARowLimitNeverDropsTheStderrRow() = runBlocking<Unit> {
+        val file = interleavedCri()
+        val source = text(file, cri, recording = false)
+        val rows = source.readRows(0L).rows
+        assertEquals(listOf("first half second half", "boom", "after"), rows.map { it.entry.msg })
+        assertEquals(rows[0].endOffset, rows[1].endOffset, "the two records of one interleaved group resume at the same place")
+
+        val watcher = LaneLogWatcher(source, { false }) { file.length() }
+        val first = watcher.readSince(0L, limit = 1, tag = null, regex = null)
+        assertEquals(listOf("first half second half", "boom"), first.rows.map { it.msg }, "the rest of the group comes with the page")
+        val second = watcher.readSince(first.nextOffset, limit = 1, tag = null, regex = null)
+        assertEquals(listOf("after"), second.rows.map { it.msg })
+
+        val slice = assertNotNull(readStepLogSlice(source, 0L, file.length(), 0L, limit = 1))
+        assertEquals(2, slice.rows.size, slice.rows.toString())
+        val next = assertNotNull(readStepLogSlice(source, 0L, file.length(), slice.nextOffset, limit = 1))
+        assertEquals(1, next.rows.size)
+        assertTrue(next.rows.single().contains("after"), next.rows.toString())
+    }
+
+    /** A log whose first chunk holds no row at all (only lines that are not rows) but moves on; the row comes in the next chunk. */
+    private class GapSource(private val gapEnd: Long, private val row: LogEntry) : LaneLogSource {
+        override val isAvailable = true
+
+        override fun length() = gapEnd + 10
+
+        override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk = when {
+            fromOffset < gapEnd -> LogChunk(emptyList(), gapEnd)
+            fromOffset < length() -> LogChunk(listOf(LogRow(row, length())), length())
+            else -> LogChunk(emptyList(), fromOffset)
+        }
+    }
+
+    @Test
+    fun aChunkWithoutRowsThatMovesOnDoesNotEndARead() = runBlocking<Unit> {
+        val row = parseProfileLines(listOf(line(1, "after the gap")), singleLine, 1).entries.single()
+        val source = GapSource(gapEnd = 4_000_000L, row = row)
+
+        val read = LaneLogWatcher(source, { false }) { source.length() }.readSince(0L, limit = 10, tag = null, regex = null)
+        assertEquals(listOf("after the gap"), read.rows.map { it.msg })
+        assertEquals(source.length(), read.nextOffset)
+
+        val slice = assertNotNull(readStepLogSlice(source, 0L, source.length(), 0L, limit = 10))
+        assertEquals(1, slice.rows.size, slice.rows.toString())
+        assertEquals(true, storedLogRangeTail(source, 0L, source.length(), 1_000)?.contains("after the gap"))
+
+        val waited = LaneLogWatcher(source, { false }) { source.length() }.waitFor("after the gap", null, 0L, 0L)
+        assertIs<LogWaitResult.Matched>(waited)
     }
 }

@@ -101,4 +101,42 @@ class StreamRecordingCatalogTest {
         assertTrue(outside.exists())
         assertFalse(recording.exists())
     }
+
+    // Another app process recording into the same folder holds the recording's lease. POSIX locks are per process, so that owner is
+    // simulated through the lease's own in-process registry, as CaptureRecordingLeaseTest does.
+    @Test
+    fun aRecordingWhoseLeaseAnotherCaptureHoldsIsNeitherListedNorDiscardedUntilTheLeaseIsGone() {
+        val root = files.newFolder()
+        val live = script(root, "live.log", StreamCaptureState.RECORDING)
+        val owner = requireNotNull(CaptureRecordingLease.createForFile(streamRecordingLeaseFile(live)))
+        val entry = StreamRecordingEntry(live.absoluteFile, requireNotNull(StreamCaptureManifest.read(StreamCaptureManifest.fileFor(live))), true)
+        try {
+            assertEquals(emptyList(), scanStreamRecordings(root, null), "a recording live elsewhere is not an unfinished session")
+            assertEquals(StreamRecordingDiscard.LIVE, discardUnlessLive(entry))
+            assertFalse(discardStreamRecording(entry))
+            assertTrue(live.exists() && StreamCaptureManifest.fileFor(live).exists(), "nothing of a live recording is deleted")
+        } finally {
+            owner.closeDeletingFile()
+        }
+
+        assertFalse(streamRecordingLeaseFile(live).exists(), "a finished capture removes its lease file")
+        assertEquals(listOf(true), scanStreamRecordings(root, null).map { it.interrupted })
+        assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(entry))
+        assertFalse(live.exists())
+    }
+
+    @Test
+    fun aLeaseFileACrashLeftBehindNeitherHidesTheRecordingNorOutlivesItsDiscard() {
+        val root = files.newFolder()
+        val crashed = script(root, "crashed.log", StreamCaptureState.RECORDING)
+        val leaseFile = streamRecordingLeaseFile(crashed).apply { writeText("") }
+
+        val entry = scanStreamRecordings(root, null).single()
+
+        assertTrue(entry.interrupted)
+        assertTrue(discardStreamRecording(entry))
+        assertFalse(crashed.exists())
+        assertFalse(leaseFile.exists())
+        assertEquals(emptyList(), root.resolve("scripts").listFiles().orEmpty().map { it.name })
+    }
 }

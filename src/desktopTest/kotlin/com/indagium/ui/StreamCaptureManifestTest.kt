@@ -10,6 +10,8 @@ import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.lockIsHeldByAnotherProcess
+import com.indagium.capture.streamRecordingLeaseFile
 import com.indagium.dltTestFrame
 import com.indagium.model.VideoSource
 import org.junit.Assume.assumeTrue
@@ -239,6 +241,30 @@ class StreamCaptureManifestTest {
                     assertFalse(text.contains(secret), "The manifest names $secret")
                 }
             }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aRunningCaptureHoldsItsRecordingsLeaseAgainstOtherProcessesAndRemovesItAtStop() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'one\\n'\nexec sleep 30\n") }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Plain logs", CaptureScript(logs.path), "plain-text"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(5_000) { state.tab(tabId)?.logData?.size == 1 }
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            val lease = streamRecordingLeaseFile(recording)
+
+            assertTrue(lockIsHeldByAnotherProcess(lease), "another app process sees the recording as live")
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(8_000) { state.manualCaptureTabId == null }
+            rule.waitUntil(8_000) { !lease.exists() }
+            assertEquals(StreamCaptureState.STOPPED, state.streamCaptureManifestFor(requireNotNull(state.tab(tabId)))?.state)
         } finally {
             state.close()
         }

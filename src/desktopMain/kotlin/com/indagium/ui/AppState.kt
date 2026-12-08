@@ -26,6 +26,7 @@ import com.indagium.capture.CaptureExtractPlan
 import com.indagium.capture.CaptureExtractSource
 import com.indagium.capture.CaptureMirrorMode
 import com.indagium.capture.CaptureMirrorStartRoute
+import com.indagium.capture.CaptureRecordingLease
 import com.indagium.capture.CaptureResetAction
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureSegmentManualAnchor
@@ -70,6 +71,7 @@ import com.indagium.capture.parseMarkerHeader
 import com.indagium.capture.persistImportedCaptureSnapshotCursors
 import com.indagium.capture.readScreencapPng
 import com.indagium.capture.refreshImportedCaptureSnapshotCursors
+import com.indagium.capture.streamRecordingLeaseFile
 import com.indagium.capture.validationMessage
 import com.indagium.capture.withMirrorMode
 import com.indagium.cases.CaseIndexer
@@ -6576,6 +6578,12 @@ class AppState(
         /** Completes when the capture is over: its files are finished and [AppState.activeStreamCapture] is no longer this one. */
         val ended = CompletableDeferred<Unit>()
 
+        /**
+         * Completes as soon as the capture stops recording, before its files are finished (which may take seconds with a video):
+         * [endedOnItsOwn] and [endReason] are final by then. What tells a test lane at once that its recording is over.
+         */
+        val stoppedRecording = CompletableDeferred<Unit>()
+
         /** Why the capture ended without Stop (its transport or storage message), or null when it was stopped or ended cleanly. */
         @Volatile var endReason: String? = null
 
@@ -6614,6 +6622,7 @@ class AppState(
             .invokeOnCompletion {
                 capture.stopped.countDown()
                 capture.ready.complete(Unit)
+                capture.stoppedRecording.complete(Unit)
                 capture.ended.complete(Unit)
             }
     }
@@ -6683,6 +6692,10 @@ class AppState(
         private var firstLogOutputEpochMs: Long? = null
         private var memoryLimited = false
 
+        // Held from before the manifest first says RECORDING until it says STOPPED, so another app process sharing the capture folder
+        // never lists this recording as interrupted or discards it (see streamRecordingLeaseFile). Null when it could not be taken.
+        private var recordingLease: CaptureRecordingLease? = null
+
         /** Set when Stop begins finishing the files: from then on only [finish] writes the manifest's video fields. */
         private val finishing = AtomicBoolean(false)
 
@@ -6710,6 +6723,7 @@ class AppState(
             publishStreamCapture(capture, file, originLauncherId, originGroupId)
             recording = file
             capture.recording = file
+            recordingLease = CaptureRecordingLease.createForFile(streamRecordingLeaseFile(file))
             writeRecordingManifest(file)
             if (plan.output == StreamCaptureOutput.LIVE_TEXT) {
                 receiptWriter = openReceiptWriter(file)
@@ -6946,6 +6960,8 @@ class AppState(
             videoStorageMonitor?.cancel()
             val finalMessage = transportMessage ?: storageLimit.get()
             capture.endReason = finalMessage ?: STREAM_MEMORY_LIMIT_REASON.takeIf { memoryLimited }
+            // Nothing is recorded from here on: a lane learns now, not after the video and files are finished, that its capture is over.
+            capture.stoppedRecording.complete(Unit)
             val endedEpochMs = System.currentTimeMillis()
             val timingFile = closeReceiptWriter()
             val file = recording?.takeIf { it.isFile && it.length() > 0 }
@@ -6967,6 +6983,8 @@ class AppState(
                 // After the attach above, so the tile never goes away and comes back during "Finalizing video…".
                 setLiveStreamVideo(capture.tabId) { null }
                 finishRecordingFiles(file, timingFile, endedEpochMs, videoResult)
+                recordingLease?.closeDeletingFile()
+                recordingLease = null
                 completeStreamCapture(capture, recording != null, file, listOfNotNull(message, videoMessage).joinToString(" · "), finalMessage)
             }
         }
@@ -7301,6 +7319,7 @@ class AppState(
         override val recording: File? get() = capture.recording
         override val ready: Deferred<Unit> get() = capture.ready
         override val ended: Deferred<Unit> get() = capture.ended
+        override val stoppedRecording: Deferred<Unit> get() = capture.stoppedRecording
         override val endReason: String? get() = capture.endReason
         override val endedOnItsOwn: Boolean get() = capture.endedOnItsOwn
 

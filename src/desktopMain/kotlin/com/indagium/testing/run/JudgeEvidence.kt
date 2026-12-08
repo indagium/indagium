@@ -2,6 +2,7 @@ package com.indagium.testing.run
 
 import com.indagium.debug.encodeBoundedDeviceScreen
 import com.indagium.testing.device.LaneLogSource
+import com.indagium.testing.device.takesRow
 import com.indagium.testing.model.CheckResult
 import com.indagium.testing.model.StepCheck
 import com.indagium.testing.model.StepExample
@@ -126,20 +127,20 @@ internal fun readStepLogSlice(source: LaneLogSource, start: Long?, end: Long?, o
     var done = false
     while (!done && rows.size < wanted && cursor < upper) {
         val chunk = source.readRows(cursor, JUDGE_LOG_CHUNK_BYTES)
-        if (chunk.rows.isEmpty()) break
+        // A chunk without rows that still moves on (only blank lines or frames that are no rows) is skipped, not the end.
+        if (chunk.rows.isEmpty() && chunk.endOffset <= cursor) break
         for (row in chunk.rows) {
             if (row.endOffset > upper) {
                 cursor = upper
                 done = true
                 break
             }
+            // Never stops inside a group of rows that share an end (see LogRow): the next page would skip the rest of it.
+            if (!takesRow(row, rows.size, wanted, cursor)) break
             rows += formatLogRow(row.entry)
             cursor = row.endOffset
-            if (rows.size == wanted) {
-                done = true
-                break
-            }
         }
+        if (rows.size >= wanted) done = true
         if (!done) cursor = chunk.endOffset
     }
     val next = minOf(cursor, upper)

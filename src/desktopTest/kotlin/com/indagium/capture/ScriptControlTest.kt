@@ -111,6 +111,32 @@ class ScriptControlTest {
     }
 
     @Test
+    fun aWithdrawnActionNeverRunsAndARunningOneIsKilledWithItsChild() {
+        // The first tap runs a long child; the second waits behind it in the queue.
+        val script = script("case \"\$*\" in *--x=1*) sleep 60 & echo \$! > \"\$d/child.pid\"; wait;; esac\nexit 0\n")
+        control(script, timeoutSeconds = 100).use { control ->
+            val running = control.tap(1, 0)
+            val queued = control.tap(2, 0)
+            val pidFile = File(script.parentFile, "child.pid")
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+            while (!pidFile.isFile && System.nanoTime() < deadline) Thread.sleep(20)
+            val pid = pidFile.readText().trim().toLong()
+
+            // What a caller that stops waiting (a timeout, an interrupted step) does to its action.
+            assertTrue(queued.cancel(true))
+            assertTrue(running.cancel(true))
+
+            val gone = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
+            while (ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) && System.nanoTime() < gone) Thread.sleep(50)
+            assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "the running action's child was killed")
+            // The lane goes on: a later action runs, and the withdrawn one never did.
+            assertTrue(control.tap(3, 0).await().ok)
+            assertEquals(0, control.pendingCount)
+        }
+        assertEquals(listOf("|--action=tap|--x=1|--y=0", "|--action=tap|--x=3|--y=0"), argvLog(script))
+    }
+
+    @Test
     fun actionsRunOneAtATimeInSubmissionOrder() {
         val script = script("echo start >> \"\$d/seq.log\"\nsleep 0.2\necho end >> \"\$d/seq.log\"\n")
         control(script).use { control ->

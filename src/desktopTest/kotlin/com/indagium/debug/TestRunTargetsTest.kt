@@ -161,4 +161,36 @@ class TestRunTargetsTest {
         val mixed = recording(android, stream)
         assertEquals(listOf("Recording (Android lanes)", "Recording (DLT and script lanes)"), mixed.map { it.first })
     }
+
+    @Test
+    fun theApprovalListsTheCaptureScriptsAStreamLaneLaunchesByName() {
+        val suite = (state.createTestSuite("Suite") as StoreResult.Ok).value
+        (state.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok)
+        state.updateSettings { it.copy(dltResetScript = CaptureScript("/opt/dlt/reset.sh")) }
+        val stream = mapOf(
+            "profileId" to "external",
+            "target" to mapOf(
+                "kind" to "script", "configurationId" to "script-1", "videoConfigurationId" to "video-1", "controlConfigurationId" to "control-1",
+            ),
+        )
+        val dlt = mapOf("profileId" to "external", "target" to mapOf("kind" to "dlt", "host" to "10.0.0.5", "port" to 3490))
+        val android = mapOf("profileId" to "external", "deviceSerial" to "SER-A")
+
+        fun scripts(vararg lanes: Map<String, Any?>) =
+            assertNotNull(describeRunSuiteCall(state, mapOf("suiteId" to suite.id, "lanes" to lanes.toList()), "Developer Claude"))
+                .fields.single { it.first == "Scripts that may run" }.second
+
+        assertEquals("(none)", scripts(android), "a suite without scripts on an Android lane runs none")
+        val streamScripts = scripts(stream, stream).lines()
+        assertEquals(
+            listOf(
+                "Bench rig (log script, runs for the whole lane, on this computer)",
+                "Bench camera (video script, runs for the whole lane, on this computer)",
+                "Bench control (control script, runs for each input action, on this computer)",
+            ),
+            streamScripts,
+            "every saved script the lane starts is named once, by its saved name and never its path",
+        )
+        assertEquals(listOf("DLT reset script (target reset, on this computer)"), scripts(dlt).lines())
+    }
 }

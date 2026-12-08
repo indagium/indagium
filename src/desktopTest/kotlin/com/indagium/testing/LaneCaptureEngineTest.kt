@@ -183,4 +183,17 @@ class LaneCaptureEngineTest {
         assertContains(lane.error.orEmpty(), "capture ended")
         assertEquals(1, spies.single().stops.get())
     }
+
+    @Test
+    fun aRecordingLostWhileTheLastStepFinishesNeverLetsTheLanePass() {
+        val lose = { spies.single().lostSignal.complete("The lane's DLT capture ended: the connection dropped."); Unit }
+        val (h, suite) = setup(listOf("Open the app"), TurnProvider(listOf(finishTurn("pass", before = lose))))
+
+        val finished = run(h, h.config(suite).copy(capture = CaptureSettings(recordVideo = false)))
+
+        val lane = finished.lanes.single()
+        assertEquals(RunStatus.ERROR, lane.status, finished.toString())
+        assertContains(lane.error.orEmpty(), "capture ended")
+        assertEquals(1, spies.single().stops.get())
+    }
 }
