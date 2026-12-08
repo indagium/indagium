@@ -12,6 +12,7 @@ import com.indagium.capture.mirror.openDefaultAudioLine
 import com.indagium.capture.mirror.toMirrorFrame
 import com.indagium.debug.AppLogger
 import com.indagium.video.awaitFfmpegNatives
+import com.indagium.video.guardedFrameGrabber
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -477,7 +478,7 @@ internal class LiveRecordingPreview(
         if (closed) input.close()
         if (finished) input.finish()
         // Zero maximum size: the stream is not seekable, and the default would buffer it for a seek that never comes.
-        val grabber = FFmpegFrameGrabber(input, 0)
+        val grabber = guardedFrameGrabber(input, 0)
         try {
             grabber.format = "matroska"
             grabber.pixelFormat = AV_PIX_FMT_BGRA
