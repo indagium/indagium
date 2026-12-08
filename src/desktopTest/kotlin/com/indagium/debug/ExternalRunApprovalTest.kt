@@ -1,5 +1,7 @@
 package com.indagium.debug
 
+import com.indagium.capture.CaptureScript
+import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.testing.FIXTURE_SERIAL
 import com.indagium.testing.ScriptedAdbRunner
 import com.indagium.testing.model.ScriptPermission
@@ -9,6 +11,7 @@ import com.indagium.testing.model.TestStep
 import com.indagium.testing.openFixtureSession
 import com.indagium.testing.run.EngineTuning
 import com.indagium.testing.run.LaneDeviceOpener
+import com.indagium.testing.run.STREAM_SCRIPTS_CHANGED_SINCE_APPROVAL
 import com.indagium.testing.script.TestScriptRunner
 import com.indagium.testing.store.StoreResult
 import com.indagium.ui.AppState
@@ -197,6 +200,55 @@ class ExternalRunApprovalTest {
         val result = scriptCall.get().body()
         assertTrue(result.contains("exitCode"), result)
         assertEquals("ran", File(dir, "ran.txt").readText())
+        state.testRunCoordinator.cancel(runId)
+    }
+
+    @Test
+    fun aCaptureScriptEditedWhileTheApprovalWaitsIsNeverRun() {
+        val bench = ScriptCaptureConfiguration("script-1", "Bench rig", CaptureScript(File(dir, "approved.sh").absolutePath, "/bin/sh"), logProfileId = "dlt")
+        state.updateSettings { it.copy(scriptCaptureConfigurations = listOf(bench)) }
+        val lane = """[{"profileId":"external","target":{"kind":"script","configurationId":"script-1"}}]"""
+        val response = callTool(session(), "run_test_suite", """{"suiteId":"$suiteId","lanes":$lane}""")
+        val approval = awaitApproval()
+        assertTrue(assertNotNull(approval.action).fields.toMap().getValue("Scripts that may run").contains("Bench rig"))
+
+        // The card still shows the approved script; the launcher now holds another command under the same name.
+        val edited = bench.copy(script = CaptureScript(File(dir, "edited.sh").absolutePath, "/bin/sh"))
+        state.updateSettings { it.copy(scriptCaptureConfigurations = listOf(edited)) }
+        state.resolveExternalDeviceAiApproval(approval.requestId, true)
+
+        val body = response.get().body()
+        assertTrue(body.contains(STREAM_SCRIPTS_CHANGED_SINCE_APPROVAL), body)
+        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty(), "nothing started")
+    }
+
+    @Test
+    fun anAndroidLaneScriptNamedResetTargetIsApprovedAsTheScriptItIs() {
+        (state.createTestScript(
+            TestScript(
+                id = "", toolName = "reset_target", commandTemplate = "printf reset > '${File(dir, "reset.txt").absolutePath}'",
+                permission = ScriptPermission.AUTO,
+            ),
+        ) as StoreResult.Ok)
+        val sessionId = session()
+        val started = callTool(sessionId, "run_test_suite", """{"suiteId":"$suiteId","lanes":$lanes}""")
+        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, true)
+        val body = started.get().body()
+        val runId = Regex("""runId\\?":\\?"(run-[^"\\]+)""").find(body)?.groupValues?.get(1) ?: error("no run id in $body")
+        val laneId = Regex("""lane-[A-Za-z0-9-]+""").find(body)?.value ?: error("no lane id in $body")
+        runBlocking {
+            withTimeout(AWAIT_MS) {
+                while (state.testRunCoordinator.run(runId)?.lanes?.single()?.currentStepNumber != 1) delay(POLL_MS)
+            }
+        }
+
+        val call = callTool(sessionId, "test_lane_tool_call", """{"runId":"$runId","laneId":"$laneId","tool":"reset_target"}""")
+        val approval = awaitApproval()
+        assertEquals("Run a script in a test run?", assertNotNull(approval.action).title)
+        assertTrue(approval.action!!.fields.toMap().getValue("Command").contains("printf reset"))
+        state.resolveExternalDeviceAiApproval(approval.requestId, true)
+        assertTrue(call.get().body().contains("exitCode"))
+        assertEquals("reset", File(dir, "reset.txt").readText())
         state.testRunCoordinator.cancel(runId)
     }
 }

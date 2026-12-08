@@ -40,6 +40,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -236,6 +237,11 @@ internal class TestRunCoordinator(
         val streamTargets = deps.streamTargets()
         val validation = validateRun(config, library, deps.limits(), profiles, streamTargets, deps.apiKey)
         val problems = ArrayList(validation.errors)
+        // An external client's start was approved on the scripts the card showed: never run one edited while the card waited.
+        currentCoroutineContext()[ApprovedStreamScripts]?.let { approved ->
+            changedSinceApproval(config.lanes.map { it.target }, approved.fingerprints, streamTargets?.scriptFingerprints.orEmpty())
+                ?.let { problems += it }
+        }
         val suite = validation.suite
         if (problems.isEmpty() && suite != null) {
             // The device probe is Android-only (adb); stream lanes are not runnable yet and are refused by validation above.

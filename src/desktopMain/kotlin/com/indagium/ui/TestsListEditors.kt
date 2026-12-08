@@ -314,9 +314,13 @@ internal fun ParamsEditor(scriptId: String, params: List<ScriptParam>, enabled: 
 
 // ── Allowed tools ────────────────────────────────────────────────────
 
-/** The text beside an allowed-tools checkbox: the tool's name, a plain label for the DLT/script reset tool, or a note for a tool that no longer exists. */
-internal fun allowedToolLabel(name: String, missing: Boolean): String = when {
+/**
+ * The text beside an allowed-tools checkbox: the tool's name, a plain label for the DLT/script reset tool, or a note for a tool that no
+ * longer exists. [isScript]: the library has a script of that name (an Android lane runs that script under the reset tool's name).
+ */
+internal fun allowedToolLabel(name: String, missing: Boolean, isScript: Boolean = false): String = when {
     missing -> "$name (missing)"
+    name == STREAM_RESET_TOOL_NAME && isScript -> "$name (script; the reset tool on DLT/script lanes)"
     name == STREAM_RESET_TOOL_NAME -> "Reset target (DLT/script lanes)"
     else -> name
 }
@@ -328,7 +332,7 @@ internal fun AllowedToolsEditor(allowed: Set<String>?, enabled: Boolean, onChang
     val library = LocalTestsUi.current.library
     var error by remember { mutableStateOf<String?>(null) }
     val scriptTools = library.scripts.filter { it.permission != ScriptPermission.SETUP_TEARDOWN_ONLY }.map { it.toolName }
-    val tools = RESERVED_SCRIPT_TOOL_NAMES.toList() + STREAM_RESET_TOOL_NAME + scriptTools
+    val tools = (RESERVED_SCRIPT_TOOL_NAMES.toList() + STREAM_RESET_TOOL_NAME + scriptTools).distinct()
     val apply: (Set<String>?) -> Unit = { error = onChange(it).userMessage() }
     TestsSectionTitle("Allowed tools")
     CheckRow(checked = allowed == null, onToggle = { apply(if (allowed == null) tools.toSet() else null) }, enabled = enabled) {
@@ -349,7 +353,7 @@ internal fun AllowedToolsEditor(allowed: Set<String>?, enabled: Boolean, onChang
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     CompactCheckBox(on, onToggle = { apply(if (on) allowed - name else allowed + name) }, enabled = enabled)
-                    AppText(allowedToolLabel(name, name in extra), color = tc.ts, fontSize = 11.sp, fontFamily = MONO)
+                    AppText(allowedToolLabel(name, name in extra, isScript = name in scriptTools), color = tc.ts, fontSize = 11.sp, fontFamily = MONO)
                 }
             }
         }

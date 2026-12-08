@@ -6169,6 +6169,11 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
   record that may still continue, releasing it after 1 s of quiet.
 - `CompleteFileLaneLogSource`: a log that is written only at the end. It has no `LIVE_LOG`.
 
+At its deadline a log wait or absence check also looks at a record still held back (`readRowsIncludingHeld`, complete lines only).
+When that record matches as it stands, the check waits up to 5 s (`HELD_RECORD_GRACE_MS`) for it to be released and judges the
+whole record only. A record that grew into one that no longer matches is no match. A record still unreleased after the wait is an
+`ERROR` (`UNSETTLED_LOG_RECORD_REASON`), never a pass or a fail. A line without its terminator never decides a check.
+
 `streamLaneLogKind` chooses among them. A script capture whose file starts with the DLT storage magic (checked for up to 3 s) counts
 as live DLT. `LaneTagStyle.DLT` matches the whole `ECU/APID/CTID` tag or its trailing `APID/CTID` or `CTID` (whole parts only).
 `StoredLaneLog.kt` reads a finished lane's log for comparisons and issues.
@@ -6190,7 +6195,8 @@ it. `IssueEnvironment.target` (appended last) names the target. A stream lane ha
 device.") and no step clip.
 
 **Reset.** `reset_target` (`RESET_TARGET`) runs the capture's reset script after an ASK-style confirmation. An external MCP lane gets
-a per-call "Reset once" approval. It goes through `beginCaptureReset` / `runCaptureReset`, the same path as the manual reset.
+a per-call "Reset once" approval. On a DLT or script lane the name is always this tool's, and a library script named
+`reset_target` is not offered there; on an Android lane such a script still runs (and is approved) as a script. It goes through `beginCaptureReset` / `runCaptureReset`, the same path as the manual reset.
 `DltTcpCapture.allowReconnectUntil` opens a reconnect window: with no end while the reset script runs, then
 `RESET_RECONNECT_WINDOW_MS` (120 s) after it. Inside the window a dropped connection is retried every 2 s, and the new connection's
 frames are appended to the same recording with continuing ids. The tab shows "Reconnecting…" meanwhile. When the window passes,
@@ -6203,7 +6209,9 @@ captures and video and control scripts. The run dialog's picker, `validateRun` a
 lane `target` (`{kind, host, port | configurationId, videoConfigurationId?, controlConfigurationId?}`) instead of `deviceSerial`, exactly
 one of the two (`debug/TestRunTargets.kt`). The read-only `list_test_targets` returns the devices, the endpoint and the
 configurations by id and name only. On a re-run, a target or script that is gone is not replaced by a default: the lane stays
-without a target and the dialog says what is missing.
+without a target and the dialog says what is missing. An external client's run start (`RUN_STARTING_MCP_TOOLS`) is bound to the
+capture scripts its approval card showed: `ControlServer` takes their fingerprints before it builds the card and passes them as
+`ApprovedStreamScripts` in the coroutine context. `TestRunCoordinator.start` refuses the run when a script a lane uses changed since.
 
 **Limits.** No borrowing of a running manual stream capture. One stream lane at a time. No DLT reconnect outside a lane reset. A
 complete-file log gives no live log checks. Text log tags have no trailing-part match.

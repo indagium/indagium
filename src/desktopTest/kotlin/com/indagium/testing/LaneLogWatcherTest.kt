@@ -16,6 +16,7 @@ import com.indagium.testing.device.LogWaitResult
 import com.indagium.testing.device.PendingDltLaneLogSource
 import com.indagium.testing.device.TextProfileLaneLogSource
 import com.indagium.testing.device.UNCLASSIFIED_LOG_ABSENCE_REASON
+import com.indagium.testing.device.UNSETTLED_LOG_RECORD_REASON
 import com.indagium.testing.run.LaneStepBrief
 import com.indagium.testing.run.LaneToolContext
 import com.indagium.testing.run.buildLaneTools
@@ -101,16 +102,66 @@ class LaneLogWatcherTest {
     @Test
     fun anAbsenceCheckSeesAMatchingLineStillHeldAsTheLastRecord() = runBlocking<Unit> {
         val file = files.newFile().also { it.writeText(line(0, "boot") + line(1, "crash in router")) }
-        // The file is never quiet for long enough here, so a plain read keeps holding the last record back.
-        val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
-        assertEquals(listOf("boot"), source.readRows(0L).rows.map { it.entry.msg })
+        // Released only once the file has been quiet for 400 ms: longer than the window, so the check judges it after its deadline.
+        val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 400L)
+        assertEquals(listOf("boot"), source.readRows(0L).rows.map { it.entry.msg.trimEnd() })
         val watcher = LaneLogWatcher(source, { true }) { source.completeLength() }
 
-        val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("crash", null, 0L, 200))
+        val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("crash", null, 0L, 100))
         assertEquals("crash in router", found.entry.msg.trimEnd())
-        // A pass leaves the cursor before the held record, so a later read still gets it whole.
-        val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("panic", null, 0L, 200))
+        // By now the file has been quiet, so the record is read whole and a pass moves past it.
+        val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("panic", null, 0L, 100))
+        assertEquals(file.length(), absent.endOffset)
+    }
+
+    @Test
+    fun aPartLineStillBeingWrittenNeverDecidesALogCheck() = runBlocking<Unit> {
+        // "crash in rou" is the first part of "crash in router": "rou$" matches the part, never the whole line.
+        val file = files.newFile().also { it.writeText(line(0, "boot") + "2024-03-01T10:00:01Z INFO net: crash in rou") }
+        val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 100L)
+        val watcher = LaneLogWatcher(source, { true }) { source.completeLength() }
+
+        assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("rou$", null, 0L, 100))
+        assertIs<LogWaitResult.TimedOut>(watcher.waitFor("rou$", null, 0L, 100))
+        file.appendText("ter\n")
+        assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("rou$", null, 0L, 300))
+    }
+
+    @Test
+    fun aHeldRecordThatGrowsIntoOneThatNoLongerMatchesIsNoMatch() = runBlocking<Unit> {
+        val file = files.newFile().also { it.writeText(line(0, "boot") + line(1, "crash in router")) }
+        val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 600L)
+        val watcher = LaneLogWatcher(source, { true }) { source.completeLength() }
+        // Matches the record as it stands, but not once its continuation line says it was handled.
+        val regex = "(?s)crash in router(?!.*handled)"
+
+        val (absent, wait) = coroutineScope {
+            val absent = async { watcher.ensureAbsent(regex, null, 0L, 100) }
+            val wait = async { watcher.waitFor(regex, null, 0L, 100) }
+            delay(250)
+            file.appendText("  handled by watchdog\n")
+            absent.await() to wait.await()
+        }
+        assertIs<LogAbsentResult.Absent>(absent)
+        assertIs<LogWaitResult.TimedOut>(wait)
+        // Its whole record is one row: the continuation line belongs to it.
+        assertEquals(listOf("boot", "crash in router\n  handled by watchdog"), source.readRows(0L).rows.map { it.entry.msg.trimEnd() })
+    }
+
+    @Test
+    fun aMatchingRecordStillBeingWrittenAfterTheGraceIsAnErrorNotAVerdict() = runBlocking<Unit> {
+        val file = files.newFile().also { it.writeText(line(0, "boot") + line(1, "crash in router")) }
+        // The file is never quiet for long enough here, so the last record is never released.
+        val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
+
+        val absence = assertFailsWith<IllegalStateException> { watcher.ensureAbsent("crash", null, 0L, 100) }
+        assertEquals(UNSETTLED_LOG_RECORD_REASON, absence.message)
+        // A held record that does not match even as it stands needs no wait: the window passes, before that record.
+        val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("panic", null, 0L, 100))
         assertEquals(line(0, "boot").length.toLong(), absent.endOffset)
+        val wait = assertFailsWith<IllegalStateException> { watcher.waitFor("crash", null, 0L, 100) }
+        assertEquals(UNSETTLED_LOG_RECORD_REASON, wait.message)
     }
 
     @Test

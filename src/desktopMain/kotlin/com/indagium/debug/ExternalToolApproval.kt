@@ -43,6 +43,9 @@ internal val PER_CALL_APPROVAL_MCP_TOOLS: Set<String> = setOf(
     "export_test_run_report", "collect_android_bugreport", "export_issue_step_clip", "create_issue_from_step", "send_issue_to_tracker",
 )
 
+/** The per-call approved tools that start a test run: each is bound to the capture scripts its card showed (ApprovedStreamScripts). */
+internal val RUN_STARTING_MCP_TOOLS: Set<String> = setOf("run_test_suite", "rerun_test_step", "rerun_failed_test_cases")
+
 /** The approval dialog content for [toolName], or null when the call would be refused or needs no approval of its own. */
 internal suspend fun describePerCallApproval(appState: AppState, toolName: String, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? =
     when (toolName) {

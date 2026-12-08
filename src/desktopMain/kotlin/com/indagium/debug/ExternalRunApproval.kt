@@ -269,7 +269,8 @@ private fun laneScriptArguments(script: TestScript, arguments: Map<String, Any?>
 }
 
 internal fun describeLaneToolCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    if ((arguments["tool"] as? String)?.trim() == STREAM_RESET_TOOL_NAME) return describeLaneResetCall(appState, arguments, clientName)
+    // On a DLT or script lane the name is always the built-in reset; on an Android lane it can only be a script of that name.
+    if ((arguments["tool"] as? String)?.trim() == STREAM_RESET_TOOL_NAME) describeLaneResetCall(appState, arguments, clientName)?.let { return it }
     val (script, serial) = laneScriptTarget(appState, arguments) ?: return null
     val values = laneScriptArguments(script, arguments) ?: return null
     return ExternalActionDetails(

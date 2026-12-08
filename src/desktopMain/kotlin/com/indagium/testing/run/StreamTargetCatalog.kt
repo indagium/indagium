@@ -8,6 +8,8 @@ import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.StreamTargetKind
 import java.security.MessageDigest
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 // The DLT and script capture configurations a test lane may drive, as the run surfaces (the run dialog, the MCP tools, validation) see
 // them: ids and names only, never a script path, interpreter or parameter value. A snapshot of the settings, built by
@@ -118,6 +120,37 @@ internal fun streamScriptFingerprints(settings: AppSettings): Map<String, String
     settings.scriptVideoConfigurations.forEach { put(videoScriptFingerprintKey(it.id), fingerprint(it.copy(name = "").toString())) }
     settings.scriptControlConfigurations.forEach { put(controlScriptFingerprintKey(it.id), fingerprint(it.copy(name = "").toString())) }
 }
+
+/** The [streamScriptFingerprints] keys of every saved script a lane on [target] may launch: its capture (or the DLT reset), video and control scripts. */
+internal fun streamLaneScriptKeys(target: LaneTarget.Stream): List<String> = buildList {
+    when (target.kind) {
+        StreamTargetKind.DLT -> add(DLT_RESET_FINGERPRINT_KEY)
+        StreamTargetKind.SCRIPT -> target.configurationId?.let { add(scriptCaptureFingerprintKey(it)) }
+    }
+    target.videoConfigurationId?.let { add(videoScriptFingerprintKey(it)) }
+    target.controlConfigurationId?.let { add(controlScriptFingerprintKey(it)) }
+}
+
+/**
+ * The capture-script fingerprints taken before the user was shown an approval card for a run start (an external MCP client's
+ * run_test_suite, rerun_test_step or rerun_failed_test_cases). [TestRunCoordinator.start] reads it from the coroutine context and refuses
+ * a run whose lanes would launch a script changed since, so a launcher edit while the card waits never runs a command the card did not
+ * show.
+ */
+internal class ApprovedStreamScripts(val fingerprints: Map<String, String>) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ApprovedStreamScripts>
+}
+
+/** Why a run on [targets] may not start with the scripts [current] holds when [approved] were shown, or null when every one is unchanged. */
+internal fun changedSinceApproval(targets: List<LaneTarget>, approved: Map<String, String>, current: Map<String, String>): String? {
+    val changed = targets.filterIsInstance<LaneTarget.Stream>().any { target ->
+        streamLaneScriptKeys(target).any { key -> approved[key] == null || approved[key] != current[key] }
+    }
+    return if (changed) STREAM_SCRIPTS_CHANGED_SINCE_APPROVAL else null
+}
+
+internal const val STREAM_SCRIPTS_CHANGED_SINCE_APPROVAL =
+    "A capture script this run uses was changed while the approval was waiting, so nothing was started. Ask again to see the changed script."
 
 private fun fingerprint(text: String): String =
     MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }

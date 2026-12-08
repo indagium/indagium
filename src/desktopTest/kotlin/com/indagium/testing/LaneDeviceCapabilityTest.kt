@@ -4,6 +4,7 @@ import com.indagium.debug.IndagiumToolActionPolicy
 import com.indagium.testing.device.ANDROID_LANE_CAPABILITIES
 import com.indagium.testing.device.LaneCapability
 import com.indagium.testing.device.LaneDevice
+import com.indagium.testing.device.StreamLaneGuidance
 import com.indagium.testing.device.TestDeviceSession
 import com.indagium.testing.model.CaseStatus
 import com.indagium.testing.model.CheckStatus
@@ -14,6 +15,7 @@ import com.indagium.testing.model.StepCheck
 import com.indagium.testing.model.StepExample
 import com.indagium.testing.model.StepKind
 import com.indagium.testing.model.StepStatus
+import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.TestScript
 import com.indagium.testing.model.TestStep
@@ -21,12 +23,14 @@ import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.newCheckId
 import com.indagium.testing.model.newScriptId
 import com.indagium.testing.model.newStepId
+import com.indagium.testing.model.scriptToolNameError
 import com.indagium.testing.run.DeterministicChecks
 import com.indagium.testing.run.LANE_SYSTEM_PROMPT
 import com.indagium.testing.run.LaneDeviceOpener
 import com.indagium.testing.run.LaneStepBrief
 import com.indagium.testing.run.LaneToolContext
 import com.indagium.testing.run.LaneTools
+import com.indagium.testing.run.STREAM_RESET_NAME_TAKEN
 import com.indagium.testing.run.StartRunResult
 import com.indagium.testing.run.buildLaneTools
 import com.indagium.testing.run.lanePrompt
@@ -43,6 +47,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -185,6 +190,30 @@ class LaneDeviceCapabilityTest {
         assertFalse(LaneCapability.RESET_TARGET in ANDROID_LANE_CAPABILITIES)
         val resettable = toolsFor(fake(ALL + LaneCapability.RESET_TARGET))
         assertEquals(ANDROID_TOOL_NAMES + "reset_target", resettable.names())
+    }
+
+    @Test
+    fun aScriptNamedResetTargetStaysValidAndKeepsWorkingOnAnAndroidLane() {
+        assertNull(scriptToolNameError("reset_target"), "a library saved before the reset tool existed keeps its script")
+        val script = hostScript("reset_target")
+        val android = toolsFor(androidDevice(), listOf(script))
+        assertEquals(ANDROID_TOOL_NAMES + "reset_target", android.names())
+        assertTrue(android.skippedScripts.isEmpty(), android.skippedScripts.toString())
+    }
+
+    @Test
+    fun onAStreamLaneResetTargetIsAlwaysTheBuiltInNeverAScript() {
+        val script = hostScript("reset_target")
+        val guidance = StreamLaneGuidance(StreamTargetKind.SCRIPT, "Bench", null, setOf(LaneCapability.LIVE_LOG), emptyList())
+        // Without a reset script the name is still not the script's: a call by that name means the reset everywhere on this lane.
+        val noReset = toolsFor(FakeLaneDevice(File(laneDir, "stream-a"), setOf(LaneCapability.LIVE_LOG), streamGuidance = guidance), listOf(script))
+        assertFalse("reset_target" in noReset.names())
+        assertEquals(STREAM_RESET_NAME_TAKEN, noReset.skippedScripts["reset_target"])
+        val device = FakeLaneDevice(File(laneDir, "stream-b"), setOf(LaneCapability.LIVE_LOG, LaneCapability.RESET_TARGET), streamGuidance = guidance)
+        val withReset = toolsFor(device, listOf(script))
+        assertEquals(1, withReset.names().count { it == "reset_target" })
+        runBlocking { withReset.gateway.executeSuspending("reset_target", emptyMap()) }
+        assertEquals(listOf("resetTarget"), device.calls.filter { it == "resetTarget" })
     }
 
     @Test

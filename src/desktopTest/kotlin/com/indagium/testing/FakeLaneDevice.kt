@@ -20,6 +20,7 @@ import com.indagium.testing.device.LogWaitResult
 import com.indagium.testing.device.LogcatLaneLogSource
 import com.indagium.testing.device.NO_LANE_NOTES_REASON
 import com.indagium.testing.device.SessionScreenshot
+import com.indagium.testing.device.StreamLaneGuidance
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import java.io.File
@@ -60,6 +61,8 @@ internal class FakeLaneDevice(
     private val logSourceFor: (File) -> LaneLogSource = { LogcatLaneLogSource(it) },
     /** True: the log methods read the real file through a [LaneLogWatcher], as a stream lane does; false: they only record the call. */
     private val readsLog: Boolean = false,
+    /** Non-null makes it a DLT or script lane, as [com.indagium.ui.StreamLaneSession] is. */
+    override val streamGuidance: StreamLaneGuidance? = null,
 ) : LaneDevice {
     private val file = File(File(laneDir, LANE_CAPTURE_DIRECTORY), "fake.log").also {
         it.parentFile.mkdirs()

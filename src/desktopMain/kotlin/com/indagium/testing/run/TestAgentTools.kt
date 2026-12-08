@@ -252,9 +252,13 @@ internal fun buildLaneTools(context: LaneToolContext): LaneTools {
         ask += RESET_TARGET_TOOL
         confirmationText[RESET_TARGET_TOOL] = resetTargetConfirmation(context.session.targetLabel)
     }
+    // On a DLT or script lane the reset tool's name is the built-in's even when this target has no reset script, so a call by that
+    // name (and its approval card) always means the reset, never a script; an Android lane offers a script of that name as before.
+    val streamLane = context.session.streamGuidance != null
     for (script in context.scripts) {
         if (script.permission == ScriptPermission.SETUP_TEARDOWN_ONLY) continue
-        val problem = scriptToolProblem(script, taken, allowed) ?: scriptCapabilityProblem(script, context.session)
+        val problem = (if (streamLane && script.toolName == RESET_TARGET_TOOL) STREAM_RESET_NAME_TAKEN else null)
+            ?: scriptToolProblem(script, taken, allowed) ?: scriptCapabilityProblem(script, context.session)
         if (problem != null) {
             skipped[script.toolName] = problem
             continue
@@ -324,6 +328,9 @@ private fun builtInTools(context: LaneToolContext): List<LaneTool> =
 
 /** The tool a DLT or script target offers when its capture has a reset script. It asks the person running the test first, like an ASK script. */
 internal const val RESET_TARGET_TOOL = STREAM_RESET_TOOL_NAME
+
+/** Why a script named [RESET_TARGET_TOOL] is not offered on a DLT or script lane. */
+internal const val STREAM_RESET_NAME_TAKEN = "on a DLT or script lane its tool name is the built-in reset tool's"
 
 /** What the confirmation card of [RESET_TARGET_TOOL] says it will do. */
 internal fun resetTargetConfirmation(targetLabel: String): String =

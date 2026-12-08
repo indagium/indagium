@@ -286,14 +286,17 @@ internal class TextProfileLaneLogSource(
     override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
         read(fromOffset, maxBytes, firstEntryId, includeHeld = false)
 
-    /** The held last record too, and a last line still without its terminator: everything written so far. */
+    /**
+     * The held last record too, as it stands now (it may still grow). Never a line still without its terminator while recording: that
+     * is part of a line, not a line.
+     */
     override fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
         read(fromOffset, maxBytes, firstEntryId, includeHeld = true)
 
     private fun read(fromOffset: Long, maxBytes: Int, firstEntryId: Int, includeHeld: Boolean): LogChunk {
         require(fromOffset >= 0) { "Log offset must not be negative" }
         // Read before the length: a capture that has ended wrote all it ever will, so the length read next is final.
-        val finished = !recording() || includeHeld
+        val finished = !recording()
         val length = length()
         val header = if (headerLines > 0) readHeader(finished, length) else emptyList()
         if (header == null) return LogChunk(emptyList(), fromOffset)
@@ -309,7 +312,7 @@ internal class TextProfileLaneLogSource(
             if (lines.isEmpty() && cut && window >= maxBytes) lines = listOf(TextLine(String(buffer, Charsets.UTF_8), start, start + window))
             if (lines.isEmpty()) return LogChunk(emptyList(), start)
             if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId)
-            val release = finished || now() - file.lastModified() >= quietReleaseMs
+            val release = finished || includeHeld || now() - file.lastModified() >= quietReleaseMs
             val lastTry = !cut || windowBytes >= MAX_RECORD_WINDOW_BYTES
             recordRows(header, lines, firstEntryId, release, cut, lastTry)?.let { return it }
             // The window held only part of one record: read it again with room for the rest.

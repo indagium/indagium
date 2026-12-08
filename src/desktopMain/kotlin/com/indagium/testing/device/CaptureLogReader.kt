@@ -75,8 +75,9 @@ internal interface LaneLogSource {
     val knowsItReadsLive: Boolean get() = true
 
     /**
-     * [readRows], but a last record held back because it may still grow is returned as it stands. For a check that must judge every byte
-     * written so far (the end of an absence window); its offsets are not record boundaries to read on from.
+     * [readRows], but a last record held back because it may still grow is returned as it stands (complete lines only). It only tells a
+     * check at its deadline that a held record may matter: the verdict waits until [readRows] releases that record whole (see
+     * LaneLogWatcher). Its offsets are not record boundaries to read on from.
      */
     fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int = DEFAULT_CHUNK_BYTES, firstEntryId: Int = 1): LogChunk =
         readRows(fromOffset, maxBytes, firstEntryId)

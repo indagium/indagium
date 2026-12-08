@@ -10,6 +10,8 @@ import com.indagium.model.Filter
 import com.indagium.model.FilterMode
 import com.indagium.model.LogLevel
 import com.indagium.model.RuleTarget
+import com.indagium.testing.run.ApprovedStreamScripts
+import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.script.ScriptRunOutcome
 import com.indagium.testing.script.toToolResult
 import com.indagium.testing.script.untrustedData
@@ -49,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -591,10 +594,19 @@ class ControlServer(
                 }
             }
         }
+        // Taken before the card reads the settings: a capture script edited from here on is refused at the start (fail-closed), so the
+        // run never launches a script the card did not show.
+        val approvedScripts = ApprovedStreamScripts(streamScriptFingerprints(appState.settings))
         val details = describePerCallApproval(appState, name, arguments, client)
             ?: return runCatching { toolGateway.executeSuspending(name, arguments) }
                 .getOrElse { e -> mapOf("error" to (e.message ?: e.toString())) }
-        return appState.executeExternalApprovedAction(sessionId, client, details) { toolGateway.executeSuspending(name, arguments) }
+        return appState.executeExternalApprovedAction(sessionId, client, details) {
+            if (name in RUN_STARTING_MCP_TOOLS) {
+                withContext(approvedScripts) { toolGateway.executeSuspending(name, arguments) }
+            } else {
+                toolGateway.executeSuspending(name, arguments)
+            }
+        }
     }
 
     private suspend fun executeExternalDeviceTool(
