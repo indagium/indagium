@@ -86,13 +86,23 @@ class ScriptControlTest {
     @Test
     fun aFailureReportsStderrFirstThenStdoutThenTheExitCodeCappedAt4Kb() {
         val withStderr = script("echo 'out text'; echo 'bad things' >&2; exit 3\n")
-        control(withStderr).use { assertEquals("bad things", it.tap(1, 1).await().error) }
+        // The message is Indagium's own; what the script wrote is kept apart (an AI only gets it as untrusted data).
+        control(withStderr).use {
+            val result = it.tap(1, 1).await()
+            assertEquals("The control script exited with code 3.", result.error)
+            assertEquals("bad things", result.errorOutput)
+            assertEquals("The control script exited with code 3. bad things", result.shownError)
+        }
         val stdoutOnly = script("echo 'only out'; exit 4\n")
-        control(stdoutOnly).use { assertEquals("only out", it.tap(1, 1).await().error) }
+        control(stdoutOnly).use { assertEquals("only out", it.tap(1, 1).await().errorOutput) }
         val silent = script("exit 5\n")
-        control(silent).use { assertEquals("The control script exited with code 5.", it.tap(1, 1).await().error) }
+        control(silent).use {
+            val result = it.tap(1, 1).await()
+            assertEquals("The control script exited with code 5.", result.error)
+            assertNull(result.errorOutput)
+        }
         val long = script("head -c 10000 /dev/zero | tr '\\0' 'x' >&2; exit 1\n")
-        control(long).use { assertEquals(SCRIPT_CONTROL_ERROR_CHARS, it.tap(1, 1).await().error?.length) }
+        control(long).use { assertEquals(SCRIPT_CONTROL_ERROR_CHARS, it.tap(1, 1).await().errorOutput?.length) }
         val missing = ScriptControl(ScriptControlConfiguration("c", "Control", CaptureScript("/does/not/exist.sh")), hostControlCommandRunner())
         missing.use { assertTrue(it.tap(1, 1).await().error.orEmpty().contains("not found")) }
     }

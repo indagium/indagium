@@ -143,7 +143,7 @@ internal fun VideoTileBody(state: AppState, tab: LogTab, reclaimFocus: () -> Uni
             onToggleLiveAudio = {
                 state.updateSettings { it.copy(captureSettings = it.captureSettings.copy(playAudioLive = !liveAudio)) }
             },
-        ) { file -> state.streamLivePreviews.acquire(tab.id, file) }
+        ) { file -> state.acquireLivePreview(tab.id, file) }
     } else {
         BoundVideoPanel(state = state, tab = tab, modifier = Modifier.fillMaxSize())
     }

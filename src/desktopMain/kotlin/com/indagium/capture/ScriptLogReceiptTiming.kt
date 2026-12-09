@@ -17,6 +17,16 @@ class ScriptLogReceiptTiming private constructor(
         return epochTimes.getOrNull(index)
     }
 
+    /**
+     * The latest receive time of a line in `[firstLine, lastLine]` that has one: the receipts cover the lines up to the last event's,
+     * and their times never decrease, so it is the time of the last such line. Null when none of them has a receipt yet.
+     */
+    internal fun latestEpochMillisIn(firstLine: Long, lastLine: Long): Long? {
+        val covered = throughLines.lastOrNull() ?: return null
+        val through = minOf(lastLine, covered)
+        return if (through < maxOf(firstLine, 1L)) null else epochMillis(through)
+    }
+
     companion object {
         internal fun fileFor(logFile: File): File = logFile.resolveSibling("${logFile.name}.line-timing")
 

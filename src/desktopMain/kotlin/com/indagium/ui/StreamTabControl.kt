@@ -5,6 +5,7 @@ import com.indagium.capture.LiveRecordingPreviewState
 import com.indagium.capture.ScriptControl
 import com.indagium.capture.ScriptControlAction
 import com.indagium.capture.ScriptControlCapabilities
+import com.indagium.capture.ScriptControlFailure
 import com.indagium.capture.ScriptControlResult
 import com.indagium.capture.isValidControlText
 import com.indagium.debug.BoundedDeviceScreenImage
@@ -51,6 +52,9 @@ private const val FIRST_FRAME_WAIT_MS = 10_000L
 internal const val STREAM_VIDEO_ENDED_MESSAGE =
     "The video script has ended, so there is no live picture of the screen; its last frame shows the screen when it ended, not now."
 private const val ACTION_WAIT_SECONDS = 130L
+
+// How long a withdrawn action is waited for while its process is killed (the host runner's grace before a forced kill, and some).
+private const val CANCELLED_ACTION_CLEANUP_MS = 5_000L
 
 /** One screen read: the image as [bytes] (PNG), where it came from, and how stale a video frame is. */
 internal class RawScreen(val bytes: ByteArray, val source: String, val lagMs: Int?) {
@@ -104,9 +108,16 @@ internal class StreamTabControl(private val state: AppState) {
         else -> null
     }
 
-    /** The growing MKV recording the live picture is decoded from, or null when [tabId] has no running MKV video script. */
-    fun liveVideoFile(tabId: String): File? =
-        state.liveStreamVideo(tabId)?.takeIf { it.container == CaptureVideoContainer.MKV && !it.finishing }?.file
+    /**
+     * The growing MKV recording the live picture is decoded from, or null when [tabId] has no running MKV video script: one whose script
+     * exited shows the screen as it was then, so it is no live screen.
+     */
+    fun liveVideoFile(tabId: String): File? = state.liveStreamVideo(tabId)
+        ?.takeIf { it.container == CaptureVideoContainer.MKV && !it.finishing && it.problemKind != LiveVideoProblemKind.EXITED }
+        ?.file
+
+    /** True while [tabId] has a screen to read now: the control script's screenshot action, or a running video. */
+    fun hasLiveScreen(tabId: String): Boolean = screenSourceName(tabId, state.liveStreamControl(tabId)?.capabilities) != null
 
     /**
      * Reads [tabId]'s screen: the control script's screenshot action when it declares one, else the newest frame of the live video. Does not
@@ -176,8 +187,15 @@ internal class StreamTabControl(private val state: AppState) {
         perform(tabId, ScriptControlAction.TEXT) { it.text(text) }
     }
 
-    private fun requireShown(tabId: String): ShownScreen =
-        shown[tabId] ?: error("Call get_device_screen first: coordinates are pixels of the image it returns.")
+    /** The image coordinates are pixels of; with no screen to read (its video script exited), the control script's own screen. */
+    private fun requireShown(tabId: String): ShownScreen {
+        shown[tabId]?.let { return it }
+        if (!hasLiveScreen(tabId) && requireControl(tabId).canTouch) {
+            assumeControlScreen(tabId)
+            return shown.getValue(tabId)
+        }
+        error("Call get_device_screen first: coordinates are pixels of the image it returns.")
+    }
 
     private fun mapToScreen(tabId: String, capabilities: ScriptControlCapabilities, x: Int, y: Int): Pair<Int, Int> {
         val last = requireShown(tabId)
@@ -200,9 +218,14 @@ internal class StreamTabControl(private val state: AppState) {
         } catch (failure: ExecutionException) {
             error(failure.cause?.message ?: "The control script failed.")
         } finally {
-            if (!pending.isDone) pending.cancel(true)
+            if (!pending.isDone) {
+                pending.cancel(true)
+                // Withdrawn: wait (bounded) until its process is killed, so it never acts on the target after this call returns.
+                state.streamControls.awaitIdle(tabId, CANCELLED_ACTION_CLEANUP_MS)
+            }
         }
-        result.error?.let { error(it) }
+        // What the script wrote about its failure travels apart from the message: an AI gets it only as untrusted data.
+        result.error?.let { throw ScriptControlFailure(it, result.errorOutput) }
     }
 
     private fun scriptScreenshot(tabId: String): ByteArray {

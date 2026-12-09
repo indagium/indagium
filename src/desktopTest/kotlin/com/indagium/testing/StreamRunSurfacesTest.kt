@@ -1,7 +1,11 @@
 package com.indagium.testing
 
 import com.indagium.capture.CaptureDevice
+import com.indagium.capture.CaptureScript
+import com.indagium.capture.CaptureScriptParameter
+import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.edition.EditionLimits
+import com.indagium.model.AppSettings
 import com.indagium.testing.device.LaneCapability
 import com.indagium.testing.device.StreamLaneGuidance
 import com.indagium.testing.device.StreamScreenSource
@@ -24,7 +28,9 @@ import com.indagium.testing.run.STREAM_LANES_ONE_AT_A_TIME_WARNING
 import com.indagium.testing.run.STREAM_SCREEN_LAG_NOTE
 import com.indagium.testing.run.ScriptTargetEntry
 import com.indagium.testing.run.StreamTargetCatalog
+import com.indagium.testing.run.controlScriptFingerprintKey
 import com.indagium.testing.run.streamLaneSystemPrompt
+import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.run.validateRun
 import com.indagium.ui.LaneChoice
 import com.indagium.ui.RunDialogModel
@@ -38,6 +44,7 @@ import com.indagium.ui.withTarget
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -273,5 +280,19 @@ class StreamRunSurfacesTest {
         assertEquals("take_screenshot", allowedToolLabel("take_screenshot", missing = false))
         assertEquals("old_tool (missing)", allowedToolLabel("old_tool", missing = true))
         assertNotNull(catalog.savedDltTarget())
+    }
+
+    @Test
+    fun scriptFingerprintsTellApartParameterListsWhoseTextReadsAlike() {
+        fun fingerprint(vararg parameters: CaptureScriptParameter): String? {
+            val control = ScriptControlConfiguration("hmi", "HMI", CaptureScript("/opt/control.sh"), parameters.toList())
+            return streamScriptFingerprints(AppSettings(scriptControlConfigurations = listOf(control)))[controlScriptFingerprintKey("hmi")]
+        }
+        // One parameter whose value spells out a second one, against the two parameters it spells: their toString is the same.
+        val one = fingerprint(CaptureScriptParameter("a", "1, required=false), CaptureScriptParameter(name=b, value=2"))
+        val two = fingerprint(CaptureScriptParameter("a", "1"), CaptureScriptParameter("b", "2"))
+        assertNotEquals(one, two)
+        assertEquals(two, fingerprint(CaptureScriptParameter("a", "1"), CaptureScriptParameter("b", "2")), "the same configuration, the same digest")
+        assertNotEquals(two, fingerprint(CaptureScriptParameter("a", "1"), CaptureScriptParameter("b", "2", required = true)))
     }
 }

@@ -172,6 +172,28 @@ class LiveRecordingPreviewTest {
     }
 
     @Test
+    fun aPreviewOfARecordingThatHasAlreadyEndedShowsItsLastFrame() {
+        val file = File(files.root, "ended.mkv")
+        val writer = newWriter(file)
+        try {
+            fixture.samples.forEach { writer.writeVideoPacket(it.ptsUs, it.keyFrame, it.data) }
+            writer.finish()
+        } finally {
+            writer.close()
+        }
+        // Opened after the script exited (a Video tile shown again): it reads what the file holds, ends, and keeps its last picture.
+        val preview = LiveRecordingPreview(file, "live-preview-test-ended").apply { finish() }
+        try {
+            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            val last = assertNotNull(preview.frame.value, "the last frame is shown, not a blank picture")
+            assertEquals(fixture.samples.maxOf { it.ptsUs }, last.presentationTimeUs)
+            assertTrue(preview.awaitStopped(WAIT_MS))
+        } finally {
+            preview.close()
+        }
+    }
+
+    @Test
     fun closeWhileWaitingForTheFileEndsTheThread() {
         val preview = LiveRecordingPreview(File(files.root, "never-written.mkv"), "live-preview-test-wait")
         try {

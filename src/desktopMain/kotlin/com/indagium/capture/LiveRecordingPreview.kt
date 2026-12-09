@@ -11,10 +11,13 @@ import com.indagium.capture.mirror.openDefaultAudioLine
 import com.indagium.debug.AppLogger
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.guardedFrameGrabber
+import com.indagium.video.seekToTimestampUs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.bytedeco.ffmpeg.global.avcodec.AV_PKT_FLAG_KEY
 import org.bytedeco.ffmpeg.global.avcodec.av_packet_unref
+import org.bytedeco.ffmpeg.global.avutil.AV_NOPTS_VALUE
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGRA
 import org.bytedeco.ffmpeg.global.avutil.AV_SAMPLE_FMT_S16
 import org.bytedeco.javacv.FFmpegFrameGrabber
@@ -42,6 +45,7 @@ private const val MAX_QUEUED_AUDIO_CHUNKS = 400
 
 // Audio that is already this late would be heard out of step with the picture: it is skipped instead.
 private const val AUDIO_MAX_LATE_MS = 300L
+private const val MICROS_PER_SECOND = 1_000_000L
 
 /** The picture's starting lag behind arrival; it grows (see [LivePacer]) when frames keep arriving late. */
 internal const val DEFAULT_LIVE_BUFFER_MS = 400L
@@ -408,6 +412,9 @@ internal class LiveRecordingPreview(
     // Decode thread only: when the last frame was converted (0: never), for the undisplayed rate limit.
     private var lastConvertedAtMs = 0L
 
+    // Decode thread only: the stream time of the last video keyframe read ahead without decoding (null: none yet).
+    private var lastSkippedKeyframeUs: Long? = null
+
     /** Whether anything displays the picture; see [setDisplayed]. */
     internal val isDisplayed: Boolean get() = displayed
 
@@ -562,11 +569,45 @@ internal class LiveRecordingPreview(
     private fun followRecording(grabber: FFmpegFrameGrabber, input: GrowingFileInputStream) {
         var synced = false
         while (!closed) {
-            if (input.reachedEndOnce) {
-                synced = decodeNext(grabber, synced) ?: return
-            } else if (!skipPacket(grabber)) {
-                return
+            val more = if (input.reachedEndOnce) {
+                decodeNext(grabber, synced)?.also { synced = it } != null
+            } else {
+                skipPacket(grabber)
             }
+            if (!more) break
+        }
+        // The recording ended before a picture came out: opened (or finished) while it was still reading ahead, the stream reached
+        // its end without decoding the frames there. The file is complete now, so its last frame is read from it directly.
+        if (finished && !closed && frames.value == null) showLastFrame(lastSkippedKeyframeUs)
+    }
+
+    /**
+     * Shows the last frame of the complete [file]: a seekable grabber seeks to [keyframeUs] (the last keyframe the read-ahead passed, so
+     * only its group of pictures is decoded; from the start without one) and decodes to the end. Nothing is shown when no frame decodes.
+     */
+    private fun showLastFrame(keyframeUs: Long?) {
+        val grabber = guardedFrameGrabber(file)
+        try {
+            grabber.format = "matroska"
+            grabber.pixelFormat = AV_PIX_FMT_BGRA
+            grabber.start(false)
+            livePreviewDecodeSize(grabber.imageWidth, grabber.imageHeight)?.let { (width, height) ->
+                grabber.imageWidth = width
+                grabber.imageHeight = height
+            }
+            if (keyframeUs != null) {
+                val containerStartUs = grabber.formatContext?.start_time()?.takeIf { it != AV_NOPTS_VALUE } ?: 0L
+                grabber.seekToTimestampUs((keyframeUs - containerStartUs).coerceAtLeast(0L))
+            }
+            var last: LivePreviewFrame? = null
+            while (!closed) {
+                val frame = grabber.grabImage() ?: break
+                frame.toLivePreviewFrame()?.let { last = it }
+            }
+            last?.let { picture -> if (!closed) frames.value = picture }
+        } finally {
+            runCatching { grabber.stop() }
+            runCatching { grabber.release() }
         }
     }
 
@@ -576,6 +617,13 @@ internal class LiveRecordingPreview(
      */
     private fun skipPacket(grabber: FFmpegFrameGrabber): Boolean {
         val packet = grabber.grabPacket() ?: return false
+        if (packet.stream_index() == grabber.videoStream && packet.flags() and AV_PKT_FLAG_KEY != 0) {
+            val timeBase = grabber.formatContext?.streams(grabber.videoStream)?.time_base()
+            val pts = packet.pts().takeIf { it != AV_NOPTS_VALUE } ?: packet.dts()
+            if (timeBase != null && timeBase.den() != 0 && pts != AV_NOPTS_VALUE) {
+                lastSkippedKeyframeUs = MICROS_PER_SECOND * pts * timeBase.num() / timeBase.den()
+            }
+        }
         av_packet_unref(packet)
         packet.stream_index(-1) // what grabFrame() expects of a packet that has been consumed
         states.value = LiveRecordingPreviewState.CatchingUp

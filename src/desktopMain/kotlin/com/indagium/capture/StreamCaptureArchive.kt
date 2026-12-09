@@ -95,7 +95,7 @@ class StreamCaptureArchiveExporter(
         val records = request.records
         val destination = request.destination.absoluteFile
         requireExportable(request, destination)
-        val inputs = StreamExportInputs.of(request.recording, request.manifest, request.live)
+        val inputs = StreamExportInputs.of(request.recording, request.manifest, request.live, request.index)
         // The receipts, read once (by StreamExportInputs): they time every copied line, and the last one ends the span the video is cut to.
         val receipts = if (records == null) null else inputs.receipts
         val span = records?.let { request.index.spanOf(it, receipts) }
@@ -431,10 +431,16 @@ private class StreamExportInputs(
         }
 
     companion object {
-        /** [live]: the recording is still written, so its receipt file may end in a half-written event. */
-        fun of(recording: File, manifest: StreamCaptureManifest, live: Boolean): StreamExportInputs {
+        /**
+         * [live]: the recording is still written, so its receipt file may end in a half-written event. [index] was planned with its own
+         * read of the receipts ([StreamRecordIndex.timingPlanned]): that read is used as it was, even one that found none, so the planned
+         * records and the copied lines carry the same times.
+         */
+        fun of(recording: File, manifest: StreamCaptureManifest, live: Boolean, index: StreamRecordIndex? = null): StreamExportInputs {
             val namedTiming = siblingNamed(recording, manifest.lineTimingFileName)?.takeIf { it.isFile }
-            val receipts = namedTiming?.let { ScriptLogReceiptTiming.read(it, allowPartialTail = live) }
+            val receipts = namedTiming?.let {
+                if (index?.timingPlanned == true) index.timing else ScriptLogReceiptTiming.read(it, allowPartialTail = live)
+            }
             val timing = namedTiming?.takeIf { receipts != null }
             val namedVideo = siblingNamed(recording, manifest.videoFileName)
             // A video without its host start time cannot be linked to the rows on open, so it is not worth shipping.

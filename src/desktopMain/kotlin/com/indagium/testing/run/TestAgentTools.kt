@@ -1,5 +1,6 @@
 package com.indagium.testing.run
 
+import com.indagium.capture.ScriptControlFailure
 import com.indagium.debug.IndagiumToolDescriptor
 import com.indagium.debug.IndagiumToolGateway
 import com.indagium.debug.MCP_TOOLS
@@ -306,12 +307,19 @@ internal fun guarded(body: suspend (ToolArgs) -> Any?): suspend (Map<String, Any
         mapOf("error" to (invalid.message ?: "Invalid arguments."))
     } catch (invalid: IllegalArgumentException) {
         mapOf("error" to (invalid.message ?: "Invalid arguments."))
+    } catch (failed: ScriptControlFailure) {
+        scriptControlFailureResult(failed)
     } catch (failed: IllegalStateException) {
         mapOf("error" to (failed.message ?: "The device action failed."))
     } catch (failed: IOException) {
         mapOf("error" to (failed.message ?: "The device action failed."))
     }
 }
+
+/** A failed control script as a tool result: Indagium's message as the error, what the script wrote fenced as untrusted data. */
+internal fun scriptControlFailureResult(failed: ScriptControlFailure): Map<String, Any?> =
+    mapOf("error" to (failed.message ?: "The control script failed.")) +
+        (failed.scriptOutput?.takeIf(String::isNotBlank)?.let { untrustedData("control_script", mapOf("output" to it)) } ?: emptyMap())
 
 /** What take_screenshot says the picture is: an Android device's screen, or a DLT or script target's (and where it comes from). */
 private fun screenMessage(session: LaneDevice): String = when (session.streamGuidance?.screenSource) {

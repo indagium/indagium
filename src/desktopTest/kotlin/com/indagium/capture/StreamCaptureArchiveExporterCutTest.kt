@@ -97,6 +97,72 @@ class StreamCaptureArchiveExporterCutTest {
     }
 
     @Test
+    fun aCutIsTimedWithTheReceiptsItWasPlannedWithNotALaterRead() {
+        val root = files.newFolder()
+        val recording = File(root, "script-capture.csv").apply { writeText("time,message\n1,alpha\n2,beta\n") }
+        val timing = ScriptLogReceiptTiming.fileFor(recording).apply {
+            writeBytes(streamLineTimingBytes(1L to BASE_EPOCH_MS, 2L to BASE_EPOCH_MS + 1_000))
+        }
+        // Planned before line 3's receipt arrived: its record has the time the planning read gave it.
+        val index = TextRecordScanner.scan(
+            recording, ScriptLogReceiptTiming.read(timing), BASE_EPOCH_MS, headerLines = 1, includeUnterminatedLastLine = true,
+        )
+        val planned = index.record(1).receivedEpochMs
+        timing.writeBytes(streamLineTimingBytes(1L to BASE_EPOCH_MS, 2L to BASE_EPOCH_MS + 1_000, 3L to BASE_EPOCH_MS + 9_000))
+        val manifest = manifest(StreamCaptureKind.SCRIPT, recording, csvProfile, lineTiming = timing.name)
+
+        exporter.export(request(recording, manifest, csvProfile, index, File(root, "planned.zip"), records = 0..1, range = CaptureRange.EXPLICIT))
+
+        CaptureArchiveReader.open(File(root, "planned.zip"), File(root, "cache")).use { imported ->
+            assertEquals(planned, imported.descriptor.logEndEpochMs, "the save is described from the planned times")
+            val cutTiming = assertNotNull(imported.lineTiming)
+            assertEquals(planned, cutTiming.epochMillis(3L), "the copied line keeps its planned time")
+        }
+    }
+
+    @Test
+    fun aCutPlannedBeforeAnyReceiptArrivedIsNotTimedWithALaterRead() {
+        val root = files.newFolder()
+        val recording = File(root, "script-capture.csv").apply { writeText("time,message\n1,alpha\n2,beta\n") }
+        // The capture has just started: its receipt file exists but holds no event yet.
+        val timing = ScriptLogReceiptTiming.fileFor(recording).apply { writeBytes(ByteArray(0)) }
+        val index = TextRecordScanner.scan(recording, ScriptLogReceiptTiming.read(timing), BASE_EPOCH_MS, headerLines = 1, includeUnterminatedLastLine = true)
+        timing.writeBytes(streamLineTimingBytes(1L to BASE_EPOCH_MS + 5_000, 2L to BASE_EPOCH_MS + 6_000, 3L to BASE_EPOCH_MS + 9_000))
+        val manifest = manifest(StreamCaptureKind.SCRIPT, recording, csvProfile, lineTiming = timing.name)
+
+        exporter.export(request(recording, manifest, csvProfile, index, File(root, "empty-receipts.zip"), records = 0..1, range = CaptureRange.EXPLICIT))
+
+        CaptureArchiveReader.open(File(root, "empty-receipts.zip"), File(root, "cache")).use { imported ->
+            assertEquals(index.record(1).receivedEpochMs, imported.descriptor.logEndEpochMs, "the save is described from the planned times")
+            assertNull(imported.lineTiming, "no receipts were planned with, so none are written")
+        }
+    }
+
+    @Test
+    fun aRawRowBeforeTheCsvHeaderKeepsItsOwnTimeInACut() {
+        val root = files.newFolder()
+        // Line 1 is no CSV row (a stray quote): the parser keeps it as a raw row and takes line 2 as the header.
+        val recording = File(root, "script-capture.csv").apply { writeText("x\"y\ntime,message\n1,alpha\n2,beta\n") }
+        val timing = ScriptLogReceiptTiming.fileFor(recording).apply {
+            writeBytes(streamLineTimingBytes(1L to BASE_EPOCH_MS, 2L to BASE_EPOCH_MS + 100, 3L to BASE_EPOCH_MS + 1_000, 4L to BASE_EPOCH_MS + 2_000))
+        }
+        val index = TextRecordScanner.scan(
+            recording, ScriptLogReceiptTiming.read(timing), BASE_EPOCH_MS, headerLines = 2, recordStartLines = longArrayOf(3L, 4L),
+            includeUnterminatedLastLine = true,
+        )
+        val manifest = manifest(StreamCaptureKind.SCRIPT, recording, csvProfile, lineTiming = timing.name)
+
+        exporter.export(request(recording, manifest, csvProfile, index, File(root, "raw.zip"), records = 1..1, range = CaptureRange.EXPLICIT))
+
+        CaptureArchiveReader.open(File(root, "raw.zip"), File(root, "cache")).use { imported ->
+            assertEquals("x\"y\ntime,message\n2,beta\n", imported.logFile.readText())
+            val cutTiming = assertNotNull(imported.lineTiming)
+            assertEquals(BASE_EPOCH_MS, cutTiming.epochMillis(1L), "the raw row keeps its own time, not the selected record's")
+            assertEquals(BASE_EPOCH_MS + 2_000, cutTiming.epochMillis(3L))
+        }
+    }
+
+    @Test
     fun aCutOfACsvRecordingWithoutItsTimingFileHasNoTimingAsset() {
         val root = files.newFolder()
         val recording = File(root, "script-capture.csv").apply { writeText("time,message\n1,alpha\n2,beta\n3,gamma\n") }
@@ -167,8 +233,8 @@ class StreamCaptureArchiveExporterCutTest {
 
         exporter.export(setup.request(File(setup.root, "clip.zip"), records = 1..2, notes = notes, videoExporter = fake))
 
-        // Records at +1000 and +2000 ms; the video's clock starts at +500 ms.
-        assertEquals(listOf(FakeCall("final", 500L, 1_500L)), fake.calls)
+        // Records at +1000 and +2000 ms; the video's clock starts at +500 ms. The end is exclusive, so it is one past the last record.
+        assertEquals(listOf(FakeCall("final", 500L, 1_501L)), fake.calls)
         CaptureArchiveReader.open(File(setup.root, "clip.zip"), File(setup.root, "cache")).use { imported ->
             val descriptor = imported.descriptor
             assertEquals("screen.mkv", requireNotNull(imported.videoFile).name)
@@ -192,16 +258,16 @@ class StreamCaptureArchiveExporterCutTest {
         val live = videoSetup(videoStartOffsetMs = 0L)
         val liveFake = FakeVideoExporter()
         exporter.export(live.request(File(live.root, "live.zip"), records = 0..3, live = true, videoExporter = liveFake))
-        assertEquals(listOf(FakeCall("snapshot", 0L, 3_000L)), liveFake.calls)
+        assertEquals(listOf(FakeCall("snapshot", 0L, 3_001L)), liveFake.calls)
 
         val stopped = videoSetup(videoStartOffsetMs = 0L)
         val stoppedFake = FakeVideoExporter()
         exporter.export(stopped.request(File(stopped.root, "stopped.zip"), records = 0..3, live = false, videoExporter = stoppedFake))
-        assertEquals(listOf(FakeCall("final", 0L, 3_000L)), stoppedFake.calls)
+        assertEquals(listOf(FakeCall("final", 0L, 3_001L)), stoppedFake.calls)
     }
 
     @Test
-    fun aSingleRecordStillAsksForAWindowWithALength() {
+    fun aSingleRecordAsksForAWindowThatHoldsAFrameStartingAtItsTime() {
         val setup = videoSetup(videoStartOffsetMs = 0L)
         val fake = FakeVideoExporter()
 
@@ -252,7 +318,7 @@ class StreamCaptureArchiveExporterCutTest {
 
         exporter.export(setup.request(File(setup.root, "stopped-mp4.zip"), records = 0..3, live = false, videoExporter = fake))
 
-        assertEquals(listOf(FakeCall("final", 0L, 3_000L)), fake.calls)
+        assertEquals(listOf(FakeCall("final", 0L, 3_001L)), fake.calls)
         CaptureArchiveReader.open(File(setup.root, "stopped-mp4.zip"), File(setup.root, "cache")).use { imported ->
             assertEquals("screen.mp4", requireNotNull(imported.videoFile).name)
         }

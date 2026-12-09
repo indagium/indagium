@@ -8,6 +8,7 @@ import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlAction
 import com.indagium.capture.ScriptControlCapabilities
 import com.indagium.capture.ScriptControlConfiguration
+import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.dltTestFrame
 import com.indagium.model.TestLaneTabRef
 import com.indagium.testing.device.COMPLETE_FILE_LOG_REASON
@@ -215,6 +216,39 @@ class StreamLaneSessionTest {
             val session = open(state, directory, scriptTarget(control = false))
             assertEquals(setOf(LaneCapability.LIVE_LOG), session.capabilities)
             assertTrue(session.missingReason(LaneCapability.TAP).contains("no control script"), session.missingReason(LaneCapability.TAP))
+            runBlocking { session.close() }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aLaneWhoseOnlyScreenIsTheLiveVideoLosesItWhenTheVideoScriptExits() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        File(directory, "sample.mkv").writeBytes(requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() })
+        // The video script writes its file, then runs until the test tells it to end (before Stop: it exits on its own).
+        val video = File(directory, "video.sh").apply {
+            writeText(
+                "d='${directory.path}'\nfor a in \"${'$'}@\"; do case \"${'$'}a\" in\n" +
+                    "--output=*) cp \"${'$'}d/sample.mkv\" \"${'$'}{a#--output=}\";;\nesac; done\n" +
+                    "while [ ! -f \"${'$'}d/end-video\" ]; do sleep 0.05; done\nexit 0\n",
+            )
+        }
+        val state = appForRecording(directory)
+        try {
+            configure(state, directory, describe = null)
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val session = open(state, directory, scriptTarget(control = false).copy(videoConfigurationId = "camera"))
+            assertTrue(LaneCapability.SCREEN in session.capabilities, "the running video is the lane's screen")
+
+            File(directory, "end-video").writeText("")
+            val tabId = assertNotNull(session.capture.tabId)
+            waitFor("the video script to end") { state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED }
+
+            // Its last frame is the screen as it was then: the lane no longer offers a screen, and says why.
+            assertFalse(LaneCapability.SCREEN in session.capabilities)
+            assertEquals(STREAM_VIDEO_ENDED_MESSAGE, session.missingReason(LaneCapability.SCREEN))
             runBlocking { session.close() }
         } finally {
             state.close()

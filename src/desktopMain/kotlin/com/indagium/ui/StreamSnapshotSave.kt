@@ -127,7 +127,7 @@ internal class StreamSnapshotSave(
         val index = streamRecordIndex(request.recording, profile, manifest, request.rows, request.live)
         val context = StreamSnapshotContext(
             manifest = manifest, index = index, live = request.live, nowEpochMs = System.currentTimeMillis(), playheadVideoMs = request.playheadVideoMs,
-            selection = streamSelectedRows(request.rows, request.selected, dlt), dlt = dlt,
+            selection = streamSelectedRows(request.rows, request.selected, dlt, firstRecordLine = index.headerLines + 1L), dlt = dlt,
         )
         return SnapshotResolved(index, resolveStreamSnapshot(request.choice, context))
     }

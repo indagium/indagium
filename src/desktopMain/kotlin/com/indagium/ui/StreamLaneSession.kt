@@ -147,9 +147,20 @@ internal class StreamLaneSession(
     /** The `DEVICE` value scripts get: the target's own key (`dlt:<host>:<port>` or `script:<configurationId>`). */
     override val scriptDeviceId: String = target.key()
 
-    /** The capabilities decided at open, less the live log once a DLT script's first bytes said its file is complete only at the end. */
+    /**
+     * The capabilities decided at open, less the live log once a DLT script's first bytes said its file is complete only at the end, and
+     * less the screen once the live video it came from has ended (its script exited): its last frame is not the screen now.
+     */
     override val capabilities: Set<LaneCapability>
-        get() = if (logTurnedComplete) abilities.capabilities - LaneCapability.LIVE_LOG else abilities.capabilities
+        get() {
+            var current = abilities.capabilities
+            if (logTurnedComplete) current = current - LaneCapability.LIVE_LOG
+            if (videoScreenEnded) current = current - LaneCapability.SCREEN
+            return current
+        }
+
+    private val videoScreenEnded: Boolean
+        get() = abilities.screenSource == StreamScreenSource.LIVE_VIDEO && !app.streamTabControl.hasLiveScreen(tabId)
 
     private val logTurnedComplete: Boolean get() = (capture.logSource as? PendingDltLaneLogSource)?.isCompleteFile == true
 
@@ -159,12 +170,11 @@ internal class StreamLaneSession(
 
     override val logSource: LaneLogSource get() = capture.logSource
 
-    override fun missingReason(capability: LaneCapability): String =
-        if (capability == LaneCapability.LIVE_LOG && logTurnedComplete) {
-            COMPLETE_FILE_LOG_REASON
-        } else {
-            abilities.reasonFor(capability) ?: super.missingReason(capability)
-        }
+    override fun missingReason(capability: LaneCapability): String = when {
+        capability == LaneCapability.LIVE_LOG && logTurnedComplete -> COMPLETE_FILE_LOG_REASON
+        capability == LaneCapability.SCREEN && videoScreenEnded -> STREAM_VIDEO_ENDED_MESSAGE
+        else -> abilities.reasonFor(capability) ?: super.missingReason(capability)
+    }
 
     private fun needs(capability: LaneCapability) {
         if (capability !in capabilities) throw LaneCapabilityMissing(capability, missingReason(capability))
@@ -185,7 +195,7 @@ internal class StreamLaneSession(
     }
 
     /** The coordinate space of the last screenshot, taking one first when the agent has not looked yet (or, with no screen, the control's own). */
-    override suspend fun screenSpace(): DeviceScreenCoordinateSpace = space ?: if (LaneCapability.SCREEN in capabilities) {
+    override suspend fun screenSpace(): DeviceScreenCoordinateSpace = space ?: if (hasScreenNow()) {
         screenshot().space
     } else {
         controlScreenSpace()
@@ -202,13 +212,16 @@ internal class StreamLaneSession(
     /** Coordinates are pixels of an image the agent was shown; without one yet, a screenshot (or the control's own screen size) is the image. */
     private suspend fun ensureImage() {
         if (app.streamTabControl.hasShown(tabId)) return
-        if (LaneCapability.SCREEN in capabilities) {
+        if (hasScreenNow()) {
             screenshot()
         } else {
             runInterruptible(Dispatchers.IO) { app.streamTabControl.assumeControlScreen(tabId) }
             controlScreenSpace()
         }
     }
+
+    /** A screen to look at now: the lane has one, and it is still live (a video whose script exited is not; the control's size is used). */
+    private fun hasScreenNow(): Boolean = LaneCapability.SCREEN in capabilities && app.streamTabControl.hasLiveScreen(tabId)
 
     // ── Input ────────────────────────────────────────────────────────
 

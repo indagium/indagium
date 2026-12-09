@@ -1,5 +1,6 @@
 package com.indagium.testing.script
 
+import com.indagium.capture.ProcessDescendants
 import com.indagium.capture.sanitizeAppImageRuntimeForChild
 import com.indagium.capture.terminateProcessTree
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +97,7 @@ class ProcessBuilderHostCommandRunner : HostCommandRunner {
             drain(process.errorStream, stderr, "host-command-stderr"),
         )
         val writer = feedStdin(process, spec.stdin)
-        val descendants = DescendantTracker(process.toHandle())
+        val descendants = ProcessDescendants(process.toHandle())
         var finished = false
         var leftBehind = false
         try {
@@ -125,7 +126,7 @@ class ProcessBuilderHostCommandRunner : HostCommandRunner {
      * when its parent exits can no longer be found afterwards). The first moments are sampled densely because
      * most scripts are short. Returns whether the process exited in time.
      */
-    private fun waitSampling(process: Process, descendants: DescendantTracker, timeoutMs: Long): Boolean {
+    private fun waitSampling(process: Process, descendants: ProcessDescendants, timeoutMs: Long): Boolean {
         val startedNanos = System.nanoTime()
         val deadlineNanos = startedNanos + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         while (true) {
@@ -201,17 +202,4 @@ private class BoundedSink(private val limit: Int) {
 
     @Synchronized
     fun toByteArray(): ByteArray = bytes.toByteArray()
-}
-
-/** Remembers every descendant seen while the command ran, so survivors can be found after their parent exited. */
-private class DescendantTracker(private val root: ProcessHandle) {
-    private val seen = LinkedHashMap<Long, ProcessHandle>()
-
-    fun sample() {
-        runCatching { root.descendants().forEach { seen.putIfAbsent(it.pid(), it) } }
-    }
-
-    fun handles(): List<ProcessHandle> = seen.values.toList()
-
-    fun anyAlive(): Boolean = seen.values.any { it.isAlive }
 }

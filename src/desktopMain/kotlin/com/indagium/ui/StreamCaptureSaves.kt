@@ -16,10 +16,12 @@ import com.indagium.capture.StreamMarkers
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.StreamRecordingEntry
 import com.indagium.capture.TextRecordScanner
+import com.indagium.capture.jsonShapeKnown
 import com.indagium.capture.logcatRowLines
 import com.indagium.capture.parseDescriptor
 import com.indagium.capture.renderCaptureFilename
 import com.indagium.capture.streamCutSupport
+import com.indagium.capture.streamHasHeader
 import com.indagium.capture.streamHeaderLines
 import com.indagium.capture.streamMarkerWindows
 import com.indagium.model.Annotations
@@ -389,6 +391,18 @@ internal fun streamRecordingCutSupport(profile: LogFormatProfile, recording: Fil
         if (recording.isFile && !isDltStorageRecording(recording, recording.length())) StreamCutSupport.ALL_ONLY else StreamCutSupport.PARTIAL
     streamHeaderLines(profile, recording, includeUnterminatedLastLine = !live) == null -> StreamCutSupport.ALL_ONLY
     else -> streamCutSupport(profile, recording)
+}
+
+/**
+ * True while [streamRecordingCutSupport] of a [live] recording may still change: a DLT recording with too few bytes to classify yet, a
+ * CSV recording whose header row has not been written yet, or a JSON Lines recording with nothing but whitespace yet (it may still turn
+ * out to be one root array). A view showing the cut choices reads them again until this is false.
+ */
+internal fun streamCutSupportProvisional(profile: LogFormatProfile, recording: File, live: Boolean): Boolean = live && when {
+    profile.engine == LogFormatEngine.DLT -> !recording.isFile || recording.length() < CONTENT_SNIFF_BYTES
+    streamHasHeader(profile) -> streamHeaderLines(profile, recording, includeUnterminatedLastLine = false) == 0
+    profile.engine == LogFormatEngine.JSON_LINES -> !jsonShapeKnown(recording)
+    else -> false
 }
 
 /**

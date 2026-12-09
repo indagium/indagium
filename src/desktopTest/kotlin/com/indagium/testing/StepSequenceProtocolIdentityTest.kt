@@ -1,5 +1,8 @@
 package com.indagium.testing
 
+import com.indagium.testing.device.LaneCapability
+import com.indagium.testing.device.LaneDevice
+import com.indagium.testing.device.StreamLaneGuidance
 import com.indagium.testing.model.EvidenceFlags
 import com.indagium.testing.model.LaneToolCall
 import com.indagium.testing.model.ManualCompletion
@@ -9,6 +12,7 @@ import com.indagium.testing.model.StepCheck
 import com.indagium.testing.model.StepKind
 import com.indagium.testing.model.StepResult
 import com.indagium.testing.model.StepStatus
+import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.newCheckId
 import com.indagium.testing.run.PauseDecision
 import com.indagium.testing.run.PausedStep
@@ -206,16 +210,83 @@ class StepSequenceProtocolIdentityTest {
         }
     }
 
+    @Test
+    fun aTimedOutStreamActionFinishesItsCleanupBeforeTheRetryTakesItsLogMarker() = runBlocking {
+        val listener = HoldingSequenceListener("none")
+        val clock = AtomicLong()
+        var device: FakeLaneDevice? = null
+        val guidance = StreamLaneGuidance(StreamTargetKind.SCRIPT, "Bench", null, setOf(LaneCapability.TAP), emptyList())
+        val fixture = sequenceFixture(
+            listOf(step("Tap", timeoutMs = 60_000)),
+            listener,
+            clock,
+            stepRetriesOverride = 1,
+            laneDevice = { directory ->
+                FakeLaneDevice(directory, setOf(LaneCapability.TAP, LaneCapability.SCREEN), streamGuidance = guidance, hangingTapCleanupMs = 300L)
+                    .also { device = it }
+            },
+        )
+        try {
+            fixture.sequence.begin(0)
+            val gateway = fixture.sequence.gateway(runEpoch = null)
+            val tap = async(Dispatchers.Default) { gateway.executeSuspending("tap", mapOf("x" to 1, "y" to 1)) }
+            kotlinx.coroutines.delay(300)
+            val fake = requireNotNull(device)
+            fake.timeline.clear()
+
+            clock.set(60_001L * NANOS_PER_MILLI)
+            assertTrue(fixture.sequence.checkTimeout())
+            withTimeout(PROTOCOL_WAIT_MS) { tap.await() }
+            // The retry's evidence window starts only once the timed-out tap stopped acting on the target.
+            assertEquals(listOf("tap cleaned up", "marker"), fake.timeline.take(2), fake.timeline.toString())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun aRetryRightAfterAPausedTimeoutWaitsForTheOldActionsCleanup() = runBlocking {
+        val listener = HoldingSequenceListener("none", decision = PauseDecision.RETRY)
+        val clock = AtomicLong()
+        var device: FakeLaneDevice? = null
+        val guidance = StreamLaneGuidance(StreamTargetKind.SCRIPT, "Bench", null, setOf(LaneCapability.TAP), emptyList())
+        val fixture = sequenceFixture(
+            listOf(step("Tap", timeoutMs = 60_000, onFailure = OnFailure.PAUSE_FOR_USER)),
+            listener,
+            clock,
+            laneDevice = { directory ->
+                FakeLaneDevice(directory, setOf(LaneCapability.TAP, LaneCapability.SCREEN), streamGuidance = guidance, hangingTapCleanupMs = 300L)
+                    .also { device = it }
+            },
+        )
+        try {
+            fixture.sequence.begin(0)
+            val gateway = fixture.sequence.gateway(runEpoch = null)
+            val tap = async(Dispatchers.Default) { gateway.executeSuspending("tap", mapOf("x" to 1, "y" to 1)) }
+            kotlinx.coroutines.delay(300)
+            val fake = requireNotNull(device)
+            fake.timeline.clear()
+
+            clock.set(60_001L * NANOS_PER_MILLI)
+            // The user answers Retry at once; the old tap is still cleaning up.
+            assertTrue(fixture.sequence.checkTimeout())
+            withTimeout(PROTOCOL_WAIT_MS) { tap.await() }
+            assertEquals(listOf("tap cleaned up", "marker"), fake.timeline.take(2), fake.timeline.toString())
+        } finally {
+            fixture.close()
+        }
+    }
+
     private suspend fun sequenceFixture(
         steps: List<com.indagium.testing.model.TestStep>,
         listener: HoldingSequenceListener,
         clock: AtomicLong,
         scripts: List<com.indagium.testing.model.TestScript> = emptyList(),
         stepRetriesOverride: Int? = null,
+        laneDevice: ((File) -> LaneDevice)? = null,
     ): SequenceFixture {
         val directory = createTempDirectory("step-sequence-protocol").toFile()
-        val adb = ScriptedAdbRunner()
-        val session = openFixtureSession(adb, directory)
+        val session = laneDevice?.invoke(directory) ?: openFixtureSession(ScriptedAdbRunner(), directory)
         val sequence = StepSequence(
             SequenceEnv(
                 session = session,
@@ -245,7 +316,7 @@ class StepSequenceProtocolIdentityTest {
 
     private class SequenceFixture(
         val sequence: StepSequence,
-        private val session: com.indagium.testing.device.TestDeviceSession,
+        private val session: LaneDevice,
         private val directory: File,
     ) {
         suspend fun close() {
@@ -255,7 +326,10 @@ class StepSequenceProtocolIdentityTest {
         }
     }
 
-    private class HoldingSequenceListener(private val heldTool: String) : SequenceListener {
+    private class HoldingSequenceListener(
+        private val heldTool: String,
+        private val decision: PauseDecision = PauseDecision.CONTINUE,
+    ) : SequenceListener {
         private val held = AtomicBoolean()
         private val admitted = CountDownLatch(1)
         private val release = CountDownLatch(1)
@@ -271,7 +345,7 @@ class StepSequenceProtocolIdentityTest {
             }
         }
 
-        override suspend fun awaitUser(paused: PausedStep): PauseDecision = PauseDecision.CONTINUE
+        override suspend fun awaitUser(paused: PausedStep): PauseDecision = decision
 
         suspend fun awaitAdmission() {
             assertTrue(

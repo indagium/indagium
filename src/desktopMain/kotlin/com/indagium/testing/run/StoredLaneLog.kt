@@ -3,6 +3,7 @@ package com.indagium.testing.run
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.testing.device.LaneLogSource
 import com.indagium.testing.device.LogcatLaneLogSource
+import com.indagium.testing.device.UnreadableLaneLogException
 import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.device.streamLaneLogSource
 import com.indagium.testing.model.LaneResult
@@ -39,7 +40,14 @@ internal fun storedStreamLogSource(recording: File): LaneLogSource? {
  * The text of the rows between byte offsets [start] and [end] of [source], at most about [maxBytes] of it. The END is kept (a failure is at
  * the end) and a cut says so. Null when there is no range or no row in it.
  */
-internal fun storedLogRangeTail(source: LaneLogSource, start: Long?, end: Long?, maxBytes: Int): String? {
+internal fun storedLogRangeTail(source: LaneLogSource, start: Long?, end: Long?, maxBytes: Int): String? = try {
+    readStoredLogRangeTail(source, start, end, maxBytes)
+} catch (_: UnreadableLaneLogException) {
+    // An excerpt only adds to what it is part of (an issue draft): a log whose rows cannot be told apart has none.
+    null
+}
+
+private fun readStoredLogRangeTail(source: LaneLogSource, start: Long?, end: Long?, maxBytes: Int): String? {
     if (start == null || end == null || end <= start || !source.isAvailable) return null
     val upper = minOf(end, source.length())
     val lines = ArrayDeque<String>()

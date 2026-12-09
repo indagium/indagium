@@ -2032,7 +2032,12 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
         } finally {
             awaitingUser = false
         }
-        return mutex.withLock {
+        // A Retry or Continue right after a timeout: the old attempt's device action (already made stale) finishes its cleanup first.
+        return afterStreamMutationsSettled(evaluation, staleFirst = false) { decideAfterPause(evaluation, decision) }
+    }
+
+    private suspend fun decideAfterPause(evaluation: Evaluation, decision: PauseDecision): Flow =
+        mutex.withLock {
             if (!isCurrentLocked(evaluation)) return@withLock Flow.End
             when (decision) {
                 PauseDecision.RETRY -> {
@@ -2059,7 +2064,6 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
                 }
             }
         }
-    }
 
     /** Keeps each failed attempt in the saved lane transcript, with bounded references instead of nested StepResult copies. */
     private fun StepResult.toAttemptRecord(number: Int, retryReason: String): StepAttemptRecord = StepAttemptRecord(
@@ -2309,7 +2313,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
         val step = evaluation.step
         if (canRetryStep(evaluation, timeout = true)) {
             return withContext(NonCancellable) {
-                mutex.withLock {
+                afterStreamMutationsSettled(evaluation) { mutex.withLock {
                     if (!isCurrentLocked(evaluation)) return@withLock Flow.End
                     // Stale the timed-out agent before reopening the step for its fresh attempt.
                     epoch.incrementAndGet()
@@ -2317,7 +2321,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
                     events.trySend(SequenceEvent.TimedOut())
                     events.trySend(SequenceEvent.Moved(index))
                     retried
-                }
+                } }
             }
         }
         if (evaluation.status != StepStatus.PASS && step.onFailure == OnFailure.PAUSE_FOR_USER) {
@@ -2336,7 +2340,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
             return flow
         }
         return withContext(NonCancellable) {
-            mutex.withLock {
+            afterStreamMutationsSettled(evaluation) { mutex.withLock {
                 if (!isCurrentLocked(evaluation)) return@withLock Flow.End
                 val requested = if (evaluation.status == StepStatus.PASS) Flow.Next(index + 1) else when (step.onFailure) {
                     OnFailure.PAUSE_FOR_USER -> error("Pause policy is handled above")
@@ -2358,7 +2362,32 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
                     Flow.End -> Unit
                 }
                 settled
-            }
+            } }
+        }
+    }
+
+    /**
+     * Runs [block] once no device action of the timed-out [evaluation] is still running, on a stream lane: the next attempt's evidence
+     * window (its log marker, its first screenshot) must not start while the old action still acts on the target, and killing its process
+     * (a control or reset script) takes a moment. The attempt is made stale first, so an action still running sees it ended and stops; an
+     * action holds [deviceMutationLock] until its cleanup is done, and [block] runs holding it, at most [STREAM_MUTATION_SETTLE_MS] later
+     * (a script tool that runs to its own end is not waited for longer). An Android lane runs [block] at once, as before. [staleFirst]
+     * false is for a caller that has already made the attempt stale (a paused timeout).
+     */
+    private suspend fun <T> afterStreamMutationsSettled(evaluation: Evaluation, staleFirst: Boolean = true, block: suspend () -> T): T {
+        if (env.session.streamGuidance == null) return block()
+        if (staleFirst) mutex.withLock { if (isCurrentLocked(evaluation)) epoch.incrementAndGet() }
+        // Set right after lock() returns, with no suspension between: the timeout may still win after that (withTimeoutOrNull then
+        // answers null), and the lock must be released all the same.
+        var locked = false
+        withTimeoutOrNull(STREAM_MUTATION_SETTLE_MS) {
+            deviceMutationLock.lock()
+            locked = true
+        }
+        try {
+            return block()
+        } finally {
+            if (locked) deviceMutationLock.unlock()
         }
     }
 
@@ -2418,6 +2447,9 @@ private val DEADLINE_BOUND_TOOLS = setOf("perform_input_sequence", "wait_for_ui"
 private val STREAM_DEVICE_ACTIONS = setOf(RESET_TARGET_TOOL, "tap", "swipe", "press_key", "input_text")
 
 private const val ATTEMPT_WATCH_MS = 100L
+
+// How long a timed-out stream attempt's device action is given to finish its cleanup before the next attempt starts anyway.
+private const val STREAM_MUTATION_SETTLE_MS = 10_000L
 
 /** What a tool bound to its attempt returns when the attempt ended before it did. */
 private val ATTEMPT_ENDED_RESULT =

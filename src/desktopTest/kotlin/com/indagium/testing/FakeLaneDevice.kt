@@ -23,6 +23,10 @@ import com.indagium.testing.device.SessionScreenshot
 import com.indagium.testing.device.StreamLaneGuidance
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -63,7 +67,12 @@ internal class FakeLaneDevice(
     private val readsLog: Boolean = false,
     /** Non-null makes it a DLT or script lane, as [com.indagium.ui.StreamLaneSession] is. */
     override val streamGuidance: StreamLaneGuidance? = null,
+    /** Non-null: a tap never ends on its own, and once cancelled takes this long to clean up (a control script being killed). */
+    private val hangingTapCleanupMs: Long? = null,
 ) : LaneDevice {
+    /** Tap cleanups and log markers in the order they happened: a test checks no marker is taken while a tap still cleans up. */
+    val timeline = CopyOnWriteArrayList<String>()
+
     private val file = File(File(laneDir, LANE_CAPTURE_DIRECTORY), "fake.log").also {
         it.parentFile.mkdirs()
         it.writeText("")
@@ -97,6 +106,14 @@ internal class FakeLaneDevice(
 
     override suspend fun tap(x: Int, y: Int): GestureResult {
         calls += "tap"
+        hangingTapCleanupMs?.let { cleanupMs ->
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { delay(cleanupMs) }
+                timeline += "tap cleaned up"
+            }
+        }
         return GestureResult(listOf(x, y), listOf(x, y))
     }
 
@@ -114,7 +131,7 @@ internal class FakeLaneDevice(
         calls += "inputText"
     }
 
-    override suspend fun logMarker(): Long = file.length()
+    override suspend fun logMarker(): Long = file.length().also { timeline += "marker" }
 
     override suspend fun readLogSince(offset: Long, limit: Int, tag: String?, regex: String?): LogRead {
         calls += "readLogSince"

@@ -12,6 +12,7 @@ import com.indagium.model.LogLevel
 import com.indagium.model.LogRecordMetadata
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -236,6 +237,54 @@ class StreamSnapshotPlanTest {
         val logcatRows = listOf(row(1, null), row(2, null))
         assertEquals(StreamSelectionState.NEEDS_SOURCE_LINES, streamSelectionState(logcatRows, setOf(1), dlt = false))
         assertTrue(streamSelectedRows(rows, emptySet(), dlt = false).firstLine == null)
+    }
+
+    @Test
+    fun aSelectedRawRowAmongTheHeaderLinesAddsNothingToTheSelection() {
+        fun row(id: Int, line: Long) = LogEntry(id, "", LogLevel.I, "T", "m$id", recordMetadata = LogRecordMetadata(sourceStartLine = line))
+        // Line 1 is a raw row the parser keeps before the CSV header on line 2; the records start on lines 3 and 4.
+        val rows = listOf(row(1, 1), row(2, 3), row(3, 4))
+
+        val selected = streamSelectedRows(rows, setOf(1, 3), dlt = false, firstRecordLine = 3L)
+
+        // Every cut starts with the header lines anyway: the selection is the data row, which maps to a record.
+        assertEquals(4L, selected.firstLine)
+        assertEquals(4L, selected.lastLine)
+        assertNull(streamSelectedRows(rows, setOf(1), dlt = false, firstRecordLine = 3L).firstLine, "the raw row alone selects no record")
+    }
+
+    @Test
+    fun aSelectionOfOnlyHeaderLinesOffersNothingToSave() {
+        fun row(id: Int, line: Long) = LogEntry(id, "", LogLevel.I, "T", "m$id", recordMetadata = LogRecordMetadata(sourceStartLine = line))
+        // Line 1 is a raw row before the CSV header on line 2: the records start on line 3.
+        val rows = listOf(row(1, 1), row(2, 3))
+
+        assertEquals(StreamSelectionState.NOTHING_SELECTED, streamSelectionState(rows, setOf(1), dlt = false, firstRecordLine = 3L))
+        assertEquals(StreamSelectionState.AVAILABLE, streamSelectionState(rows, setOf(1, 2), dlt = false, firstRecordLine = 3L))
+    }
+
+    @Test
+    fun thePopoverMeasuresPlayheadRangesFromTheOpenVideosPosition() {
+        // A stopped ten-minute recording whose video starts with it, played to minute 2.
+        val options = StreamSnapshotOptions(
+            manifest = manifest(ended = STARTED + 10 * MINUTE, videoStart = STARTED), live = false, cutSupport = StreamCutSupport.PARTIAL,
+            videoAvailable = true, videoIsMp4 = false, videoPossible = true, dlt = false, endEpochMs = STARTED + 10 * MINUTE,
+        )
+        val form = StreamSnapshotForm().apply {
+            range = SnapshotRangeChoice.AROUND_PLAYHEAD
+            beforeMinutesText = "0"
+            afterMinutesText = "3"
+        }
+        val playhead = streamPlayheadElapsedMs(options, playheadVideoMs = 2 * 60_000L)
+        val duration = streamDurationMs(options)
+
+        assertEquals(2 * 60_000L, playhead)
+        // Forward only from the playhead: valid there, though it would start at the end were the playhead taken at the end.
+        assertTrue(streamWindowValid(form, duration, playhead))
+        assertEquals(2 * 60_000L to 5 * 60_000L, streamWindowBounds(form, duration, playhead))
+        assertFalse(streamWindowValid(form, duration, duration))
+        // Without an open video the playhead is the end, as the save takes it.
+        assertEquals(duration, streamPlayheadElapsedMs(options, playheadVideoMs = null))
     }
 
     @Test

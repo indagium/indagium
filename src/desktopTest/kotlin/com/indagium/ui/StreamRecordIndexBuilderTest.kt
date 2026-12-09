@@ -24,7 +24,9 @@ import java.io.File
 import java.time.Instant
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private const val BASE_EPOCH_MS = 1_700_000_000_000L
 
@@ -157,6 +159,33 @@ class StreamRecordIndexBuilderTest {
         assertEquals(StreamCutSupport.PARTIAL, index.cutSupport)
         assertEquals(StreamCutSupport.PARTIAL, streamRecordingCutSupport(dlt, storage))
         assertEquals(2, index.size)
+    }
+
+    @Test
+    fun theCutChoicesOfALiveRecordAreProvisionalUntilItsFormatCanBeTold() {
+        val csv = LogFormatProfile(
+            id = "provisional-csv", name = "CSV", engine = LogFormatEngine.CSV, hasHeader = true,
+            fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+        )
+        // No header row yet: what it can be cut to is not known.
+        val early = File(files.root, "early.csv").apply { writeText("\n") }
+        assertTrue(streamCutSupportProvisional(csv, early, live = true))
+        early.writeText("\ntime,message\n1,first\n")
+        assertFalse(streamCutSupportProvisional(csv, early, live = true))
+        // Too few DLT bytes to tell storage frames from text.
+        val tiny = File(files.root, "tiny.dlt").apply { writeBytes(byteArrayOf(0x44)) }
+        assertTrue(streamCutSupportProvisional(dlt, tiny, live = true))
+        // A stopped recording never changes.
+        assertFalse(streamCutSupportProvisional(dlt, tiny, live = false))
+        assertFalse(streamCutSupportProvisional(plain, early, live = true))
+        // JSON Lines with only whitespace so far may still turn out to be one root array (saved whole only).
+        val json = LogFormatProfile(id = "provisional-json", name = "JSON", engine = LogFormatEngine.JSON_LINES)
+        val blank = File(files.root, "blank.json").apply { writeText("  \n") }
+        assertTrue(streamCutSupportProvisional(json, blank, live = true))
+        assertEquals(StreamCutSupport.PARTIAL, streamRecordingCutSupport(json, blank, live = true))
+        blank.writeText("  \n[{\"message\":\"a\"}")
+        assertFalse(streamCutSupportProvisional(json, blank, live = true))
+        assertEquals(StreamCutSupport.ALL_ONLY, streamRecordingCutSupport(json, blank, live = true))
     }
 
     private fun row(id: Int, startLine: Long, endLine: Long = startLine) = LogEntry(

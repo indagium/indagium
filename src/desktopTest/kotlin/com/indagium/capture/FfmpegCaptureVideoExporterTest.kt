@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 private const val TEST_FRAME_RATE = 10.0
 private const val TEST_SAMPLE_RATE = 8_000
 private const val TEST_FRAME_COUNT = 40
-private const val TEST_SAMPLES_PER_FRAME = TEST_SAMPLE_RATE / TEST_FRAME_RATE.toInt()
+private const val COVERING_AUDIO_SAMPLE_RATE = 48_000
 private const val TRAILER_STRIP_BYTES = 4_096
 private const val NEAR_KEYFRAME_FRAME_BUDGET = 300
 private const val MP4_FASTSTART_SCAN_BYTES = 4_096
@@ -368,6 +368,123 @@ class FfmpegCaptureVideoExporterTest {
         }
     }
 
+    @Test
+    fun aCoveringExportStartsAtTheFrameOnScreenAtTheRequestedStart() {
+        val source = syntheticCapture(gopSize = TEST_FRAME_COUNT, sparseKeyframes = true, withAudio = false)
+        val destination = tempFile("covering-exact-start", ".mkv")
+
+        // 2 050 falls inside the frame shown from 2 000 to 2 100, far after the only keyframe: the re-encoded clip starts with it.
+        val clip = FfmpegCaptureVideoExporter().exportCovering(source, destination, 2_050, 3_500, final = true)
+
+        assertEquals(2_000L, clip.actualStartMs, "the frame on screen at the requested start is in the clip")
+    }
+
+    @Test
+    fun everyVideoPacketOfACutDecodesWhenItEndsAmongBFrames() {
+        val source = syntheticCapture(gopSize = TEST_FRAME_COUNT, sparseKeyframes = true, withAudio = false, bFrames = 2)
+        for (covering in listOf(false, true)) {
+            for (endMs in 1_950L..2_350L step 100L) {
+                val destination = tempFile("bframes", ".mkv")
+                val exporter = FfmpegCaptureVideoExporter()
+                val clip = if (covering) {
+                    exporter.exportCovering(source, destination, 0, endMs, final = true)
+                } else {
+                    exporter.export(source, destination, 0, endMs)
+                }
+                var packets = 0
+                FFmpegFrameGrabber(destination).use { grabber ->
+                    grabber.start()
+                    while (true) {
+                        val packet = grabber.grabPacket() ?: break
+                        if (packet.stream_index() == grabber.videoStream) packets++
+                    }
+                }
+                var frames = 0
+                var lastUs = -1L
+                FFmpegFrameGrabber(destination).use { grabber ->
+                    grabber.start()
+                    while (true) {
+                        val frame = grabber.grabImage() ?: break
+                        frames++
+                        lastUs = maxOf(lastUs, frame.timestamp)
+                    }
+                }
+                assertEquals(packets, frames, "every packet of the cut decodes (covering=$covering, end=$endMs, $clip)")
+                assertTrue(lastUs / 1_000 + 100 >= clip.coveredEndMs - clip.actualStartMs, "the clip shows video to its covered end: $clip, last $lastUs")
+            }
+        }
+    }
+
+    @Test
+    fun aReencodedCutOfALongLastFrameHoldsThatFrameToTheEndItReports() {
+        // Frames every 100 ms up to 1 900, whose frame then stays on screen for 3 s (a screen that did not change): no frame until 4 900.
+        val source = longLastFrameCapture(lastFrameMs = 1_900, lastFrameDurationMs = 3_000)
+        val destination = tempFile("long-last-frame", ".mkv")
+
+        // Far after the only keyframe: the exact-start re-encode path.
+        val clip = FfmpegCaptureVideoExporter().exportCovering(source, destination, 2_050, 2_600, final = true)
+
+        assertEquals(1_900L, clip.actualStartMs, "the clip starts with the frame on screen at 2 050")
+        assertTrue(clip.coveredEndMs >= 2_600, "the frame on screen covers the window: $clip")
+        var lastUs = -1L
+        var frames = 0
+        FFmpegFrameGrabber(destination).use { grabber ->
+            grabber.start()
+            while (true) {
+                val frame = grabber.grabImage() ?: break
+                frames++
+                lastUs = maxOf(lastUs, frame.timestamp)
+            }
+        }
+        assertTrue(frames >= 2, "the long frame is written again near the end it reports: $frames frames")
+        assertTrue(lastUs / 1_000 + 100 >= clip.coveredEndMs - clip.actualStartMs, "the clip holds video up to its reported end: $clip, last $lastUs")
+    }
+
+    /** [syntheticCapture]'s sparse-keyframe frames up to [lastFrameMs], remuxed so that frame's packet lasts [lastFrameDurationMs]. */
+    private fun longLastFrameCapture(lastFrameMs: Long, lastFrameDurationMs: Long): File {
+        val base = syntheticCapture(gopSize = TEST_FRAME_COUNT, sparseKeyframes = true, withAudio = false)
+        val output = tempFile("long-last-frame-source", ".mkv")
+        FFmpegFrameGrabber(base).use { grabber ->
+            grabber.start()
+            FFmpegFrameRecorder(output, grabber.imageWidth, grabber.imageHeight, 0).use { recorder ->
+                recorder.format = "matroska"
+                recorder.videoCodec = grabber.videoCodec
+                recorder.start(grabber.formatContext)
+                val timeBase = grabber.formatContext.streams(grabber.videoStream).time_base()
+                val lastTicks = lastFrameMs * timeBase.den() / (1_000L * timeBase.num())
+                while (true) {
+                    val packet = grabber.grabPacket() ?: break
+                    if (packet.pts() > lastTicks) continue
+                    if (packet.pts() == lastTicks) packet.duration(lastFrameDurationMs * timeBase.den() / (1_000L * timeBase.num()))
+                    recorder.recordPacket(packet)
+                }
+            }
+        }
+        return output
+    }
+
+    @Test
+    fun aCoveringExportKeepsOnlyAudioHeardWhollyInsideTheRequestedWindow() {
+        // At 48 kHz each PCM audio packet lasts 8 192 samples (about 171 ms): they start at about 853, 1 024, 1 195, 1 365, 1 536 ms...
+        val source = syntheticCapture(sampleRate = COVERING_AUDIO_SAMPLE_RATE)
+        val destination = tempFile("covering-audio", ".mkv")
+
+        val clip = FfmpegCaptureVideoExporter().exportCovering(source, destination, 1_000, 1_700, final = true)
+
+        assertEquals(1_000L, clip.actualStartMs, "a keyframe on every frame: the clip starts at the window")
+        val audioStartsUs = mutableListOf<Long>()
+        FFmpegFrameGrabber(destination).use { grabber ->
+            grabber.start()
+            while (true) {
+                val samples = grabber.grabSamples() ?: break
+                audioStartsUs += samples.timestamp
+            }
+        }
+        // The packets across 1 000 (from 853) and across 1 700 (from 1 536) would carry sound from outside the window: left out.
+        assertEquals(3, audioStartsUs.size, "only 1 024, 1 195 and 1 365: $audioStartsUs")
+        assertTrue(audioStartsUs.all { it >= 0L && it + 170_000L <= 700_000L }, "every packet lies inside the window: $audioStartsUs")
+    }
+
     private fun syntheticCapture(
         videoStartOffsetUs: Long = 0L,
         gopSize: Int = TEST_FRAME_RATE.toInt(),
@@ -382,6 +499,9 @@ class FfmpegCaptureVideoExporterTest {
         sparseKeyframes: Boolean = false,
         frameCount: Int = TEST_FRAME_COUNT,
         withAudio: Boolean = true,
+        sampleRate: Int = TEST_SAMPLE_RATE,
+        // B-frames between the reference frames: a frame shown before a reference frame decoded ahead of it.
+        bFrames: Int = 0,
     ): File {
         val output = tempFile("synthetic-capture", ".mkv")
         val width = 64
@@ -394,12 +514,13 @@ class FfmpegCaptureVideoExporterTest {
             videoCodec = AV_CODEC_ID_MPEG4
             videoBitrate = 300_000
             if (withAudio) {
-                sampleRate = TEST_SAMPLE_RATE
+                this.sampleRate = sampleRate
                 audioCodec = AV_CODEC_ID_PCM_S16LE
             }
             setDisplayRotation(90.0)
             setVideoMetadata("capture-test", "orientation-and-audio")
             if (sparseKeyframes) setVideoOption("sc_threshold", "1000000000")
+            if (bFrames > 0) setVideoOption("bf", bFrames.toString())
         }
         try {
             recorder.start()
@@ -421,11 +542,12 @@ class FfmpegCaptureVideoExporterTest {
                 pixels.flip()
                 recorder.recordImage(width, height, 8, 3, width * 3, AV_PIX_FMT_BGR24, pixels)
                 if (withAudio) {
-                    val samples = ShortArray(TEST_SAMPLES_PER_FRAME) { sampleIndex ->
-                        val position = frameIndex * TEST_SAMPLES_PER_FRAME + sampleIndex
-                        (sin(position * 2.0 * Math.PI * 440.0 / TEST_SAMPLE_RATE) * Short.MAX_VALUE / 8).toInt().toShort()
+                    val samplesPerFrame = sampleRate / TEST_FRAME_RATE.toInt()
+                    val samples = ShortArray(samplesPerFrame) { sampleIndex ->
+                        val position = frameIndex * samplesPerFrame + sampleIndex
+                        (sin(position * 2.0 * Math.PI * 440.0 / sampleRate) * Short.MAX_VALUE / 8).toInt().toShort()
                     }
-                    recorder.recordSamples(TEST_SAMPLE_RATE, 1, ShortBuffer.wrap(samples))
+                    recorder.recordSamples(sampleRate, 1, ShortBuffer.wrap(samples))
                 }
             }
             recorder.stop()

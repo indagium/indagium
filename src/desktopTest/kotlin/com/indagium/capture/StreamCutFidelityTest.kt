@@ -109,6 +109,22 @@ class StreamCutFidelityTest {
     }
 
     @Test
+    fun theSpanOfACutReachesALaterReceiptOfARecordWhoseLastLineHasNoneYet() {
+        // Record 1 is lines 2..4: line 3 arrived 700 ms after line 2, line 4 has no receipt yet (the capture is still writing it).
+        val index = StreamRecordIndex.of(
+            listOf(StreamRecord(0, 10, BASE_EPOCH_MS + 100, 1), StreamRecord(10, 40, BASE_EPOCH_MS + 200, 2)),
+            lastLine = 4,
+        )
+        val receipts = File(files.root, "partial.line-timing").apply {
+            writeBytes(streamLineTimingBytes(1L to BASE_EPOCH_MS + 100, 2L to BASE_EPOCH_MS + 200, 3L to BASE_EPOCH_MS + 900))
+        }
+
+        val span = index.spanOf(0..1, ScriptLogReceiptTiming.read(receipts))
+
+        assertEquals(BASE_EPOCH_MS + 900, span.endEpochMs, "the clip reaches line 3, whose time the cut's timing keeps")
+    }
+
+    @Test
     fun anEmptyFileReadAsDltIsAnEmptyDltLog() {
         val dlt = BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.DLT }
 

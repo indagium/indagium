@@ -20,6 +20,7 @@ import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.label
 import com.indagium.testing.model.targetKey
 import com.indagium.testing.run.rerunConfig
+import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.run.streamTargetCatalog
 import com.indagium.testing.script.ScriptArgsResult
 import com.indagium.testing.script.scriptArgsFromToolValues
@@ -35,6 +36,9 @@ import com.indagium.ui.ExternalActionDetails
 private const val MAX_SCRIPTS_SHOWN = 12
 private const val MAX_SCRIPT_COMMAND_CHARS = 300
 private const val MAX_CASE_NAMES_SHOWN = 12
+private const val CARD_SNAPSHOT_TRIES = 3
+internal const val SCRIPTS_CHANGED_WHILE_DESCRIBED =
+    "The capture scripts kept changing while the approval was prepared; nothing was started. Try again once they are saved."
 internal const val DECLINED_RUN_MESSAGE = "The user declined to start this test run, or did not answer in time; nothing was started."
 private const val DECLINED_LANE_SCRIPT_MESSAGE = "The user declined to run this script, or did not answer in time; nothing was run."
 private const val DECLINED_LANE_RESET_MESSAGE = "The user declined to reset the target, or did not answer in time; nothing was run."
@@ -199,6 +203,27 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
         allowLabel = "Start run",
         declinedMessage = DECLINED_RUN_MESSAGE,
     )
+}
+
+/** An approval card ([details], null when the call would be refused anyway) and the capture-script fingerprints of the settings it showed. */
+internal class FingerprintedCard(val details: ExternalActionDetails?, val fingerprints: Map<String, String>)
+
+/**
+ * Describes a call with [describe] and fingerprints the capture scripts of the same [settings]: the fingerprints are taken before and
+ * after, and the card is described again when a script changed meanwhile (describing a re-run reads the run from disk first, so an edit
+ * can land in between). The run is then bound to the scripts its card showed, never to ones read a moment earlier. Null when they kept
+ * changing.
+ */
+internal suspend fun describeWithStableScripts(
+    settings: () -> AppSettings,
+    describe: suspend () -> ExternalActionDetails?,
+): FingerprintedCard? {
+    repeat(CARD_SNAPSHOT_TRIES) {
+        val before = streamScriptFingerprints(settings())
+        val details = describe()
+        if (streamScriptFingerprints(settings()) == before) return FingerprintedCard(details, before)
+    }
+    return null
 }
 
 /** The case, step and lane of a re-run an external client asks for, as far as the library still has them. */

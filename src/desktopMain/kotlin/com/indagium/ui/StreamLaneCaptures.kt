@@ -156,8 +156,8 @@ internal class StreamLaneCapture(
     override val diagnostics: List<String>
         get() = buildList {
             app.liveStreamControl(handle.tabId)?.let { control ->
-                control.error?.let { add("Control script: $it") }
-                control.lastError?.let { add("Control script: $it") }
+                control.shownError?.let { add("Control script: $it") }
+                control.shownLastError?.let { add("Control script: $it") }
             }
             app.liveStreamVideo(handle.tabId)?.problem?.let { add("Video script: $it") }
             if (handle.hasStoppedRecording) handle.endReason?.let { add("Capture: $it") }

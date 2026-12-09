@@ -40,11 +40,14 @@ import androidx.compose.ui.window.PopupProperties
 import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCutSupport
+import com.indagium.capture.streamHasHeader
+import com.indagium.capture.streamHeaderLines
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogTab
 import com.indagium.utils.logFormatProfileFromJson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -54,6 +57,7 @@ private const val MAX_FIELD_DIGITS = 4
 private const val CLOCK_FIELD_LENGTH = 8
 private const val ROWS_SCANNED_FOR_SOURCE_LINES = 32
 private const val POPOVER_MARGIN_DP = 8
+private const val PROVISIONAL_OPTIONS_POLL_MS = 1_000L
 
 /** What the popover needs from disk, read off the UI thread: the manifest as it is now, and what the recording can be cut to. */
 internal class StreamSnapshotOptions(
@@ -72,6 +76,10 @@ internal class StreamSnapshotOptions(
     val dlt: Boolean,
     /** The recording's end: the manifest's, else its file's last write; null while live (it is "now"). */
     val endEpochMs: Long?,
+    /** [cutSupport] may still change (see [streamCutSupportProvisional]): the popover reads the options again until it is settled. */
+    val provisional: Boolean = false,
+    /** The first source line after the header lines (a CSV header and raw rows before it): rows before it are in every cut anyway. */
+    val firstRecordLine: Long = 1L,
 )
 
 /** Reads [StreamSnapshotOptions] for [tab]; null for a tab without a readable manifest or profile. Blocks on disk: run it on IO. */
@@ -90,14 +98,21 @@ internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnap
         videoPossible = video != null,
         dlt = profile.engine == LogFormatEngine.DLT,
         endEpochMs = if (live) null else manifest.endedEpochMs ?: recording.lastModified(),
+        provisional = streamCutSupportProvisional(profile, recording, live),
+        firstRecordLine = if (streamHasHeader(profile)) (streamHeaderLines(profile, recording, includeUnterminatedLastLine = !live) ?: 0) + 1L else 1L,
     )
 }
 
 /** Whether "Current selection" can be saved, and if not, why. */
 internal enum class StreamSelectionState { AVAILABLE, NOTHING_SELECTED, NEEDS_SOURCE_LINES }
 
-internal fun streamSelectionState(rows: List<LogEntry>, selected: Set<Int>, dlt: Boolean): StreamSelectionState {
-    val available = if (dlt) anyDltFrameSelected(rows, selected) else streamSelectedRows(rows, selected, dlt = false).firstLine != null
+/** [firstRecordLine]: rows before it (the header lines, see [StreamSnapshotOptions.firstRecordLine]) select no record, as the save reads them. */
+internal fun streamSelectionState(rows: List<LogEntry>, selected: Set<Int>, dlt: Boolean, firstRecordLine: Long = 1L): StreamSelectionState {
+    val available = if (dlt) {
+        anyDltFrameSelected(rows, selected)
+    } else {
+        streamSelectedRows(rows, selected, dlt = false, firstRecordLine = firstRecordLine).firstLine != null
+    }
     return when {
         available -> StreamSelectionState.AVAILABLE
         !dlt && rows.isNotEmpty() && rows.take(ROWS_SCANNED_FOR_SOURCE_LINES).none { it.sourceStartLine != null } ->
@@ -176,13 +191,21 @@ internal fun StreamSnapshotPopover(
     onDismiss: () -> Unit,
     onReturnFocus: () -> Unit,
 ) {
-    val options by produceState<StreamSnapshotOptions?>(null, tab.id, tab.tailing, state.captureExportBusy) {
-        value = withContext(Dispatchers.IO) { loadStreamSnapshotOptions(state, tab) }
+    // Read again when the tab's format is detected (it pins a new profile), and while the recording is too new to say what it can be cut
+    // to: the choices never offer a cut the save would refuse.
+    val options by produceState<StreamSnapshotOptions?>(null, tab.id, tab.tailing, state.captureExportBusy, tab.logFormatProfileSnapshot) {
+        while (true) {
+            val loaded = withContext(Dispatchers.IO) { loadStreamSnapshotOptions(state, tab) }
+            value = loaded
+            // A live recording whose manifest cannot be read yet is read again too: its choices are not known yet either.
+            if (if (loaded == null) !tab.tailing else !loaded.provisional) break
+            delay(PROVISIONAL_OPTIONS_POLL_MS)
+        }
     }
     val form = remember(tab.id) { StreamSnapshotForm() }
     LaunchedEffect(options?.videoAvailable) { form.includeVideo = options?.videoAvailable == true }
-    val selection = remember(tab.id, tab.selected, tab.logData, options?.dlt) {
-        streamSelectionState(tab.logData, tab.selected, options?.dlt == true)
+    val selection = remember(tab.id, tab.selected, tab.logData, options?.dlt, options?.firstRecordLine) {
+        streamSelectionState(tab.logData, tab.selected, options?.dlt == true, options?.firstRecordLine ?: 1L)
     }
     val playhead = tab.attachedVideo != null && options?.manifest?.videoStartEpochMs != null && options?.live == false
     val availability = StreamSnapshotAvailability(options, selection, playhead)
@@ -211,18 +234,20 @@ internal fun StreamSnapshotPopover(
                     onReturnFocus()
                 })
             }
+            // Where the playhead ranges are measured from, as the save measures them: the open video's position, else the end.
+            val playheadMs = streamPlayheadElapsedMs(availability.options, state.existingVideoPositionMs(tab.id))
             Column(
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 StreamRangeSection(form, availability, onReturnFocus)
-                StreamRangeFields(form, availability)
+                StreamRangeFields(form, availability, playheadMs)
                 StreamFormatSection(form, availability.videoPossible, onReturnFocus)
                 StreamVideoSection(form, availability, onReturnFocus)
                 StreamDestinationSection(state, tab, onReturnFocus)
                 state.streamCaptureRecordingOwner(tab)?.let { CaptureExportStatusLine(state, it, onReturnFocus) }
             }
-            StreamSnapshotActions(state, tab, form, availability, onDismiss, onReturnFocus)
+            StreamSnapshotActions(state, tab, form, availability, playheadMs, onDismiss, onReturnFocus)
         }
     }
 }
@@ -310,13 +335,13 @@ private fun streamRangeHints(availability: StreamSnapshotAvailability): List<Str
 }
 
 /** How long the recording is, in ms from its start: now while recording. */
-private fun streamDurationMs(options: StreamSnapshotOptions?): Long {
+internal fun streamDurationMs(options: StreamSnapshotOptions?): Long {
     options ?: return 0L
     return ((options.endEpochMs ?: System.currentTimeMillis()) - options.manifest.startedEpochMs).coerceAtLeast(0L)
 }
 
 @Composable
-private fun StreamRangeFields(form: StreamSnapshotForm, availability: StreamSnapshotAvailability) {
+private fun StreamRangeFields(form: StreamSnapshotForm, availability: StreamSnapshotAvailability, playheadMs: Long) {
     val colors = tc()
     when (form.range) {
         SnapshotRangeChoice.LAST_MINUTES -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -329,16 +354,16 @@ private fun StreamRangeFields(form: StreamSnapshotForm, availability: StreamSnap
             if (form.minutes == 0) AppText("Enter a positive number", color = DANGER_RED, fontSize = 10.sp)
         }
         SnapshotRangeChoice.AROUND_PLAYHEAD, SnapshotRangeChoice.START_TO_PLAYHEAD, SnapshotRangeChoice.EXPLICIT ->
-            StreamWindowFields(form, availability)
+            StreamWindowFields(form, availability, playheadMs)
         else -> Unit
     }
 }
 
 @Composable
-private fun StreamWindowFields(form: StreamSnapshotForm, availability: StreamSnapshotAvailability) {
+private fun StreamWindowFields(form: StreamSnapshotForm, availability: StreamSnapshotAvailability, playheadMs: Long) {
     val colors = tc()
     val duration = streamDurationMs(availability.options)
-    val bounds = streamWindowBounds(form, duration)
+    val bounds = streamWindowBounds(form, duration, playheadMs)
     when (form.range) {
         SnapshotRangeChoice.AROUND_PLAYHEAD -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AppText("Before/after min", color = colors.td, fontSize = 10.sp)
@@ -355,7 +380,7 @@ private fun StreamWindowFields(form: StreamSnapshotForm, availability: StreamSna
             ClockField("End (mm:ss or hh:mm:ss)", form.endText, { form.endText = it }, Modifier.weight(1f).testTag("stream-snapshot-end"))
         }
     }
-    if (!streamWindowValid(form, duration)) {
+    if (!streamWindowValid(form, duration, playheadMs)) {
         AppText("Enter a non-empty range inside the capture duration.", color = DANGER_RED, fontSize = 10.sp)
     }
 }
@@ -376,19 +401,30 @@ private fun ClockField(label: String, value: String, onValue: (String) -> Unit, 
     }
 }
 
-/** The window the form's playhead or explicit choice shows, with the playhead taken at the recording's end; null for other choices. */
-private fun streamWindowBounds(form: StreamSnapshotForm, durationMs: Long): Pair<Long, Long>? {
+/**
+ * Where the save measures the playhead ranges from ([resolveStreamSnapshot]): the open video's position [playheadVideoMs] on a stopped
+ * recording, as elapsed time since its start; else the recording's end.
+ */
+internal fun streamPlayheadElapsedMs(options: StreamSnapshotOptions?, playheadVideoMs: Long?): Long {
+    val duration = streamDurationMs(options)
+    val videoStart = options?.manifest?.videoStartEpochMs
+    if (options == null || options.live || videoStart == null || playheadVideoMs == null) return duration
+    return (videoStart + playheadVideoMs - options.manifest.startedEpochMs).coerceIn(0L, duration)
+}
+
+/** The window the form's playhead or explicit choice shows, measured from [playheadMs]; null for other choices. */
+internal fun streamWindowBounds(form: StreamSnapshotForm, durationMs: Long, playheadMs: Long): Pair<Long, Long>? {
     val choice = form.choice()
     return captureSnapshotExplicitBounds(
-        choice = form.range, durationMs = durationMs, playheadElapsedMs = durationMs,
+        choice = form.range, durationMs = durationMs, playheadElapsedMs = playheadMs,
         beforeMs = choice.beforeMs, afterMs = choice.afterMs, offsetMs = choice.offsetMs,
         explicitStartMs = choice.explicitStartMs, explicitEndMs = choice.explicitEndMs,
     )
 }
 
 /** True for a choice that needs no window, or one whose window is non-empty and starts inside the recording. */
-private fun streamWindowValid(form: StreamSnapshotForm, durationMs: Long): Boolean {
-    val bounds = streamWindowBounds(form, durationMs) ?: return true
+internal fun streamWindowValid(form: StreamSnapshotForm, durationMs: Long, playheadMs: Long): Boolean {
+    val bounds = streamWindowBounds(form, durationMs, playheadMs) ?: return true
     return bounds.first >= 0L && bounds.second > bounds.first && bounds.first < durationMs
 }
 
@@ -492,6 +528,7 @@ private fun StreamSnapshotActions(
     tab: LogTab,
     form: StreamSnapshotForm,
     availability: StreamSnapshotAvailability,
+    playheadMs: Long,
     onDismiss: () -> Unit,
     onReturnFocus: () -> Unit,
 ) {
@@ -499,7 +536,7 @@ private fun StreamSnapshotActions(
     // A recording that can only be saved whole cannot be saved while it is still being written.
     val savableNow = availability.options != null && !(availability.options.live && !availability.partial)
     val canSave = savableNow && availability.enabled(form.range) && !state.captureExportBusy &&
-        (form.range != SnapshotRangeChoice.LAST_MINUTES || form.minutes > 0) && streamWindowValid(form, duration)
+        (form.range != SnapshotRangeChoice.LAST_MINUTES || form.minutes > 0) && streamWindowValid(form, duration, playheadMs)
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

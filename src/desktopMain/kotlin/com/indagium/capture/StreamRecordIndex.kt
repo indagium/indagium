@@ -46,6 +46,16 @@ class StreamRecordIndex internal constructor(
     val cutSupport: StreamCutSupport,
     /** The source lines `[0, headerBytes)` holds: the header lines a cut starts with. */
     val headerLines: Int = 0,
+    /**
+     * The receipt times the records were timed with (a text index of a recording with a `.line-timing` file): an export of this index
+     * times its lines with the same read, never a later one that holds more events.
+     */
+    val timing: ScriptLogReceiptTiming? = null,
+    /**
+     * The records were timed from a read of the receipts ([timing], null when that read found none, an empty file of a capture that has
+     * just started): the export uses that read as it was, not one taken later. False for an index without lines (DLT).
+     */
+    val timingPlanned: Boolean = false,
 ) {
     val size: Int get() = byteStarts.size
 
@@ -210,11 +220,18 @@ internal class StreamRecordBuilder(private val withLines: Boolean) {
         count++
     }
 
-    fun build(headerBytes: Long, indexedBytes: Long, cutSupport: StreamCutSupport, lastLine: Long, headerLines: Int = 0): StreamRecordIndex =
-        StreamRecordIndex(
-            starts.copyOf(count), ends.copyOf(count), times.copyOf(count), lines?.copyOf(count),
-            lastLine, headerBytes, indexedBytes, cutSupport, headerLines,
-        )
+    fun build(
+        headerBytes: Long,
+        indexedBytes: Long,
+        cutSupport: StreamCutSupport,
+        lastLine: Long,
+        headerLines: Int = 0,
+        timing: ScriptLogReceiptTiming? = null,
+        timingPlanned: Boolean = false,
+    ): StreamRecordIndex = StreamRecordIndex(
+        starts.copyOf(count), ends.copyOf(count), times.copyOf(count), lines?.copyOf(count),
+        lastLine, headerBytes, indexedBytes, cutSupport, headerLines, timing, timingPlanned,
+    )
 
     private fun grow() {
         val capacity = starts.size * 2

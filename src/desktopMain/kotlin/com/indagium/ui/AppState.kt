@@ -3749,8 +3749,18 @@ class AppState(
      */
     internal fun acquireLivePreview(tabId: String): LivePreviewLease? {
         val live = liveStreamVideo(tabId)?.takeIf { it.container == CaptureVideoContainer.MKV } ?: return null
-        // A picture taken after the video script exited reads what the file holds and ends: no more is coming.
-        return streamLivePreviews.acquire(tabId, live.file).also { if (live.problemKind == LiveVideoProblemKind.EXITED) it.preview.finish() }
+        return acquireLivePreview(tabId, live.file)
+    }
+
+    /**
+     * A share of [tabId]'s live picture of [file]. A picture taken after the video script exited, or while the capture finishes, reads
+     * what the file holds and ends: no more is coming, so a decoder started then (a Video tile shown again) never waits for growth.
+     */
+    internal fun acquireLivePreview(tabId: String, file: File): LivePreviewLease {
+        val lease = streamLivePreviews.acquire(tabId, file)
+        val live = liveStreamVideo(tabId)
+        if (live == null || live.finishing || live.problemKind == LiveVideoProblemKind.EXITED) lease.preview.finish()
+        return lease
     }
 
     private fun setLiveStreamVideo(tabId: String, update: (LiveStreamVideo?) -> LiveStreamVideo?) {
@@ -6760,6 +6770,9 @@ class AppState(
             return videoBytesSeen
         }
 
+        /** The capture's files beside the video that count toward the session limit: the log [file] and its receipts. */
+        private fun otherCaptureBytes(file: File): Long = file.length() + (receiptWriter?.file?.length() ?: 0L)
+
         /** Live text keeps receipt times for every capture; a video also needs the first output time. */
         private fun needsOutputCallback() = capture.video != null || plan.output == StreamCaptureOutput.LIVE_TEXT
 
@@ -6823,11 +6836,16 @@ class AppState(
                 capture.refreshVideoStart = { refreshVideoStart(recorder, file) }
                 videoStorageMonitor = ioScope.launch {
                     val health = VideoHealth()
+                    var lastVideoBytes = 0L
                     while (isActive && !plan.isStopping()) {
                         if (!recorder.firstFrameReported) refreshVideoStart(recorder, file)
                         checkVideoHealth(recorder, health)
-                        // The session limit is for all of the capture's files together: the log, its receipts and the video.
-                        val reason = recorder.storageLimitMessage(file.length() + (receiptWriter?.file?.length() ?: 0L), plan.limits)
+                        // The session limit is for all of the capture's files together: the log, its receipts and the video. What the
+                        // video wrote since the last look is how much it may write before the next: the capture stops before, not after.
+                        val videoBytes = recorder.file.length()
+                        val growth = videoBytes - lastVideoBytes
+                        lastVideoBytes = videoBytes
+                        val reason = recorder.storageLimitMessage(otherCaptureBytes(file), plan.limits, headroomBytes = growth)
                         if (reason != null) {
                             storageLimit.set(reason)
                             plan.stop()
@@ -7049,7 +7067,9 @@ class AppState(
             val recorder = video ?: return null
             updateStatus { "Finalizing video…" }
             setLiveStreamVideo(capture.tabId) { live -> live?.copy(finishing = true) }
-            return recorder.finish().also {
+            // The script may still write while it finishes: it is stopped once the session limit or the free-space reserve is reached.
+            val overLimit = { recorder.storageLimitMessage(recording?.let(::otherCaptureBytes) ?: 0L, plan.limits) != null }
+            return recorder.finish(overLimit).also {
                 videoMessage = it.message
                 if (it.video == null) AppLogger.warn("capture", it.message)
             }

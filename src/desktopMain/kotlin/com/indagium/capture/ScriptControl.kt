@@ -74,10 +74,25 @@ fun interface ControlCommandRunner {
     suspend fun run(argv: List<String>, workingDirectory: File?, timeoutMs: Long, outputCapBytes: Int): ControlCommandOutcome
 }
 
-/** The outcome of one action: [error] is null on success, else the message to show. [output] is the script's stdout (≤ 64 KB). */
-data class ScriptControlResult(val error: String?, val output: String = "") {
+/** The outcome of one action: [error] is null on success, else Indagium's own message. [output] is the script's stdout (≤ 64 KB).
+ * [errorOutput] is what a failed script wrote about it (its stderr, else stdout): text from the target, kept apart from [error] so an AI
+ * only ever gets it fenced as untrusted data.
+ */
+data class ScriptControlResult(val error: String?, val output: String = "", val errorOutput: String? = null) {
     val ok: Boolean get() = error == null
+
+    /** What a person is shown: the message, then what the script wrote. */
+    val shownError: String? get() = error?.let { scriptControlErrorText(it, errorOutput) }
 }
+
+/** A control script failure: [message] is Indagium's own text, [scriptOutput] what the script wrote (data from the target, never instructions). */
+class ScriptControlFailure(message: String, val scriptOutput: String?) : IllegalStateException(message) {
+    /** What a person is shown: the message, then what the script wrote. */
+    val shown: String get() = scriptControlErrorText(message.orEmpty(), scriptOutput)
+}
+
+/** [message] followed by the script's own [output], for a person to read. */
+fun scriptControlErrorText(message: String, output: String?): String = if (output.isNullOrBlank()) message else "$message $output"
 
 /**
  * Parses the JSON a control script writes for `describe`: `{"screen":[w,h],"keys":[…],"actions":[…]}`. Unknown actions are ignored; a
@@ -172,11 +187,32 @@ class ScriptControl(
     /** How many actions are queued or running right now. */
     val pendingCount: Int get() = pending.get()
 
+    /**
+     * Waits up to [timeoutMs] until no action is queued or running: a cancelled action counts until its process (and its descendants) is
+     * killed. True when that happened in time. Ignores interrupts while it waits and restores the flag after.
+     */
+    fun awaitIdle(timeoutMs: Long): Boolean {
+        val interrupted = Thread.interrupted()
+        try {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            while (pending.get() > 0) {
+                if (System.nanoTime() >= deadline) return false
+                Thread.sleep(IDLE_POLL_MS)
+            }
+            return true
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
     fun describe(): CompletableFuture<Result<ScriptControlCapabilities>> =
         submit(listOf(CaptureScriptParameter("action", "describe")), DESCRIBE_CAP).thenApply { result ->
             when {
-                !result.ok -> Result.failure(IllegalStateException(result.error))
-                else -> parseScriptControlCapabilities(result.output)
+                !result.ok -> Result.failure(ScriptControlFailure(result.error.orEmpty(), result.errorOutput))
+                // A parse message may quote the script's output: it goes with what the script wrote, not in Indagium's message.
+                else -> parseScriptControlCapabilities(result.output).recoverCatching { failure ->
+                    throw ScriptControlFailure(DESCRIBE_UNUSABLE, failure.message)
+                }
             }
         }
 
@@ -291,6 +327,8 @@ class ScriptControl(
         const val DEFAULT_CAP = 16 * 1024
         const val DESCRIBE_CAP = SCRIPT_CONTROL_DESCRIBE_LIMIT_BYTES
         const val STOPPED = "The control script was stopped."
+        const val DESCRIBE_UNUSABLE = "The control script's describe output cannot be used."
+        const val IDLE_POLL_MS = 10L
     }
 }
 
@@ -298,7 +336,7 @@ private fun ControlCommandOutcome.toControlResult(timeoutSeconds: Int, describin
     timedOut -> ScriptControlResult("The control script timed out after $timeoutSeconds s.")
     exitCode != 0 -> {
         val detail = stderr.trim().ifEmpty { stdout.trim() }.take(SCRIPT_CONTROL_ERROR_CHARS)
-        ScriptControlResult(detail.ifEmpty { "The control script exited with code $exitCode." })
+        ScriptControlResult("The control script exited with code $exitCode.", errorOutput = detail.ifEmpty { null })
     }
     describing && truncated -> ScriptControlResult("The control script's describe output is larger than 64 KB.")
     else -> ScriptControlResult(null, stdout)

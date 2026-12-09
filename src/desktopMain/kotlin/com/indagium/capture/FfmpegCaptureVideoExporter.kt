@@ -278,14 +278,16 @@ class FfmpegCaptureVideoExporter(
         covering: Boolean = false,
     ): CaptureVideoClip {
         val window = scanWindow(input, requestedStartMs, requestedEndMs, covering)
-        val keyframeGapMs = requestedStartMs - window.actualStartUs / MILLIS_PER_SECOND
+        // A covering cut starts at the frame on screen at the requested start, which may have begun before it.
+        val startMs = if (covering) window.visibleStartUs / MILLIS_PER_SECOND else requestedStartMs
+        val keyframeGapMs = startMs - window.actualStartUs / MILLIS_PER_SECOND
         // The exact-start path decodes/re-encodes video only. Keep audio-bearing captures
         // on the stream-copy path so their Opus track remains in snapshot exports.
         val exact = if (!window.hasAudio && keyframeGapMs > EXACT_START_TOLERANCE_MS) {
             reencodeFromRequestedStart(
                 input,
                 staging,
-                requestedStartMs,
+                startMs,
                 window.actualStartUs,
                 window.coveredEndUs,
                 mp4,
@@ -1070,17 +1072,22 @@ private fun reencodeWithEncoder(
         val positioned = positionAtOrBeforeKeyframe(grabber, snapshot, keyframeStartUs)
         grabber = positioned.grabber
         var framesReadBeforeStart = 0
-        val start = FFmpegFrameRecorder(staging, grabber.imageWidth, grabber.imageHeight, 0).use { recorder ->
+        var frameIntervalUs = 0L
+        val span = FFmpegFrameRecorder(staging, grabber.imageWidth, grabber.imageHeight, 0).use { recorder ->
             configureReencodeRecorder(recorder, grabber, encoderName, encoderId, mp4)
-            encodeFramesInRange(grabber, recorder, requestedStartUs, coveredEndUs, positioned.landedFrame) {
+            frameIntervalUs = (MICROS_PER_SECOND / recorder.frameRate).toLong().coerceAtLeast(1L)
+            encodeFramesInRange(grabber, recorder, requestedStartUs, coveredEndUs, positioned.landedFrame, frameIntervalUs) {
                 framesReadBeforeStart++
             }
         } ?: return null
         onDiagnostics?.invoke(ReencodeDiagnostics(positioned.usedSeek, framesReadBeforeStart))
+        // What the clip holds: its last frame lasts one frame interval (encodeFramesInRange wrote it again near the covered end when the
+        // source showed it longer), never more than the source covered.
+        val writtenEndUs = minOf(coveredEndUs, span.lastUs + frameIntervalUs)
         return CaptureVideoClip(
-            actualStartMs = start / MILLIS_PER_SECOND,
-            coveredEndMs = coveredEndUs / MILLIS_PER_SECOND,
-            durationMs = (coveredEndUs - start) / MILLIS_PER_SECOND,
+            actualStartMs = span.firstUs / MILLIS_PER_SECOND,
+            coveredEndMs = writtenEndUs / MILLIS_PER_SECOND,
+            durationMs = (writtenEndUs - span.firstUs) / MILLIS_PER_SECOND,
         )
     } finally {
         runCatching { grabber.stop() }
@@ -1183,9 +1190,12 @@ private fun muxFormatFor(mp4: Boolean): String = if (mp4) "mp4" else "matroska"
 
 private fun isMp4Destination(destination: File): Boolean = destination.extension.equals("mp4", ignoreCase = true)
 
+/** The source timestamps (microseconds) of the first and the last frame [encodeFramesInRange] encoded. */
+private class EncodedSpan(val firstUs: Long, val lastUs: Long)
+
 /**
- * Encodes every frame with a timestamp in `[requestedStartUs, coveredEndUs)` and returns the first
- * encoded frame's timestamp (microseconds), or null when nothing fell in range.
+ * Encodes every frame with a timestamp in `[requestedStartUs, coveredEndUs)` and returns the first and
+ * last encoded frames' timestamps, or null when nothing fell in range.
  *
  * `recorder.record(Frame)` does **not** read [org.bytedeco.javacv.Frame.timestamp] — verified
  * against javacv 1.5.14's source: it forwards straight to `recordImage`, which stamps each frame by
@@ -1209,10 +1219,15 @@ private fun encodeFramesInRange(
     // into this loop first so that successful verification doesn't also discard the very frame it
     // proved was usable.
     pregrabbedFrame: Frame?,
+    // The encoder's frame time: a last frame the source shows for longer is written again one interval before [coveredEndUs].
+    frameIntervalUs: Long,
     onFrameReadBeforeStart: () -> Unit,
-): Long? {
+): EncodedSpan? {
     var firstUs: Long? = null
+    var lastUs = 0L
     var started = false
+    // A copy of the last encoded picture (the grabber reuses its frame): one buffer, filled again for every frame.
+    var held: Frame? = null
     var pending = pregrabbedFrame
     while (true) {
         checkInterrupted()
@@ -1225,14 +1240,40 @@ private fun encodeFramesInRange(
                 started = true
             }
             if (firstUs == null) firstUs = frame.timestamp
+            lastUs = frame.timestamp
             recorder.timestamp = frame.timestamp - firstUs
             recorder.record(frame)
+            held = copyPicture(frame, held)
         } else {
             onFrameReadBeforeStart()
         }
     }
+    val first = firstUs
+    val repeated = held
+    // The source showed its last frame up to the covered end (a screen that did not change): so does the clip.
+    if (first != null && repeated != null && coveredEndUs != Long.MAX_VALUE && lastUs + frameIntervalUs < coveredEndUs) {
+        lastUs = coveredEndUs - frameIntervalUs
+        recorder.timestamp = lastUs - first
+        recorder.record(repeated)
+    }
     if (started) recorder.stop()
-    return firstUs
+    return first?.let { EncodedSpan(it, lastUs) }
+}
+
+/** [frame]'s picture copied into [into] when its buffer can hold it, else into a new copy of [frame]; null for a frame without one. */
+private fun copyPicture(frame: Frame, into: Frame?): Frame? {
+    val source = frame.image?.getOrNull(0) as? ByteBuffer ?: return null
+    val target = into?.takeIf { held ->
+        held.imageWidth == frame.imageWidth && held.imageHeight == frame.imageHeight && held.imageDepth == frame.imageDepth &&
+            held.imageChannels == frame.imageChannels && held.imageStride == frame.imageStride &&
+            (held.image?.getOrNull(0) as? ByteBuffer)?.capacity()?.let { it >= source.limit() } == true
+    } ?: return frame.clone()
+    val destination = target.image[0] as ByteBuffer
+    destination.clear()
+    destination.put(source.duplicate().apply { position(0) })
+    destination.flip()
+    target.timestamp = frame.timestamp
+    return target
 }
 
 private data class ExportWindow(
@@ -1240,6 +1281,13 @@ private data class ExportWindow(
     val coveredEndUs: Long,
     val videoStreamIndex: Int,
     val hasAudio: Boolean,
+    // Audio stops at the requested end even when a covering video frame lasts past it.
+    val audioEndUs: Long = coveredEndUs,
+    // The start of the frame on screen at the requested start (the last video frame starting at or before it).
+    val visibleStartUs: Long = actualStartUs,
+    // The decode time of the last video packet the cut keeps: every packet from the start keyframe up to it in decode order is kept,
+    // so a frame in the window that refers to a reference frame shown after it (a B-frame) still decodes.
+    val videoEndDecodeUs: Long = Long.MAX_VALUE,
 )
 
 /** File.length() is sampled once: bytes appended after this point are deliberately invisible. */
@@ -1295,7 +1343,12 @@ private fun scanWindow(
     val requestedEndUs = requestedEndMs * MILLIS_PER_SECOND
     var actualStartUs: Long? = null
     var coveredEndUs = Long.MIN_VALUE
+    var visibleStartUs = Long.MIN_VALUE
     var readableVideoPackets = 0L
+    // Packets come in decode order: the latest end among those read since the start keyframe, and the decode time of the last one the
+    // window selects. Everything read up to that one is kept (see ExportWindow.videoEndDecodeUs), so the coverage includes it all.
+    var decodedEndUs = Long.MIN_VALUE
+    var videoEndDecodeUs = Long.MIN_VALUE
     readPackets(input, inputLength) { packet ->
         if (packet.stream_index() != videoStreamIndex) return@readPackets
         val stream = input.streams(videoStreamIndex)
@@ -1310,19 +1363,26 @@ private fun scanWindow(
                     // video and can make the reported interval inconsistent with remuxing.
                     actualStartUs = startUs
                     coveredEndUs = Long.MIN_VALUE
+                    decodedEndUs = Long.MIN_VALUE
+                    videoEndDecodeUs = Long.MIN_VALUE
                 }
                 actualStartUs == null && startUs < requestedEndUs -> {
                     // Video may start after the session's monotonic zero (for example when
                     // another stream starts first). Report the first usable video keyframe.
                     actualStartUs = startUs
                     coveredEndUs = Long.MIN_VALUE
+                    decodedEndUs = Long.MIN_VALUE
+                    videoEndDecodeUs = Long.MIN_VALUE
                 }
             }
         }
         val selectedStartUs = actualStartUs
+        if (selectedStartUs != null && startUs in selectedStartUs..requestedStartUs) visibleStartUs = maxOf(visibleStartUs, startUs)
+        if (selectedStartUs != null && startUs >= selectedStartUs) decodedEndUs = maxOf(decodedEndUs, endUs)
         val endsInWindow = covering || endUs <= requestedEndUs
         if (selectedStartUs != null && startUs in selectedStartUs until requestedEndUs && endsInWindow) {
-            coveredEndUs = maxOf(coveredEndUs, endUs)
+            coveredEndUs = maxOf(coveredEndUs, decodedEndUs)
+            videoEndDecodeUs = packetDecodeUs(packet, stream) ?: startUs
         }
     }
     if (readableVideoPackets == 0L) throw IOException("Capture snapshot contains no readable video packets")
@@ -1331,7 +1391,15 @@ private fun scanWindow(
     if (coveredEndUs <= actualStart) {
         throw IOException("Capture snapshot contains no complete video in the requested interval")
     }
-    return ExportWindow(actualStart, coveredEndUs, videoStreamIndex, hasAudio)
+    return ExportWindow(
+        actualStart,
+        coveredEndUs,
+        videoStreamIndex,
+        hasAudio,
+        audioEndUs = minOf(coveredEndUs, requestedEndUs),
+        visibleStartUs = maxOf(visibleStartUs, actualStart),
+        videoEndDecodeUs = videoEndDecodeUs,
+    )
 }
 
 private fun remux(snapshot: File, staging: File, window: ExportWindow, mp4: Boolean) {
@@ -1471,9 +1539,11 @@ private fun packetIsInWindow(
     val startUs = packetTimestampUs(packet, stream) ?: return false
     val endUs = packetEndUs(packet, stream, startUs)
     return if (video) {
-        startUs >= window.actualStartUs && startUs < window.coveredEndUs && endUs <= window.coveredEndUs
+        // In decode order up to the last packet the window selected (its reference frames included, see ExportWindow).
+        startUs >= window.actualStartUs && (packetDecodeUs(packet, stream) ?: startUs) <= window.videoEndDecodeUs
     } else {
-        endUs > window.actualStartUs && startUs < window.coveredEndUs
+        // Only audio heard wholly inside the cut: a packet across either edge would carry sound from outside it.
+        startUs >= window.actualStartUs && endUs <= window.audioEndUs
     }
 }
 
@@ -1553,6 +1623,12 @@ private fun packetTimestampUs(packet: AVPacket, stream: AVStream): Long? {
     val timestamp = if (packet.pts() != AV_NOPTS_VALUE) packet.pts() else packet.dts()
     if (timestamp == AV_NOPTS_VALUE || stream.time_base().den() == 0) return null
     return ticksToMicros(timestamp, stream)
+}
+
+/** The packet's decode time (its position in decode order), or null when it has none. */
+private fun packetDecodeUs(packet: AVPacket, stream: AVStream): Long? {
+    if (packet.dts() == AV_NOPTS_VALUE || stream.time_base().den() == 0) return null
+    return ticksToMicros(packet.dts(), stream)
 }
 
 private fun packetEndUs(packet: AVPacket, stream: AVStream, startUs: Long): Long {

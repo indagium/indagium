@@ -95,7 +95,7 @@ internal class LaneLogWatcher(
                 if (flushedAtDeadline) {
                     val held = judgeHeldRecord(matcher, cursor)
                         ?: return LogWaitResult.TimedOut(cursor, elapsedMs(startedNanos), isRecording())
-                    held.match?.let { return LogWaitResult.Matched(it.entry, it.endOffset, elapsedMs(startedNanos)) }
+                    held.match?.let { return LogWaitResult.Matched(it.entry, held.resumeAt, elapsedMs(startedNanos)) }
                     return LogWaitResult.TimedOut(cursor, elapsedMs(startedNanos), isRecording())
                 }
                 flush()
@@ -144,8 +144,12 @@ internal class LaneLogWatcher(
         }
     }
 
-    /** The verdict on the held record: its matching row, or null when the whole record does not match. */
-    private class HeldVerdict(val match: LogRow?)
+    /**
+     * The verdict on the held record: its matching row, or null when the whole record does not match. [resumeAt] is where a read after
+     * the match goes on: the match's own end, or the start of the held rows while a record a read from there would skip is still open
+     * (one before the match, or one sharing its end: a CRI record of the other stream that opened inside the match's).
+     */
+    private class HeldVerdict(val match: LogRow?, val resumeAt: Long)
 
     /**
      * The held record at [cursor] (the first byte a plain read did not return) judged whole, or null when there is none or it does not
@@ -154,32 +158,37 @@ internal class LaneLogWatcher(
      * throws [UNSETTLED_LOG_RECORD_REASON] (a check reports it as an error, not a pass or a fail). A wait or watch that ends here keeps
      * [cursor]: a read from it gets the record whole.
      *
-     * A held row the source marks [LogRow.settled] is whole already (a CRI stream's ended record behind another stream's open one): it
-     * decides at once, unless the first record matches as it stands and is judged first.
+     * A held row the source marks [LogRow.settled] is whole already (a CRI stream's ended record behind another stream's open one): a
+     * matching one decides at once, whichever held record it is in, so an open record before it never delays or hides it. Every held
+     * row counts, not only the first record's: an open record of the other stream that matches as it stands, in a later held group, is
+     * waited for like the first (the rows up to it were all written by the deadline; the source releases them in order).
      */
     private suspend fun judgeHeldRecord(matcher: LogRowMatcher, cursor: Long): HeldVerdict? {
         val held = withContext(Dispatchers.IO) { source.readRowsIncludingHeld(cursor).rows }
-        val asItStands = firstRecord(held)
-        val settledMatch = held.firstOrNull { it.settled && matcher.matchesWhole(it) }
-        if (asItStands.none(matcher::matchesWhole)) return settledMatch?.let(::HeldVerdict)
-        if (asItStands.all { it.settled }) return HeldVerdict(asItStands.first(matcher::matchesWhole))
+        held.firstOrNull { it.settled && matcher.matchesWhole(it) }?.let { return HeldVerdict(it, resumeAfter(held, it, cursor)) }
+        // The held rows up to the last one that matches as it stands are the ones written by the deadline that can decide.
+        val judged = held.indexOfLast(matcher::matchesWhole) + 1
+        if (judged == 0) return null
         val graceStartedNanos = System.nanoTime()
         while (elapsedMs(graceStartedNanos) < heldRecordGraceMs) {
             val chunk = withContext(Dispatchers.IO) { source.readRows(cursor) }
             ensureLive()
-            val record = firstRecord(chunk.rows)
-            if (record.isNotEmpty()) return HeldVerdict(record.firstOrNull(matcher::matchesWhole) ?: settledMatch)
+            // Released in order and whole: once the first [judged] rows are out, those are the records the deadline saw, judged whole.
+            if (chunk.rows.size >= judged) {
+                return chunk.rows.take(judged).firstOrNull(matcher::matchesWhole)?.let { HeldVerdict(it, it.endOffset) } ?: NO_MATCH
+            }
             // The held bytes turned out to hold no row at all (only lines a row is never made of).
-            if (chunk.endOffset > cursor) return HeldVerdict(settledMatch)
+            if (chunk.rows.isEmpty() && chunk.endOffset > cursor) return NO_MATCH
             delay(LOG_POLL_INTERVAL_MS)
         }
         error(UNSETTLED_LOG_RECORD_REASON)
     }
 
-    /** The rows of the first record of [rows]: rows of one record share an end (see [LogRow]). */
-    private fun firstRecord(rows: List<LogRow>): List<LogRow> {
-        val end = rows.firstOrNull()?.endOffset ?: return emptyList()
-        return rows.takeWhile { it.endOffset == end }
+    /** Where a read after [match], one of the [held] rows read from [cursor], goes on: see [HeldVerdict.resumeAt]. */
+    private fun resumeAfter(held: List<LogRow>, match: LogRow, cursor: Long): Long {
+        val before = held.takeWhile { it !== match }
+        val skipped = before + held.filter { it.endOffset <= match.endOffset }
+        return if (skipped.all { it.settled }) match.endOffset else cursor
     }
 
     private class MatchScan(val match: LogRow?, val cursor: Long, val sawRows: Boolean)
@@ -189,6 +198,10 @@ internal class LaneLogWatcher(
         val chunk = source.readRows(cursor)
         val hit = chunk.rows.firstOrNull(matcher::matchesWhole)
         MatchScan(hit, if (hit != null) hit.endOffset else chunk.endOffset, chunk.rows.isNotEmpty() || chunk.endOffset > cursor)
+    }
+
+    private companion object {
+        val NO_MATCH = HeldVerdict(null, 0L)
     }
 
     private fun elapsedMs(startedNanos: Long): Long = (System.nanoTime() - startedNanos) / NANOS_PER_MILLI

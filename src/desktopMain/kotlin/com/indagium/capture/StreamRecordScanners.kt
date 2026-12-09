@@ -199,7 +199,7 @@ fun streamHasHeader(profile: LogFormatProfile): Boolean = profile.engine == LogF
  * that starts with them parses the way the whole file does. 0 when the profile has none, or when what was read has no header yet: the
  * parser then reads the rows so far without one too (a header that comes later starts after them). A line without a terminator counts
  * only with [includeUnterminatedLastLine] at the end of the file, as in [TextRecordScanner.scan]. Null when the first
- * [HEADER_SCAN_BYTES] of a longer file hold no header: where the header is cannot be told, so the recording is saved whole. Reads at
+ * [STREAM_HEADER_SCAN_BYTES] of a longer file hold no header: where the header is cannot be told, so the recording is saved whole. Reads at
  * most that much.
  */
 fun streamHeaderLines(
@@ -211,7 +211,7 @@ fun streamHeaderLines(
     if (!streamHasHeader(profile) || !recording.isFile) return 0
     val length = recording.length()
     val wanted = limitBytes.coerceIn(0L, length)
-    val limit = minOf(wanted, HEADER_SCAN_BYTES)
+    val limit = minOf(wanted, STREAM_HEADER_SCAN_BYTES)
     val bytes = recording.inputStream().use { it.readNBytes(limit.toInt()) }
     val texts = ArrayList<String>()
     val splitter = LineSplitter(bytes.size.toLong(), includeUnterminatedLastLine && bytes.size.toLong() >= length) { line, start, end ->
@@ -226,7 +226,8 @@ fun streamHeaderLines(
     return if (bytes.size.toLong() < wanted) null else 0
 }
 
-private const val HEADER_SCAN_BYTES = 1L shl 20
+/** How far a stream recording is read for its CSV header: the save, the live tab and the lane reader all stop looking here. */
+internal const val STREAM_HEADER_SCAN_BYTES = 1L shl 20
 private const val LF_BYTE: Byte = 10
 private const val CR_BYTE: Byte = 13
 private const val UTF8_BOM_TEXT = "\uFEFF"
@@ -242,11 +243,20 @@ fun streamCutSupport(profile: LogFormatProfile, recording: File): StreamCutSuppo
     else -> StreamCutSupport.PARTIAL
 }
 
-private fun opensRootArray(recording: File): Boolean {
+private fun opensRootArray(recording: File): Boolean = jsonFirstByte(recording) == '['.code.toByte()
+
+/**
+ * True when [recording]'s JSON shape is known: a byte that is not whitespace (or a BOM) has been written in the part [streamCutSupport]
+ * reads, or that part is full. Before, a JSON Lines recording may still turn out to be one root array, which is only saved whole.
+ */
+internal fun jsonShapeKnown(recording: File): Boolean =
+    recording.isFile && (jsonFirstByte(recording) != null || recording.length() >= JSON_SNIFF_BYTES)
+
+private fun jsonFirstByte(recording: File): Byte? {
+    if (!recording.isFile) return null
     val head = recording.inputStream().use { it.readNBytes(JSON_SNIFF_BYTES) }
     val bomSize = if (head.size >= UTF8_BOM.size && head.copyOf(UTF8_BOM.size).contentEquals(UTF8_BOM)) UTF8_BOM.size else 0
-    val first = (bomSize until head.size).firstOrNull { head[it] !in JSON_WHITESPACE }
-    return first != null && head[first] == '['.code.toByte()
+    return (bomSize until head.size).firstOrNull { head[it] !in JSON_WHITESPACE }?.let { head[it] }
 }
 
 private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
@@ -344,7 +354,7 @@ private class TextRecordCollector(
 
     fun build(cutSupport: StreamCutSupport): StreamRecordIndex {
         closeRecord()
-        return records.build(headerBytes, records.lastEnd ?: headerBytes, cutSupport, lastCoveredLine, headerLines)
+        return records.build(headerBytes, records.lastEnd ?: headerBytes, cutSupport, lastCoveredLine, headerLines, timing, timingPlanned = true)
     }
 
     private fun beginsRecord(line: Long): Boolean {

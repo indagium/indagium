@@ -24,6 +24,7 @@ private const val MAX_SIDECAR_BYTES_PER_READ = RECEIPT_EVENT_BYTES
  */
 internal class ScriptLogCapture : Closeable {
     private val process = AtomicReference<Process?>()
+    private val processDescendants = AtomicReference<ProcessDescendants?>()
     private val stopping = AtomicBoolean(false)
     val isStopping: Boolean get() = stopping.get()
 
@@ -44,7 +45,9 @@ internal class ScriptLogCapture : Closeable {
             val builder = ProcessBuilder(command.argv).directory(command.workingDirectory)
             sanitizeAppImageRuntimeForChild(builder.environment())
             val child = builder.start()
+            val descendants = ProcessDescendants(child.toHandle()).followWhileAlive()
             process.set(child)
+            processDescendants.set(descendants)
             try {
                 child.outputStream.close()
                 if (isStopping) return null
@@ -62,7 +65,8 @@ internal class ScriptLogCapture : Closeable {
                 return listOf("Capture script exited with code ${child.exitValue()}.", detail).filter(String::isNotEmpty).joinToString(" ")
             } finally {
                 process.compareAndSet(child, null)
-                stopScriptProcess(child)
+                // Also a child that outlived the script (an encoder it left running): it would go on writing after the capture.
+                stopScriptProcess(child, descendants.handles())
             }
         } finally {
             if (file.length() == 0L) file.delete()
@@ -104,7 +108,10 @@ internal class ScriptLogCapture : Closeable {
 
     override fun close() {
         if (!stopping.compareAndSet(false, true)) return
-        process.get()?.let { child -> thread(name = "capture-script-stop", isDaemon = true) { stopScriptProcess(child) } }
+        process.get()?.let { child ->
+            val known = processDescendants.get()?.handles().orEmpty()
+            thread(name = "capture-script-stop", isDaemon = true) { stopScriptProcess(child, known) }
+        }
     }
 }
 
@@ -120,10 +127,17 @@ internal fun InputStream.drainDiagnostic(destination: ByteArrayOutputStream) {
     }
 }
 
-internal fun stopScriptProcess(process: Process) {
-    if (process.isAlive) {
-        runCatching { process.terminateProcessTree(Duration.ofMillis(SCRIPT_EXIT_GRACE_MS)) }
-            .onFailure { process.destroyForcibly() }
+/**
+ * Stops [process] and its descendants, also [knownDescendants] (sampled while it ran, see [ProcessDescendants]): a child the script
+ * left running when it exited is stopped too, even though it is no longer the script's descendant.
+ */
+internal fun stopScriptProcess(process: Process, knownDescendants: Collection<ProcessHandle> = emptyList()) {
+    if (process.isAlive || knownDescendants.any { it.isAlive }) {
+        runCatching { process.terminateProcessTree(Duration.ofMillis(SCRIPT_EXIT_GRACE_MS), knownDescendants) }
+            .onFailure {
+                process.destroyForcibly()
+                knownDescendants.forEach { child -> runCatching { child.destroyForcibly() } }
+            }
     }
     runCatching { process.inputStream.close() }
     runCatching { process.errorStream.close() }

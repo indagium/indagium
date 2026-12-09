@@ -23,6 +23,7 @@ import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
+import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.dltTestFrame
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -213,13 +214,46 @@ class ScriptControlCaptureTest {
             rule.waitUntil(5_000) { state.liveStreamControl(tabId)?.describing == false }
             val control = requireNotNull(state.liveStreamControl(tabId))
             assertNull(control.capabilities)
-            assertTrue(requireNotNull(control.error).contains("not valid JSON"))
+            // A parse message may quote the script's output: it is kept with what the script wrote, out of Indagium's message.
+            assertEquals("The control script's describe output cannot be used.", control.error)
+            assertTrue(requireNotNull(control.errorOutput).contains("not valid JSON"))
+            assertTrue(requireNotNull(control.shownError).contains("not valid JSON"))
             rule.waitUntil(5_000) { state.tab(tabId)?.streamCaptureStatus.orEmpty().contains("Control script: ") }
             assertTrue(requireNotNull(state.tab(tabId)).tailing)
             assertFalse(state.streamControlTap(tabId, 1, 1))
             state.stopStreamCaptureTab(tabId)
             rule.waitUntil(8_000) { state.manualCaptureTabId == null }
             assertNull(state.liveStreamControl(tabId))
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aVideoWhoseScriptExitedIsNoLiveScreenAndATapUsesTheControlScreen() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        File(directory, "sample.mkv").writeBytes(requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() })
+        val script = controlScript(directory)
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply { writeText("cp sample.mkv \"${'$'}{1#--output=}\"\nexit 0\n") }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            state.saveScriptControlConfiguration(ScriptControlConfiguration("hmi", "HMI", CaptureScript(script.path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(8_000) { state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED }
+            rule.waitUntil(5_000) { state.liveStreamControl(tabId)?.capabilities != null }
+
+            // The exited video's last frame is not the screen now: nothing advertises it, and a tap maps through the control's 1280×720.
+            assertNull(state.streamTabControl.liveVideoFile(tabId))
+            assertFalse(state.streamTabControl.hasLiveScreen(tabId))
+            assertNull(state.streamTabControl.screenSourceName(tabId, state.liveStreamControl(tabId)?.capabilities))
+            assertEquals(640 to 360, state.streamTabControl.tap(tabId, 640, 360))
+            assertTrue(argvLog(directory).last().contains("--action=tap"))
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
         } finally {
             state.close()
         }

@@ -273,7 +273,7 @@ internal fun StreamControlBar(
         } else {
             val message = when {
                 control.describing -> "Control script: checking what it can do…"
-                else -> "Control script: ${control.error ?: "unavailable"}"
+                else -> "Control script: ${control.shownError ?: "unavailable"}"
             }
             AppText(
                 message,
@@ -284,7 +284,7 @@ internal fun StreamControlBar(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).testTag("stream-control-describe"),
             )
         }
-        control.lastError?.let {
+        control.shownLastError?.let {
             AppText(
                 it,
                 color = DANGER_RED,

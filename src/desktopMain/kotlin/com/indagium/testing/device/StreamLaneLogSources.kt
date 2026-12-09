@@ -1,6 +1,7 @@
 package com.indagium.testing.device
 
 import com.indagium.capture.DltFrameSearch
+import com.indagium.capture.STREAM_HEADER_SCAN_BYTES
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.findDltStorageFrame
 import com.indagium.capture.streamHasHeader
@@ -20,8 +21,17 @@ import java.io.RandomAccessFile
 // appending to, by byte offset, and return complete records only; the offset after the last returned record is where the next read must
 // start. Every row is parsed by the parser the saved capture and the live tab use, so a lane row shows what they show for that record.
 
-private const val HEADER_SCAN_BYTES = 64 * 1024
+/** Why a lane cannot read a CSV recording: no header in the part every reader looks in, so where its rows start cannot be told. */
+internal const val UNREADABLE_CSV_HEADER_REASON =
+    "The CSV log has no header row in its first ${STREAM_HEADER_SCAN_BYTES / (1024 * 1024)} MiB, so its rows cannot be told apart: " +
+        "no log check can be judged on it."
 private const val TAIL_SCAN_BYTES = 64L * 1024
+
+/**
+ * A lane log whose rows cannot be told apart ([UNREADABLE_CSV_HEADER_REASON]): a log check reports it as an error, and evidence that is
+ * only nice to have (an issue's or a comparison's log excerpt) is left out instead.
+ */
+internal class UnreadableLaneLogException(message: String) : IllegalStateException(message)
 
 /** How long a text recording must be quiet before the record being held back is released. */
 internal const val DEFAULT_QUIET_RELEASE_MS = 1_000L
@@ -247,7 +257,12 @@ internal class TextProfileLaneLogSource(
     private fun settledRecordLength(length: Long): Long {
         if (length < settledTo) settledTo = 0L
         while (settledTo < length) {
-            val next = readRows(settledTo, SETTLE_CHUNK_BYTES, 1).endOffset
+            // A recording whose rows cannot be told apart has no settled record: every read of it reports why.
+            val next = try {
+                readRows(settledTo, SETTLE_CHUNK_BYTES, 1).endOffset
+            } catch (_: UnreadableLaneLogException) {
+                return settledTo
+            }
             if (next <= settledTo) break
             settledTo = next
         }
@@ -303,8 +318,9 @@ internal class TextProfileLaneLogSource(
         // Read before the length: a capture that has ended wrote all it ever will, so the length read next is final.
         val finished = !recording()
         val length = length()
+        // Never an empty read of rows nobody could tell apart: an absence check would pass on them.
         val header = if (hasHeader) readHeader(finished, length) else emptyList()
-        if (header == null) return LogChunk(emptyList(), fromOffset)
+        if (header == null) throw UnreadableLaneLogException(UNREADABLE_CSV_HEADER_REASON)
         val preamble = preambleRows(header, fromOffset, firstEntryId)
         val start = maxOf(fromOffset, header.lastOrNull()?.end ?: 0L)
         if (start >= length) return LogChunk(preamble, start)
@@ -368,15 +384,20 @@ internal class TextProfileLaneLogSource(
     /**
      * The header lines (through the end of the CSV header row as the parser reads it: blank lines and raw-text rows before it, and the
      * lines a quoted field spans); empty while the file has no header yet (its lines are then read as the parser reads them, without
-     * one); null when the first [HEADER_SCAN_BYTES] of a longer file hold none, so where it ends cannot be told.
+     * one); null when the first [STREAM_HEADER_SCAN_BYTES] of a longer file hold none, so where it ends cannot be told (the same limit the
+     * save and the live tab use).
      */
     private fun readHeader(finished: Boolean, length: Long): List<TextLine>? {
-        val count = minOf(length, HEADER_SCAN_BYTES.toLong()).toInt()
-        val lines = splitLines(readBytes(file, 0L, count), 0L, includeUnterminated = finished && length <= HEADER_SCAN_BYTES)
+        // A found header never changes while the file only grows: it is read once, not on every poll.
+        foundHeader?.let { if (length >= it.last().end) return it }
+        val count = minOf(length, STREAM_HEADER_SCAN_BYTES).toInt()
+        val lines = splitLines(readBytes(file, 0L, count), 0L, includeUnterminated = finished && length <= STREAM_HEADER_SCAN_BYTES)
         val end = csvHeaderEndLine(lines.asSequence().map { it.text }, profile, maxLines = Int.MAX_VALUE)?.toInt()
-            ?: return if (length <= HEADER_SCAN_BYTES) emptyList() else null
-        return lines.take(end)
+            ?: return if (length <= STREAM_HEADER_SCAN_BYTES) emptyList() else null
+        return lines.take(end).also { header -> foundHeader = header.takeIf { it.isNotEmpty() } }
     }
+
+    @Volatile private var foundHeader: List<TextLine>? = null
 
     /**
      * A Logcat profile has no record lines: one row per line, except the blank lines and separators the Logcat parser skips. With

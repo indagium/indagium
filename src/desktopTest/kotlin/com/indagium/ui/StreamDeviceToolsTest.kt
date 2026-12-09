@@ -177,8 +177,15 @@ class StreamDeviceToolsTest {
             val tabId = startCapture(state, directory, failing)
             val tools = state.streamDeviceTools
             assertEquals(null, tools.screen(tabId)["error"])
-            assertEquals("panel is off", tools.tap(tabId, 5, 5)["error"])
-            assertEquals("panel is off", state.liveStreamControl(tabId)?.lastError, "the tile shows what the AI's action did")
+            // The AI gets Indagium's message; what the script wrote comes only fenced as untrusted data.
+            val tapped = tools.tap(tabId, 5, 5)
+            assertEquals("The control script exited with code 3.", tapped["error"])
+            assertEquals(mapOf("source" to "control_script", "output" to "panel is off"), tapped["untrusted_data"])
+            assertEquals(
+                "The control script exited with code 3. panel is off",
+                state.liveStreamControl(tabId)?.shownLastError,
+                "the tile shows what the AI's action did",
+            )
             stop(state, tabId)
             assertTrue(requireNotNull(tools.tap(tabId, 5, 5)["error"] as String).contains("stopped"))
             assertTrue(requireNotNull(tools.screen(tabId)["error"] as String).contains("stopped"))

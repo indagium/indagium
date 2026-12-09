@@ -1,6 +1,8 @@
 package com.indagium.ui
 
 import com.indagium.ai.StreamControlGuidance
+import com.indagium.capture.ScriptControlFailure
+import com.indagium.testing.run.scriptControlFailureResult
 import java.util.Base64
 
 // The AI device tools (get_device_screen, device_tap, ...) on a DLT or script capture tab: everything goes through the capture's control
@@ -70,13 +72,13 @@ internal class StreamDeviceTools(private val state: AppState) {
                     "control script's screen automatically." + if (raw.lagMs != null) STREAM_VIDEO_LAG_NOTE else "",
             )
         }
-    }.getOrElse { mapOf("error" to (it.message ?: "Could not read the screen")) }
+    }.getOrElse { streamToolError(it, "Could not read the screen") }
 
     fun tap(tabId: String, x: Int, y: Int): Map<String, Any?> = runCatching {
         refuseLaneTab(tabId)
         val (screenX, screenY) = tabControl.tap(tabId, x, y)
         mapOf("tabId" to tabId, "action" to "tap", "imageX" to x, "imageY" to y, "screenX" to screenX, "screenY" to screenY)
-    }.getOrElse { mapOf("error" to (it.message ?: "Tap failed")) }
+    }.getOrElse { streamToolError(it, "Tap failed") }
 
     fun swipe(tabId: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = DEFAULT_SWIPE_MS): Map<String, Any?> = runCatching {
         refuseLaneTab(tabId)
@@ -85,18 +87,18 @@ internal class StreamDeviceTools(private val state: AppState) {
             "tabId" to tabId, "action" to "swipe", "imageCoordinates" to listOf(x1, y1, x2, y2),
             "screenCoordinates" to screen, "durationMs" to durationMs,
         )
-    }.getOrElse { mapOf("error" to (it.message ?: "Swipe failed")) }
+    }.getOrElse { streamToolError(it, "Swipe failed") }
 
     fun key(tabId: String, key: String): Map<String, Any?> = runCatching {
         refuseLaneTab(tabId)
         mapOf("tabId" to tabId, "key" to tabControl.key(tabId, key))
-    }.getOrElse { mapOf("error" to (it.message ?: "Key press failed")) }
+    }.getOrElse { streamToolError(it, "Key press failed") }
 
     fun text(tabId: String, text: String): Map<String, Any?> = runCatching {
         refuseLaneTab(tabId)
         tabControl.text(tabId, text)
         mapOf("tabId" to tabId, "charactersEntered" to text.length)
-    }.getOrElse { mapOf("error" to (it.message ?: "Text entry failed")) }
+    }.getOrElse { streamToolError(it, "Text entry failed") }
 
     /** `capture_device_screenshot`: the same screen as [screen], saved into the tab's Notes. Runs inside a device AI operation. */
     fun screenshotToNotes(tabId: String): Map<String, Any?> {
@@ -118,3 +120,7 @@ internal class StreamDeviceTools(private val state: AppState) {
 }
 
 internal fun AppState.streamControlGuidance(tabId: String): StreamControlGuidance? = streamDeviceTools.guidance(tabId)
+
+/** A failed tool call as its result: a control script's own output only as untrusted data (see [scriptControlFailureResult]). */
+private fun streamToolError(failure: Throwable, fallback: String): Map<String, Any?> =
+    (failure as? ScriptControlFailure)?.let(::scriptControlFailureResult) ?: mapOf("error" to (failure.message ?: fallback))

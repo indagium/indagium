@@ -30,8 +30,9 @@ internal fun requireCuttable(index: StreamRecordIndex, records: IntRange) {
 
 /**
  * One pass over the selected [records]: their time span and how many bytes the cut log has (the header included). The span ends at the
- * latest time any copied line has: with [timing] (the recording's receipts) a record's last line, received after its first (a multi-line
- * or merged CRI record), as [writeCutLineTiming] times it, so the video clip reaches every copied row.
+ * latest time any copied line has: with [timing] (the recording's receipts) the latest receipt of a record's lines, received after its
+ * first (a multi-line or merged CRI record), as [writeCutLineTiming] times it, so the video clip reaches every copied row; also when
+ * the record's last line has no receipt yet but an earlier one of its lines does.
  */
 internal fun StreamRecordIndex.spanOf(records: IntRange, timing: ScriptLogReceiptTiming? = null): StreamCutSpan {
     var first = Long.MAX_VALUE
@@ -40,7 +41,9 @@ internal fun StreamRecordIndex.spanOf(records: IntRange, timing: ScriptLogReceip
     for (position in records) {
         val record = record(position)
         first = minOf(first, record.receivedEpochMs)
-        val lastLineTime = timing?.let { receipts -> lastLineOf(position)?.let(receipts::epochMillis) }
+        val lastLineTime = timing?.let { receipts ->
+            record.firstLine?.let { first -> lastLineOf(position)?.let { lastLine -> receipts.latestEpochMillisIn(first, lastLine) } }
+        }
         last = maxOf(last, record.receivedEpochMs, lastLineTime ?: Long.MIN_VALUE)
         bytes += record.byteEnd - record.byteStart
     }
@@ -104,8 +107,9 @@ private fun copyRange(source: RandomAccessFile, output: OutputStream, start: Lon
  * Writes the line timing of the cut to [target]: every line of the selected records renumbered to the cut (the [headerLines] header
  * lines come first) with its own receive time from [source], the recording's receipts, so a row inside a multi-line or merged record
  * (CRI output whose streams interleave) keeps its time. A record's first line keeps the record's receive time; a line [source] has no
- * time for takes the record's, and times never go back. Lines that share a time are one event. False, and nothing written, for an
- * index without source lines (DLT).
+ * time for takes the record's, and times never go back. The header lines keep their own times too: a raw row the parser keeps among
+ * them (before a CSV header) is a row of the cut, never one at the first record's time. Lines that share a time are one event. False,
+ * and nothing written, for an index without source lines (DLT).
  */
 internal fun writeCutLineTiming(
     index: StreamRecordIndex,
@@ -116,6 +120,8 @@ internal fun writeCutLineTiming(
 ): Boolean {
     val firstLine = index.record(records.first).firstLine ?: return false
     val events = LineTimingEvents()
+    // The header is copied as it is, so its lines keep their numbers.
+    if (source != null) for (line in 1L..headerLines.toLong()) source.epochMillis(line)?.let { events.add(line, it) }
     for (position in records) {
         val record = index.record(position)
         val start = requireNotNull(record.firstLine) { "A text record needs its first line" }
@@ -181,8 +187,8 @@ internal fun cutVideo(
     if (requestedEnd < 0) return StreamVideoCut(null, null)
     if (live && source.extension.equals(MP4_EXTENSION, ignoreCase = true)) return StreamVideoCut(null, LIVE_MP4_NOTE)
     val requestedStart = (span.startEpochMs - videoStartEpochMs).coerceAtLeast(0L)
-    // The exporter wants a window with a positive length; a single record, or records within one millisecond, has none.
-    val end = maxOf(requestedEnd, requestedStart + 1)
+    // The exporter's end is exclusive: one millisecond past the last row keeps a frame that starts exactly at its time.
+    val end = maxOf(requestedEnd, requestedStart) + 1
     destination.parentFile?.mkdirs()
     var clip: CaptureVideoClip? = null
     var failure: Exception? = null

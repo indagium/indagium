@@ -16,6 +16,7 @@ import com.indagium.testing.device.DltLaneLogSource
 import com.indagium.testing.device.LaneLogSource
 import com.indagium.testing.device.LaneLogWatcher
 import com.indagium.testing.device.LaneTagStyle
+import com.indagium.testing.device.LogAbsentResult
 import com.indagium.testing.device.LogChunk
 import com.indagium.testing.device.LogRow
 import com.indagium.testing.device.LogRowMatcher
@@ -23,6 +24,7 @@ import com.indagium.testing.device.LogWaitResult
 import com.indagium.testing.device.PendingDltLaneLogSource
 import com.indagium.testing.device.StreamLaneLogKind
 import com.indagium.testing.device.TextProfileLaneLogSource
+import com.indagium.testing.device.UNREADABLE_CSV_HEADER_REASON
 import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.device.streamLaneLogSource
 import com.indagium.testing.run.readStepLogSlice
@@ -35,9 +37,11 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Suppress("MagicNumber")
@@ -249,7 +253,7 @@ class StreamLaneLogSourcesTest {
     @Test
     fun lineEndingsAndAByteOrderMarkDoNotChangeTheOffsets() {
         val rows = listOf(line(1, "one") + "\r\n", line(2, "two") + "\r", line(3, "three") + "\n")
-        val file = file().also { it.writeBytes(("﻿" + rows.joinToString("")).toByteArray()) }
+        val file = file().also { it.writeBytes(("\uFEFF" + rows.joinToString("")).toByteArray()) }
         val chunk = text(file, singleLine, recording = false).readRows(0L)
         assertEquals(listOf("one", "two", "three"), chunk.rows.map { it.entry.msg })
         var offset = 3L
@@ -756,6 +760,28 @@ class StreamLaneLogSourcesTest {
         // A later read never gets the raw row again: it was read once, before the header.
         val later = source.readRows((raw + header + first).length.toLong())
         assertEquals(listOf("second"), later.rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun aCsvHeaderAfterALongPreambleIsFoundAndOneNoReaderCanFindMakesEveryCheckAnError() = runBlocking<Unit> {
+        val header = "time,level,message\n"
+        val row = "2024-01-01T00:00:00Z,INFO,boom\n"
+        // 200 KiB of blank lines before the header: past the old 64 KiB probe, inside the 1 MiB every reader uses.
+        val near = file().also { it.writeText("\n".repeat(200 * 1024) + header + row) }
+        val nearSource = text(near, csv, recording = false)
+        assertEquals(listOf("boom"), nearSource.readRows(0L).rows.map { it.entry.msg })
+        val found = LaneLogWatcher(nearSource, { false }) { near.length() }.ensureAbsent("boom", null, 0L, 0L)
+        assertIs<LogAbsentResult.Found>(found)
+
+        // Past 1 MiB nobody can tell where the rows start: a check is an error, never an absence pass on rows nobody read.
+        val far = file().also { it.writeText("\n".repeat((1 shl 20) + 1) + header + row) }
+        val farSource = text(far, csv, recording = false)
+        assertEquals(UNREADABLE_CSV_HEADER_REASON, assertFailsWith<IllegalStateException> { farSource.readRows(0L) }.message)
+        val watcher = LaneLogWatcher(farSource, { false }) { far.length() }
+        assertEquals(UNREADABLE_CSV_HEADER_REASON, assertFailsWith<IllegalStateException> { watcher.ensureAbsent("boom", null, 0L, 0L) }.message)
+        // Evidence that only adds to something (an issue's excerpt, a comparison's log slice) is left out, never blocks what it is part of.
+        assertNull(com.indagium.testing.run.storedLogRangeTail(farSource, 0L, far.length(), 4_096))
+        assertNull(com.indagium.testing.run.readStepLogSlice(farSource, 0L, far.length(), 0L, 10))
     }
 
     @Test

@@ -302,6 +302,13 @@ class ScriptVideoCaptureTest {
             } finally {
                 lease.release()
             }
+            // The Video tile shown again later starts a new decoder: it too reads the rest and ends, never waiting for more.
+            val reopened = state.acquireLivePreview(tabId, live.file)
+            try {
+                rule.waitUntil(8_000) { reopened.preview.state.value == LiveRecordingPreviewState.Ended }
+            } finally {
+                reopened.release()
+            }
             val read = assertFailsWith<IllegalStateException> { state.streamTabControl.readRawScreen(tabId) }
             assertEquals(STREAM_VIDEO_ENDED_MESSAGE, read.message)
             state.stopStreamCaptureTab(tabId)

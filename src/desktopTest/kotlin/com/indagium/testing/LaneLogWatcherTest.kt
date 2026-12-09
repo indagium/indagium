@@ -245,9 +245,55 @@ class LaneLogWatcherTest {
         val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
 
         assertEquals("boom", assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("boom", null, 0L, 100)).entry.msg)
-        assertEquals("boom", assertIs<LogWaitResult.Matched>(watcher.waitFor("boom", null, 0L, 100)).entry.msg)
+        val matched = assertIs<LogWaitResult.Matched>(watcher.waitFor("boom", null, 0L, 100))
+        assertEquals("boom", matched.entry.msg)
+        // The open stdout record started before the match: a read after the match starts with it, not past it.
+        assertEquals(0L, matched.endOffset)
+        // An open record that matches as it stands, held before the whole match, neither delays nor hides it.
+        assertEquals("boom", assertIs<LogWaitResult.Matched>(watcher.waitFor("first|boom", null, 0L, 100)).entry.msg)
+        assertEquals("boom", assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("first|boom", null, 0L, 100)).entry.msg)
         // The open stdout record itself still never decides a check.
         val open = assertFailsWith<IllegalStateException> { watcher.ensureAbsent("first", null, 0L, 100) }
         assertEquals(UNSETTLED_LOG_RECORD_REASON, open.message)
+    }
+
+    private val criProfile = LogFormatProfile(
+        id = "watch-cri", name = "CRI", engine = LogFormatEngine.CRI,
+        fieldMappings = mapOf(LogFieldRole.TIMESTAMP to "time", LogFieldRole.STREAM to "stream", LogFieldRole.MESSAGE to "message"),
+        timestampKind = ProfileTimestampKind.ISO_8601,
+    )
+
+    @Test
+    fun aSettledCriMatchSharingItsEndWithAnOpenRecordResumesWhereThatRecordStarts() = runBlocking<Unit> {
+        // stdout's record (lines 1 and 3) is whole and matches; stderr's record opened inside it (line 2) is still open. Both rows end
+        // at the same place: a read from the match's end would never see the rest of stderr's record.
+        val file = files.newFile().also {
+            it.writeText(
+                "2024-01-01T00:00:00.000000000Z stdout P alpha \n" +
+                    "2024-01-01T00:00:00.050000000Z stderr P open part \n" +
+                    "2024-01-01T00:00:00.100000000Z stdout F omega\n",
+            )
+        }
+        val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
+
+        val matched = assertIs<LogWaitResult.Matched>(watcher.waitFor("alpha omega", null, 0L, 100))
+        assertEquals("alpha omega", matched.entry.msg)
+        assertEquals(0L, matched.endOffset, "a read after the match starts with the open stderr record")
+    }
+
+    @Test
+    fun anOpenCriRecordThatMatchesInALaterHeldGroupNeverGivesAnAbsencePass() = runBlocking<Unit> {
+        // Two open records, one per stream: the second (stderr) matches as it stands, but it is not in the first held group.
+        val file = files.newFile().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P first half \n2024-01-01T00:00:00.100000000Z stderr P boom \n")
+        }
+        val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
+
+        val absence = assertFailsWith<IllegalStateException> { watcher.ensureAbsent("boom", null, 0L, 100) }
+        assertEquals(UNSETTLED_LOG_RECORD_REASON, absence.message)
+        val wait = assertFailsWith<IllegalStateException> { watcher.waitFor("boom", null, 0L, 100) }
+        assertEquals(UNSETTLED_LOG_RECORD_REASON, wait.message)
     }
 }

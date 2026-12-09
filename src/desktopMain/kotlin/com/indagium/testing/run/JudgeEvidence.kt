@@ -2,6 +2,7 @@ package com.indagium.testing.run
 
 import com.indagium.debug.encodeBoundedDeviceScreen
 import com.indagium.testing.device.LaneLogSource
+import com.indagium.testing.device.UnreadableLaneLogException
 import com.indagium.testing.device.takesRow
 import com.indagium.testing.model.CheckResult
 import com.indagium.testing.model.StepCheck
@@ -118,7 +119,14 @@ internal fun deterministicOnly(results: List<CheckResult>): List<CheckResult> =
  * The rows of [source] between [start] and [end] (byte offsets), beginning [offset] bytes into that range, at most [limit]
  * of them. Null when the log or the range is not available (not recorded, or deleted with the run's evidence).
  */
-internal fun readStepLogSlice(source: LaneLogSource, start: Long?, end: Long?, offset: Long, limit: Int): StepLogSlice? {
+internal fun readStepLogSlice(source: LaneLogSource, start: Long?, end: Long?, offset: Long, limit: Int): StepLogSlice? = try {
+    readStepLogSliceOrThrow(source, start, end, offset, limit)
+} catch (_: UnreadableLaneLogException) {
+    // The judge's "no log" path, as for a recording whose manifest is gone: rows nobody can tell apart are no evidence.
+    null
+}
+
+private fun readStepLogSliceOrThrow(source: LaneLogSource, start: Long?, end: Long?, offset: Long, limit: Int): StepLogSlice? {
     if (start == null || end == null || end < start || !source.isAvailable) return null
     val upper = minOf(end, source.length())
     val wanted = limit.coerceIn(1, JUDGE_LOG_MAX_ROWS)

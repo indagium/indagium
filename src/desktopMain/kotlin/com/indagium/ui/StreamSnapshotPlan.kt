@@ -45,9 +45,10 @@ internal class StreamSelectedRows(
 
 /**
  * The extent of the [selected] rows of [rows]: by source line, or for [dlt] by frame ordinal; ids no row has, and DLT rows that stand
- * for no frame, are ignored. A DLT selection counts the non-frame rows in front of its last row once (one pass up to it).
+ * for no frame, are ignored. A DLT selection counts the non-frame rows in front of its last row once (one pass up to it). Text rows
+ * before [firstRecordLine] are among the header lines (a raw row before a CSV header), which every cut starts with: they add nothing.
  */
-internal fun streamSelectedRows(rows: List<LogEntry>, selected: Set<Int>, dlt: Boolean): StreamSelectedRows {
+internal fun streamSelectedRows(rows: List<LogEntry>, selected: Set<Int>, dlt: Boolean, firstRecordLine: Long = 1L): StreamSelectedRows {
     var firstLine: Long? = null
     var lastLine: Long? = null
     var firstIndex = -1
@@ -62,7 +63,7 @@ internal fun streamSelectedRows(rows: List<LogEntry>, selected: Set<Int>, dlt: B
             if (firstIndex < 0 || index < firstIndex) firstIndex = index
             if (index > lastIndex) lastIndex = index
         } else {
-            row.sourceStartLine?.let { line ->
+            row.sourceStartLine?.takeIf { it >= firstRecordLine }?.let { line ->
                 firstLine = minOf(firstLine ?: line, line)
                 lastLine = maxOf(lastLine ?: line, line)
             }

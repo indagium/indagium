@@ -7,7 +7,9 @@ import com.indagium.capture.ScriptControl
 import com.indagium.capture.ScriptControlAction
 import com.indagium.capture.ScriptControlCapabilities
 import com.indagium.capture.ScriptControlConfiguration
+import com.indagium.capture.ScriptControlFailure
 import com.indagium.capture.ScriptControlResult
+import com.indagium.capture.scriptControlErrorText
 import com.indagium.testing.script.HostCommandSpec
 import com.indagium.testing.script.ProcessBuilderHostCommandRunner
 import java.util.concurrent.CompletableFuture
@@ -37,7 +39,16 @@ internal data class StreamControlState(
     val error: String? = null,
     val busy: Boolean = false,
     val lastError: String? = null,
+    // What the script itself wrote about [error] / [lastError]: shown to a person, given to an AI only as untrusted data.
+    val errorOutput: String? = null,
+    val lastErrorOutput: String? = null,
 ) {
+    /** [error] as a person is shown it, with what the script wrote. */
+    val shownError: String? get() = error?.let { scriptControlErrorText(it, errorOutput) }
+
+    /** [lastError] as a person is shown it, with what the script wrote. */
+    val shownLastError: String? get() = lastError?.let { scriptControlErrorText(it, lastErrorOutput) }
+
     /** True when the script answered `describe` and offers at least one action: the tile may show its controls. */
     val available: Boolean get() = capabilities != null
 }
@@ -72,9 +83,10 @@ internal class StreamControls(private val lock: Any, private val onRemoved: (Str
             return false
         }
         control.describe().thenAccept { outcome ->
-            val message = outcome.exceptionOrNull()?.message
-            update(tabId) { it.copy(capabilities = outcome.getOrNull(), describing = false, error = message) }
-            onDescribed(message)
+            val failure = outcome.exceptionOrNull()
+            val output = (failure as? ScriptControlFailure)?.scriptOutput
+            update(tabId) { it.copy(capabilities = outcome.getOrNull(), describing = false, error = failure?.message, errorOutput = output) }
+            onDescribed(failure?.let { scriptControlErrorText(it.message.orEmpty(), output) })
         }
         return true
     }
@@ -105,6 +117,9 @@ internal class StreamControls(private val lock: Any, private val onRemoved: (Str
         return true
     }
 
+    /** Waits up to [timeoutMs] until [tabId]'s control runs nothing (see [ScriptControl.awaitIdle]); true at once without a control. */
+    fun awaitIdle(tabId: String, timeoutMs: Long): Boolean = runners[tabId]?.awaitIdle(timeoutMs) ?: true
+
     /**
      * Submits one action like [send] and returns its outcome as a future (never failing): an action that is refused before reaching the script
      * (no control, not offered) completes at once with the reason. The result also lands in [StreamControlState.lastError], so the tile shows
@@ -121,11 +136,13 @@ internal class StreamControls(private val lock: Any, private val onRemoved: (Str
             refuse(tabId, "The control script does not offer ${action.wireName}.")
             return CompletableFuture.completedFuture(ScriptControlResult("The control script does not offer ${action.wireName}."))
         }
-        return submit(control).also { it.thenAccept { result -> update(tabId) { state -> state.copy(lastError = result.error) } } }
+        return submit(control).also { future ->
+            future.thenAccept { result -> update(tabId) { it.copy(lastError = result.error, lastErrorOutput = result.errorOutput) } }
+        }
     }
 
     private fun refuse(tabId: String, message: String): Boolean {
-        update(tabId) { it.copy(lastError = message) }
+        update(tabId) { it.copy(lastError = message, lastErrorOutput = null) }
         return false
     }
 

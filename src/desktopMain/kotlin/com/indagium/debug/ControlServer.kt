@@ -11,7 +11,6 @@ import com.indagium.model.FilterMode
 import com.indagium.model.LogLevel
 import com.indagium.model.RuleTarget
 import com.indagium.testing.run.ApprovedStreamScripts
-import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.script.ScriptRunOutcome
 import com.indagium.testing.script.toToolResult
 import com.indagium.testing.script.untrustedData
@@ -594,10 +593,16 @@ class ControlServer(
                 }
             }
         }
-        // Taken before the card reads the settings: a capture script edited from here on is refused at the start (fail-closed), so the
-        // run never launches a script the card did not show.
-        val approvedScripts = ApprovedStreamScripts(streamScriptFingerprints(appState.settings))
-        val details = describePerCallApproval(appState, name, arguments, client)
+        // The fingerprints of the settings the card showed: a capture script edited from here on is refused at the start (fail-closed),
+        // so the run never launches a script the card did not show, and a card is never shown for scripts other than those approved.
+        val card = if (name in RUN_STARTING_MCP_TOOLS) {
+            describeWithStableScripts({ appState.settings }) { describePerCallApproval(appState, name, arguments, client) }
+                ?: return mapOf("error" to SCRIPTS_CHANGED_WHILE_DESCRIBED)
+        } else {
+            FingerprintedCard(describePerCallApproval(appState, name, arguments, client), emptyMap())
+        }
+        val approvedScripts = ApprovedStreamScripts(card.fingerprints)
+        val details = card.details
             ?: return runCatching { toolGateway.executeSuspending(name, arguments) }
                 .getOrElse { e -> mapOf("error" to (e.message ?: e.toString())) }
         return appState.executeExternalApprovedAction(sessionId, client, details) {

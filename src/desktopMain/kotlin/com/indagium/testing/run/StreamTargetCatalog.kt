@@ -1,5 +1,10 @@
 package com.indagium.testing.run
 
+import com.indagium.capture.CaptureScript
+import com.indagium.capture.CaptureScriptParameter
+import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.ScriptControlConfiguration
+import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.model.AppSettings
 import com.indagium.model.LogFormatProfile
@@ -115,11 +120,28 @@ internal fun controlScriptFingerprintKey(id: String) = "control:$id"
  * never launches a command edited after the run was approved.
  */
 internal fun streamScriptFingerprints(settings: AppSettings): Map<String, String> = buildMap {
-    put(DLT_RESET_FINGERPRINT_KEY, fingerprint(settings.dltResetScript.toString()))
-    settings.scriptCaptureConfigurations.forEach { put(scriptCaptureFingerprintKey(it.id), fingerprint(it.copy(name = "").toString())) }
-    settings.scriptVideoConfigurations.forEach { put(videoScriptFingerprintKey(it.id), fingerprint(it.copy(name = "").toString())) }
-    settings.scriptControlConfigurations.forEach { put(controlScriptFingerprintKey(it.id), fingerprint(it.copy(name = "").toString())) }
+    put(DLT_RESET_FINGERPRINT_KEY, fingerprint(scriptFields(settings.dltResetScript)))
+    settings.scriptCaptureConfigurations.forEach { put(scriptCaptureFingerprintKey(it.id), fingerprint(captureFields(it))) }
+    settings.scriptVideoConfigurations.forEach { put(videoScriptFingerprintKey(it.id), fingerprint(videoFields(it))) }
+    settings.scriptControlConfigurations.forEach { put(controlScriptFingerprintKey(it.id), fingerprint(controlFields(it))) }
 }
+
+private fun captureFields(configuration: ScriptCaptureConfiguration): List<Any?> =
+    listOf(configuration.id, configuration.logProfileId) + scriptFields(configuration.script) + parameterFields(configuration.parameters) +
+        scriptFields(configuration.resetScript)
+
+private fun videoFields(configuration: ScriptVideoConfiguration): List<Any?> =
+    listOf(configuration.id, configuration.container.name, configuration.stopInput) + scriptFields(configuration.script) +
+        parameterFields(configuration.parameters)
+
+private fun controlFields(configuration: ScriptControlConfiguration): List<Any?> =
+    listOf(configuration.id, configuration.timeoutSeconds) + scriptFields(configuration.script) + parameterFields(configuration.parameters)
+
+private fun scriptFields(script: CaptureScript): List<Any?> = listOf(script.path, script.interpreter)
+
+/** The parameter list, counted first: no two different lists give the same fields. */
+private fun parameterFields(parameters: List<CaptureScriptParameter>): List<Any?> =
+    listOf(parameters.size) + parameters.flatMap { listOf(it.name, it.value, it.required) }
 
 /** The [streamScriptFingerprints] keys of every saved script a lane on [target] may launch: its capture (or the DLT reset), video and control scripts. */
 internal fun streamLaneScriptKeys(target: LaneTarget.Stream): List<String> = buildList {
@@ -152,7 +174,19 @@ internal fun changedSinceApproval(targets: List<LaneTarget>, approved: Map<Strin
 internal const val STREAM_SCRIPTS_CHANGED_SINCE_APPROVAL =
     "A capture script this run uses was changed while the approval was waiting, so nothing was started. Ask again to see the changed script."
 
-private fun fingerprint(text: String): String =
-    MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+/**
+ * The digest of [fields], each written with its length first (`<length>:<text>;`, null as `-;`): text inside a value can never pass for a
+ * field boundary, so two different configurations never share a fingerprint (a data class's `toString` could: a value holding
+ * `", value="` reads as two parameters).
+ */
+private fun fingerprint(fields: List<Any?>): String {
+    val text = buildString {
+        fields.forEach { field ->
+            val value = field?.toString()
+            if (value == null) append("-;") else append(value.length).append(':').append(value).append(';')
+        }
+    }
+    return MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+}
 
 private const val MAX_PORT = 65_535

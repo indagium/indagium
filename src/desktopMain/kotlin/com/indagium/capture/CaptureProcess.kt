@@ -5,8 +5,41 @@ import java.io.Closeable
 import java.io.File
 import java.io.InputStream
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+
+private const val DESCENDANT_FOLLOW_INTERVAL_MS = 250L
+
+/**
+ * Remembers every descendant of [root] seen so far, so ones that outlive it can still be found and stopped: a descendant re-parented
+ * when its parent exits is no longer among its descendants. Shared by the capture scripts and the test-suite HostCommandRunner.
+ */
+internal class ProcessDescendants(private val root: ProcessHandle) {
+    private val seen = ConcurrentHashMap<Long, ProcessHandle>()
+
+    fun sample() {
+        runCatching { root.descendants().forEach { seen.putIfAbsent(it.pid(), it) } }
+    }
+
+    fun handles(): List<ProcessHandle> = seen.values.toList()
+
+    fun anyAlive(): Boolean = seen.values.any { it.isAlive }
+
+    /** Samples every [intervalMs] on a daemon thread for as long as [root] lives (a long-running capture script). */
+    fun followWhileAlive(intervalMs: Long = DESCENDANT_FOLLOW_INTERVAL_MS): ProcessDescendants = also {
+        thread(name = "process-descendants", isDaemon = true) {
+            while (root.isAlive) {
+                sample()
+                try {
+                    Thread.sleep(intervalMs)
+                } catch (_: InterruptedException) {
+                    return@thread
+                }
+            }
+        }
+    }
+}
 
 data class CaptureProcessSpec(
     val command: List<String>,
