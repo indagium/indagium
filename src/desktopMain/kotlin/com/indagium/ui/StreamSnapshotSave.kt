@@ -81,7 +81,11 @@ internal class StreamSnapshotSave(
      * record, a format that cannot be cut, an existing file with [StreamSnapshotNaming.Rendered]) and the exporter's own
      * exceptions when the save fails. The manifest's cursor and counter move only after the archive is in place.
      */
-    fun saveStreamSnapshot(onStatus: (String) -> Unit): CaptureExportResult {
+    fun saveStreamSnapshot(onStatus: (String) -> Unit): CaptureExportResult =
+        // From reading the manifest to advancing its cursor and counter, one snapshot of a recording at a time.
+        saves.withSnapshotLock(request.recording) { saveLocked(onStatus) }
+
+    private fun saveLocked(onStatus: (String) -> Unit): CaptureExportResult {
         val manifestFile = StreamCaptureManifest.fileFor(request.recording)
         // A live recording's video start is the launch time until the script reports its first frame: take the reported one before planning.
         if (request.live) appState.refreshLiveVideoStart(request.recording)

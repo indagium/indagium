@@ -11,6 +11,7 @@ import com.indagium.capture.StreamArchiveRequest
 import com.indagium.capture.StreamCaptureArchiveExporter
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.StreamCutSupport
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.StreamRecordingEntry
 import com.indagium.capture.TextRecordScanner
@@ -24,10 +25,15 @@ import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
 import com.indagium.model.LogTab
+import com.indagium.utils.CONTENT_SNIFF_BYTES
+import com.indagium.utils.LogContentKind
 import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
+import com.indagium.utils.classifyLogContent
 import com.indagium.utils.logFormatProfileFromJson
 import kotlinx.coroutines.runInterruptible
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 private const val OWNER_PREFIX = "stream:"
 private const val STREAM_DEVICE_STATE = "stream"
@@ -42,6 +48,24 @@ private const val NO_SELECTION = "No rows are selected in this tab; select rows 
  * the record index the archive's coverage comes from.
  */
 internal class StreamCaptureSaves(private val appState: AppState) {
+    // One per recording ever snapshotted in this launch; a handful of small objects.
+    private val snapshotLocks = ConcurrentHashMap<String, ReentrantLock>()
+
+    /**
+     * Runs [block] while no other snapshot of [recording] runs: the popover's job and any number of AI `export_capture_snapshot` calls
+     * share it, so two saves never read the same manifest cursor and counter (the same "since last save" records, the same free name)
+     * before either advances them. Blocking; the wait is interruptible, so a cancelled save stops waiting.
+     */
+    fun <T> withSnapshotLock(recording: File, block: () -> T): T {
+        val lock = snapshotLocks.computeIfAbsent(recording.absoluteFile.normalize().path) { ReentrantLock() }
+        lock.lockInterruptibly()
+        try {
+            return block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
     /** The id this tab's save reports its status under; null for a tab without a recording manifest. */
     fun exportOwnerFor(tab: LogTab, manifest: StreamCaptureManifest? = appState.streamCaptureManifestFor(tab)): String? =
         if (manifest == null) null else ownerFor(tab)
@@ -241,6 +265,8 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         val profile = pinned ?: logFormatProfileFromJson(manifest.profileJson) ?: error("The recording's log format profile could not be read")
         val rowsOfRecording = rows ?: if (recording.length() > MAX_ARCHIVE_ENTRY_BYTES) emptyList() else appState.parseStreamRecordingRows(recording, profile)
         val index = streamRecordIndex(recording, profile, manifest, rowsOfRecording, live)
+        // A format that is saved whole has no record boundaries to cut a growing file at.
+        check(!live || index.cutSupport == StreamCutSupport.PARTIAL) { "This recording's format can be saved when the capture stops." }
         val records = if (live) (0 until index.size).also { check(!it.isEmpty()) { "The lane's recording has no complete record to save yet." } } else null
         val markers = streamMarkerWindows(notes, rowsOfRecording, index, dlt = profile.engine == LogFormatEngine.DLT)
         return StreamCaptureArchiveExporter().export(
@@ -300,7 +326,19 @@ internal fun streamRecordIndex(
     live: Boolean,
 ): StreamRecordIndex {
     val limitBytes = recording.length()
-    if (profile.engine == LogFormatEngine.DLT) return DltRecordScanner.scan(recording, limitBytes)
+    if (profile.engine == LogFormatEngine.DLT) {
+        if (isDltStorageRecording(recording, limitBytes)) return DltRecordScanner.scan(recording, limitBytes)
+        // DLT Viewer text or headerless frames: they open (the parser classifies them), but have no storage header to cut at or receive
+        // time per frame, so they are saved whole, like a metadata JSON file; the lines only give the archive its time coverage.
+        return TextRecordScanner.scan(
+            file = recording,
+            timing = streamLineTiming(recording, manifest, allowPartialTail = live),
+            fallbackEpochMs = manifest.startedEpochMs,
+            includeUnterminatedLastLine = !live,
+            cutSupport = StreamCutSupport.ALL_ONLY,
+            limitBytes = limitBytes,
+        )
+    }
     return TextRecordScanner.scan(
         file = recording,
         timing = streamLineTiming(recording, manifest, allowPartialTail = live),
@@ -313,6 +351,19 @@ internal fun streamRecordIndex(
         lastRecordLine = if (live) liveLastRecordLine(profile, rows) else null,
     )
 }
+
+/**
+ * True when the DLT [recording] (its first [limitBytes]) is storage-header frames, which [DltRecordScanner] indexes and the parser reads
+ * as such; also while it has too few bytes to tell (nothing to index yet). Classified like the parser does ([classifyLogContent]).
+ */
+private fun isDltStorageRecording(recording: File, limitBytes: Long): Boolean {
+    val sample = recording.inputStream().use { it.readNBytes(minOf(limitBytes, CONTENT_SNIFF_BYTES.toLong()).toInt()) }
+    if (sample.size < DLT_STORAGE_MAGIC_BYTES) return true
+    return classifyLogContent(sample, atEof = sample.size >= limitBytes, fileName = ASSERTED_DLT_NAME) == LogContentKind.DLT_STORAGE
+}
+
+private const val DLT_STORAGE_MAGIC_BYTES = 4
+private const val ASSERTED_DLT_NAME = "recording.dlt"
 
 /**
  * The receipt times of [recording]'s lines, from the file its manifest names; null when it names none or the file is not usable.

@@ -115,6 +115,16 @@ class StreamRecordIndex internal constructor(
         return low
     }
 
+    /**
+     * The last source line of record [index]: the line before the next record's first, or the last line the index covers for the last
+     * record. Null for a binary index.
+     */
+    fun lastLineOf(index: Int): Long? {
+        val lines = firstLines ?: return null
+        require(index in 0 until size) { "Record $index is outside 0 until $size" }
+        return if (index + 1 < size) lines[index + 1] - 1 else maxOf(lines[index], lastLine)
+    }
+
     /** The last record received at or before [epochMs]; null when every record is later. */
     fun lastRecordAtOrBefore(epochMs: Long): Int? {
         if (ascending) {

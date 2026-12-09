@@ -96,22 +96,63 @@ private fun copyRange(source: RandomAccessFile, output: OutputStream, start: Lon
 }
 
 /**
- * Writes the line timing of the cut to [target]: one event per selected record, at the record's first line renumbered to the
- * cut (the [headerLines] header lines come first), with the record's receive time. False, and nothing written, for an index
- * without source lines (DLT).
+ * Writes the line timing of the cut to [target]: every line of the selected records renumbered to the cut (the [headerLines] header
+ * lines come first) with its own receive time from [source], the recording's receipts, so a row inside a multi-line or merged record
+ * (CRI output whose streams interleave) keeps its time. A record's first line keeps the record's receive time; a line [source] has no
+ * time for takes the record's, and times never go back. Lines that share a time are one event. False, and nothing written, for an
+ * index without source lines (DLT).
  */
-internal fun writeCutLineTiming(index: StreamRecordIndex, records: IntRange, headerLines: Int, target: File): Boolean {
+internal fun writeCutLineTiming(
+    index: StreamRecordIndex,
+    records: IntRange,
+    headerLines: Int,
+    source: ScriptLogReceiptTiming?,
+    target: File,
+): Boolean {
     val firstLine = index.record(records.first).firstLine ?: return false
-    val lines = LongArray(records.count())
-    val times = LongArray(lines.size)
-    for ((slot, position) in records.withIndex()) {
+    val events = LineTimingEvents()
+    for (position in records) {
         val record = index.record(position)
-        lines[slot] = headerLines + 1L + (requireNotNull(record.firstLine) { "A text record needs its first line" } - firstLine)
-        times[slot] = record.receivedEpochMs
+        val start = requireNotNull(record.firstLine) { "A text record needs its first line" }
+        val end = maxOf(start, index.lastLineOf(position) ?: start)
+        for (line in start..end) {
+            if (line % TIMING_INTERRUPT_CHECK_LINES == 0L) checkNotInterrupted()
+            val time = if (line == start) record.receivedEpochMs else source?.epochMillis(line) ?: record.receivedEpochMs
+            events.add(headerLines + 1L + (line - firstLine), time)
+        }
     }
     target.parentFile?.mkdirs()
-    writeLineTiming(target, lines, times)
+    writeLineTiming(target, events.lines(), events.times())
     return true
+}
+
+private const val TIMING_INTERRUPT_CHECK_LINES = 65_536L
+private const val INITIAL_TIMING_EVENTS = 256
+
+/** Line timing events in the `.line-timing` sense (each covers the lines after the previous one): a line with the last time extends it. */
+private class LineTimingEvents {
+    private var lines = LongArray(INITIAL_TIMING_EVENTS)
+    private var times = LongArray(INITIAL_TIMING_EVENTS)
+    private var count = 0
+
+    fun add(line: Long, time: Long) {
+        val clamped = if (count == 0) time else maxOf(time, times[count - 1])
+        if (count > 0 && times[count - 1] == clamped) {
+            lines[count - 1] = line
+            return
+        }
+        if (count == lines.size) {
+            lines = lines.copyOf(count * 2)
+            times = times.copyOf(count * 2)
+        }
+        lines[count] = line
+        times[count] = clamped
+        count++
+    }
+
+    fun lines(): LongArray = lines.copyOf(count)
+
+    fun times(): LongArray = times.copyOf(count)
 }
 
 /** What cutting the video produced: the clip when it was cut, and what to tell the user when the archive has no video. */

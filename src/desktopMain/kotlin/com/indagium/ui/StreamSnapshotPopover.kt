@@ -98,9 +98,9 @@ internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnap
 internal enum class StreamSelectionState { AVAILABLE, NOTHING_SELECTED, NEEDS_SOURCE_LINES }
 
 internal fun streamSelectionState(rows: List<LogEntry>, selected: Set<Int>, dlt: Boolean): StreamSelectionState {
-    val extent = streamSelectedRows(rows, selected, dlt)
+    val available = if (dlt) anyDltFrameSelected(rows, selected) else streamSelectedRows(rows, selected, dlt = false).firstLine != null
     return when {
-        (if (dlt) extent.earliestEpochMs else extent.firstLine) != null -> StreamSelectionState.AVAILABLE
+        available -> StreamSelectionState.AVAILABLE
         !dlt && rows.isNotEmpty() && rows.take(ROWS_SCANNED_FOR_SOURCE_LINES).none { it.sourceStartLine != null } ->
             StreamSelectionState.NEEDS_SOURCE_LINES
         else -> StreamSelectionState.NOTHING_SELECTED

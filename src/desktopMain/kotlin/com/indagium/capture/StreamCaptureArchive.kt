@@ -8,6 +8,7 @@ import com.indagium.model.VideoSource
 import com.indagium.ui.annotationsToken
 import com.indagium.utils.CaptureZstd
 import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
+import com.indagium.utils.logFormatProfileJson
 import com.indagium.utils.moveWithoutReplacing
 import java.io.File
 import java.io.IOException
@@ -46,7 +47,10 @@ private val LOG_EXTENSION = Regex("[A-Za-z0-9]{1,$MAX_LOG_EXTENSION_LENGTH}")
 data class StreamArchiveRequest(
     val recording: File,
     val manifest: StreamCaptureManifest,
-    /** The profile the recording was captured with; a cut reads its header line count, the archive carries the manifest's own JSON. */
+    /**
+     * The profile the save was planned with: the tab's pinned profile (a reparse may have changed it) or the recording's own. A cut
+     * reads its header line count, and the archive carries it as `profile.json`, so it reopens into the rows the save was mapped from.
+     */
     val profile: LogFormatProfile,
     val index: StreamRecordIndex,
     val destination: File,
@@ -64,7 +68,7 @@ data class StreamArchiveRequest(
     /** Compact only: turns the video into AV1; the reduced live variant is used while [live]. */
     val compactTranscoder: CaptureCompactVideoTranscoder = FfmpegAv1CompactVideoTranscoder(),
     /** The markers among [notes] ([streamMarkerWindows]); they are written only when the archive has a notes asset. */
-    val markers: List<StreamMarkerWindow> = emptyList(),
+    val markers: StreamMarkers = StreamMarkers.NONE,
 )
 
 /**
@@ -201,7 +205,7 @@ class StreamCaptureArchiveExporter(
     private fun stageWhole(request: StreamArchiveRequest, inputs: StreamExportInputs, work: File, onStatus: ((String) -> Unit)?): StagedStream {
         onStatus?.invoke("Copying the recording…")
         val log = copyAsset(request.recording, work, "$STREAM_LOG_ENTRY_STEM.${logExtension(request.recording)}")
-        val profile = writeProfile(request.manifest, work)
+        val profile = writeProfile(request.profile, work)
         val timing = inputs.timing?.let { copyAsset(it, work, STREAM_TIMING_ENTRY) }
         val videoSource = inputs.video?.takeIf { request.includeVideo }
         val videoEntry = videoSource?.let { "$STREAM_VIDEO_ENTRY_STEM.${videoExtension(it)}" }
@@ -231,8 +235,8 @@ class StreamCaptureArchiveExporter(
         val logTarget = resolveSafe(work, logEntry)
         copyCutLog(request.recording, request.index, records, logTarget)
         val log = asset(logEntry, logTarget)
-        val profile = writeProfile(manifest, work)
-        val timing = if (inputs.timing == null) null else writeCutTiming(request, records, work)
+        val profile = writeProfile(request.profile, work)
+        val timing = inputs.timing?.let { writeCutTiming(request, records, ScriptLogReceiptTiming.read(it, allowPartialTail = request.live), work) }
         val videoEntry = inputs.video?.takeIf { request.includeVideo }?.let { "$STREAM_VIDEO_ENTRY_STEM.${videoExtension(it)}" }
         var videoCut = StreamVideoCut(null, null)
         val videoSource = inputs.video
@@ -252,9 +256,15 @@ class StreamCaptureArchiveExporter(
         )
     }
 
-    private fun writeCutTiming(request: StreamArchiveRequest, records: IntRange, work: File): CaptureArchiveAsset? {
+    private fun writeCutTiming(
+        request: StreamArchiveRequest,
+        records: IntRange,
+        source: ScriptLogReceiptTiming?,
+        work: File,
+    ): CaptureArchiveAsset? {
         val target = resolveSafe(work, STREAM_TIMING_ENTRY)
-        return if (writeCutLineTiming(request.index, records, streamHeaderLines(request.profile), target)) asset(STREAM_TIMING_ENTRY, target) else null
+        val written = writeCutLineTiming(request.index, records, streamHeaderLines(request.profile), source, target)
+        return if (written) asset(STREAM_TIMING_ENTRY, target) else null
     }
 
     private fun describe(request: StreamArchiveRequest, staged: StagedStream): CaptureArchiveDescriptor {
@@ -301,8 +311,12 @@ class StreamCaptureArchiveExporter(
         return asset(entry, target)
     }
 
-    private fun writeProfile(manifest: StreamCaptureManifest, work: File): CaptureArchiveAsset {
-        val bytes = manifest.profileJson.toByteArray(Charsets.UTF_8)
+    /**
+     * `profile.json`: the profile the save was planned with ([StreamArchiveRequest.profile], the tab's pinned one after a reparse), so
+     * the archive reopens into the same rows its records, selection and markers were mapped from.
+     */
+    private fun writeProfile(profile: LogFormatProfile, work: File): CaptureArchiveAsset {
+        val bytes = logFormatProfileJson(profile).toByteArray(Charsets.UTF_8)
         require(bytes.size <= MAX_PROFILE_BYTES) { "The log format profile is too large to save" }
         val target = File(work, STREAM_PROFILE_ENTRY)
         target.writeBytes(bytes)

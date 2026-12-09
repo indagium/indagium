@@ -47,7 +47,7 @@ class StreamSnapshotPlanTest {
         live: Boolean = false,
         now: Long = STARTED + 100 * SECOND,
         playheadVideoMs: Long? = null,
-        selection: StreamSelectedRows = StreamSelectedRows(null, null, null, null),
+        selection: StreamSelectedRows = StreamSelectedRows(null, null),
         dlt: Boolean = false,
     ) = StreamSnapshotContext(manifest, index, live, now, playheadVideoMs, selection, dlt)
 
@@ -178,30 +178,51 @@ class StreamSnapshotPlanTest {
     @Test
     fun aTextSelectionSavesTheRecordsOfItsFirstAndLastSourceLine() {
         val index = index(0, 1, 2, 3, 4)
-        val selection = StreamSelectedRows(firstLine = 4, lastLine = 2, earliestEpochMs = null, latestEpochMs = null)
+        val selection = StreamSelectedRows(firstLine = 4, lastLine = 2)
 
         val plan = plan(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = selection))
 
         assertEquals(CaptureRange.SELECTION, plan.range)
         assertEquals(1..3, plan.records)
-        val none = StreamSelectedRows(null, null, null, null)
+        val none = StreamSelectedRows(null, null)
         assertEquals("Nothing to save in this range", refusal(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = none)))
-        val outside = StreamSelectedRows(firstLine = 99, lastLine = 99, earliestEpochMs = null, latestEpochMs = null)
+        val outside = StreamSelectedRows(firstLine = 99, lastLine = 99)
         assertEquals("Nothing to save in this range", refusal(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = outside)))
     }
 
     @Test
-    fun aDltSelectionSavesTheFramesReceivedBetweenItsEarliestAndLatestRow() {
-        val index = index(0, 10, 20, 30, 40)
-        val selection = StreamSelectedRows(null, null, earliestEpochMs = STARTED + 10 * SECOND, latestEpochMs = STARTED + 30 * SECOND)
+    fun aDltSelectionSavesExactlyTheSelectedFramesEvenWhenOthersShareTheirMillisecond() {
+        // Frames 1..3 were all received in the same millisecond; only frame 2 is selected.
+        val index = index(0, 10, 10, 10, 40)
+        val selection = StreamSelectedRows(null, null, firstFrame = 2, lastFrame = 2)
 
         val plan = plan(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = selection, dlt = true))
 
-        assertEquals(1..3, plan.records)
+        assertEquals(2..2, plan.records)
+        val none = StreamSelectedRows(null, null)
+        val nothing = refusal(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(index, selection = none, dlt = true))
+        assertEquals("Nothing to save in this range", nothing)
     }
 
     @Test
-    fun selectedRowsAreReadFromTheirSourceLinesAndStorageTimes() {
+    fun selectedDltRowsAreReadAsFrameOrdinalsNotCountingTheSkippedBytesRows() {
+        fun frame(id: Int) = LogEntry(id, "", LogLevel.I, "APP", "frame $id", dltEcuId = "ECU1")
+
+        fun skipped(id: Int) = LogEntry(id, "", LogLevel.W, "RAW", "skipped")
+        // Frame rows 1, 3, 4, 6 are frames 0, 1, 2, 3; rows 2 and 5 stand for bytes the parser skipped.
+        val rows = listOf(frame(1), skipped(2), frame(3), frame(4), skipped(5), frame(6))
+
+        val selected = streamSelectedRows(rows, setOf(4, 6, 5), dlt = true)
+
+        assertEquals(2, selected.firstFrame)
+        assertEquals(3, selected.lastFrame)
+        assertNull(streamSelectedRows(rows, setOf(2, 5), dlt = true).firstFrame, "a skipped-bytes row is no frame")
+        assertEquals(StreamSelectionState.AVAILABLE, streamSelectionState(rows, setOf(3), dlt = true))
+        assertEquals(StreamSelectionState.NOTHING_SELECTED, streamSelectionState(rows, setOf(5), dlt = true))
+    }
+
+    @Test
+    fun selectedRowsAreReadFromTheirSourceLines() {
         fun row(id: Int, line: Long?) = LogEntry(id, "", LogLevel.I, "T", "m$id", recordMetadata = line?.let { LogRecordMetadata(sourceStartLine = it) })
         val rows = listOf(row(1, 1), row(2, 4), row(3, 7), row(4, null))
 
@@ -209,7 +230,7 @@ class StreamSnapshotPlanTest {
 
         assertEquals(4L, selected.firstLine)
         assertEquals(7L, selected.lastLine)
-        assertNull(selected.earliestEpochMs)
+        assertNull(selected.firstFrame)
         assertEquals(StreamSelectionState.AVAILABLE, streamSelectionState(rows, setOf(2), dlt = false))
         assertEquals(StreamSelectionState.NOTHING_SELECTED, streamSelectionState(rows, emptySet(), dlt = false))
         val logcatRows = listOf(row(1, null), row(2, null))

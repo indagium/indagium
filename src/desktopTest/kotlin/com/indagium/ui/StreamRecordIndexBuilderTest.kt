@@ -5,6 +5,7 @@ import com.indagium.capture.ScriptLogReceiptTiming
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.StreamCutSupport
 import com.indagium.dltTestFrame
 import com.indagium.model.BUILTIN_LOG_FORMAT_PROFILES
 import com.indagium.model.LogEntry
@@ -129,6 +130,28 @@ class StreamRecordIndexBuilderTest {
 
         val index = streamRecordIndex(recording, logcat, manifest(recording), emptyList<LogEntry>(), live = true)
 
+        assertEquals(2, index.size)
+    }
+
+    @Test
+    fun aDltRecordingThatIsNotStorageFramesIsSavedWholeInsteadOfIndexedAsEmpty() {
+        val csv = "Index,Time,Timestamp,Count,Ecuid,Apid,Ctid,SessionId,Type,Subtype,Mode,#Args,Payload\n" +
+            "1,2024/01/01 10:00:00.000000,0.0001,0,ECU1,APP1,CTX1,0,log,info,verbose,1,hello\n"
+        val viewer = File(files.root, "viewer.dlt").apply { writeText(csv) }
+        val headerless = File(files.root, "raw.dlt").apply { writeBytes(dltTestFrame("one") + dltTestFrame("two") + dltTestFrame("three")) }
+
+        for (recording in listOf(viewer, headerless)) {
+            val index = streamRecordIndex(recording, dlt, manifest(recording, StreamCaptureKind.SCRIPT), emptyList<LogEntry>(), live = false)
+            assertEquals(StreamCutSupport.ALL_ONLY, index.cutSupport, recording.name)
+            val context = StreamSnapshotContext(manifest(recording), index, live = false, BASE_EPOCH_MS, null, StreamSelectedRows(null, null), dlt = true)
+            val refused = resolveStreamSnapshot(StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES), context)
+            assertEquals("This format can only be saved whole", (refused as StreamSnapshotRefusal).message, recording.name)
+        }
+        // Storage frames are still cut frame by frame.
+        val frame = dltTcpStorageHeader(Instant.ofEpochMilli(BASE_EPOCH_MS), "ECU1") + dltTestFrame("hello")
+        val storage = File(files.root, "storage.dlt").apply { writeBytes(frame + frame) }
+        val index = streamRecordIndex(storage, dlt, manifest(storage, StreamCaptureKind.SCRIPT), emptyList<LogEntry>(), live = false)
+        assertEquals(StreamCutSupport.PARTIAL, index.cutSupport)
         assertEquals(2, index.size)
     }
 

@@ -551,7 +551,8 @@ Logcat kinds never reach that code. Layout: `capture.indagium.json`, `logs/captu
 bytes, `.dlt`, `.log`, `.csv`, `.jsonl` and so on; zstd in a Compact archive), `profile.json` (the pinned log format
 profile), `timing/lines.bin` (text sources only: the `.line-timing` receipts, renumbered for a cut), optional
 `video/screen.<mkv|mp4>` (AV1 `screen.mkv` when Compact shrinks it), optional `notes.ann`, and
-`captured_with_indagium.txt`. Descriptor keys added for v6 and written only when `kind` is `stream`: `kind`,
+`captured_with_indagium.txt`. `profile.json` is the profile the save was planned with (the tab's pinned one), not the manifest's, so
+a reparsed tab's archive reopens the way it was cut. Descriptor keys added for v6 and written only when `kind` is `stream`: `kind`,
 `logProfile`, `lineTiming`, `source` (`{type: "dlt-tcp" | "script", title, endpoint?}`; the endpoint is the DLT
 `host:port` and exists for DLT only), `videoStartEpochMs` (host time of the clip's first frame), `recordCount`,
 `logStartEpochMs` and `logEndEpochMs` (receive times of the first and last record in the cut). `device` stays required
@@ -853,7 +854,9 @@ complete record's bytes, receive time and first line in primitive arrays. `DltRe
 (bytes that belong to no frame are skipped and belong to no record; a frame that does not end inside the scanned length is not
 a record). `TextRecordScanner` reads lines against the receipts, groups them into records by the parsed rows'
 `sourceStartLine` (a stack trace stays whole), and takes the first line as a header for a CSV profile with a header row, which
-every cut repeats. `streamCutSupport` marks a JSON-metadata recording and a JSON root array as `ALL_ONLY`: they can only be saved whole. The
+every cut repeats. `streamCutSupport` marks a JSON-metadata recording and a JSON root array as `ALL_ONLY`: they can only be saved whole. So
+is a DLT-profile recording that is not storage-header frames (DLT Viewer CSV or text, headerless frames; classified by `classifyLogContent`
+like the parser does): it opens, but has no storage header to cut at, so only All is offered and a live lane cannot archive it. The
 scan is one buffered pass on IO over a length snapshot, so a growing recording gives an index every cut stays inside.
 A live snapshot takes the last multi-line record as it stands, and leaves a half-written last line out.
 
@@ -867,15 +870,21 @@ export runs at a time across both kinds.
 - *Snapshots* (`saveSnapshot`, the popover's ranges: All, Last N minutes, Since last save, Current selection, Around playhead, Start to
   playhead + offset, Start and end): `StreamSnapshotSave.saveStreamSnapshot` reads the manifest as it is on disk, indexes the
   recording, resolves the choice to a contiguous range of records (`resolveStreamSnapshot`, pure), and the exporter writes the
-  header lines, the selected records' bytes, receipts renumbered to the cut (`writeLineTiming`) and a video clip. A cut that lies
+  header lines, the selected records' bytes, receipts renumbered to the cut (`writeCutLineTiming`: every copied line keeps its own receive
+time, so a row inside a multi-line or merged CRI record seeks to the right video time) and a video clip. A cut that lies
   before the video start is saved without video; a video that cannot be cut (the exporter throws or returns an empty clip) is saved without video and the
   result message says "Video could not be cut: <reason>". Time is host receive time:
   "now" while recording, the manifest's end after Stop, and elapsed values count from the recording's start. Last N
   minutes and Since last save end at the video playhead on a stopped recording whose video is open. A selection is mapped by source line for
-  text and by storage time for DLT (a Logcat-profile script has no source lines, so Selection is unavailable). A growing MKV can be cut
+  text and by frame ordinal for DLT (the frame rows counted in order, skipped-bytes rows left out, so a frame received in the same
+  millisecond but not selected stays out) (a Logcat-profile script has no source lines, so Selection is unavailable). A growing MKV can be cut
   while recording (`export`); a growing MP4 cannot, so a live snapshot of an MP4 recording is log-only and says "Video is included after
   Stop" (`exportFinal` runs on a stopped recording). A snapshot advances the manifest's cursor and `exportCounter` only after the archive is in place, so
   successive names differ; Save ZIP uses the counter without advancing it. A JSON-metadata recording cannot be saved while recording.
+  Snapshots of one recording run one at a time (`StreamCaptureSaves.withSnapshotLock`, per recording path): AI `export_capture_snapshot`
+  calls do not go through `launchCaptureExportJob`, and two saves that read the cursor and counter together would save the same "since
+  last save" records or race for one name. A marker's export-local rows are counted over the rows the cut reopens to
+  (`archiveMarkersFor` walks the tab's rows per record), since one record can be several rows (interleaved CRI output).
 - The saved notes and their markers come from the tab at click time, and only when `markerNotesInSnapshot` is on, as for Logcat.
 
 **Mark issue.** `StreamMarkIssue` and `StreamMarkerWriter` write the same marker Note a Logcat press writes

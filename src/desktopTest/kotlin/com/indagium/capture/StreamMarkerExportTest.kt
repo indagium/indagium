@@ -5,11 +5,16 @@ import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.BUILTIN_LOG_FORMAT_PROFILES
 import com.indagium.model.LogEntry
+import com.indagium.model.LogFieldRole
 import com.indagium.model.LogFormatEngine
+import com.indagium.model.LogFormatProfile
 import com.indagium.model.LogLevel
+import com.indagium.model.ProfileTimestampKind
+import com.indagium.ui.mergedRecordStartLines
 import com.indagium.utils.dltTcpStorageHeader
 import com.indagium.utils.logFormatProfileJson
 import com.indagium.utils.parseDltContent
+import com.indagium.utils.parseLogContent
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -92,16 +97,16 @@ class StreamMarkerExportTest {
         val windows = streamMarkerWindows(markerNotes(3, 5), rows, index, dlt = true)
 
         // Rows 3..5 are frame 1, a skipped-bytes row and frame 2.
-        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 3, 5, 1, 2)), windows)
+        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 3, 5, 1, 2)), windows.windows)
     }
 
     @Test
     fun aMarkerWithoutAWindowOrWithoutNotesHasNoWindowEntry() {
         val (_, index, rows) = dltRecording()
 
-        assertTrue(streamMarkerWindows(markerNotes(null, null), rows, index, dlt = true).isEmpty())
-        assertTrue(streamMarkerWindows(null, rows, index, dlt = true).isEmpty())
-        assertTrue(streamMarkerWindows(Annotations(blocks = listOf(AnnBlock.Note("plain", "just text"))), rows, index, dlt = true).isEmpty())
+        assertTrue(streamMarkerWindows(markerNotes(null, null), rows, index, dlt = true).windows.isEmpty())
+        assertTrue(streamMarkerWindows(null, rows, index, dlt = true).windows.isEmpty())
+        assertTrue(streamMarkerWindows(Annotations(blocks = listOf(AnnBlock.Note("plain", "just text"))), rows, index, dlt = true).windows.isEmpty())
     }
 
     @Test
@@ -111,7 +116,7 @@ class StreamMarkerExportTest {
 
         val windows = streamMarkerWindows(markerNotes(1, 3), logcatRows, index, dlt = false)
 
-        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 1, 3, null, null)), windows)
+        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 1, 3, null, null)), windows.windows)
     }
 
     @Test
@@ -187,6 +192,46 @@ class StreamMarkerExportTest {
         CaptureArchiveReader.open(destination, File(files.newFolder(), "cache")).use { imported ->
             assertNull(imported.descriptor.notes)
             assertTrue(imported.descriptor.markers.isEmpty())
+        }
+    }
+
+    @Test
+    fun aCutOfInterleavedCriOutputNumbersTheMarkerByTheRowsThatReopen() {
+        val cri = LogFormatProfile(
+            id = "marker-cri", name = "CRI", engine = LogFormatEngine.CRI,
+            fieldMappings = mapOf(LogFieldRole.TIMESTAMP to "time", LogFieldRole.STREAM to "stream", LogFieldRole.MESSAGE to "message"),
+            timestampKind = ProfileTimestampKind.ISO_8601,
+        )
+        // The stdout record is written in two parts around a stderr line: one record of the index, two rows of the tab.
+        val text = "2024-01-01T00:00:01.000000000Z stdout P part-a1\n" +
+            "2024-01-01T00:00:01.100000000Z stderr F err-1\n" +
+            "2024-01-01T00:00:01.200000000Z stdout F part-a2\n" +
+            "2024-01-01T00:00:02.000000000Z stdout F after\n" +
+            "2024-01-01T00:00:03.000000000Z stdout F last\n"
+        val recording = File(files.newFolder(), "cri.log").apply { writeText(text) }
+        val rows = recording.inputStream().use { parseLogContent(it, profile = cri).entries }
+        val after = rows.single { it.msg.trimEnd() == "after" }
+        val index = TextRecordScanner.scan(
+            recording, timing = null, fallbackEpochMs = BASE_EPOCH_MS, recordStartLines = mergedRecordStartLines(rows), includeUnterminatedLastLine = true,
+        )
+        assertEquals(3, index.size, "the two interleaved rows are one record")
+        val notes = markerNotes(after.id, after.id)
+        val destination = File(files.newFolder(), "cri-cut.zip")
+        val manifest = manifest(recording).copy(kind = StreamCaptureKind.SCRIPT, endpoint = null, profileJson = logFormatProfileJson(cri))
+
+        exporter.export(
+            StreamArchiveRequest(
+                recording, manifest, cri, index, destination, notes, range = CaptureRange.EXPLICIT, records = 0..1,
+                markers = streamMarkerWindows(notes, rows, index, dlt = false),
+            ),
+        )
+
+        CaptureArchiveReader.open(destination, File(files.newFolder(), "cache")).use { imported ->
+            val reopened = imported.logFile.inputStream().use { parseLogContent(it, profile = cri).entries }
+            assertEquals(3, reopened.size)
+            val anchored = reanchorImportedCaptureNotes(requireNotNull(imported.notes), imported.descriptor.markers, reopened)
+            val logRef = anchored.blocks.filterIsInstance<AnnBlock.LogRef>().single()
+            assertEquals(listOf("after"), logRef.logIds.map { id -> reopened.first { it.id == id }.msg.trimEnd() })
         }
     }
 }

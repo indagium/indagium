@@ -6,8 +6,8 @@ import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCutSupport
 import com.indagium.capture.StreamRangeWindow
 import com.indagium.capture.StreamRecordIndex
+import com.indagium.capture.isDltFrameRow
 import com.indagium.model.LogEntry
-import com.indagium.utils.canonicalDltParsedTime
 import com.indagium.utils.indexOfEntryId
 
 private const val MILLIS_PER_MINUTE = 60_000L
@@ -31,39 +31,56 @@ internal data class StreamSnapshotChoice(
     val format: CaptureExportFormat = CaptureExportFormat.ZIP,
 )
 
-/** The first and last selected rows' source lines and storage times: all [resolveStreamSnapshot] needs from the tab's selection. */
+/**
+ * The first and last selected rows' source lines (text) or frame ordinals (DLT): all [resolveStreamSnapshot] needs from the tab's
+ * selection. A frame ordinal is the 0-based position of the row's frame among the recording's frames ([isDltFrameRow]), which is the
+ * record index of a DLT record index; never a storage time, which frames received in the same millisecond share.
+ */
 internal class StreamSelectedRows(
     val firstLine: Long?,
     val lastLine: Long?,
-    val earliestEpochMs: Long?,
-    val latestEpochMs: Long?,
+    val firstFrame: Int? = null,
+    val lastFrame: Int? = null,
 )
 
-/** The extent of the [selected] rows of [rows] by source line and, for DLT, by storage time; ids no row has are ignored. */
+/**
+ * The extent of the [selected] rows of [rows]: by source line, or for [dlt] by frame ordinal; ids no row has, and DLT rows that stand
+ * for no frame, are ignored. A DLT selection counts the non-frame rows in front of its last row once (one pass up to it).
+ */
 internal fun streamSelectedRows(rows: List<LogEntry>, selected: Set<Int>, dlt: Boolean): StreamSelectedRows {
     var firstLine: Long? = null
     var lastLine: Long? = null
-    var earliest: Long? = null
-    var latest: Long? = null
-    // By id, not by scanning the rows: the popover asks again on every live batch, and a tab can hold millions of rows.
+    var firstIndex = -1
+    var lastIndex = -1
+    // By id, not by scanning the rows: a tab can hold millions of rows.
     for (id in selected) {
         val index = rows.indexOfEntryId(id)
-        if (index >= 0) {
-            val row = rows[index]
+        if (index < 0) continue
+        val row = rows[index]
+        if (dlt) {
+            if (!isDltFrameRow(row)) continue
+            if (firstIndex < 0 || index < firstIndex) firstIndex = index
+            if (index > lastIndex) lastIndex = index
+        } else {
             row.sourceStartLine?.let { line ->
                 firstLine = minOf(firstLine ?: line, line)
                 lastLine = maxOf(lastLine ?: line, line)
             }
-            if (dlt) {
-                canonicalDltParsedTime(row)?.epochMillis?.let { time ->
-                    earliest = minOf(earliest ?: time, time)
-                    latest = maxOf(latest ?: time, time)
-                }
-            }
         }
     }
-    return StreamSelectedRows(firstLine, lastLine, earliest, latest)
+    if (!dlt || firstIndex < 0) return StreamSelectedRows(firstLine, lastLine)
+    var skipped = 0
+    var firstFrame = 0
+    for (index in 0..lastIndex) {
+        if (index == firstIndex) firstFrame = index - skipped
+        if (!isDltFrameRow(rows[index])) skipped++
+    }
+    return StreamSelectedRows(null, null, firstFrame, lastIndex - skipped)
 }
+
+/** True when one of the [selected] rows of a DLT tab stands for a frame: without the ordinal scan [streamSelectedRows] does. */
+internal fun anyDltFrameSelected(rows: List<LogEntry>, selected: Set<Int>): Boolean =
+    selected.any { id -> rows.indexOfEntryId(id).let { it >= 0 && isDltFrameRow(rows[it]) } }
 
 /** Everything [resolveStreamSnapshot] reads: nothing in it changes while it works. */
 internal class StreamSnapshotContext(
@@ -75,7 +92,7 @@ internal class StreamSnapshotContext(
     /** The video's position, when the tab has a video player open; the playhead then follows it. */
     val playheadVideoMs: Long?,
     val selection: StreamSelectedRows,
-    /** DLT recordings map a selection by storage time; text recordings by source line. */
+    /** DLT recordings map a selection by frame ordinal; text recordings by source line. */
     val dlt: Boolean,
 )
 
@@ -197,16 +214,20 @@ private fun explicit(choice: StreamSnapshotChoice, context: StreamSnapshotContex
 }
 
 private fun selection(context: StreamSnapshotContext): StreamSnapshotResolution {
-    val selected = context.selection
-    if (context.dlt) {
-        val earliest = selected.earliestEpochMs
-        val latest = selected.latestEpochMs
-        return if (earliest == null || latest == null) StreamSnapshotRefusal(NOTHING_TO_SAVE) else cutBetween(CaptureRange.SELECTION, context, earliest, latest)
-    }
-    val firstLine = selected.firstLine ?: return StreamSnapshotRefusal(NOTHING_TO_SAVE)
-    val lastLine = selected.lastLine ?: return StreamSnapshotRefusal(NOTHING_TO_SAVE)
-    val first = context.index.recordIndexForLine(firstLine)
-    val last = context.index.recordIndexForLine(lastLine)
-    if (first == null || last == null) return StreamSnapshotRefusal(NOTHING_TO_SAVE)
-    return cut(CaptureRange.SELECTION, context.index, minOf(first, last)..maxOf(first, last))
+    val records = if (context.dlt) selectedFrames(context) else selectedTextRecords(context)
+    return if (records == null) StreamSnapshotRefusal(NOTHING_TO_SAVE) else cut(CaptureRange.SELECTION, context.index, records)
+}
+
+/** The selected frames themselves, by ordinal: a frame received in the same millisecond but not selected stays out. */
+private fun selectedFrames(context: StreamSnapshotContext): IntRange? {
+    val first = context.selection.firstFrame ?: return null
+    val last = minOf(context.selection.lastFrame ?: return null, context.index.size - 1)
+    return if (first > last) null else first..last
+}
+
+/** The records that hold the selected rows' first and last source lines. */
+private fun selectedTextRecords(context: StreamSnapshotContext): IntRange? {
+    val first = context.selection.firstLine?.let { context.index.recordIndexForLine(it) } ?: return null
+    val last = context.selection.lastLine?.let { context.index.recordIndexForLine(it) } ?: return null
+    return minOf(first, last)..maxOf(first, last)
 }
