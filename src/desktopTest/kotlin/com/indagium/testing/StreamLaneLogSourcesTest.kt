@@ -660,6 +660,57 @@ class StreamLaneLogSourcesTest {
         assertTrue(next.rows.single().contains("after"), next.rows.toString())
     }
 
+    @Test
+    fun aLiveCriStdoutFragmentStaysHeldWhileStderrRowsFollowIt() = runBlocking<Unit> {
+        val file = file().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P first half \n2024-01-01T00:00:00.100000000Z stderr F boom\n")
+        }
+        val source = text(file, cri, recording = true)
+
+        // stdout's record is still open (its last fragment is a P): neither it nor the stderr row after it is judged yet.
+        val held = source.readRows(0L)
+        assertEquals(emptyList(), held.rows.map { it.entry.msg })
+        assertEquals(0L, held.endOffset)
+
+        // Joined, the stdout record surrounds the stderr row: the group is released once a later record follows it.
+        file.appendText("2024-01-01T00:00:00.200000000Z stdout F second half\n2024-01-01T00:00:01.000000000Z stdout F after\n")
+        assertEquals(listOf("first half second half", "boom"), source.readRows(0L).rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun aLineLongerThanTheReadIsReadWholeAndOneLongerThanTheLargestReadIsOnlyAFragment() = runBlocking<Unit> {
+        val logcat = LogFormatProfile(id = "android-logcat", name = "Logcat", engine = LogFormatEngine.LOGCAT)
+        val prefix = "01-15 10:00:00.000  1 1 I Tag: "
+        val long = prefix + "ready " + "x".repeat(40)
+        val file = file().also { it.writeText(long + "\n" + prefix + "next\n") }
+        val source = TextProfileLaneLogSource(file, logcat, { true }, 1_000L, maxRecordWindowBytes = 128L) { file.lastModified() + 10L }
+
+        // 16 bytes hold no whole line: the read widens until the line fits instead of returning its first 16 bytes as a row.
+        val whole = source.readRows(0L, maxBytes = 16)
+        assertEquals("ready " + "x".repeat(40), whole.rows.first().entry.msg)
+        assertTrue(whole.rows.none { it.fragment })
+
+        val huge = prefix + "ready " + "y".repeat(400)
+        file.writeText(huge + "\n" + prefix + "next\n")
+        val pieces = source.readRows(0L, maxBytes = 16)
+        assertTrue(pieces.rows.isNotEmpty() && pieces.rows.all { it.fragment }, pieces.toString())
+        val matcher = LogRowMatcher("ready", null)
+        assertTrue(pieces.rows.any { matcher.matches(it.entry) }, "a read still shows the piece")
+        assertTrue(pieces.rows.none(matcher::matchesWhole), "but no check decides on it")
+    }
+
+    @Test
+    fun aCsvHeaderWithAQuotedLineBreakIsRepeatedWholeForAReadFromALaterRecord() = runBlocking<Unit> {
+        val file = file().also {
+            it.writeText("time,level,message,\"no\nte\"\n2024-03-01T10:00:01Z,INFO,one,a\n2024-03-01T10:00:02Z,INFO,two,b\n")
+        }
+        val source = text(file, csv, recording = false)
+
+        val all = source.readRows(0L)
+        assertEquals(listOf("one", "two"), all.rows.map { it.entry.msg })
+        assertEquals(listOf("two"), source.readRows(all.rows.first().endOffset).rows.map { it.entry.msg })
+    }
+
     /** A log whose first chunk holds no row at all (only lines that are not rows) but moves on; the row comes in the next chunk. */
     private class GapSource(private val gapEnd: Long, private val row: LogEntry) : LaneLogSource {
         override val isAvailable = true

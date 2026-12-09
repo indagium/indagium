@@ -23,6 +23,17 @@ object DataDirLeaseHolder {
     }
 }
 
+/** Child-process entry: tries the lease on args[0] once and prints ACQUIRED or HELD. */
+object DataDirLeaseProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val lease = DataDirLease.tryAcquire(File(args[0]))
+        println(if (lease == null) "HELD" else "ACQUIRED")
+        System.out.flush()
+        lease?.close()
+    }
+}
+
 class DataDirLeaseTest {
     private val leaseWaitSeconds = 30L
 
@@ -42,6 +53,33 @@ class DataDirLeaseTest {
             third.close()
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aRefusedSecondAttemptInThisJvmLeavesTheFirstLeaseHeldForOtherProcesses() {
+        val dir = createTempDirectory("lease-second-attempt").toFile()
+        try {
+            val first = assertNotNull(DataDirLease.tryAcquire(dir))
+            assertNull(DataDirLease.tryAcquire(dir))
+            // On POSIX systems closing any descriptor of the lock file drops the process's lock: the refused attempt must not have opened one.
+            assertTrue(probeFromAnotherProcess(dir) == "HELD", "another process must still find the lease held")
+            first.close()
+            assertTrue(probeFromAnotherProcess(dir) == "ACQUIRED")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun probeFromAnotherProcess(dir: File): String? {
+        val java = File(System.getProperty("java.home"), "bin/java").absolutePath
+        val child = ProcessBuilder(java, "-Xmx64m", "-cp", System.getProperty("java.class.path"), DataDirLeaseProbe::class.java.name, dir.absolutePath)
+            .redirectErrorStream(true).start()
+        try {
+            return readLineWithTimeout(child, leaseWaitSeconds)
+        } finally {
+            child.destroyForcibly()
+            child.waitFor(leaseWaitSeconds, TimeUnit.SECONDS)
         }
     }
 

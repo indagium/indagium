@@ -40,7 +40,6 @@ import androidx.compose.ui.window.PopupProperties
 import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCutSupport
-import com.indagium.capture.streamCutSupport
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogTab
@@ -85,7 +84,7 @@ internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnap
     return StreamSnapshotOptions(
         manifest = manifest,
         live = live,
-        cutSupport = streamCutSupport(profile, recording),
+        cutSupport = streamRecordingCutSupport(profile, recording),
         videoAvailable = video != null && video.isFile && video.length() > 0 && manifest.videoStartEpochMs != null,
         videoIsMp4 = video?.extension.equals("mp4", ignoreCase = true),
         videoPossible = video != null,

@@ -119,6 +119,11 @@ fun parseLogContent(
     val sample = input.readNBytes(CONTENT_SNIFF_BYTES)
     input.reset()
     val atEof = sample.size < CONTENT_SNIFF_BYTES
+    // An empty file read as DLT (a video-only DLT capture keeps an empty log) is an empty DLT log, not text that is not DLT.
+    if (sample.isEmpty() && profile?.engine == LogFormatEngine.DLT) {
+        if (profile !== builtinDltProfile()) validateLogFormatProfile(profile)
+        return ParsedLog(LogFormat.DLT, emptyList(), profile).copy(sourceClockId = sourceClockId)
+    }
     val kind = classifyLogContent(sample, atEof, fileName)
     val selection = selectLogContentProfile(sample, kind, fileName, profile, profiles)
     if (selection.parseAsDlt) return parseClassifiedDlt(input, kind, startId, selection.profile, sourceClockId)

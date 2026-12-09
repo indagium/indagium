@@ -44,6 +44,8 @@ class StreamRecordIndex internal constructor(
     /** End of the last complete record, or of the header when there is none. */
     val indexedBytes: Long,
     val cutSupport: StreamCutSupport,
+    /** The source lines `[0, headerBytes)` holds: the header lines a cut starts with. */
+    val headerLines: Int = 0,
 ) {
     val size: Int get() = byteStarts.size
 
@@ -178,10 +180,11 @@ class StreamRecordIndex internal constructor(
             indexedBytes: Long = records.lastOrNull()?.byteEnd ?: headerBytes,
             cutSupport: StreamCutSupport = StreamCutSupport.PARTIAL,
             lastLine: Long = records.lastOrNull()?.firstLine ?: 0,
+            headerLines: Int = 0,
         ): StreamRecordIndex {
             val builder = StreamRecordBuilder(withLines = records.all { it.firstLine != null } && records.isNotEmpty())
             records.forEach { builder.add(it.byteStart, it.byteEnd, it.receivedEpochMs, it.firstLine) }
-            return builder.build(headerBytes, indexedBytes, cutSupport, lastLine)
+            return builder.build(headerBytes, indexedBytes, cutSupport, lastLine, headerLines)
         }
     }
 }
@@ -206,10 +209,10 @@ internal class StreamRecordBuilder(private val withLines: Boolean) {
         count++
     }
 
-    fun build(headerBytes: Long, indexedBytes: Long, cutSupport: StreamCutSupport, lastLine: Long): StreamRecordIndex =
+    fun build(headerBytes: Long, indexedBytes: Long, cutSupport: StreamCutSupport, lastLine: Long, headerLines: Int = 0): StreamRecordIndex =
         StreamRecordIndex(
             starts.copyOf(count), ends.copyOf(count), times.copyOf(count), lines?.copyOf(count),
-            lastLine, headerBytes, indexedBytes, cutSupport,
+            lastLine, headerBytes, indexedBytes, cutSupport, headerLines,
         )
 
     private fun grow() {

@@ -12,9 +12,11 @@ import com.indagium.capture.StreamCaptureArchiveExporter
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
 import com.indagium.capture.StreamCutSupport
+import com.indagium.capture.StreamMarkers
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.StreamRecordingEntry
 import com.indagium.capture.TextRecordScanner
+import com.indagium.capture.logcatRowLines
 import com.indagium.capture.parseDescriptor
 import com.indagium.capture.renderCaptureFilename
 import com.indagium.capture.streamCutSupport
@@ -157,7 +159,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
                     report.status("Reading the recording…")
                     val rowsOfRecording = rows(profile)
                     val index = streamRecordIndex(recording, profile, current, rowsOfRecording, live = false)
-                    val markers = streamMarkerWindows(notes, rowsOfRecording, index, dlt = profile.engine == LogFormatEngine.DLT)
+                    val markers = streamMarkersFor(notes, rowsOfRecording, index, profile, recording)
                     StreamCaptureArchiveExporter().export(
                         StreamArchiveRequest(recording, current, profile, index, destination, notes, format = format, markers = markers),
                         onStatus = report::status,
@@ -268,7 +270,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         // A format that is saved whole has no record boundaries to cut a growing file at.
         check(!live || index.cutSupport == StreamCutSupport.PARTIAL) { "This recording's format can be saved when the capture stops." }
         val records = if (live) (0 until index.size).also { check(!it.isEmpty()) { "The lane's recording has no complete record to save yet." } } else null
-        val markers = streamMarkerWindows(notes, rowsOfRecording, index, dlt = profile.engine == LogFormatEngine.DLT)
+        val markers = streamMarkersFor(notes, rowsOfRecording, index, profile, recording)
         return StreamCaptureArchiveExporter().export(
             StreamArchiveRequest(
                 recording, manifest, profile, index, destination, notes, records = records, live = live, markers = markers,
@@ -339,17 +341,47 @@ internal fun streamRecordIndex(
             limitBytes = limitBytes,
         )
     }
+    val headerLines = streamHeaderLines(profile, recording, limitBytes, includeUnterminatedLastLine = !live)
     return TextRecordScanner.scan(
         file = recording,
         timing = streamLineTiming(recording, manifest, allowPartialTail = live),
         fallbackEpochMs = manifest.startedEpochMs,
-        headerLines = streamHeaderLines(profile),
+        headerLines = headerLines,
         recordStartLines = mergedRecordStartLines(rows),
         includeUnterminatedLastLine = !live,
         cutSupport = streamCutSupport(profile, recording),
         limitBytes = limitBytes,
-        lastRecordLine = if (live) liveLastRecordLine(profile, rows) else null,
+        lastRecordLine = if (live) liveLastRecordLine(profile, rows, headerLines) else null,
     )
+}
+
+/**
+ * The markers of [notes] mapped to [index]'s records ([streamMarkerWindows]). The Logcat profile's rows carry no source line: theirs
+ * are read from [recording] by the parser's rule ([logcatRowLines]), only when there are markers.
+ */
+internal fun streamMarkersFor(
+    notes: Annotations?,
+    rows: List<LogEntry>,
+    index: StreamRecordIndex,
+    profile: LogFormatProfile,
+    recording: File,
+): StreamMarkers {
+    val rowLines: (() -> LongArray)? = if (profile.engine == LogFormatEngine.LOGCAT) {
+        { logcatRowLines(recording, index.indexedBytes, rows.size) }
+    } else {
+        null
+    }
+    return streamMarkerWindows(notes, rows, index, dlt = profile.engine == LogFormatEngine.DLT, rowLines = rowLines)
+}
+
+/**
+ * How [recording] can be cut, for the popover's offers and the save alike: [streamCutSupport], and a DLT-profile recording that is not
+ * storage-header frames ([isDltStorageRecording]) is saved whole. Reads at most the content sniff of the file.
+ */
+internal fun streamRecordingCutSupport(profile: LogFormatProfile, recording: File): StreamCutSupport = when {
+    profile.engine != LogFormatEngine.DLT -> streamCutSupport(profile, recording)
+    recording.isFile && !isDltStorageRecording(recording, recording.length()) -> StreamCutSupport.ALL_ONLY
+    else -> StreamCutSupport.PARTIAL
 }
 
 /**
@@ -414,8 +446,8 @@ internal fun mergedRecordStartLines(rows: List<LogEntry>): LongArray? {
  * lines (every engine but Logcat) has no record to end, so only the header is indexed: the lines already written may be a record still
  * being written. A Logcat-profile recording has no source lines to bound by, so it stays unbounded (null).
  */
-private fun liveLastRecordLine(profile: LogFormatProfile, rows: List<LogEntry>): Long? =
-    lastRowLine(rows) ?: if (profile.engine == LogFormatEngine.LOGCAT) null else streamHeaderLines(profile).toLong()
+private fun liveLastRecordLine(profile: LogFormatProfile, rows: List<LogEntry>, headerLines: Int): Long? =
+    lastRowLine(rows) ?: if (profile.engine == LogFormatEngine.LOGCAT) null else headerLines.toLong()
 
 /** The last source line any of [rows] covers; null when no row says (Logcat-profile rows), so the file is not bounded by the rows. */
 private fun lastRowLine(rows: List<LogEntry>): Long? = rows.mapNotNull { it.sourceEndLine ?: it.sourceStartLine }.maxOrNull()

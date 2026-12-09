@@ -156,13 +156,13 @@ internal class LaneLogWatcher(
      */
     private suspend fun judgeHeldRecord(matcher: LogRowMatcher, cursor: Long): HeldVerdict? {
         val asItStands = withContext(Dispatchers.IO) { firstRecord(source.readRowsIncludingHeld(cursor).rows) }
-        if (asItStands.none { matcher.matches(it.entry) }) return null
+        if (asItStands.none(matcher::matchesWhole)) return null
         val graceStartedNanos = System.nanoTime()
         while (elapsedMs(graceStartedNanos) < heldRecordGraceMs) {
             val chunk = withContext(Dispatchers.IO) { source.readRows(cursor) }
             ensureLive()
             val record = firstRecord(chunk.rows)
-            if (record.isNotEmpty()) return HeldVerdict(record.firstOrNull { matcher.matches(it.entry) })
+            if (record.isNotEmpty()) return HeldVerdict(record.firstOrNull(matcher::matchesWhole))
             // The held bytes turned out to hold no row at all (only lines a row is never made of).
             if (chunk.endOffset > cursor) return HeldVerdict(null)
             delay(LOG_POLL_INTERVAL_MS)
@@ -181,7 +181,7 @@ internal class LaneLogWatcher(
     /** Reads one chunk from [cursor]; [MatchScan.sawRows] says there may be more to read right away (it had rows, or it moved on). */
     private suspend fun scanForMatch(matcher: LogRowMatcher, cursor: Long): MatchScan = withContext(Dispatchers.IO) {
         val chunk = source.readRows(cursor)
-        val hit = chunk.rows.firstOrNull { matcher.matches(it.entry) }
+        val hit = chunk.rows.firstOrNull(matcher::matchesWhole)
         MatchScan(hit, if (hit != null) hit.endOffset else chunk.endOffset, chunk.rows.isNotEmpty() || chunk.endOffset > cursor)
     }
 

@@ -147,11 +147,15 @@ class StreamRecordIndexBuilderTest {
             val refused = resolveStreamSnapshot(StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES), context)
             assertEquals("This format can only be saved whole", (refused as StreamSnapshotRefusal).message, recording.name)
         }
+        // The popover offers what the save can do: these formats only All.
+        assertEquals(StreamCutSupport.ALL_ONLY, streamRecordingCutSupport(dlt, viewer))
+        assertEquals(StreamCutSupport.ALL_ONLY, streamRecordingCutSupport(dlt, headerless))
         // Storage frames are still cut frame by frame.
         val frame = dltTcpStorageHeader(Instant.ofEpochMilli(BASE_EPOCH_MS), "ECU1") + dltTestFrame("hello")
         val storage = File(files.root, "storage.dlt").apply { writeBytes(frame + frame) }
         val index = streamRecordIndex(storage, dlt, manifest(storage, StreamCaptureKind.SCRIPT), emptyList<LogEntry>(), live = false)
         assertEquals(StreamCutSupport.PARTIAL, index.cutSupport)
+        assertEquals(StreamCutSupport.PARTIAL, streamRecordingCutSupport(dlt, storage))
         assertEquals(2, index.size)
     }
 

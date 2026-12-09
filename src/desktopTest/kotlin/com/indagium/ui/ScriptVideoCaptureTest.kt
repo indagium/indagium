@@ -12,10 +12,12 @@ import com.indagium.capture.CaptureLogSource
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.LiveRecordingPreviewState
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.debug.AppLogger
 import com.indagium.dltTestFrame
+import com.indagium.model.TabContentState
 import com.indagium.model.VideoSource
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -27,6 +29,7 @@ import java.net.ServerSocket
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -266,6 +269,71 @@ class ScriptVideoCaptureTest {
             assertEquals("Video script ended before Stop.", requireNotNull(state.liveStreamVideo(tabId)).problem)
             state.stopStreamCaptureTab(tabId)
             rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aVideoScriptThatFinishesItsVideoBeforeStopEndsTheLivePreview() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        File(directory, "sample.mkv").writeBytes(requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() })
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply { writeText("cp sample.mkv \"${'$'}{1#--output=}\"\nexit 0\n") }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(8_000) { state.liveStreamVideo(tabId)?.problem != null }
+            val live = requireNotNull(state.liveStreamVideo(tabId))
+            // A clean exit with a video is still the end of the live picture: the tile says so instead of Live.
+            assertEquals("Video script ended before Stop. The video so far is kept.", live.problem)
+            assertEquals(LiveVideoProblemKind.EXITED, live.problemKind)
+            assertEquals("Video script stopped", streamLiveVideoStatus(LiveRecordingPreviewState.Live, live.finishing, live.problemKind))
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aVideoOnlyDltCaptureKeepsItsRecordingSoItCanBeSavedAndReopened() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        File(directory, "sample.mkv").writeBytes(requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() })
+        val script = File(directory, "video.sh").apply { writeText("IFS= read -r stop\ncp sample.mkv \"${'$'}{1#--output=}\"\n") }
+        val state = appForRecording(directory)
+        try {
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path)))
+            val address = InetAddress.getByName("127.0.0.1")
+            ServerSocket(0, 1, address).use { server ->
+                server.soTimeout = 5_000
+                val tabId = requireNotNull(state.startDltCaptureTab(address.hostAddress, server.localPort))
+                server.accept().use {
+                    rule.waitUntil(5_000) { state.liveStreamVideo(tabId) != null }
+                    // No DLT frame ever arrives: the video is the only evidence.
+                    state.stopStreamCaptureTab(tabId)
+                    rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+                }
+                val tab = requireNotNull(state.tab(tabId))
+                val recording = File(requireNotNull(tab.sourcePath) { "the tab keeps the kept recording's path" })
+                assertTrue(recording.isFile)
+                assertEquals(0L, recording.length())
+                assertNotNull(tab.attachedVideo)
+
+                state.saveStreamCaptureZip(tabId)
+                rule.waitUntil(20_000) { !state.captureExportBusy && (state.captureExportResult != null || state.captureExportError != null) }
+                assertNull(state.captureExportError)
+                val zip = requireNotNull(state.captureExportResult).file
+                val openedId = state.openCaptureFile(zip)
+                rule.waitUntil(20_000) { state.tab(openedId)?.contentState == TabContentState.LOADED || state.openError != null }
+                val opened = requireNotNull(state.tab(openedId)) { "the archive with an empty DLT log opens: ${state.openError}" }
+                assertTrue(opened.logData.isEmpty())
+                assertNotNull(opened.attachedVideo)
+            }
         } finally {
             state.close()
         }

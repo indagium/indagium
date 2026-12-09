@@ -110,13 +110,15 @@ internal fun StreamLiveVideoCard(
     DisposableEffect(lease) { onDispose { lease?.release() } }
     val preview = lease?.preview
     val finishing = live?.finishing == true
+    val problemKind = live?.problemKind?.takeIf { live.problem != null }
     LaunchedEffect(preview, finishing) { if (finishing) preview?.finish() }
+    // The video script has exited before Stop: nothing more is coming, so its sound stops (the status says it stopped, not Live).
+    val ended = finishing || problemKind == LiveVideoProblemKind.EXITED
     // The sound belongs to this card alone: a hold the AI keeps on the picture never makes any.
-    LaunchedEffect(preview, liveAudioEnabled, finishing) { preview?.setAudioEnabled(liveAudioEnabled && !finishing) }
+    LaunchedEffect(preview, liveAudioEnabled, ended) { preview?.setAudioEnabled(liveAudioEnabled && !ended) }
     DisposableEffect(preview) { onDispose { preview?.setAudioEnabled(false) } }
     val hasAudio = preview?.hasAudio?.collectAsState()?.value == true
     val previewState = preview?.state?.collectAsState()?.value
-    val problemKind = live?.problemKind?.takeIf { live.problem != null }
     val status = streamLiveVideoStatus(previewState, finishing, problemKind)
     Column(Modifier.fillMaxSize().background(colors.p).clipToBounds().testTag("stream-live-video-card")) {
         DeviceHeaderRow(if (live != null) "VIDEO" else "CONTROL") {

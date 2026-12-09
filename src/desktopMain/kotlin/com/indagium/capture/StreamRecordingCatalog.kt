@@ -108,9 +108,10 @@ internal fun streamRecordingSidecars(entry: StreamRecordingEntry): List<File> {
 
 /**
  * Deletes the recording, its manifest and its sidecars ([streamRecordingSidecars]). The sidecars go first and the manifest last,
- * so a recording that could not be deleted stays listed and can be discarded again. True when the recording and the manifest are
- * both gone; false, with nothing deleted, when another capture (another app process) holds the recording's lease: it is being
- * recorded. The lease is held while deleting, so no capture can take the recording back meanwhile. Blocking: run it on IO.
+ * so a recording whose files could not all be deleted (a sidecar included) stays listed and can be discarded again. True when
+ * the recording and the manifest are both gone; false, with nothing deleted, when another capture (another app process) holds
+ * the recording's lease: it is being recorded. The lease is held while deleting, so no capture can take the recording back
+ * meanwhile. Blocking: run it on IO.
  */
 fun discardStreamRecording(entry: StreamRecordingEntry): Boolean = discardUnlessLive(entry) == StreamRecordingDiscard.DELETED
 
@@ -135,7 +136,10 @@ internal fun discardUnlessLive(entry: StreamRecordingEntry): StreamRecordingDisc
 }
 
 private fun deleteRecordingFiles(entry: StreamRecordingEntry): StreamRecordingDiscard {
-    streamRecordingSidecars(entry).forEach { it.delete() }
+    // A sidecar that stays (a video another program still has open on Windows, a read-only file) keeps the recording and its manifest,
+    // so the launcher still lists it and Discard can be tried again; deleting them would leave that file behind with nothing to find it.
+    val sidecarsLeft = streamRecordingSidecars(entry).count { it.exists() && !it.delete() && it.exists() }
+    if (sidecarsLeft > 0) return StreamRecordingDiscard.NOT_DELETED
     val recordingGone = !entry.recording.exists() || entry.recording.delete()
     if (!recordingGone) return StreamRecordingDiscard.NOT_DELETED
     val manifest = StreamCaptureManifest.fileFor(entry.recording)

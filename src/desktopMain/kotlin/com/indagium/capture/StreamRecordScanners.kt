@@ -2,6 +2,7 @@ package com.indagium.capture
 
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
+import com.indagium.utils.csvHeaderEndLine
 import com.indagium.utils.dltStorageFrameSize
 import java.io.File
 import java.io.InputStream
@@ -189,9 +190,41 @@ object TextRecordScanner {
     }
 }
 
-/** Number of leading header lines a profile's recording has: the CSV header row, else none. */
-fun streamHeaderLines(profile: LogFormatProfile): Int =
-    if (profile.engine == LogFormatEngine.CSV && profile.hasHeader) 1 else 0
+/** True when a profile's recording starts with a header that every cut repeats: the CSV header row. */
+fun streamHasHeader(profile: LogFormatProfile): Boolean = profile.engine == LogFormatEngine.CSV && profile.hasHeader
+
+/**
+ * Number of leading header lines [recording] (its first [limitBytes]) has for [profile]: through the end of the CSV header row as the
+ * parser reads it (blank lines before it, and the lines a quoted field spans, included), else none. While the header is not complete yet
+ * every complete line so far belongs to it. A line without a terminator counts only with [includeUnterminatedLastLine] at the end of the
+ * file, as in [TextRecordScanner.scan]. Reads at most 1 MiB.
+ */
+fun streamHeaderLines(
+    profile: LogFormatProfile,
+    recording: File,
+    limitBytes: Long = recording.length(),
+    includeUnterminatedLastLine: Boolean = true,
+): Int {
+    if (!streamHasHeader(profile) || !recording.isFile) return 0
+    val length = recording.length()
+    val limit = minOf(limitBytes.coerceIn(0L, length), HEADER_SCAN_BYTES)
+    val bytes = recording.inputStream().use { it.readNBytes(limit.toInt()) }
+    val texts = ArrayList<String>()
+    val splitter = LineSplitter(bytes.size.toLong(), includeUnterminatedLastLine && bytes.size.toLong() >= length) { line, start, end ->
+        var stop = end.toInt()
+        while (stop > start && (bytes[stop - 1] == LF_BYTE || bytes[stop - 1] == CR_BYTE)) stop--
+        val text = String(bytes, start.toInt(), stop - start.toInt(), Charsets.UTF_8)
+        texts += if (line == 1L) text.removePrefix(UTF8_BOM_TEXT) else text
+    }
+    splitter.feed(bytes, bytes.size, 0L)
+    splitter.finish(bytes.size.toLong())
+    return csvHeaderEndLine(texts.asSequence(), profile)?.toInt() ?: texts.size
+}
+
+private const val HEADER_SCAN_BYTES = 1L shl 20
+private const val LF_BYTE: Byte = 10
+private const val CR_BYTE: Byte = 13
+private const val UTF8_BOM_TEXT = "\uFEFF"
 
 /**
  * Whether [recording] can be cut at record boundaries. A metadata JSON file, and a JSON Lines file whose first
@@ -306,7 +339,7 @@ private class TextRecordCollector(
 
     fun build(cutSupport: StreamCutSupport): StreamRecordIndex {
         closeRecord()
-        return records.build(headerBytes, records.lastEnd ?: headerBytes, cutSupport, lastCoveredLine)
+        return records.build(headerBytes, records.lastEnd ?: headerBytes, cutSupport, lastCoveredLine, headerLines)
     }
 
     private fun beginsRecord(line: Long): Boolean {

@@ -104,9 +104,9 @@ class TextRecordScannerTest {
     @Test
     fun aCsvHeaderIsKeptOutOfTheRecordsAndCopiedBeforeEveryCut() {
         val csv = LogFormatProfile(id = "csv", name = "csv", engine = LogFormatEngine.CSV)
-        assertEquals(1, streamHeaderLines(csv))
         val text = "h1,h2\r\n1,2\n3,4\r\n"
-        val index = scan(text, headerLines = streamHeaderLines(csv))
+        assertEquals(1, streamHeaderLines(csv, files.newFile().apply { writeText(text) }))
+        val index = scan(text, headerLines = 1)
 
         assertEquals(7L, index.headerBytes)
         assertEquals(listOf("1,2\n", "3,4\r\n"), slices(index, text))
@@ -139,11 +139,30 @@ class TextRecordScannerTest {
     }
 
     @Test
-    fun streamHeaderLinesIsOneOnlyForACsvWithAHeader() {
-        assertEquals(0, streamHeaderLines(profile(LogFormatEngine.CSV).copy(hasHeader = false)))
-        assertEquals(0, streamHeaderLines(profile(LogFormatEngine.PLAIN_TEXT)))
-        assertEquals(0, streamHeaderLines(profile(LogFormatEngine.LOGCAT)))
-        assertEquals(1, streamHeaderLines(profile(LogFormatEngine.CSV)))
+    fun onlyACsvWithAHeaderHasHeaderLines() {
+        val file = files.newFile().apply { writeText("h1,h2\n1,2\n") }
+        assertEquals(0, streamHeaderLines(profile(LogFormatEngine.CSV).copy(hasHeader = false), file))
+        assertEquals(0, streamHeaderLines(profile(LogFormatEngine.PLAIN_TEXT), file))
+        assertEquals(0, streamHeaderLines(profile(LogFormatEngine.LOGCAT), file))
+        assertEquals(1, streamHeaderLines(profile(LogFormatEngine.CSV), file))
+    }
+
+    @Test
+    fun aCsvHeaderAfterBlankLinesOrWithAQuotedLineBreakIsEveryLineThroughItsEnd() {
+        val csv = profile(LogFormatEngine.CSV)
+        val blankFirst = "\n\nh1,h2\n1,2\n"
+        val multiLine = "h1,\"two\nline\"\n1,2\n3,4\n"
+
+        assertEquals(3, streamHeaderLines(csv, files.newFile().apply { writeText(blankFirst) }))
+        val lines = streamHeaderLines(csv, files.newFile().apply { writeText(multiLine) })
+        assertEquals(2, lines)
+        val index = scan(multiLine, headerLines = lines)
+        assertEquals("h1,\"two\nline\"\n".length.toLong(), index.headerBytes)
+        assertEquals(listOf("1,2\n", "3,4\n"), slices(index, multiLine))
+        assertEquals(2, index.headerLines)
+        // While the quoted header is still open, every complete line so far is header: no record yet.
+        val open = "h1,\"two\n"
+        assertEquals(1, streamHeaderLines(csv, files.newFile().apply { writeText(open) }, includeUnterminatedLastLine = false))
     }
 
     @Test

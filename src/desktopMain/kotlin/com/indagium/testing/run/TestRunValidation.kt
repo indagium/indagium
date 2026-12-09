@@ -26,6 +26,7 @@ import com.indagium.testing.model.StepKind
 import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestLibrary
+import com.indagium.testing.model.TestScript
 import com.indagium.testing.model.TestStep
 import com.indagium.testing.model.TestSuite
 import java.net.URI
@@ -338,6 +339,25 @@ private fun missingConfigurationProblems(label: String, target: LaneTarget.Strea
     target.controlConfigurationId?.takeUnless(catalog::hasControl)?.let { add("$label: the control script '$it' no longer exists.") }
 }
 
+/** What of [step] (its kind, checks and script) needs an Android device, in a sentence each, each starting with [at]. */
+private fun stepAndroidOnlyUses(at: String, step: TestStep, manualSteps: ManualStepsOption, adbScript: (String) -> TestScript?): List<String> {
+    val uses = ArrayList<String>()
+    if (step.kind == StepKind.REPLAY) uses += "$at: a replay step injects recorded Android input and $NOT_ON_A_STREAM_TARGET."
+    step.checks.forEach { check ->
+        when {
+            check is StepCheck.DeviceState ->
+                uses += "$at: the device-state check '${check.key}' reads an Android device and $NOT_ON_A_STREAM_TARGET."
+            check is StepCheck.ScriptResult && adbScript(check.scriptId) != null ->
+                uses += "$at: the check script '${adbScript(check.scriptId)?.toolName}' runs through adb shell and $NOT_ON_A_STREAM_TARGET."
+        }
+    }
+    val runsScript = step.kind == StepKind.SCRIPT || (step.kind == StepKind.MANUAL && manualSteps == ManualStepsOption.USE_SCRIPT_THEN_WAIT)
+    step.script?.takeIf { runsScript }?.let { call ->
+        adbScript(call.scriptId)?.let { uses += "$at: the script '${it.toolName}' runs through adb shell and $NOT_ON_A_STREAM_TARGET." }
+    }
+    return uses
+}
+
 /** Every step, check and hook of the cases to run (and of the shared steps their hooks use) that needs an Android device, in a sentence each. */
 private fun androidOnlyUses(suite: TestSuite, cases: List<TestCase>, library: TestLibrary, config: RunConfig): List<String> {
     val uses = ArrayList<String>()
@@ -348,21 +368,11 @@ private fun androidOnlyUses(suite: TestSuite, cases: List<TestCase>, library: Te
         adbScript(hook.scriptId)?.let { uses += "$where: the script '${it.toolName}' runs through adb shell on an Android device and $NOT_ON_A_STREAM_TARGET." }
     }
 
-    fun steps(where: (TestStep) -> String, list: List<TestStep>) = list.forEach { step ->
-        val at = where(step)
-        if (step.kind == StepKind.REPLAY) uses += "$at: a replay step injects recorded Android input and $NOT_ON_A_STREAM_TARGET."
-        step.checks.forEach { check ->
-            when {
-                check is StepCheck.DeviceState ->
-                    uses += "$at: the device-state check '${check.key}' reads an Android device and $NOT_ON_A_STREAM_TARGET."
-                check is StepCheck.ScriptResult && adbScript(check.scriptId) != null ->
-                    uses += "$at: the check script '${adbScript(check.scriptId)?.toolName}' runs through adb shell and $NOT_ON_A_STREAM_TARGET."
-            }
-        }
-        val runsScript = step.kind == StepKind.SCRIPT || (step.kind == StepKind.MANUAL && config.manualSteps == ManualStepsOption.USE_SCRIPT_THEN_WAIT)
-        step.script?.takeIf { runsScript }?.let { call ->
-            adbScript(call.scriptId)?.let { uses += "$at: the script '${it.toolName}' runs through adb shell and $NOT_ON_A_STREAM_TARGET." }
-        }
+    // A run that skips manual steps runs neither their checks nor their scripts.
+    fun runs(step: TestStep) = step.kind != StepKind.MANUAL || config.manualSteps != ManualStepsOption.SKIP
+
+    fun steps(where: (TestStep) -> String, list: List<TestStep>) = list.filter(::runs).forEach { step ->
+        uses += stepAndroidOnlyUses(where(step), step, config.manualSteps, ::adbScript)
     }
     hooks("suite setup", suite.setup)
     hooks("suite teardown", suite.teardown)

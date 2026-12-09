@@ -3,10 +3,11 @@ package com.indagium.testing.device
 import com.indagium.capture.DltFrameSearch
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.findDltStorageFrame
-import com.indagium.capture.streamHeaderLines
+import com.indagium.capture.streamHasHeader
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
+import com.indagium.utils.csvHeaderEndLine
 import com.indagium.utils.joinsContinuations
 import com.indagium.utils.parseDltContent
 import com.indagium.utils.parseProfileLines
@@ -212,9 +213,11 @@ internal class TextProfileLaneLogSource(
     private val profile: LogFormatProfile,
     private val recording: () -> Boolean,
     private val quietReleaseMs: Long = DEFAULT_QUIET_RELEASE_MS,
+    /** The largest window a read widens to for one record or line that does not fit (smaller in tests). */
+    private val maxRecordWindowBytes: Long = MAX_RECORD_WINDOW_BYTES,
     private val now: () -> Long = System::currentTimeMillis,
 ) : LaneLogSource {
-    private val headerLines = streamHeaderLines(profile)
+    private val hasHeader = streamHasHeader(profile)
 
     override val isAvailable: Boolean get() = file.isFile
 
@@ -298,7 +301,7 @@ internal class TextProfileLaneLogSource(
         // Read before the length: a capture that has ended wrote all it ever will, so the length read next is final.
         val finished = !recording()
         val length = length()
-        val header = if (headerLines > 0) readHeader(finished, length) else emptyList()
+        val header = if (hasHeader) readHeader(finished, length) else emptyList()
         if (header == null) return LogChunk(emptyList(), fromOffset)
         val start = maxOf(fromOffset, header.lastOrNull()?.end ?: 0L)
         if (start >= length) return LogChunk(emptyList(), start)
@@ -308,23 +311,36 @@ internal class TextProfileLaneLogSource(
             val cut = start + window < length
             val buffer = readBytes(file, start, window)
             var lines = splitLines(buffer, start, includeUnterminated = finished && !cut)
-            // A single line longer than the whole window is taken as it is, so a read always moves on.
-            if (lines.isEmpty() && cut && window >= maxBytes) lines = listOf(TextLine(String(buffer, Charsets.UTF_8), start, start + window))
+            var fragment = false
+            if (lines.isEmpty() && cut) {
+                // One line longer than the window: read it again with room for the rest, up to the largest read. A line longer still
+                // is taken as it is, so a read always moves on, but its pieces are fragments a check never decides on.
+                if (windowBytes < maxRecordWindowBytes) {
+                    windowBytes = minOf(windowBytes * 2, maxRecordWindowBytes)
+                    continue
+                }
+                lines = listOf(TextLine(String(buffer, Charsets.UTF_8), start, start + window))
+                fragment = true
+            }
             if (lines.isEmpty()) return LogChunk(emptyList(), start)
-            if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId)
+            if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId).fragments(fragment)
             val release = finished || includeHeld || now() - file.lastModified() >= quietReleaseMs
-            val lastTry = !cut || windowBytes >= MAX_RECORD_WINDOW_BYTES
-            recordRows(header, lines, firstEntryId, release, cut, lastTry)?.let { return it }
+            val lastTry = !cut || windowBytes >= maxRecordWindowBytes
+            recordRows(header, lines, firstEntryId, release, cut, lastTry)?.let { return it.fragments(fragment) }
             // The window held only part of one record: read it again with room for the rest.
-            windowBytes = minOf(windowBytes * 2, MAX_RECORD_WINDOW_BYTES)
+            windowBytes = minOf(windowBytes * 2, maxRecordWindowBytes)
         }
     }
 
-    /** The header lines, or null while the file does not have all of them (terminated, unless the capture has ended). */
+    /**
+     * The header lines (through the end of the CSV header row as the parser reads it: blank lines before it and the lines a quoted field
+     * spans), or null while the file does not have all of them (terminated, unless the capture has ended).
+     */
     private fun readHeader(finished: Boolean, length: Long): List<TextLine>? {
         val count = minOf(length, HEADER_SCAN_BYTES.toLong()).toInt()
         val lines = splitLines(readBytes(file, 0L, count), 0L, includeUnterminated = finished && length <= HEADER_SCAN_BYTES)
-        return lines.take(headerLines).takeIf { it.size == headerLines }
+        val end = csvHeaderEndLine(lines.asSequence().map { it.text }, profile)?.toInt() ?: return null
+        return lines.take(end).takeIf { it.size == end }
     }
 
     /** A Logcat profile has no record lines: one row per line, except the blank lines and separators the Logcat parser skips. */
@@ -415,8 +431,29 @@ internal class TextProfileLaneLogSource(
         val spansLines = groupEnd > spans[firstEntry].first
         val unfinished = profile.engine in UNFINISHED_AS_RAW_ENGINES &&
             entries.subList(firstEntry, entries.size).any { it.recordMetadata?.rawFallback == true }
-        return firstEntry.takeIf { recordsMayContinue(profile) || spansLines || unfinished }
+        val last = firstEntry.takeIf { recordsMayContinue(profile) || spansLines || unfinished }
+        // A CRI stream whose last fragment is a P is still open, however many rows of the other stream follow it: hold from its group.
+        val open = if (profile.engine == LogFormatEngine.CRI) entries.indexOfFirst(::isOpenCriFragment).takeIf { it >= 0 } else null
+        return listOfNotNull(last, open?.let { groupStartOf(spans, it) }).minOrNull()
     }
+
+    /** The index of the first row of the group (rows whose spans overlap) that row [index] is in. */
+    private fun groupStartOf(spans: List<IntRange>, index: Int): Int {
+        var start = 0
+        var end = spans[0].last
+        for (position in 1..index) {
+            if (spans[position].first > end) {
+                start = position
+                end = spans[position].last
+            } else {
+                end = maxOf(end, spans[position].last)
+            }
+        }
+        return start
+    }
+
+    /** A CRI row the parser closed only because the input ended: its stream's last fragment is a P, so more of it may follow. */
+    private fun isOpenCriFragment(entry: LogEntry): Boolean = entry.recordMetadata?.profileFields?.get(CRI_TAG_FIELD) == CRI_PARTIAL_TAG
 
     private fun recordsMayContinue(profile: LogFormatProfile): Boolean =
         profile.engine == LogFormatEngine.CRI ||
@@ -430,10 +467,16 @@ internal class TextProfileLaneLogSource(
         // How far a read widens its window for one record that does not fit (a stack trace, a long quoted CSV field).
         const val MAX_RECORD_WINDOW_BYTES = 8L shl 20
 
+        const val CRI_TAG_FIELD = "cri_tag"
+        const val CRI_PARTIAL_TAG = "P"
+
         // Engines that close a record themselves: what they keep as raw text at the end of a read may be a record still being written.
         val UNFINISHED_AS_RAW_ENGINES = setOf(LogFormatEngine.CSV, LogFormatEngine.JSON_LINES)
     }
 }
+
+/** This chunk with every row marked a [LogRow.fragment] when [fragment]. */
+private fun LogChunk.fragments(fragment: Boolean): LogChunk = if (fragment) copy(rows = rows.map { it.copy(fragment = true) }) else this
 
 /** Complete lines of [buffer] (which starts at file offset [base]); a byte-order mark at the start of the file is dropped. */
 private fun splitLines(buffer: ByteArray, base: Long, includeUnterminated: Boolean): List<TextLine> {

@@ -842,10 +842,12 @@ manifest by file time and size. It never reads for a path inside an archive.
 **Receipt timing.** `ScriptLogReceiptWriter` writes `<recording>.line-timing` for every `LIVE_TEXT` script capture,
 whatever the profile and with or without a video: one 16-byte event (the last line the read reached, host epoch milliseconds) per stdout read that reaches a new line,
 flushed each time, so a live snapshot can read it
-(`ScriptLogReceiptTiming.read(file, allowPartialTail = true)`). It counts lines like the writer (LF, CRLF, lone CR) and so does
+(`ScriptLogReceiptTiming.read(file, allowPartialTail = true)`). Its bytes count toward the session's size limit with the log's
+(`ScriptLogCapture` reserves one event per read before it reads). It counts lines like the writer (LF, CRLF, lone CR) and so does
 not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
 `sourceStartLine`, they anchor the video to the rows (`AppState.streamVideoLink`: the first row with a receipt, else
-parsed times inside the capture window, else the first timed row at the first output time), and
+parsed times inside the capture window, else the first timed row at the first output time: the live first output, or on reopen
+the receipt of line 1), and
 `LogTab.scriptLogReceiptTiming` plus `VideoAttachment.usesScriptLogReceiptTiming` keep that link through autosave and
 restore. A DLT script output has none; its rows use their own storage headers, which the script may not have set to host time.
 
@@ -853,10 +855,13 @@ restore. A DLT script output has none; its rows use their own storage headers, w
 complete record's bytes, receive time and first line in primitive arrays. `DltRecordScanner` reads storage-header frames
 (bytes that belong to no frame are skipped and belong to no record; a frame that does not end inside the scanned length is not
 a record). `TextRecordScanner` reads lines against the receipts, groups them into records by the parsed rows'
-`sourceStartLine` (a stack trace stays whole), and takes the first line as a header for a CSV profile with a header row, which
-every cut repeats. `streamCutSupport` marks a JSON-metadata recording and a JSON root array as `ALL_ONLY`: they can only be saved whole. So
+`sourceStartLine` (a stack trace stays whole), and takes the header for a CSV profile with a header row, which every cut repeats:
+every line through the end of the header record (`csvHeaderEndLine`, so leading blank lines and a quoted line break stay in it;
+`StreamRecordIndex.headerLines`). `streamCutSupport` marks a JSON-metadata recording and a JSON root array as `ALL_ONLY`: they can only be saved whole. So
 is a DLT-profile recording that is not storage-header frames (DLT Viewer CSV or text, headerless frames; classified by `classifyLogContent`
-like the parser does): it opens, but has no storage header to cut at, so only All is offered and a live lane cannot archive it. The
+like the parser does): it opens, but has no storage header to cut at, so only All is offered and a live lane cannot archive it.
+The popover and the exporter ask the same `streamRecordingCutSupport`. An empty file read with a DLT profile is an empty DLT log (a
+video-only DLT capture keeps one; its tab keeps the recording's path, so it can be saved and reopened). The
 scan is one buffered pass on IO over a length snapshot, so a growing recording gives an index every cut stays inside.
 A live snapshot takes the last multi-line record as it stands, and leaves a half-written last line out.
 
@@ -871,7 +876,8 @@ export runs at a time across both kinds.
   playhead + offset, Start and end): `StreamSnapshotSave.saveStreamSnapshot` reads the manifest as it is on disk, indexes the
   recording, resolves the choice to a contiguous range of records (`resolveStreamSnapshot`, pure), and the exporter writes the
   header lines, the selected records' bytes, receipts renumbered to the cut (`writeCutLineTiming`: every copied line keeps its own receive
-time, so a row inside a multi-line or merged CRI record seeks to the right video time) and a video clip. A cut that lies
+time, so a row inside a multi-line or merged CRI record seeks to the right video time) and a video clip. The clip ends at the
+later of the last record's time and its last line's receipt, so the video reaches the last copied row. A cut that lies
   before the video start is saved without video; a video that cannot be cut (the exporter throws or returns an empty clip) is saved without video and the
   result message says "Video could not be cut: <reason>". Time is host receive time:
   "now" while recording, the manifest's end after Stop, and elapsed values count from the recording's start. Last N
@@ -884,7 +890,9 @@ time, so a row inside a multi-line or merged CRI record seeks to the right video
   Snapshots of one recording run one at a time (`StreamCaptureSaves.withSnapshotLock`, per recording path): AI `export_capture_snapshot`
   calls do not go through `launchCaptureExportJob`, and two saves that read the cursor and counter together would save the same "since
   last save" records or race for one name. A marker's export-local rows are counted over the rows the cut reopens to
-  (`archiveMarkersFor` walks the tab's rows per record), since one record can be several rows (interleaved CRI output).
+  (`archiveMarkersFor`: a prefix count of the kept rows, then one binary search per marker), since one record can be several
+  rows (interleaved CRI output). A Logcat-profile row has no source line: `logcatRowLines` gives each row its line by the parser's
+  rule (a line that is not blank and not a `-----` separator is a row), so its markers survive a cut too.
 - The saved notes and their markers come from the tab at click time, and only when `markerNotesInSnapshot` is on, as for Logcat.
 
 **Mark issue.** `StreamMarkIssue` and `StreamMarkerWriter` write the same marker Note a Logcat press writes
@@ -923,7 +931,8 @@ per tab between the card and the AI. The AI's `holdForAi` keeps it for `AI_LIVE_
 or closed preview releases its decoder on its own thread.
 
 `StreamCaptureRun`'s video monitor (`checkVideoHealth`) sets the live video's `problem` in two cases:
-- **The script exits before Stop:** the exit code and the newest stderr text (`ScriptVideoCapture.diagnosticsTail`).
+- **The script exits before Stop:** the exit code and the newest stderr text (`ScriptVideoCapture.diagnosticsTail`). An exit with
+  code 0 after writing a video says the video so far is kept. Either way the card stops calling it Live and turns its sound off.
 - **The file is still empty 10 s after launch.**
 
 Both are logged once, and the tile shows them instead of waiting silently. A failed result at Stop is logged too.
@@ -2730,7 +2739,7 @@ Everything is a plain file under one app-data directory, resolved per OS by
 | `filter-backups/` | Automatic saved-filter backups | Filter-library JSON |
 | `archive-cache/` | `videos/`: videos extracted from bug-report archives (budget-enforced). `captures/`: one reusable `capture-<key>` extraction per capture `.zip`/`.ind` state (§14.6). `capture-log-restore/`: transient verified-log copies | Raw media; derived, safe to delete |
 | `captures/` | New retained sessions: `logs/logcat.log`, `mapping/blocks.jsonl`, `timeline/sync.json`, `video/screen.mkv`, screenshots, `session.json`, finalized `capture.indagium.json` | Sparse timing/storage metadata; interrupted sessions are recoverable from the launcher. Legacy sessions keep their original `mapping/capture-index.jsonl`; v5 ZIP/Compact exports use the same compact timing/block metadata with export-local offsets |
-| `<capture sessions dir>/dlt/`, `<capture sessions dir>/scripts/` | DLT and script recordings (the Capture folder setting; default `<save root>/captures`, the legacy `captures/` above when no save root is set). Per recording: `capture-dlt-<id>.dlt` or `capture-script-<id>.<ext>`, `<recording>.capture.json` (the manifest, §6.2.1), `<recording>.line-timing` (script text output only: receipt times) and `<recording stem>-video.<mkv\|mp4>` (script video) | Raw bytes, JSON manifest, 16-byte receipt events; kept after Stop so they can be saved again (§6.2.1) |
+| `<capture sessions dir>/dlt/`, `<capture sessions dir>/scripts/` | DLT and script recordings (the Capture folder setting; default `<save root>/captures`, the legacy `captures/` above when no save root is set). Per recording: `capture-dlt-<id>.dlt` or `capture-script-<id>.<ext>`, `<recording>.capture.json` (the manifest, §6.2.1), `<recording>.line-timing` (script text output only: receipt times) and `<recording stem>-video.<mkv\|mp4>` (script video) | Raw bytes, JSON manifest, 16-byte receipt events; kept after Stop so they can be saved again (§6.2.1). Discard deletes the sidecars first and the manifest last; one that stays keeps the recording listed |
 | `testing/` | **Legacy** home of the AI test data (library, suites, assets, `issues/`, `runs/`). Now only read once at startup: `migrateLegacyTestStorage` moves it into the three configurable folders (§26.3), and a bare `AppState` with no save root still uses it as its fallback | — |
 | `<save root>/test-suites/`, `<save root>/test-runs/<runId>/`, `<save root>/test-issues/<issueId>/` | The AI test data: the library (`library.json`, `suites/`, `assets/`), one folder per run (`run.json` (frozen suite + results), `lanes/<laneId>/{capture,screens,transcript.jsonl}`, `judge.jsonl`) and one folder per issue. **Not** under `appDataDir`: each is a user setting (`testSuitesDir` / `testRunsDir` / `testIssuesDir`, JSON-only) defaulting to a subfolder of the Default save folder | `indagium-test-library`, `indagium-test-suite`, `indagium-issue`, `indagium-test-run`, each a versioned JSON envelope, plus JSON lines (§26.3) |
 | `indagium-debug.log` | Opt-in diagnostic log | Android threadtime text |
@@ -3384,6 +3393,9 @@ every platform, after the single-instance step (`Main.kt`).
 - **Lock unavailable:** an I/O problem with the lock file (a read-only folder, a filesystem without locks) is not treated
   as "held". It gives a non-exclusive lease and a warning, so saving is never lost to a lock problem.
 - **Release:** the OS drops the lock when the process ends, even after a crash.
+- **Same process:** a POSIX lock belongs to the process, and closing any descriptor of the file drops it. A second attempt in
+  the same JVM (keyed by the lock file's canonical path) is refused before it opens the file, so it can never release the first
+  lease.
 
 ---
 
@@ -4881,7 +4893,7 @@ the step's checks, the judge only for judge checks, then `decideFlow`: pass, ret
   is a refusal): a refusal BLOCKS the step and nothing runs. A non-zero exit, a timeout, an unmet `exitCode` or a missing
   `stdoutContains` fails it; then the step's other checks run (skipped when the script already failed).
 - **MANUAL.** Depending on the run's `manualSteps` option (`ManualStepsOption`): `SKIP` reports the step `SKIPPED` and goes
-  on; `USE_SCRIPT_THEN_WAIT` (default) runs the step's automation script first and, if it passes, completes the step as
+  on (its checks and script never run, so they do not stop a DLT or script lane at validation either); `USE_SCRIPT_THEN_WAIT` (default) runs the step's automation script first and, if it passes, completes the step as
   `SCRIPT` — if it fails or is refused the lane falls back to waiting; `WAIT_FOR_TESTER` always waits. Waiting is
   `LaneHandle.beginManualWait` (`ManualWait`: instructions, device, deadline, completion mode), visible through
   `TestRunCoordinator.waitingSteps()` (the live-view "Waiting for you" card, `get_test_run_status.waitingLanes`); the lane
@@ -6174,8 +6186,11 @@ screen, input, log and reset paragraphs. The Android `LANE_SYSTEM_PROMPT` is the
 stream sources are in `testing/device/StreamLaneLogSources.kt`:
 
 - `DltLaneLogSource` decodes the growing `.dlt` with `parseDltContent` and reads only complete frames (`findDltStorageFrame`).
-- `TextProfileLaneLogSource` parses a live text log with its log format profile (§28). It prepends a CSV header and holds back a
-  record that may still continue, releasing it after 1 s of quiet.
+- `TextProfileLaneLogSource` parses a live text log with its log format profile (§28). It prepends a CSV header (the whole header
+  record, once it is complete) and holds back a record that may still continue, releasing it after 1 s of quiet. A CRI record whose
+  last fragment is still a `P` is held from that record on, with every row after it. A line longer than the read window widens the
+  window up to 8 MiB; past that it is read in pieces marked `LogRow.fragment`, which reads show but no check decides on
+  (`LogRowMatcher.matchesWhole`).
 - `CompleteFileLaneLogSource`: a log that is written only at the end. It has no `LIVE_LOG`.
 
 At its deadline a log wait or absence check also looks at a record still held back (`readRowsIncludingHeld`, complete lines only).
@@ -6206,6 +6221,8 @@ device.") and no step clip.
 **Reset.** `reset_target` (`RESET_TARGET`) runs the capture's reset script after an ASK-style confirmation. An external MCP lane gets
 a per-call "Reset once" approval. On a DLT or script lane the name is always this tool's, and a library script named
 `reset_target` is not offered there; on an Android lane such a script still runs (and is approved) as a script. It goes through `beginCaptureReset` / `runCaptureReset`, the same path as the manual reset.
+Like the other long device actions it is cancelled (its script killed) when the step attempt's allowance runs out
+(`enforcesAttemptDeadline`), so it never runs on into the next attempt.
 `DltTcpCapture.allowReconnectUntil` opens a reconnect window: with no end while the reset script runs, then
 `RESET_RECONNECT_WINDOW_MS` (120 s) after it. Inside the window a dropped connection is retried every 2 s, and the new connection's
 frames are appended to the same recording with continuing ids. The tab shows "Reconnecting…" meanwhile. When the window passes,

@@ -49,6 +49,9 @@ class ScriptLogReceiptTiming private constructor(
 
 private const val EVENT_BYTES = 2L * Long.SIZE_BYTES
 
+/** The size of one receipt event on disk. */
+internal const val RECEIPT_EVENT_BYTES = EVENT_BYTES
+
 /**
  * Writes receipts in the `.line-timing` format to [file], for a cut of a recording whose lines were renumbered. [throughLines]
  * must be strictly increasing and at least 1, [epochTimes] non-decreasing, both the same non-zero size, or the file could not
@@ -78,7 +81,8 @@ internal class ScriptLogReceiptWriter(val file: File) : AutoCloseable {
     private var line = 1L
     private var previousWasCr = false
 
-    fun record(bytes: ByteArray, count: Int, epochMillis: Long) {
+    /** Records the receive time of the lines [bytes] end or continue; returns the bytes written to the file (0 or one event). */
+    fun record(bytes: ByteArray, count: Int, epochMillis: Long): Long {
         var throughLine = lastRecordedLine
         for (index in 0 until count) {
             val byte = bytes[index]
@@ -88,13 +92,14 @@ internal class ScriptLogReceiptWriter(val file: File) : AutoCloseable {
             }
             previousWasCr = byte == CR
         }
-        if (throughLine <= lastRecordedLine) return
+        if (throughLine <= lastRecordedLine) return 0L
         lastRecordedLine = throughLine
         lastRecordedTime = maxOf(lastRecordedTime, epochMillis)
         output.writeLong(throughLine)
         output.writeLong(lastRecordedTime)
         // A snapshot of a running capture reads this file: every event is on disk as soon as it is recorded.
         output.flush()
+        return EVENT_BYTES
     }
 
     override fun close() = output.close()

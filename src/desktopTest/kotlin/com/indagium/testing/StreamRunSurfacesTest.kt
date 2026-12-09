@@ -9,10 +9,12 @@ import com.indagium.testing.model.HookItem
 import com.indagium.testing.model.LaneConfig
 import com.indagium.testing.model.LaneKind
 import com.indagium.testing.model.LaneTarget
+import com.indagium.testing.model.ManualStepsOption
 import com.indagium.testing.model.RunConfig
 import com.indagium.testing.model.STREAM_RESET_TOOL_NAME
 import com.indagium.testing.model.ScriptTarget
 import com.indagium.testing.model.StepCheck
+import com.indagium.testing.model.StepKind
 import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.newCheckId
 import com.indagium.testing.model.newHookId
@@ -172,6 +174,21 @@ class StreamRunSurfacesTest {
             errors.toString(),
         )
         assertTrue(errors.any { it.contains("suite setup") && it.contains("script 'adb_tool'") && it.contains("adb shell") }, errors.toString())
+    }
+
+    @Test
+    fun aManualStepThisRunSkipsDoesNotBlockAStreamLaneWithChecksItWouldNeverRun() {
+        val deviceCheck = StepCheck.DeviceState(newCheckId(), "wifi", "on")
+        val manual = step("Plug the cable", checks = listOf(deviceCheck)).copy(kind = StepKind.MANUAL)
+        val suite = suiteOf(caseOf("Bench", manual))
+        val streamLane = lane(catalog.savedDltTarget()!!)
+
+        val skipped = RunConfig(suite.id, null, listOf(streamLane), manualSteps = ManualStepsOption.SKIP)
+        assertEquals(emptyList(), validateRun(skipped, libraryOf(suite), EditionLimits.UNLIMITED, emptyList(), catalog) { "key" }.errors)
+
+        val waited = RunConfig(suite.id, null, listOf(streamLane), manualSteps = ManualStepsOption.WAIT_FOR_TESTER)
+        val errors = validateRun(waited, libraryOf(suite), EditionLimits.UNLIMITED, emptyList(), catalog) { "key" }.errors
+        assertTrue(errors.any { it.contains("device-state check 'wifi'") }, "a manual step that runs still needs Android: $errors")
     }
 
     @Test

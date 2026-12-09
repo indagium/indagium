@@ -87,6 +87,29 @@ class StreamRecordingCatalogTest {
     }
 
     @Test
+    fun aSidecarThatCannotBeDeletedKeepsTheRecordingListedSoDiscardCanBeTriedAgain() {
+        val root = files.newFolder()
+        val recording = seedStreamRecording(
+            root, "scripts", "take.log", "row\n".toByteArray(), StreamCaptureKind.SCRIPT, "Logs", "plain-text",
+            videoFileName = "take-video.mkv", videoStartEpochMs = 5L,
+        )
+        // A non-empty folder where the video should be: File.delete fails on it, as on a video another program has open on Windows.
+        val video = File(recording.parentFile, "take-video.mkv").apply { mkdirs() }
+        File(video, "held").writeText("x")
+        val entry = scanStreamRecordings(root, null).single()
+
+        assertFalse(discardStreamRecording(entry), "a file was left behind")
+
+        assertTrue(recording.exists())
+        assertTrue(StreamCaptureManifest.fileFor(recording).exists())
+        assertEquals(listOf("take.log"), scanStreamRecordings(root, null).map { it.recording.name }, "still listed, to discard again")
+        File(video, "held").delete()
+        assertTrue(discardStreamRecording(scanStreamRecordings(root, null).single()))
+        assertFalse(video.exists())
+        assertFalse(recording.exists())
+    }
+
+    @Test
     fun aManifestThatNamesAFileOutsideItsFolderNeverDeletesIt() {
         val root = files.newFolder()
         val outside = File(root, "precious.mp4").apply { writeText("keep") }

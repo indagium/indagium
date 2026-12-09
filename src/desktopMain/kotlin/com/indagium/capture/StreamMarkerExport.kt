@@ -4,6 +4,10 @@ import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStream
+import java.io.InputStreamReader
 
 /*
  * The "Mark issue" markers of a DLT or script recording in an archive. A marker is an ordinary Note whose header names the tab rows
@@ -11,16 +15,11 @@ import com.indagium.model.LogLevel
  * archive does ([CaptureArchiveMarker]), which the import uses to point the marker's LogRef at the reopened rows.
  */
 
-/**
- * One marker of the notes being saved: its Note, the tab rows of its window, and, when the rows could be mapped to the recording's
- * records, the 0-based indices of the first and last record they cover.
- */
+/** One marker of the notes being saved: its Note and the tab rows (ids, both inclusive) of its window. */
 data class StreamMarkerWindow(
     val noteBlockId: String,
     val firstRow: Int,
     val lastRow: Int,
-    val firstRecord: Int?,
-    val lastRecord: Int?,
 )
 
 /**
@@ -39,33 +38,40 @@ class StreamMarkers internal constructor(
 }
 
 /**
- * The markers in [notes] that have a window, each with the records of [index] its rows map to. [rows] are the tab's rows as the user
- * sees them: a text row with a source line belongs to the record that line is in; a DLT frame row is the next record, in order (every
- * row but the parser's "skipped bytes" rows, which stand for no frame; a frame need not carry an ECU id). A row that maps to no record
- * (a Logcat-profile row) leaves the window's records null.
+ * The markers in [notes] that have a window, and the record of [index] every one of [rows] maps to. [rows] are the tab's rows as the
+ * user sees them: a text row with a source line belongs to the record that line is in; a row without one (the Logcat profile's) to the
+ * record of the line [rowLines] gives for its position (read only when there are markers; null: such rows map to no record); a DLT frame
+ * row is the next record, in order (every row but the parser's "skipped bytes" rows, which stand for no frame; a frame need not carry an
+ * ECU id).
  */
-fun streamMarkerWindows(notes: Annotations?, rows: List<LogEntry>, index: StreamRecordIndex, dlt: Boolean): StreamMarkers {
-    val markers = notes?.blocks.orEmpty().filterIsInstance<AnnBlock.Note>().mapNotNull { note ->
+fun streamMarkerWindows(
+    notes: Annotations?,
+    rows: List<LogEntry>,
+    index: StreamRecordIndex,
+    dlt: Boolean,
+    rowLines: (() -> LongArray)? = null,
+): StreamMarkers {
+    val windows = notes?.blocks.orEmpty().filterIsInstance<AnnBlock.Note>().mapNotNull { note ->
         val header = parseMarkerHeader(note.text) ?: return@mapNotNull null
         val first = header.firstOrdinal
         val last = header.lastOrdinal
-        if (first == null || last == null) null else MarkerSpan(note.id, first, last)
+        if (first == null || last == null) null else StreamMarkerWindow(note.id, first, last)
     }
-    if (markers.isEmpty()) return StreamMarkers.NONE
+    if (windows.isEmpty()) return StreamMarkers.NONE
+    val lines = if (dlt || rows.all { it.sourceStartLine != null }) null else rowLines?.invoke()
     val rowIds = IntArray(rows.size)
     val rowRecords = IntArray(rows.size)
     var frames = 0
     for ((position, row) in rows.withIndex()) {
         val record = when {
-            !dlt -> row.sourceStartLine?.let(index::recordIndexForLine)
+            !dlt -> (row.sourceStartLine ?: lines?.getOrNull(position))?.let(index::recordIndexForLine)
             !isDltFrameRow(row) -> null
             else -> (frames++).takeIf { it < index.size }
         }
         rowIds[position] = row.id
         rowRecords[position] = record ?: -1
-        if (record != null) markers.forEach { it.include(row.id, record) }
     }
-    return StreamMarkers(markers.map { StreamMarkerWindow(it.noteBlockId, it.firstRow, it.lastRow, it.firstRecord, it.lastRecord) }, rowIds, rowRecords)
+    return StreamMarkers(windows, rowIds, rowRecords)
 }
 
 /** The row the DLT parser adds for bytes it skipped (`LogEntry(id, "", W, "RAW", ...)`): it stands for no frame. */
@@ -75,22 +81,63 @@ private fun isSkippedBytesRow(row: LogEntry): Boolean =
 /** True for a DLT tab row that stands for a frame: the n-th such row is record n-1 of the recording's DLT record index. */
 internal fun isDltFrameRow(row: LogEntry): Boolean = !isSkippedBytesRow(row)
 
-private class MarkerSpan(val noteBlockId: String, val firstRow: Int, val lastRow: Int) {
-    var firstRecord: Int? = null
-    var lastRecord: Int? = null
-
-    fun include(rowId: Int, record: Int) {
-        if (rowId !in firstRow..lastRow) return
-        firstRecord = minOf(firstRecord ?: record, record)
-        lastRecord = maxOf(lastRecord ?: record, record)
+/**
+ * The source line of each row the Logcat parser makes of [recording]'s first [limitBytes], in order: it makes one row of every line
+ * but the blank ones and the `-----` separators (`parseLogcatLines`). Lines end like the record index's (LF, CRLF, a lone CR). At most
+ * [maxRows] entries.
+ */
+fun logcatRowLines(recording: File, limitBytes: Long, maxRows: Int): LongArray {
+    val lines = LongArray(maxRows)
+    var count = 0
+    var line = 0L
+    BoundedLineReader(recording, limitBytes).use { reader ->
+        while (count < maxRows) {
+            val text = reader.readLine() ?: break
+            line++
+            val trimmed = (if (line == 1L) text.removePrefix("\uFEFF") else text).trim()
+            if (trimmed.isEmpty() || trimmed.startsWith(LOGCAT_SEPARATOR)) continue
+            lines[count++] = line
+        }
     }
+    return lines.copyOf(count)
+}
+
+private const val LOGCAT_SEPARATOR = "-----"
+
+/** Reads the lines of the first [limitBytes] of [file] (a line cut by the limit counts as one). */
+private class BoundedLineReader(file: File, limitBytes: Long) : AutoCloseable {
+    private val stream = file.inputStream()
+    private val reader = BufferedReader(InputStreamReader(LimitedStream(stream, limitBytes), Charsets.UTF_8))
+
+    fun readLine(): String? = reader.readLine()
+
+    override fun close() = reader.close()
+}
+
+private class LimitedStream(private val input: InputStream, private var remaining: Long) : InputStream() {
+    override fun read(): Int {
+        if (remaining <= 0) return -1
+        val value = input.read()
+        if (value >= 0) remaining--
+        return value
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (remaining <= 0) return -1
+        val count = input.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
+        if (count > 0) remaining -= count
+        return count
+    }
+
+    override fun close() = input.close()
 }
 
 /**
  * The descriptor's markers for [markers] in an archive of [records] (null: the whole recording, saved verbatim, whose reopened rows are
  * the tab's rows). A cut reopens as the tab rows whose records it holds, in tab order: a marker's export-local numbers are the 1-based
  * positions of its first and last such row among them, and a marker none of whose rows is in the cut is left out. It keeps its Note in
- * the notes: the import drops its LogRef and keeps the Note, as for a Logcat marker outside a snapshot.
+ * the notes: the import drops its LogRef and keeps the Note, as for a Logcat marker outside a snapshot. One pass over the rows, then a
+ * binary search per marker (row ids grow along the tab, as the parsers number them).
  */
 internal fun archiveMarkersFor(markers: StreamMarkers, records: IntRange?): List<CaptureArchiveMarker> {
     val windows = markers.windows
@@ -99,22 +146,46 @@ internal fun archiveMarkersFor(markers: StreamMarkers, records: IntRange?): List
             CaptureArchiveMarker(window.noteBlockId, window.firstRow, window.lastRow).takeIf { window.firstRow >= 1 && window.lastRow >= window.firstRow }
         }.distinctBy { it.noteBlockId }
     }
-    val first = arrayOfNulls<Int>(windows.size)
-    val last = arrayOfNulls<Int>(windows.size)
+    val ids = markers.rowIds
+    // kept[i]: how many of the first i rows the cut holds.
+    val kept = IntArray(ids.size + 1)
+    for (position in ids.indices) kept[position + 1] = kept[position] + if (markers.rowRecords[position] in records) 1 else 0
+    val ascending = (1 until ids.size).all { ids[it] > ids[it - 1] }
+    return windows.mapNotNull { window ->
+        val (low, high) = if (ascending) {
+            val from = lowerBound(ids, window.firstRow)
+            val to = lowerBound(ids, window.lastRow + 1)
+            if (from >= to) return@mapNotNull null
+            kept[from] + 1 to kept[to]
+        } else {
+            windowOrdinals(markers, records, window) ?: return@mapNotNull null
+        }
+        if (high < low) null else CaptureArchiveMarker(window.noteBlockId, low, high)
+    }.distinctBy { it.noteBlockId }
+}
+
+/** The first position of [ids] (ascending) whose id is at least [id]. */
+private fun lowerBound(ids: IntArray, id: Int): Int {
+    var low = 0
+    var high = ids.size
+    while (low < high) {
+        val middle = (low + high) ushr 1
+        if (ids[middle] < id) low = middle + 1 else high = middle
+    }
+    return low
+}
+
+/** [archiveMarkersFor] for rows whose ids do not grow along the tab: the first and last ordinal of [window]'s rows the cut holds. */
+private fun windowOrdinals(markers: StreamMarkers, records: IntRange, window: StreamMarkerWindow): Pair<Int, Int>? {
     var ordinal = 0
+    var first: Int? = null
+    var last = 0
     for (position in markers.rowIds.indices) {
         if (markers.rowRecords[position] !in records) continue
         ordinal++
-        val id = markers.rowIds[position]
-        for ((slot, window) in windows.withIndex()) {
-            if (id !in window.firstRow..window.lastRow) continue
-            if (first[slot] == null) first[slot] = ordinal
-            last[slot] = ordinal
-        }
+        if (markers.rowIds[position] !in window.firstRow..window.lastRow) continue
+        if (first == null) first = ordinal
+        last = ordinal
     }
-    return windows.mapIndexedNotNull { slot, window ->
-        val low = first[slot]
-        val high = last[slot]
-        if (low == null || high == null) null else CaptureArchiveMarker(window.noteBlockId, low, high)
-    }.distinctBy { it.noteBlockId }
+    return first?.let { it to last }
 }

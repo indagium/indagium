@@ -28,15 +28,20 @@ internal fun requireCuttable(index: StreamRecordIndex, records: IntRange) {
     }
 }
 
-/** One pass over the selected [records]: their time span and how many bytes the cut log has (the header included). */
-internal fun StreamRecordIndex.spanOf(records: IntRange): StreamCutSpan {
+/**
+ * One pass over the selected [records]: their time span and how many bytes the cut log has (the header included). The span ends at the
+ * latest time any copied line has: with [timing] (the recording's receipts) a record's last line, received after its first (a multi-line
+ * or merged CRI record), as [writeCutLineTiming] times it, so the video clip reaches every copied row.
+ */
+internal fun StreamRecordIndex.spanOf(records: IntRange, timing: ScriptLogReceiptTiming? = null): StreamCutSpan {
     var first = Long.MAX_VALUE
     var last = Long.MIN_VALUE
     var bytes = headerBytes
     for (position in records) {
         val record = record(position)
         first = minOf(first, record.receivedEpochMs)
-        last = maxOf(last, record.receivedEpochMs)
+        val lastLineTime = timing?.let { receipts -> lastLineOf(position)?.let(receipts::epochMillis) }
+        last = maxOf(last, record.receivedEpochMs, lastLineTime ?: Long.MIN_VALUE)
         bytes += record.byteEnd - record.byteStart
     }
     return StreamCutSpan(first, last, bytes)

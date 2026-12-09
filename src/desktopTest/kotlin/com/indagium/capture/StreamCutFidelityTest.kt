@@ -5,9 +5,11 @@ import com.indagium.model.LogFormatEngine
 import com.indagium.streamLineTimingBytes
 import com.indagium.utils.logFormatProfileFromJson
 import com.indagium.utils.logFormatProfileJson
+import com.indagium.utils.parseLogContent
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.zip.ZipFile
 import kotlin.test.assertEquals
@@ -86,5 +88,33 @@ class StreamCutFidelityTest {
             val profile = ZipFile(destination).use { zip -> zip.getInputStream(zip.getEntry("profile.json")).readBytes().toString(Charsets.UTF_8) }
             assertEquals(reparsed.id, logFormatProfileFromJson(profile)?.id, name)
         }
+    }
+
+    @Test
+    fun theSpanOfACutEndsAtTheReceiveTimeOfItsLastCopiedLine() {
+        // Record 1 is lines 2..4; its last line arrived 700 ms after its first.
+        val index = StreamRecordIndex.of(
+            listOf(StreamRecord(0, 10, BASE_EPOCH_MS + 100, 1), StreamRecord(10, 40, BASE_EPOCH_MS + 200, 2), StreamRecord(40, 50, BASE_EPOCH_MS + 1_500, 5)),
+            lastLine = 5,
+        )
+        val receipts = File(files.root, "span.line-timing").apply {
+            writeBytes(streamLineTimingBytes(1L to BASE_EPOCH_MS + 100, 2L to BASE_EPOCH_MS + 200, 4L to BASE_EPOCH_MS + 900, 5L to BASE_EPOCH_MS + 1_500))
+        }
+
+        val span = index.spanOf(0..1, ScriptLogReceiptTiming.read(receipts))
+
+        assertEquals(BASE_EPOCH_MS + 100, span.startEpochMs)
+        assertEquals(BASE_EPOCH_MS + 900, span.endEpochMs, "the video reaches the last row of the merged record")
+        assertEquals(BASE_EPOCH_MS + 200, index.spanOf(0..1).endEpochMs, "without receipts the records' own times")
+    }
+
+    @Test
+    fun anEmptyFileReadAsDltIsAnEmptyDltLog() {
+        val dlt = BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.DLT }
+
+        val parsed = parseLogContent(ByteArrayInputStream(ByteArray(0)), fileName = "capture.dlt", profile = dlt)
+
+        assertEquals(0, parsed.entries.size)
+        assertEquals(LogFormatEngine.DLT, parsed.profile?.engine)
     }
 }

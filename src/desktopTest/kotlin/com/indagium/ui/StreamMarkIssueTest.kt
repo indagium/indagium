@@ -132,7 +132,7 @@ class StreamMarkIssueTest {
     }
 
     @Test
-    fun aLogcatProfileScriptMarksItsWindowFromTheRowsTimeOfDayAndACutDropsTheLogRef() {
+    fun aLogcatProfileScriptMarksItsWindowFromTheRowsTimeOfDayAndACutKeepsTheLogRef() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
         val script = File(directory, "logcat.sh").apply {
@@ -161,7 +161,8 @@ class StreamMarkIssueTest {
 
             val cut = openAndWait(state, snapshot(state, tabId, SnapshotRangeChoice.LAST_MINUTES))
             assertEquals(2, cut.logData.size)
-            assertTrue(cut.annotations.blocks.none { it is AnnBlock.LogRef }, "a cut of rows that map to no record drops the LogRef")
+            val cutRef = cut.annotations.blocks.filterIsInstance<AnnBlock.LogRef>().single()
+            assertEquals(listOf("first", "second"), messagesOf(cut, cutRef.logIds), "a cut keeps the marked rows of a Logcat-profile log")
             assertTrue(cut.annotations.blocks.any { it is AnnBlock.Note }, "the Note is kept")
         } finally {
             state.close()

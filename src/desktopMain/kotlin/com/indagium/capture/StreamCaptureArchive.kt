@@ -93,16 +93,12 @@ class StreamCaptureArchiveExporter(
      */
     fun export(request: StreamArchiveRequest, onStatus: ((String) -> Unit)? = null): CaptureExportResult {
         val records = request.records
-        if (records == null) {
-            require(request.range == CaptureRange.ALL && !request.live) { "A range or a live recording is saved as a cut of its records" }
-        } else {
-            requireCuttable(request.index, records)
-        }
         val destination = request.destination.absoluteFile
-        require(!destination.exists()) { "Capture destination already exists: $destination" }
-        require(request.recording.isFile) { "The recording is no longer on disk: ${request.recording.name}" }
+        requireExportable(request, destination)
         val inputs = StreamExportInputs.of(request.recording, request.manifest, request.live)
-        val span = records?.let { request.index.spanOf(it) }
+        // The receipts, read once: they time every copied line, and the last one ends the span the video is cut to.
+        val receipts = if (records == null) null else inputs.timing?.let { ScriptLogReceiptTiming.read(it, allowPartialTail = request.live) }
+        val span = records?.let { request.index.spanOf(it, receipts) }
         requireLogWithinLimit(request, span)
         val parent = destination.parentFile ?: throw IOException("The capture destination has no folder: $destination")
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create the folder $parent")
@@ -114,7 +110,7 @@ class StreamCaptureArchiveExporter(
         try {
             val work = File(staging, "work").also { it.mkdirs() }
             val raw = if (records != null && span != null) {
-                stageCut(request, inputs, records, span, work, onStatus)
+                stageCut(request, inputs, records, span, receipts, work, onStatus)
             } else {
                 stageWhole(request, inputs, work, onStatus)
             }
@@ -139,6 +135,17 @@ class StreamCaptureArchiveExporter(
         } finally {
             staging.deleteRecursively()
         }
+    }
+
+    private fun requireExportable(request: StreamArchiveRequest, destination: File) {
+        val records = request.records
+        if (records == null) {
+            require(request.range == CaptureRange.ALL && !request.live) { "A range or a live recording is saved as a cut of its records" }
+        } else {
+            requireCuttable(request.index, records)
+        }
+        require(!destination.exists()) { "Capture destination already exists: $destination" }
+        require(request.recording.isFile) { "The recording is no longer on disk: ${request.recording.name}" }
     }
 
     /**
@@ -226,6 +233,7 @@ class StreamCaptureArchiveExporter(
         inputs: StreamExportInputs,
         records: IntRange,
         span: StreamCutSpan,
+        receipts: ScriptLogReceiptTiming?,
         work: File,
         onStatus: ((String) -> Unit)?,
     ): StagedStream {
@@ -236,7 +244,7 @@ class StreamCaptureArchiveExporter(
         copyCutLog(request.recording, request.index, records, logTarget)
         val log = asset(logEntry, logTarget)
         val profile = writeProfile(request.profile, work)
-        val timing = inputs.timing?.let { writeCutTiming(request, records, ScriptLogReceiptTiming.read(it, allowPartialTail = request.live), work) }
+        val timing = if (inputs.timing == null) null else writeCutTiming(request, records, receipts, work)
         val videoEntry = inputs.video?.takeIf { request.includeVideo }?.let { "$STREAM_VIDEO_ENTRY_STEM.${videoExtension(it)}" }
         var videoCut = StreamVideoCut(null, null)
         val videoSource = inputs.video
@@ -263,7 +271,7 @@ class StreamCaptureArchiveExporter(
         work: File,
     ): CaptureArchiveAsset? {
         val target = resolveSafe(work, STREAM_TIMING_ENTRY)
-        val written = writeCutLineTiming(request.index, records, streamHeaderLines(request.profile), source, target)
+        val written = writeCutLineTiming(request.index, records, request.index.headerLines, source, target)
         return if (written) asset(STREAM_TIMING_ENTRY, target) else null
     }
 

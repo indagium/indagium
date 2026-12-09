@@ -15,7 +15,13 @@ private const val SCRIPT_DIAGNOSTIC_BYTES = 2_048
 private const val SCRIPT_EXIT_GRACE_MS = 750L
 private const val FREE_SPACE_CHECK_INTERVAL_BYTES = 1_048_576L
 
-/** Copies only stdout to the log file. Stderr is drained separately and used for start/exit diagnostics. */
+/** The most the output callback writes beside the log for one read: one receipt event ([ScriptLogReceiptWriter.record]). */
+private const val MAX_SIDECAR_BYTES_PER_READ = RECEIPT_EVENT_BYTES
+
+/**
+ * Copies only stdout to the log file. Stderr is drained separately and used for start/exit diagnostics. The output callback returns how
+ * many bytes it wrote beside the log (the receipt timing), which count toward the session storage limit with the log's own.
+ */
 internal class ScriptLogCapture : Closeable {
     private val process = AtomicReference<Process?>()
     private val stopping = AtomicBoolean(false)
@@ -27,7 +33,7 @@ internal class ScriptLogCapture : Closeable {
         extension: String,
         limits: CaptureSettings,
         onStarted: (File) -> Unit,
-        onOutput: ((ByteArray, Int, Long) -> Unit)?,
+        onOutput: ((ByteArray, Int, Long) -> Long)?,
         shouldStopForMemory: () -> Boolean,
     ): String? {
         Files.createDirectories(directory.toPath())
@@ -66,7 +72,7 @@ internal class ScriptLogCapture : Closeable {
         input: InputStream,
         file: File,
         limits: CaptureSettings,
-        onOutput: ((ByteArray, Int, Long) -> Unit)?,
+        onOutput: ((ByteArray, Int, Long) -> Long)?,
         shouldStopForMemory: () -> Boolean,
     ): String? {
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -76,7 +82,9 @@ internal class ScriptLogCapture : Closeable {
             while (!isStopping) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                if (limits.sessionLimitBytes > 0 && written + count > limits.sessionLimitBytes) {
+                // The receipt file the output callback keeps beside the log counts too: at most one event per read.
+                val sidecarReserve = if (onOutput != null) MAX_SIDECAR_BYTES_PER_READ else 0L
+                if (limits.sessionLimitBytes > 0 && written + count + sidecarReserve > limits.sessionLimitBytes) {
                     return "Capture reached the session storage limit."
                 }
                 if (written >= nextSpaceCheck && limits.freeSpaceReserveBytes > 0) {
@@ -84,8 +92,7 @@ internal class ScriptLogCapture : Closeable {
                     nextSpaceCheck = written + FREE_SPACE_CHECK_INTERVAL_BYTES
                 }
                 output.write(buffer, 0, count)
-                onOutput?.invoke(buffer, count, System.currentTimeMillis())
-                written += count
+                written += count + (onOutput?.invoke(buffer, count, System.currentTimeMillis()) ?: 0L)
                 if (shouldStopForMemory()) return "Capture stopped because memory is low. The output was saved to disk."
             }
         }

@@ -6567,7 +6567,7 @@ class AppState(
         val reconnect: ((Long) -> Unit)? = null,
         /** Where the transport reports a status of its own (null: back to the resting one); [StreamCaptureRun] sets it before recording. */
         val statusSink: AtomicReference<((String?) -> Unit)?> = AtomicReference(null),
-        val record: ((File) -> Unit, (List<LogEntry>) -> Unit, ((ByteArray, Int, Long) -> Unit)?) -> String?,
+        val record: ((File) -> Unit, (List<LogEntry>) -> Unit, ((ByteArray, Int, Long) -> Long)?) -> String?,
     )
 
     private class ActiveStreamCapture(
@@ -6759,16 +6759,18 @@ class AppState(
             if (memoryLimited) plan.stop()
         }
 
-        private fun onOutput(bytes: ByteArray, count: Int, receivedAt: Long) {
+        /** Returns the bytes written beside the log (the receipt timing), which count toward the session storage limit. */
+        private fun onOutput(bytes: ByteArray, count: Int, receivedAt: Long): Long {
             if (firstLogOutputEpochMs == null) firstLogOutputEpochMs = receivedAt
-            val writer = receiptWriter ?: return
-            try {
+            val writer = receiptWriter ?: return 0L
+            return try {
                 writer.record(bytes, count, receivedAt)
             } catch (failure: IOException) {
                 runCatching { writer.close() }
                 writer.file.delete()
                 receiptWriter = null
                 AppLogger.warn("capture", "Could not save script log timing", failure)
+                0L
             }
         }
 
@@ -6817,10 +6819,11 @@ class AppState(
             if (exitCode != null) {
                 if (health.exitReported) return
                 health.exitReported = true
+                // Whatever its exit code: the preview shows a still picture from here on, so it must not read Live or keep playing sound.
                 val text = when {
                     exitCode != 0 -> "Video script exited with code $exitCode. ${recorder.diagnosticsTail()}".trimEnd()
                     !hasOutput -> "Video script ended before Stop."
-                    else -> return
+                    else -> "Video script ended before Stop. The video so far is kept."
                 }
                 AppLogger.warn("capture", text)
                 setLiveVideoProblem(text, LiveVideoProblemKind.EXITED)
@@ -6935,15 +6938,16 @@ class AppState(
         /**
          * Completes the manifest and keeps the receipt file with a kept recording; removes both without one. A recording without log rows
          * is still kept (empty, with its manifest) when its video was saved: the video is the evidence, and a lane's issue export, a
-         * reopen and the unfinished list all find the video through that manifest.
+         * reopen and the unfinished list all find the video through that manifest. Returns the kept recording (the tab's path to it, so
+         * its save actions stay), null when none is kept.
          */
-        private fun finishRecordingFiles(file: File?, timingFile: File?, endedEpochMs: Long, videoResult: ScriptVideoCapture.Result?) {
+        private fun finishRecordingFiles(file: File?, timingFile: File?, endedEpochMs: Long, videoResult: ScriptVideoCapture.Result?): File? {
             val savedVideo = videoResult?.takeIf { it.video != null }
             val kept = file ?: recording?.takeIf { savedVideo != null && (it.isFile || runCatching { it.createNewFile() }.getOrDefault(false)) }
             if (kept == null) {
                 timingFile?.delete()
                 recording?.let(::deleteManifest)
-                return
+                return null
             }
             writeManifest(kept, update = true) {
                 it.copy(
@@ -6954,6 +6958,7 @@ class AppState(
                     videoStartEpochMs = savedVideo?.videoStartEpochMs,
                 )
             }
+            return kept
         }
 
         private fun deleteManifest(recording: File) {
@@ -6995,10 +7000,11 @@ class AppState(
             } finally {
                 // After the attach above, so the tile never goes away and comes back during "Finalizing video…".
                 setLiveStreamVideo(capture.tabId) { null }
-                finishRecordingFiles(file, timingFile, endedEpochMs, videoResult)
+                // A video-only recording is kept as an empty log with its manifest: the tab keeps that path, so it can still be saved.
+                val kept = finishRecordingFiles(file, timingFile, endedEpochMs, videoResult)
                 recordingLease?.closeDeletingFile()
                 recordingLease = null
-                completeStreamCapture(capture, recording != null, file, listOfNotNull(message, videoMessage).joinToString(" · "), finalMessage)
+                completeStreamCapture(capture, recording != null, kept, listOfNotNull(message, videoMessage).joinToString(" · "), finalMessage)
             }
         }
 
@@ -7093,7 +7099,10 @@ class AppState(
                 (entry.parsedTime ?: canonicalDltParsedTime(entry))?.epochMillis
                     ?.takeIf { it in captureWindow && elapsed.indexOfId(entry.id) >= 0 }
             } ?: elapsed.ids.firstOrNull()?.let { logId ->
-                VideoAnchor((firstLogOutputEpochMs ?: videoStartEpochMs) - videoStartEpochMs, logId)
+                // The first row arrived with the first log output: known while recording; after a reopen (a kept recording, an archive)
+                // the receipts still say when the first line came. Without either, the video start stands in.
+                val firstOutput = firstLogOutputEpochMs ?: receiptTiming?.epochMillis(1L) ?: videoStartEpochMs
+                VideoAnchor(firstOutput - videoStartEpochMs, logId)
             }
         }
         return StreamVideoLink(anchor, receiptTiming.takeIf { receiptAnchor != null })

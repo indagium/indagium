@@ -33,6 +33,7 @@ import com.indagium.testing.run.LaneTools
 import com.indagium.testing.run.STREAM_RESET_NAME_TAKEN
 import com.indagium.testing.run.StartRunResult
 import com.indagium.testing.run.buildLaneTools
+import com.indagium.testing.run.enforcesAttemptDeadline
 import com.indagium.testing.run.lanePrompt
 import com.indagium.testing.script.ScriptRunContext
 import com.indagium.testing.script.TestScriptRunner
@@ -214,6 +215,13 @@ class LaneDeviceCapabilityTest {
         assertEquals(1, withReset.names().count { it == "reset_target" })
         runBlocking { withReset.gateway.executeSuspending("reset_target", emptyMap()) }
         assertEquals(listOf("resetTarget"), device.calls.filter { it == "resetTarget" })
+    }
+
+    @Test
+    fun aResetIsCancelledAtItsStepAttemptsDeadlineLikeTheOtherLongDeviceActions() {
+        assertTrue(enforcesAttemptDeadline("reset_target"))
+        assertTrue(enforcesAttemptDeadline("wait_for_ui"))
+        assertFalse(enforcesAttemptDeadline("finish_step"))
     }
 
     @Test

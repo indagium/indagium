@@ -22,7 +22,12 @@ private const val CARRIAGE_RETURN = '\r'.code.toByte()
  * (CRI's interleaved stdout and stderr records): resuming from that offset continues after ALL of them, so a reader that stops after a
  * number of rows takes the rest of the group too (see [takesRow]).
  */
-internal data class LogRow(val entry: LogEntry, val endOffset: Long)
+internal data class LogRow(
+    val entry: LogEntry,
+    val endOffset: Long,
+    /** A piece of a line longer than the largest read (taken as it is so a read moves on): shown by a read, never a verdict's match. */
+    val fragment: Boolean = false,
+)
 
 /**
  * Whether a reader that already holds [taken] of the [wanted] rows and stands at [cursor] must still take [row]: while it has fewer than
@@ -156,6 +161,9 @@ internal class LogRowMatcher(regex: String?, private val tag: String?, style: La
     init {
         require(pattern == null || isValidRegexPattern(pattern, ignoreCase = false)) { "Invalid regular expression: $regex" }
     }
+
+    /** [matches] for a row a check may decide on: a [LogRow.fragment] of an oversized line never matches, whatever its text. */
+    fun matchesWhole(row: LogRow): Boolean = !row.fragment && matches(row.entry)
 
     fun matches(entry: LogEntry): Boolean {
         if (tag != null && !tagMatches(entry.tag)) return false

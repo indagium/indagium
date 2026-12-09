@@ -788,8 +788,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
                 }
             }
             val remainingMs = remainingExecutionMs(identity)
-            val enforceAttemptDeadline = tool == "perform_input_sequence" || tool == "wait_for_ui" ||
-                tool == "wait_for_device_ready" || tool == "gesture"
+            val enforceAttemptDeadline = enforcesAttemptDeadline(tool)
 
             suspend fun executeWithinAdmission(): AdmittedToolResult {
                 val value = if (mutatesDevice(tool)) {
@@ -2377,3 +2376,12 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
         const val CASE_BUDGET_EXHAUSTED_MESSAGE = "The case's paid tool-call limit is exhausted; no further device or script tools may run."
     }
 }
+
+/**
+ * Whether [tool] is cancelled when its step attempt's execution allowance runs out, rather than run to its own end. A stream lane's
+ * `reset_target` is: it runs the target's reset script, which can take long, and is killed at the deadline so it never runs on into the
+ * next attempt.
+ */
+internal fun enforcesAttemptDeadline(tool: String): Boolean = tool in DEADLINE_BOUND_TOOLS
+
+private val DEADLINE_BOUND_TOOLS = setOf("perform_input_sequence", "wait_for_ui", "wait_for_device_ready", "gesture", RESET_TARGET_TOOL)

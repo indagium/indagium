@@ -96,8 +96,9 @@ class StreamMarkerExportTest {
 
         val windows = streamMarkerWindows(markerNotes(3, 5), rows, index, dlt = true)
 
-        // Rows 3..5 are frame 1, a skipped-bytes row and frame 2.
-        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 3, 5, 1, 2)), windows.windows)
+        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 3, 5)), windows.windows)
+        // Rows 3..5 are frame 1, a skipped-bytes row and frame 2: records 1, none and 2.
+        assertEquals(listOf(1, -1, 2), windows.rowRecords.slice(2..4))
     }
 
     @Test
@@ -110,13 +111,14 @@ class StreamMarkerExportTest {
     }
 
     @Test
-    fun rowsThatMapToNoRecordLeaveTheRecordsOfTheWindowNull() {
+    fun logcatRowsWithoutTheirLinesMapToNoRecord() {
         val (_, index, _) = dltRecording()
         val logcatRows = (1..3).map { LogEntry(it, "12:00:0$it.000", LogLevel.I, "Tag", "line $it") }
 
         val windows = streamMarkerWindows(markerNotes(1, 3), logcatRows, index, dlt = false)
 
-        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 1, 3, null, null)), windows.windows)
+        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 1, 3)), windows.windows)
+        assertTrue(windows.rowRecords.all { it == -1 })
     }
 
     @Test
@@ -233,5 +235,53 @@ class StreamMarkerExportTest {
             val logRef = anchored.blocks.filterIsInstance<AnnBlock.LogRef>().single()
             assertEquals(listOf("after"), logRef.logIds.map { id -> reopened.first { it.id == id }.msg.trimEnd() })
         }
+    }
+
+    @Test
+    fun aCutOfALogcatProfileRecordingKeepsTheMarkerOnTheRowItExported() {
+        val logcat = BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.LOGCAT }
+        // Line 1 is a separator and line 3 is blank: the parser makes rows of lines 2, 4, 5 and 6 only.
+        val text = "--------- beginning of main\n" +
+            "01-15 10:00:00.000  1 1 I Boot: one\n\n" +
+            "01-15 10:00:01.000  1 1 I Boot: two\n" +
+            "01-15 10:00:02.000  1 1 I Boot: three\n" +
+            "01-15 10:00:03.000  1 1 I Boot: four\n"
+        val recording = File(files.newFolder(), "logcat.log").apply { writeText(text) }
+        val rows = recording.inputStream().use { parseLogContent(it, profile = logcat).entries }
+        assertEquals(listOf("one", "two", "three", "four"), rows.map { it.msg })
+        val index = TextRecordScanner.scan(recording, timing = null, fallbackEpochMs = BASE_EPOCH_MS, includeUnterminatedLastLine = true)
+        val three = rows.single { it.msg == "three" }
+        val notes = markerNotes(three.id, three.id)
+        val markers = streamMarkerWindows(notes, rows, index, dlt = false) { logcatRowLines(recording, index.indexedBytes, rows.size) }
+        val destination = File(files.newFolder(), "logcat-cut.zip")
+        val manifest = manifest(recording).copy(kind = StreamCaptureKind.SCRIPT, endpoint = null, profileJson = logFormatProfileJson(logcat))
+
+        // Records 3..4 are lines 4 and 5: rows "two" and "three".
+        exporter.export(
+            StreamArchiveRequest(recording, manifest, logcat, index, destination, notes, range = CaptureRange.EXPLICIT, records = 3..4, markers = markers),
+        )
+
+        CaptureArchiveReader.open(destination, File(files.newFolder(), "cache")).use { imported ->
+            assertEquals(listOf(CaptureArchiveMarker(NOTE_ID, 2, 2)), imported.descriptor.markers)
+            val reopened = imported.logFile.inputStream().use { parseLogContent(it, profile = logcat).entries }
+            val anchored = reanchorImportedCaptureNotes(requireNotNull(imported.notes), imported.descriptor.markers, reopened)
+            val logRef = anchored.blocks.filterIsInstance<AnnBlock.LogRef>().single()
+            assertEquals(listOf("three"), logRef.logIds.map { id -> reopened.first { it.id == id }.msg })
+        }
+    }
+
+    @Test
+    fun rowIdsThatDoNotGrowAlongTheTabAreNumberedTheSameWay() {
+        val windows = listOf(StreamMarkerWindow("a", 5, 6), StreamMarkerWindow("b", 1, 1), StreamMarkerWindow("c", 9, 9))
+        val records = intArrayOf(0, 1, -1, 2, 3)
+        val ascending = StreamMarkers(windows, intArrayOf(1, 2, 5, 6, 9), records)
+        val shuffled = StreamMarkers(windows, intArrayOf(2, 1, 5, 6, 9), records)
+
+        // Kept rows (records 1..3): ids 2, 6, 9 in the first; 1, 6, 9 in the second.
+        assertEquals(listOf(CaptureArchiveMarker("a", 2, 2), CaptureArchiveMarker("c", 3, 3)), archiveMarkersFor(ascending, 1..3))
+        assertEquals(
+            listOf(CaptureArchiveMarker("a", 2, 2), CaptureArchiveMarker("b", 1, 1), CaptureArchiveMarker("c", 3, 3)),
+            archiveMarkersFor(shuffled, 1..3),
+        )
     }
 }
