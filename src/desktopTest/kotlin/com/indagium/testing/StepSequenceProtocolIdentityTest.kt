@@ -177,6 +177,35 @@ class StepSequenceProtocolIdentityTest {
         }
     }
 
+    @Test
+    fun aLongDeviceWaitEndsWithItsAttemptInsteadOfRunningToItsOwnTimeout() = runBlocking {
+        val listener = HoldingSequenceListener("none")
+        val clock = AtomicLong()
+        val fixture = sequenceFixture(
+            listOf(step("Wait", timeoutMs = 60_000, onFailure = OnFailure.CONTINUE), step("Next", timeoutMs = 60_000)),
+            listener,
+            clock,
+        )
+        try {
+            fixture.sequence.begin(0)
+            val gateway = fixture.sequence.gateway(runEpoch = null)
+            val started = System.nanoTime()
+            // A selector the screen never shows: on its own the wait would poll for its whole 30 seconds.
+            val wait = async(Dispatchers.Default) {
+                gateway.executeSuspending("wait_for_ui", mapOf("selectorType" to "text", "selector" to "never shown", "timeoutMs" to 30_000))
+            }
+            kotlinx.coroutines.delay(300)
+
+            clock.set(60_001L * NANOS_PER_MILLI)
+            assertTrue(fixture.sequence.checkTimeout())
+            val ended = assertIs<Map<*, *>>(withTimeout(PROTOCOL_WAIT_MS) { wait.await() })
+            assertTrue(ended["error"].toString().contains("attempt ended"), ended.toString())
+            assertTrue(System.nanoTime() - started < PROTOCOL_WAIT_MS * NANOS_PER_MILLI, "the wait ended with its attempt")
+        } finally {
+            fixture.close()
+        }
+    }
+
     private suspend fun sequenceFixture(
         steps: List<com.indagium.testing.model.TestStep>,
         listener: HoldingSequenceListener,

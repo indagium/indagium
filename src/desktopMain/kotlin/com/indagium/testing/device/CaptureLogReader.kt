@@ -27,6 +27,11 @@ internal data class LogRow(
     val endOffset: Long,
     /** A piece of a line longer than the largest read (taken as it is so a read moves on): shown by a read, never a verdict's match. */
     val fragment: Boolean = false,
+    /**
+     * The row is whole even while the source holds it back (a CRI stream's ended record, held behind another stream's open one): a check
+     * at its deadline can judge it without waiting for the source to release it.
+     */
+    val settled: Boolean = false,
 )
 
 /**

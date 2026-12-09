@@ -843,11 +843,14 @@ manifest by file time and size. It never reads for a path inside an archive.
 whatever the profile and with or without a video: one 16-byte event (the last line the read reached, host epoch milliseconds) per stdout read that reaches a new line,
 flushed each time, so a live snapshot can read it
 (`ScriptLogReceiptTiming.read(file, allowPartialTail = true)`). Its bytes count toward the session's size limit with the log's
-(`ScriptLogCapture` reserves one event per read before it reads). It counts lines like the writer (LF, CRLF, lone CR) and so does
+(`ScriptLogCapture` reserves one event per read before it reads). The limit is for all of the capture's files together: the log
+transport (`ScriptLogCapture.record` / `DltTcpCapture.record`, `otherBytes`) counts the video's size, read at most every 200 ms
+through `StreamCapturePlan.otherStorageBytes`, and the video monitor counts the log and its receipts
+(`ScriptVideoCapture.storageLimitMessage(otherBytes, …)`). It counts lines like the writer (LF, CRLF, lone CR) and so does
 not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
 `sourceStartLine`, they anchor the video to the rows (`AppState.streamVideoLink`: the first row with a receipt, else
-parsed times inside the capture window, else the first timed row at the first output time: the live first output, or on reopen
-the receipt of line 1), and
+parsed times inside the capture window, else the first timed row at its own line's receipt (a Logcat-profile row's line is found by
+`logcatRowLines`, so a separator before it does not move the anchor), else the live first output time, else the video start), and
 `LogTab.scriptLogReceiptTiming` plus `VideoAttachment.usesScriptLogReceiptTiming` keep that link through autosave and
 restore. A DLT script output has none; its rows use their own storage headers, which the script may not have set to host time.
 
@@ -856,14 +859,19 @@ complete record's bytes, receive time and first line in primitive arrays. `DltRe
 (bytes that belong to no frame are skipped and belong to no record; a frame that does not end inside the scanned length is not
 a record). `TextRecordScanner` reads lines against the receipts, groups them into records by the parsed rows'
 `sourceStartLine` (a stack trace stays whole), and takes the header for a CSV profile with a header row, which every cut repeats:
-every line through the end of the header record (`csvHeaderEndLine`, so leading blank lines and a quoted line break stay in it;
-`StreamRecordIndex.headerLines`). `streamCutSupport` marks a JSON-metadata recording and a JSON root array as `ALL_ONLY`: they can only be saved whole. So
+every line through the end of the header record (`csvHeaderEndLine`, so leading blank lines, a quoted line break and rows the parser
+keeps as raw text before the header stay in it; `StreamRecordIndex.headerLines`). `streamHeaderLines` reads at most 1 MiB for it:
+when no header is complete there yet it answers 0 for a shorter file (no header yet; a finished file whose header never closes has
+none, as the parser reads it) and null for a longer one, which the scanner and the popover treat as `ALL_ONLY` (where the header ends
+cannot be told, so it is saved whole). `streamCutSupport` marks a JSON-metadata recording and a JSON root array as `ALL_ONLY`: they can only be saved whole. So
 is a DLT-profile recording that is not storage-header frames (DLT Viewer CSV or text, headerless frames; classified by `classifyLogContent`
 like the parser does): it opens, but has no storage header to cut at, so only All is offered and a live lane cannot archive it.
 The popover and the exporter ask the same `streamRecordingCutSupport`. An empty file read with a DLT profile is an empty DLT log (a
 video-only DLT capture keeps one; its tab keeps the recording's path, so it can be saved and reopened). The
 scan is one buffered pass on IO over a length snapshot, so a growing recording gives an index every cut stays inside.
-A live snapshot takes the last multi-line record as it stands, and leaves a half-written last line out.
+A live snapshot takes the last multi-line record as it stands, and leaves a half-written last line out. Since last save starts at the
+first record that ends after the byte cursor (`recordsFromByte`), so a record a live save took as it stood, and that has grown since,
+is saved again whole.
 
 **Saving.** `ui/StreamCaptureSaves.kt` is the coordinator `AppState` owns, like `TailCoordinator`. Saves run through
 `AppState.launchCaptureExportJob`, the same busy, result, "Already saved", error and cancel state as a Logcat save, so only one
@@ -885,13 +893,16 @@ later of the last record's time and its last line's receipt, so the video reache
   text and by frame ordinal for DLT (the frame rows counted in order, skipped-bytes rows left out, so a frame received in the same
   millisecond but not selected stays out) (a Logcat-profile script has no source lines, so Selection is unavailable). A growing MKV can be cut
   while recording (`export`); a growing MP4 cannot, so a live snapshot of an MP4 recording is log-only and says "Video is included after
-  Stop" (`exportFinal` runs on a stopped recording). A snapshot advances the manifest's cursor and `exportCounter` only after the archive is in place, so
+  Stop" (`exportFinal` runs on a stopped recording). The cut uses `exportCovering`: the frame on screen at the window's end counts even
+  when it lasts past it, so a short window inside one long frame (a screen that did not change) still gets that frame. A snapshot advances the manifest's cursor and `exportCounter` only after the archive is in place, so
   successive names differ; Save ZIP uses the counter without advancing it. A JSON-metadata recording cannot be saved while recording.
   Snapshots of one recording run one at a time (`StreamCaptureSaves.withSnapshotLock`, per recording path): AI `export_capture_snapshot`
   calls do not go through `launchCaptureExportJob`, and two saves that read the cursor and counter together would save the same "since
   last save" records or race for one name. A marker's export-local rows are counted over the rows the cut reopens to
   (`archiveMarkersFor`: a prefix count of the kept rows, then one binary search per marker), since one record can be several
-  rows (interleaved CRI output). A Logcat-profile row has no source line: `logcatRowLines` gives each row its line by the parser's
+  rows (interleaved CRI output). Rows of the header lines (raw-text rows before a CSV header) are `StreamMarkers.HEADER_ROW`:
+  every cut copies them, so every cut counts them. A whole save maps no rows (`streamMarkerWindows(cut = false)`): its markers keep
+  their rows as they are. The export reads the receipts once (`StreamExportInputs.receipts`). A Logcat-profile row has no source line: `logcatRowLines` gives each row its line by the parser's
   rule (a line that is not blank and not a `-----` separator is a row), so its markers survive a cut too.
 - The saved notes and their markers come from the tab at click time, and only when `markerNotesInSnapshot` is on, as for Logcat.
 
@@ -932,7 +943,10 @@ or closed preview releases its decoder on its own thread.
 
 `StreamCaptureRun`'s video monitor (`checkVideoHealth`) sets the live video's `problem` in two cases:
 - **The script exits before Stop:** the exit code and the newest stderr text (`ScriptVideoCapture.diagnosticsTail`). An exit with
-  code 0 after writing a video says the video so far is kept. Either way the card stops calling it Live and turns its sound off.
+  code 0 after writing a video says the video so far is kept. Either way the card stops calling it Live and turns its sound off,
+  and the shared preview is finished (`StreamLivePreviews.finish`): it reads what the file holds and ends. The card's status
+  stays "Video script stopped" even when the rest of the file cannot be decoded, and the AI's screen read
+  (`StreamTabControl.readRawScreen`) refuses with `STREAM_VIDEO_ENDED_MESSAGE` instead of passing the last frame off as the screen now.
 - **The file is still empty 10 s after launch.**
 
 Both are logged once, and the tile shows them instead of waiting silently. A failed result at Stop is logged too.
@@ -6187,15 +6201,17 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
 
 - `DltLaneLogSource` decodes the growing `.dlt` with `parseDltContent` and reads only complete frames (`findDltStorageFrame`).
 - `TextProfileLaneLogSource` parses a live text log with its log format profile (§28). It prepends a CSV header (the whole header
-  record, once it is complete) and holds back a record that may still continue, releasing it after 1 s of quiet. A CRI record whose
-  last fragment is still a `P` is held from that record on, with every row after it. A line longer than the read window widens the
-  window up to 8 MiB; past that it is read in pieces marked `LogRow.fragment`, which reads show but no check decides on
-  (`LogRowMatcher.matchesWhole`).
+  record, once it is complete; rows kept as raw text before it come only to a read that starts at or before them) and holds back a
+  record that may still continue, releasing it after 1 s of quiet. A CRI record whose last fragment is still a `P` is held from that
+  record on, with every row after it; a held CRI row that is not itself an open fragment (a whole stderr record) is
+  `LogRow.settled`. A line longer than the read window widens the window up to 8 MiB; past that it is read in pieces marked
+  `LogRow.fragment`, which reads show but no check decides on (`LogRowMatcher.matchesWhole`); a read that starts inside a line marks
+  the rest of that line a fragment too.
 - `CompleteFileLaneLogSource`: a log that is written only at the end. It has no `LIVE_LOG`.
 
 At its deadline a log wait or absence check also looks at a record still held back (`readRowsIncludingHeld`, complete lines only).
-When that record matches as it stands, the check waits up to 5 s (`HELD_RECORD_GRACE_MS`) for it to be released and judges the
-whole record only. A record that grew into one that no longer matches is no match. A record still unreleased after the wait is an
+A settled held row that matches decides at once. When the held record matches as it stands, the check waits up to 5 s
+(`HELD_RECORD_GRACE_MS`) for it to be released and judges the whole record only. A record that grew into one that no longer matches is no match. A record still unreleased after the wait is an
 `ERROR` (`UNSETTLED_LOG_RECORD_REASON`), never a pass or a fail. A line without its terminator never decides a check.
 
 `streamLaneLogKind` chooses among them. A script capture whose file starts with the DLT storage magic (checked for up to 3 s) counts
@@ -6221,8 +6237,11 @@ device.") and no step clip.
 **Reset.** `reset_target` (`RESET_TARGET`) runs the capture's reset script after an ASK-style confirmation. An external MCP lane gets
 a per-call "Reset once" approval. On a DLT or script lane the name is always this tool's, and a library script named
 `reset_target` is not offered there; on an Android lane such a script still runs (and is approved) as a script. It goes through `beginCaptureReset` / `runCaptureReset`, the same path as the manual reset.
-Like the other long device actions it is cancelled (its script killed) when the step attempt's allowance runs out
-(`enforcesAttemptDeadline`), so it never runs on into the next attempt.
+What the reset script printed reaches the agent only inside `untrusted_data` (source `reset_script`).
+On a stream lane it and the control actions (`tap`, `swipe`, `press_key`, `input_text`) are bound to the step attempt like the long
+device actions (`enforcesAttemptDeadline(tool, streamLane)`); an Android script named `reset_target` is a script and is not. A bound
+call is cancelled (its script killed) when the attempt's allowance runs out or the attempt stops being current (a timeout, a retry;
+`whileAttemptCurrent` checks every 100 ms), so it never runs on into the next attempt.
 `DltTcpCapture.allowReconnectUntil` opens a reconnect window: with no end while the reset script runs, then
 `RESET_RECONNECT_WINDOW_MS` (120 s) after it. Inside the window a dropped connection is retried every 2 s, and the new connection's
 frames are appended to the same recording with continuing ids. The tab shows "Reconnecting…" meanwhile. When the window passes,

@@ -187,7 +187,8 @@ internal fun cutVideo(
     var clip: CaptureVideoClip? = null
     var failure: Exception? = null
     try {
-        clip = if (live) exporter.export(source, destination, requestedStart, end) else exporter.exportFinal(source, destination, requestedStart, end)
+        // The frame on screen at a row's time counts even when it began earlier or lasts longer (a still screen writes few frames).
+        clip = exporter.exportCovering(source, destination, requestedStart, end, final = !live)
     } catch (interrupted: InterruptedIOException) {
         destination.delete()
         throw InterruptedException(interrupted.message ?: "Capture export cancelled").apply { initCause(interrupted) }

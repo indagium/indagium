@@ -96,8 +96,8 @@ class StreamCaptureArchiveExporter(
         val destination = request.destination.absoluteFile
         requireExportable(request, destination)
         val inputs = StreamExportInputs.of(request.recording, request.manifest, request.live)
-        // The receipts, read once: they time every copied line, and the last one ends the span the video is cut to.
-        val receipts = if (records == null) null else inputs.timing?.let { ScriptLogReceiptTiming.read(it, allowPartialTail = request.live) }
+        // The receipts, read once (by StreamExportInputs): they time every copied line, and the last one ends the span the video is cut to.
+        val receipts = if (records == null) null else inputs.receipts
         val span = records?.let { request.index.spanOf(it, receipts) }
         requireLogWithinLimit(request, span)
         val parent = destination.parentFile ?: throw IOException("The capture destination has no folder: $destination")
@@ -414,8 +414,16 @@ private fun logExtension(recording: File): String = recording.extension.takeIf {
 /** `mkv` or `mp4`, taken from the video file's name; `mkv` for anything else. */
 private fun videoExtension(video: File): String = video.extension.lowercase().takeIf { it in VIDEO_EXTENSIONS } ?: DEFAULT_VIDEO_EXTENSION
 
-/** The files a recording's manifest names beside it, resolved once and only when they are usable. */
-private class StreamExportInputs(val timing: File?, val video: File?, val videoSources: Set<VideoSource>) {
+/**
+ * The files a recording's manifest names beside it, resolved once and only when they are usable; [receipts] is [timing] read, the one
+ * read of it an export makes.
+ */
+private class StreamExportInputs(
+    val timing: File?,
+    val receipts: ScriptLogReceiptTiming?,
+    val video: File?,
+    val videoSources: Set<VideoSource>,
+) {
     /** An upper bound of what the archive holds: [logBytes] of log, the timing, and the whole video unless it is left out. */
     fun payloadBytes(logBytes: Long, includeVideo: Boolean): Long =
         listOfNotNull(timing, video.takeIf { includeVideo }).fold(logBytes) { total, file ->
@@ -425,12 +433,13 @@ private class StreamExportInputs(val timing: File?, val video: File?, val videoS
     companion object {
         /** [live]: the recording is still written, so its receipt file may end in a half-written event. */
         fun of(recording: File, manifest: StreamCaptureManifest, live: Boolean): StreamExportInputs {
-            val timing = siblingNamed(recording, manifest.lineTimingFileName)
-                ?.takeIf { it.isFile && ScriptLogReceiptTiming.read(it, allowPartialTail = live) != null }
+            val namedTiming = siblingNamed(recording, manifest.lineTimingFileName)?.takeIf { it.isFile }
+            val receipts = namedTiming?.let { ScriptLogReceiptTiming.read(it, allowPartialTail = live) }
+            val timing = namedTiming?.takeIf { receipts != null }
             val namedVideo = siblingNamed(recording, manifest.videoFileName)
             // A video without its host start time cannot be linked to the rows on open, so it is not worth shipping.
             val video = namedVideo?.takeIf { it.isFile && it.length() > 0 && manifest.videoStartEpochMs != null }
-            return StreamExportInputs(timing, video, namedVideo?.let { setOf(VideoSource.LocalFile(it.absolutePath)) }.orEmpty())
+            return StreamExportInputs(timing, receipts, video, namedVideo?.let { setOf(VideoSource.LocalFile(it.absolutePath)) }.orEmpty())
         }
 
         /** A file beside [recording] named [name]; null for a missing name or one that points anywhere but that folder. */

@@ -740,4 +740,45 @@ class StreamLaneLogSourcesTest {
         val waited = LaneLogWatcher(source, { false }) { source.length() }.waitFor("after the gap", null, 0L, 0L)
         assertIs<LogWaitResult.Matched>(waited)
     }
+
+    @Test
+    fun aRawRowBeforeACsvHeaderComesOnlyToAReadThatStartsBeforeIt() {
+        // Line 1 is no CSV row (a stray quote): the parser keeps it as raw text and takes line 2 as the header.
+        val raw = "x\"y\n"
+        val header = "time,level,message\n"
+        val first = "2024-01-01T00:00:00Z,INFO,first\n"
+        val file = file().also { it.writeText(raw + header + first + "2024-01-01T00:00:01Z,WARN,second\n") }
+        val source = text(file, csv, recording = false)
+
+        val all = source.readRows(0L)
+        assertEquals(listOf("x\"y", "first", "second"), all.rows.map { it.entry.msg })
+        assertEquals(listOf(1, 2, 3), all.rows.map { it.entry.id })
+        // A later read never gets the raw row again: it was read once, before the header.
+        val later = source.readRows((raw + header + first).length.toLong())
+        assertEquals(listOf("second"), later.rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun aReadThatStartsInsideALineReturnsTheRestOfItAsAFragment() {
+        val logcat = LogFormatProfile(id = "android-logcat", name = "Logcat", engine = LogFormatEngine.LOGCAT)
+        val prefix = "01-15 10:00:00.000  1 1 I Tag: "
+        val file = file().also { it.writeText(prefix + "ready now\n" + prefix + "next\n") }
+        val source = TextProfileLaneLogSource(file, logcat, { false }, 1_000L) { file.lastModified() + 10L }
+
+        val rest = source.readRows(prefix.length + 2L)
+        assertEquals(listOf(true, false), rest.rows.map { it.fragment })
+        assertTrue(rest.rows.none { LogRowMatcher("ady now", null).matchesWhole(it) }, "the rest of a line never decides a check")
+        assertEquals(listOf(false, false), source.readRows(0L).rows.map { it.fragment })
+    }
+
+    @Test
+    fun aWholeCriStderrRowBesideAnOpenStdoutFragmentIsSettled() {
+        val file = file().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P first half \n2024-01-01T00:00:00.100000000Z stderr F boom\n")
+        }
+        val held = text(file, cri, recording = true).readRowsIncludingHeld(0L)
+
+        assertEquals(listOf("first half ", "boom"), held.rows.map { it.entry.msg })
+        assertEquals(listOf(false, true), held.rows.map { it.settled })
+    }
 }

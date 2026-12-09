@@ -36,4 +36,27 @@ class ScriptLogCaptureLimitTest {
         assertEquals("Capture reached the session storage limit.", reason)
         assertEquals("a\nb\n", requireNotNull(recording).readText())
     }
+
+    @Test
+    fun theCapturesOtherFilesCountTowardTheSessionLimitWithTheLog() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "lines.sh").apply { writeText("printf 'aaaa\\n'\nsleep 0.3\nprintf 'b\\n'\nsleep 0.3\n") }
+        var recording: File? = null
+
+        // A video beside the log already holds 95 of the 100 bytes: room for the first line only.
+        val reason = ScriptLogCapture().record(
+            command = CaptureScriptCommand(listOf("/bin/sh", script.path), directory),
+            directory = directory,
+            extension = "log",
+            limits = CaptureSettings(sessionLimitBytes = 100, freeSpaceReserveBytes = 0),
+            onStarted = { recording = it },
+            onOutput = null,
+            otherBytes = { 95L },
+            shouldStopForMemory = { false },
+        )
+
+        assertEquals("Capture reached the session storage limit.", reason)
+        assertEquals("aaaa\n", requireNotNull(recording).readText())
+    }
 }

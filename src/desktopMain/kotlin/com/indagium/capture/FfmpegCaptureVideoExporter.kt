@@ -143,6 +143,15 @@ class FfmpegCaptureVideoExporter(
         requestedEndMs: Long,
     ): CaptureVideoClip = exportFrom(source, destination, requestedStartMs, requestedEndMs, snapshot = false)
 
+    /** See [CaptureVideoExporter.exportCovering]: the last frame shown in the window counts even when it lasts past its end. */
+    override fun exportCovering(
+        source: File,
+        destination: File,
+        requestedStartMs: Long,
+        requestedEndMs: Long,
+        final: Boolean,
+    ): CaptureVideoClip = exportFrom(source, destination, requestedStartMs, requestedEndMs, snapshot = !final, covering = true)
+
     /**
      * Re-encodes only when an export contains device-unavailable intervals. Real video/audio frames
      * retain their capture timestamps; bounded, generated card frames fill the offline windows.
@@ -222,6 +231,7 @@ class FfmpegCaptureVideoExporter(
         requestedStartMs: Long,
         requestedEndMs: Long,
         snapshot: Boolean,
+        covering: Boolean = false,
     ): CaptureVideoClip {
         require(requestedStartMs >= 0L) { "Video export start must be non-negative" }
         require(requestedEndMs > requestedStartMs) { "Video export end must be after its start" }
@@ -246,11 +256,11 @@ class FfmpegCaptureVideoExporter(
             // the bytes remux() reads. For a growing source that means one frozen copy (also half
             // the I/O of taking two); for a final source the file itself is that frozen input.
             val clip = if (snapshot) {
-                withPrefixSnapshot(source) { copy -> exportWindow(copy, staging, requestedStartMs, requestedEndMs, mp4) }
+                withPrefixSnapshot(source) { copy -> exportWindow(copy, staging, requestedStartMs, requestedEndMs, mp4, covering) }
             } else {
                 // Same guard copyCurrentPrefix applies to the snapshot path.
                 if (source.length() <= 0L) throw IOException("Capture video has no readable bytes: ${source.absolutePath}")
-                exportWindow(source, staging, requestedStartMs, requestedEndMs, mp4)
+                exportWindow(source, staging, requestedStartMs, requestedEndMs, mp4, covering)
             }
             replaceDestination(staging, destination)
             return clip
@@ -265,8 +275,9 @@ class FfmpegCaptureVideoExporter(
         requestedStartMs: Long,
         requestedEndMs: Long,
         mp4: Boolean,
+        covering: Boolean = false,
     ): CaptureVideoClip {
-        val window = scanWindow(input, requestedStartMs, requestedEndMs)
+        val window = scanWindow(input, requestedStartMs, requestedEndMs, covering)
         val keyframeGapMs = requestedStartMs - window.actualStartUs / MILLIS_PER_SECOND
         // The exact-start path decodes/re-encodes video only. Keep audio-bearing captures
         // on the stream-copy path so their Opus track remains in snapshot exports.
@@ -1260,8 +1271,8 @@ private fun copyCurrentPrefix(source: File, snapshot: File) {
 
 /** Scans a static, already-copied snapshot file — used by [export]/[reencodeFromRequestedStart],
  * where the bytes [remux] reads must be exactly the bytes this scan saw. */
-private fun scanWindow(snapshot: File, requestedStartMs: Long, requestedEndMs: Long): ExportWindow =
-    withInput(snapshot) { input -> scanWindow(input, snapshot.length(), requestedStartMs, requestedEndMs) }
+private fun scanWindow(snapshot: File, requestedStartMs: Long, requestedEndMs: Long, covering: Boolean = false): ExportWindow =
+    withInput(snapshot) { input -> scanWindow(input, snapshot.length(), requestedStartMs, requestedEndMs, covering) }
 
 /**
  * Core scan, parameterized by an explicit [inputLength] rather than re-reading `File.length()`
@@ -1270,7 +1281,14 @@ private fun scanWindow(snapshot: File, requestedStartMs: Long, requestedEndMs: L
  * reused for the whole scan — a second `File.length()` call partway through would race the writer.
  */
 @Suppress("ThrowsCount")
-private fun scanWindow(input: AVFormatContext, inputLength: Long, requestedStartMs: Long, requestedEndMs: Long): ExportWindow {
+private fun scanWindow(
+    input: AVFormatContext,
+    inputLength: Long,
+    requestedStartMs: Long,
+    requestedEndMs: Long,
+    // A packet that starts in the window but ends after it counts too (it is on screen at the window's end): see exportCovering.
+    covering: Boolean = false,
+): ExportWindow {
     val videoStreamIndex = firstVideoStream(input)
     val hasAudio = (0 until input.nb_streams()).any { input.streams(it).codecpar().codec_type() == AVMEDIA_TYPE_AUDIO }
     val requestedStartUs = requestedStartMs * MILLIS_PER_SECOND
@@ -1302,7 +1320,8 @@ private fun scanWindow(input: AVFormatContext, inputLength: Long, requestedStart
             }
         }
         val selectedStartUs = actualStartUs
-        if (selectedStartUs != null && startUs >= selectedStartUs && startUs < requestedEndUs && endUs <= requestedEndUs) {
+        val endsInWindow = covering || endUs <= requestedEndUs
+        if (selectedStartUs != null && startUs in selectedStartUs until requestedEndUs && endsInWindow) {
             coveredEndUs = maxOf(coveredEndUs, endUs)
         }
     }

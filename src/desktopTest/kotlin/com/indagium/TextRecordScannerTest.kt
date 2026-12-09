@@ -9,6 +9,7 @@ import com.indagium.capture.streamCutSupport
 import com.indagium.capture.streamHeaderLines
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
+import com.indagium.ui.streamRecordingCutSupport
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -154,15 +155,15 @@ class TextRecordScannerTest {
         val multiLine = "h1,\"two\nline\"\n1,2\n3,4\n"
 
         assertEquals(3, streamHeaderLines(csv, files.newFile().apply { writeText(blankFirst) }))
-        val lines = streamHeaderLines(csv, files.newFile().apply { writeText(multiLine) })
+        val lines = requireNotNull(streamHeaderLines(csv, files.newFile().apply { writeText(multiLine) }))
         assertEquals(2, lines)
         val index = scan(multiLine, headerLines = lines)
         assertEquals("h1,\"two\nline\"\n".length.toLong(), index.headerBytes)
         assertEquals(listOf("1,2\n", "3,4\n"), slices(index, multiLine))
         assertEquals(2, index.headerLines)
-        // While the quoted header is still open, every complete line so far is header: no record yet.
+        // While the quoted header is still open there is no header yet: the parser reads the lines so far without one too.
         val open = "h1,\"two\n"
-        assertEquals(1, streamHeaderLines(csv, files.newFile().apply { writeText(open) }, includeUnterminatedLastLine = false))
+        assertEquals(0, streamHeaderLines(csv, files.newFile().apply { writeText(open) }, includeUnterminatedLastLine = false))
     }
 
     @Test
@@ -385,5 +386,24 @@ class TextRecordScannerTest {
             }
         }
         return file to assertNotNull(ScriptLogReceiptTiming.read(timingFile))
+    }
+
+    @Test
+    fun rowsKeptAsRawTextBeforeTheCsvHeaderAreHeaderLinesAndAFileWithoutAHeaderHasNone() {
+        val csv = profile(LogFormatEngine.CSV)
+        // Line 1 is no CSV row (a stray quote): the parser keeps it as raw text and takes line 2 as the header.
+        assertEquals(2, streamHeaderLines(csv, files.newFile().apply { writeText("x\"y\nh1,h2\n1,2\n") }))
+        // A finished file whose header never closes has none: its lines are rows (kept as raw text), which a cut can select.
+        assertEquals(0, streamHeaderLines(csv, files.newFile().apply { writeText("h1,\"open\n1,2\n") }))
+    }
+
+    @Test
+    fun aCsvWithNoHeaderInTheBytesTheScanReadsIsSavedWhole() {
+        val csv = profile(LogFormatEngine.CSV)
+        val noHeader = files.newFile().apply { writeText("x\"y\n".repeat(300_000)) }
+
+        assertNull(streamHeaderLines(csv, noHeader), "where the header ends cannot be told")
+        assertEquals(StreamCutSupport.ALL_ONLY, streamRecordingCutSupport(csv, noHeader))
+        assertEquals(StreamCutSupport.PARTIAL, streamRecordingCutSupport(csv, files.newFile().apply { writeText("h1,h2\n1,2\n") }))
     }
 }

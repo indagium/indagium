@@ -229,4 +229,25 @@ class LaneLogWatcherTest {
         val android = descriptions(FakeLaneDevice(files.newFolder(), ANDROID_LANE_CAPABILITIES))
         android.values.forEach { assertFalse(it.contains("ECU/APID/CTID"), it) }
     }
+
+    @Test
+    fun aWholeCriStderrRowBesideAnOpenStdoutFragmentDecidesALogCheckAtOnce() = runBlocking<Unit> {
+        val cri = LogFormatProfile(
+            id = "watch-cri", name = "CRI", engine = LogFormatEngine.CRI,
+            fieldMappings = mapOf(LogFieldRole.TIMESTAMP to "time", LogFieldRole.STREAM to "stream", LogFieldRole.MESSAGE to "message"),
+            timestampKind = ProfileTimestampKind.ISO_8601,
+        )
+        // stdout's record stays open (a P fragment) for the whole check; the stderr record after it is whole.
+        val file = files.newFile().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P first half \n2024-01-01T00:00:00.100000000Z stderr F boom\n")
+        }
+        val source = TextProfileLaneLogSource(file, cri, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
+
+        assertEquals("boom", assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("boom", null, 0L, 100)).entry.msg)
+        assertEquals("boom", assertIs<LogWaitResult.Matched>(watcher.waitFor("boom", null, 0L, 100)).entry.msg)
+        // The open stdout record itself still never decides a check.
+        val open = assertFailsWith<IllegalStateException> { watcher.ensureAbsent("first", null, 0L, 100) }
+        assertEquals(UNSETTLED_LOG_RECORD_REASON, open.message)
+    }
 }

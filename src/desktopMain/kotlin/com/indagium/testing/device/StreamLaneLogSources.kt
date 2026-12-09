@@ -196,8 +196,10 @@ private class TextLine(val text: String, val start: Long, val end: Long)
  *
  * - **Lines.** LF, CRLF and a lone CR end a line (as the tail and the receipt writer count them). A line without a terminator is never
  *   read while recording; once recording is false, the unterminated last line of the file counts.
- * - **Header.** A profile's header lines ([streamHeaderLines], the CSV header row) are never rows. A read that starts after them reads
- *   them from the start of the file and parses them in front of its lines, so a CSV's columns map the same way.
+ * - **Header.** A profile's header lines ([streamHeaderLines]: through the CSV header row) are parsed in front of every read's lines, so a
+ *   CSV's columns map the same way; the header row itself is never a row. Rows the parser keeps as raw text before it (a malformed
+ *   preamble) are returned only by a read that starts at or before their line, never again by a later one. While the file has no header
+ *   yet, its lines are read without one, as the parser reads them.
  * - **Records.** A record is the parser's own: the rows' `sourceStartLine..sourceEndLine`. While recording, the last record may still
  *   grow, so it is held back (not returned, and [LogChunk.endOffset] is its first byte) when its profile joins lines into records
  *   (multi-line regex or continuation, CRI), when it spans lines, or when a CSV or JSON Lines record is unfinished (kept as raw text).
@@ -303,8 +305,39 @@ internal class TextProfileLaneLogSource(
         val length = length()
         val header = if (hasHeader) readHeader(finished, length) else emptyList()
         if (header == null) return LogChunk(emptyList(), fromOffset)
+        val preamble = preambleRows(header, fromOffset, firstEntryId)
         val start = maxOf(fromOffset, header.lastOrNull()?.end ?: 0L)
-        if (start >= length) return LogChunk(emptyList(), start)
+        if (start >= length) return LogChunk(preamble, start)
+        // A read that starts inside a line (after a piece of one longer than the largest read) gets the rest of it: a fragment too.
+        val startsInsideLine = start > 0L && readBytes(file, start - 1, 1)[0].let { it != LF && it != CR }
+        return withPreamble(preamble, readFrom(start, length, finished, header, maxBytes, firstEntryId + preamble.size, includeHeld, startsInsideLine))
+    }
+
+    private fun withPreamble(preamble: List<LogRow>, chunk: LogChunk): LogChunk =
+        if (preamble.isEmpty()) chunk else chunk.copy(rows = preamble + chunk.rows)
+
+    /**
+     * The rows the parser keeps as raw text among the [header] lines, before the header row, whose line starts at or after [fromOffset]:
+     * they resume at the end of the header.
+     */
+    private fun preambleRows(header: List<TextLine>, fromOffset: Long, firstEntryId: Int): List<LogRow> {
+        if (header.isEmpty() || fromOffset >= header.last().end) return emptyList()
+        val entries = parseProfileLines(header.map { it.text }, profile, firstEntryId).entries
+        return entries.filter { entry -> entry.sourceStartLine?.let { header.getOrNull((it - 1).toInt())?.start }?.let { it >= fromOffset } == true }
+            .mapIndexed { index, entry -> LogRow(entry.copy(id = firstEntryId + index), header.last().end) }
+    }
+
+    @Suppress("LongParameterList")
+    private fun readFrom(
+        start: Long,
+        length: Long,
+        finished: Boolean,
+        header: List<TextLine>,
+        maxBytes: Int,
+        firstEntryId: Int,
+        includeHeld: Boolean,
+        startsInsideLine: Boolean,
+    ): LogChunk {
         var windowBytes = maxBytes.toLong().coerceAtLeast(1L)
         while (true) {
             val window = minOf(length - start, windowBytes).toInt()
@@ -323,31 +356,38 @@ internal class TextProfileLaneLogSource(
                 fragment = true
             }
             if (lines.isEmpty()) return LogChunk(emptyList(), start)
-            if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId).fragments(fragment)
+            if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId, startsInsideLine).fragments(fragment)
             val release = finished || includeHeld || now() - file.lastModified() >= quietReleaseMs
             val lastTry = !cut || windowBytes >= maxRecordWindowBytes
-            recordRows(header, lines, firstEntryId, release, cut, lastTry)?.let { return it.fragments(fragment) }
+            recordRows(header, lines, firstEntryId, release, cut, lastTry, startsInsideLine)?.let { return it.fragments(fragment) }
             // The window held only part of one record: read it again with room for the rest.
             windowBytes = minOf(windowBytes * 2, maxRecordWindowBytes)
         }
     }
 
     /**
-     * The header lines (through the end of the CSV header row as the parser reads it: blank lines before it and the lines a quoted field
-     * spans), or null while the file does not have all of them (terminated, unless the capture has ended).
+     * The header lines (through the end of the CSV header row as the parser reads it: blank lines and raw-text rows before it, and the
+     * lines a quoted field spans); empty while the file has no header yet (its lines are then read as the parser reads them, without
+     * one); null when the first [HEADER_SCAN_BYTES] of a longer file hold none, so where it ends cannot be told.
      */
     private fun readHeader(finished: Boolean, length: Long): List<TextLine>? {
         val count = minOf(length, HEADER_SCAN_BYTES.toLong()).toInt()
         val lines = splitLines(readBytes(file, 0L, count), 0L, includeUnterminated = finished && length <= HEADER_SCAN_BYTES)
-        val end = csvHeaderEndLine(lines.asSequence().map { it.text }, profile)?.toInt() ?: return null
-        return lines.take(end).takeIf { it.size == end }
+        val end = csvHeaderEndLine(lines.asSequence().map { it.text }, profile, maxLines = Int.MAX_VALUE)?.toInt()
+            ?: return if (length <= HEADER_SCAN_BYTES) emptyList() else null
+        return lines.take(end)
     }
 
-    /** A Logcat profile has no record lines: one row per line, except the blank lines and separators the Logcat parser skips. */
-    private fun logcatRows(lines: List<TextLine>, firstEntryId: Int): LogChunk {
+    /**
+     * A Logcat profile has no record lines: one row per line, except the blank lines and separators the Logcat parser skips. With
+     * [firstLineFragment] the first line is the rest of one longer than the largest read: its row is a fragment.
+     */
+    private fun logcatRows(lines: List<TextLine>, firstEntryId: Int, firstLineFragment: Boolean): LogChunk {
         val kept = lines.filter { it.text.isNotBlank() && !it.text.trim().startsWith(LOGCAT_SEPARATOR_PREFIX) }
         val entries = parseProfileLines(kept.map { it.text }, profile, firstEntryId).entries
-        val rows = entries.mapIndexedNotNull { index, entry -> kept.getOrNull(index)?.let { LogRow(entry, it.end) } }
+        val rows = entries.mapIndexedNotNull { index, entry ->
+            kept.getOrNull(index)?.let { LogRow(entry, it.end, fragment = firstLineFragment && it === lines[0]) }
+        }
         return LogChunk(rows, lines.last().end)
     }
 
@@ -355,8 +395,10 @@ internal class TextProfileLaneLogSource(
      * The rows of one window's [lines]. The last record is held back (not returned; the chunk ends at its first byte) when it may still grow:
      * at the end of the file while recording and not yet [release]d, and always at the end of a [cut] window, whose next bytes may be more
      * of it. When that record is the window's only one, the window is too small: null asks for a bigger one, unless this is the [lastTry],
-     * where it is returned as it stands so a read always moves on.
+     * where it is returned as it stands so a read always moves on. The header's own rows ([preambleRows]) are left out. With
+     * [firstLineFragment] the first line is the rest of one longer than the largest read: the rows it is part of are fragments.
      */
+    @Suppress("LongParameterList")
     private fun recordRows(
         header: List<TextLine>,
         lines: List<TextLine>,
@@ -364,15 +406,22 @@ internal class TextProfileLaneLogSource(
         release: Boolean,
         cut: Boolean,
         lastTry: Boolean,
+        firstLineFragment: Boolean,
     ): LogChunk? {
         val entries = parseProfileLines((header + lines).map { it.text }, profile, firstEntryId).entries
+            .filter { entry -> (entry.sourceStartLine ?: Long.MAX_VALUE) > header.size }
+            .mapIndexed { index, entry -> entry.copy(id = firstEntryId + index) }
         val spans = recordSpans(entries, header.size, lines.size)
         val holdFrom = if ((release && !cut) || spans.isEmpty()) null else heldGroupStart(entries, spans)
         if (holdFrom == 0 && cut && !lastTry) return null
         val keep = if (holdFrom != null && (holdFrom > 0 || !cut)) holdFrom else entries.size
         val ends = groupEnds(spans, keep)
         val rows = ArrayList<LogRow>(keep)
-        for (index in 0 until keep) rows += LogRow(entries[index], lines[ends[index]].end)
+        for (index in 0 until keep) {
+            // A CRI row whose stream ended its record (an F) is whole, even when it is held behind another stream's open record.
+            val settled = profile.engine == LogFormatEngine.CRI && !isOpenCriFragment(entries[index])
+            rows += LogRow(entries[index], lines[ends[index]].end, fragment = firstLineFragment && spans[index].first == 0, settled = settled)
+        }
         val endOffset = if (keep < entries.size) lines[spans[keep].first].start else lines.last().end
         return LogChunk(rows, endOffset)
     }

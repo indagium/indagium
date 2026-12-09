@@ -77,8 +77,9 @@ internal class ScriptVideoCapture private constructor(
 
     data class Result(val video: File?, val message: String, val videoStartEpochMs: Long? = null)
 
-    fun storageLimitMessage(logFile: File, limits: CaptureSettings): String? = when {
-        limits.sessionLimitBytes > 0 && file.length() >= limits.sessionLimitBytes - logFile.length() ->
+    /** Why the capture must stop now, or null: the video and [otherBytes] (the log and its receipts) together reach the session limit. */
+    fun storageLimitMessage(otherBytes: Long, limits: CaptureSettings): String? = when {
+        limits.sessionLimitBytes > 0 && file.length() >= limits.sessionLimitBytes - otherBytes ->
             "Capture reached the session storage limit."
         limits.freeSpaceReserveBytes > 0 && file.parentFile.usableSpace <= limits.freeSpaceReserveBytes ->
             "Capture reached the free-space reserve."

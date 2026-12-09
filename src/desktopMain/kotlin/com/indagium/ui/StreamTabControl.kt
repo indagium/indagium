@@ -46,6 +46,10 @@ internal const val STREAM_NO_SCREEN_MESSAGE =
         "and no live MKV video script is recording. Use a control script that supports screenshot, or add a video script with the MKV format."
 
 private const val FIRST_FRAME_WAIT_MS = 10_000L
+
+/** Why a screen read fails once the video script has exited before Stop. */
+internal const val STREAM_VIDEO_ENDED_MESSAGE =
+    "The video script has ended, so there is no live picture of the screen; its last frame shows the screen when it ended, not now."
 private const val ACTION_WAIT_SECONDS = 130L
 
 /** One screen read: the image as [bytes] (PNG), where it came from, and how stale a video frame is. */
@@ -113,6 +117,8 @@ internal class StreamTabControl(private val state: AppState) {
         if (capabilities?.supports(ScriptControlAction.SCREENSHOT) == true) {
             return RawScreen(scriptScreenshot(tabId), STREAM_FRAME_SOURCE_SCREENSHOT, null)
         }
+        // After the video script exited the last frame is the screen as it was then, not now: never passed off as the live screen.
+        if (state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED) error(STREAM_VIDEO_ENDED_MESSAGE)
         val file = liveVideoFile(tabId) ?: error(STREAM_NO_SCREEN_MESSAGE)
         return RawScreen(liveVideoFrame(tabId, file), STREAM_FRAME_SOURCE_VIDEO, STREAM_VIDEO_LAG_MS)
     }

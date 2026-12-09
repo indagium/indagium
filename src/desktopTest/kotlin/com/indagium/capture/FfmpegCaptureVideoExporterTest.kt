@@ -352,6 +352,22 @@ class FfmpegCaptureVideoExporterTest {
         assertTrue(directory.listFiles().orEmpty().none { it.name.startsWith(".capture-") })
     }
 
+    @Test
+    fun aCoveringExportOfAWindowInsideOneFrameKeepsThatFrame() {
+        val source = syntheticVideoOnlyCapture()
+        // Frames are 100 ms long: 1 520..1 560 lies inside the frame shown from 1 500 to 1 600, which ends after the window.
+        for (final in listOf(false, true)) {
+            val destination = tempFile("covering", ".mkv")
+            val clip = FfmpegCaptureVideoExporter().exportCovering(source, destination, 1_520, 1_560, final)
+
+            assertTrue(clip.actualStartMs <= 1_520 && clip.coveredEndMs >= 1_560, "the frame on screen covers the whole window: $clip")
+            FFmpegFrameGrabber(destination).use { grabber ->
+                grabber.start()
+                assertNotNull(grabber.grabImage(), "the clip holds a real frame")
+            }
+        }
+    }
+
     private fun syntheticCapture(
         videoStartOffsetUs: Long = 0L,
         gopSize: Int = TEST_FRAME_RATE.toInt(),

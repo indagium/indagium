@@ -71,9 +71,10 @@ internal fun streamLiveVideoStatus(
     finishing: Boolean,
     problemKind: LiveVideoProblemKind? = null,
 ): String = when {
+    // The script's exit is the news; a picture that then cannot be decoded is part of it.
+    problemKind == LiveVideoProblemKind.EXITED && !finishing -> "Video script stopped"
     state is LiveRecordingPreviewState.Failed -> "Preview unavailable"
     finishing -> "Finalizing video…"
-    problemKind == LiveVideoProblemKind.EXITED -> "Video script stopped"
     problemKind == LiveVideoProblemKind.NO_OUTPUT -> "No video yet"
     state == null -> "Recording"
     state == LiveRecordingPreviewState.Waiting -> "Waiting for video…"
@@ -130,7 +131,7 @@ internal fun StreamLiveVideoCard(
                 }
             }
         }
-        if (previewState is LiveRecordingPreviewState.Failed) {
+        if (previewState is LiveRecordingPreviewState.Failed && problemKind != LiveVideoProblemKind.EXITED) {
             AppText(
                 previewState.message,
                 color = DANGER_RED,
@@ -180,6 +181,7 @@ private fun StreamLiveAudioToggle(enabled: Boolean, onToggle: () -> Unit) {
 }
 
 private fun statusColor(state: LiveRecordingPreviewState?, finishing: Boolean, problemKind: LiveVideoProblemKind?, idle: Color): Color = when {
+    problemKind == LiveVideoProblemKind.EXITED && !finishing -> DANGER_RED
     state is LiveRecordingPreviewState.Failed -> DANGER_RED
     finishing -> MIRROR_STATUS_PENDING
     problemKind == LiveVideoProblemKind.EXITED -> DANGER_RED

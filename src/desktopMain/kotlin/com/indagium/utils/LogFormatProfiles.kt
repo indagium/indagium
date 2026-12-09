@@ -1101,13 +1101,14 @@ internal fun readCsvHeaderRow(lines: Sequence<String>, profile: LogFormatProfile
 
 /**
  * The last source line (1-based) of the CSV header row of [lines], as the parser reads it: blank lines before it count, and a quoted field
- * can make it span lines. Null when [profile] has no header row or none is complete in the first lines.
+ * can make it span lines, and rows kept as raw text before it count too. Null when [profile] has no header row or none is complete in the
+ * first [maxLines] lines.
  */
-internal fun csvHeaderEndLine(lines: Sequence<String>, profile: LogFormatProfile): Long? {
+internal fun csvHeaderEndLine(lines: Sequence<String>, profile: LogFormatProfile, maxLines: Int = MAX_CSV_HEADER_SCAN_LINES): Long? {
     if (profile.engine != LogFormatEngine.CSV || !profile.hasHeader) return null
     val machine = CsvRecordMachine(profile, mutableListOf(), null, 0)
     val sink = ArrayList<ProfileRecord>(1)
-    for (line in lines.take(MAX_CSV_HEADER_SCAN_LINES)) {
+    for (line in lines.take(maxLines)) {
         machine.accept(line, sink)
         sink.clear()
         if (machine.headers != null) return machine.lineNumber

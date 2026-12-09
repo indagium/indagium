@@ -194,20 +194,24 @@ object TextRecordScanner {
 fun streamHasHeader(profile: LogFormatProfile): Boolean = profile.engine == LogFormatEngine.CSV && profile.hasHeader
 
 /**
- * Number of leading header lines [recording] (its first [limitBytes]) has for [profile]: through the end of the CSV header row as the
- * parser reads it (blank lines before it, and the lines a quoted field spans, included), else none. While the header is not complete yet
- * every complete line so far belongs to it. A line without a terminator counts only with [includeUnterminatedLastLine] at the end of the
- * file, as in [TextRecordScanner.scan]. Reads at most 1 MiB.
+ * Number of leading header lines [recording] (its first [limitBytes]) has for [profile]: every line through the end of the CSV header row
+ * as the parser reads it (the blank lines and the rows kept as raw text before it, and the lines a quoted field spans, included), so a cut
+ * that starts with them parses the way the whole file does. 0 when the profile has none, or when what was read has no header yet: the
+ * parser then reads the rows so far without one too (a header that comes later starts after them). A line without a terminator counts
+ * only with [includeUnterminatedLastLine] at the end of the file, as in [TextRecordScanner.scan]. Null when the first
+ * [HEADER_SCAN_BYTES] of a longer file hold no header: where the header is cannot be told, so the recording is saved whole. Reads at
+ * most that much.
  */
 fun streamHeaderLines(
     profile: LogFormatProfile,
     recording: File,
     limitBytes: Long = recording.length(),
     includeUnterminatedLastLine: Boolean = true,
-): Int {
+): Int? {
     if (!streamHasHeader(profile) || !recording.isFile) return 0
     val length = recording.length()
-    val limit = minOf(limitBytes.coerceIn(0L, length), HEADER_SCAN_BYTES)
+    val wanted = limitBytes.coerceIn(0L, length)
+    val limit = minOf(wanted, HEADER_SCAN_BYTES)
     val bytes = recording.inputStream().use { it.readNBytes(limit.toInt()) }
     val texts = ArrayList<String>()
     val splitter = LineSplitter(bytes.size.toLong(), includeUnterminatedLastLine && bytes.size.toLong() >= length) { line, start, end ->
@@ -218,7 +222,8 @@ fun streamHeaderLines(
     }
     splitter.feed(bytes, bytes.size, 0L)
     splitter.finish(bytes.size.toLong())
-    return csvHeaderEndLine(texts.asSequence(), profile)?.toInt() ?: texts.size
+    csvHeaderEndLine(texts.asSequence(), profile, maxLines = Int.MAX_VALUE)?.let { return it.toInt() }
+    return if (bytes.size.toLong() < wanted) null else 0
 }
 
 private const val HEADER_SCAN_BYTES = 1L shl 20

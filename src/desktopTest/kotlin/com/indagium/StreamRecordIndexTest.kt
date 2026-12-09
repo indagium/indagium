@@ -202,4 +202,13 @@ class StreamRecordIndexTest {
     private fun indexWithoutLines() = StreamRecordIndex.of(listOf(StreamRecord(0, 4, 1, null)))
 
     private fun StreamRecordIndex.records(): List<StreamRecord> = (0 until size).map { record(it) }
+
+    @Test
+    fun aRecordThatGrewPastTheSaveCursorIsSavedAgainWhole() {
+        // A live save took record 0 as bytes [0, 10); continuation lines have made it [0, 16) since.
+        val grown = StreamRecordIndex.of(listOf(StreamRecord(0, 16, 1L, 1), StreamRecord(16, 20, 2L, 4)), lastLine = 4)
+
+        assertEquals(0..1, grown.recordsFromByte(10, Long.MAX_VALUE))
+        assertEquals(1..1, grown.recordsFromByte(16, Long.MAX_VALUE))
+    }
 }

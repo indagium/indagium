@@ -99,7 +99,7 @@ internal class StreamSnapshotSave(
             is StreamSnapshotPlan -> resolution
         }
         val destination = destinationFor(manifest, plan)
-        val markers = streamMarkersFor(request.notes, request.rows, resolved.index, profile, request.recording)
+        val markers = streamMarkersFor(request.notes, request.rows, resolved.index, profile, request.recording, cut = plan.records != null)
         val result = StreamCaptureArchiveExporter().export(
             StreamArchiveRequest(
                 recording = request.recording, manifest = manifest, profile = profile, index = resolved.index, destination = destination,

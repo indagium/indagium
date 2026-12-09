@@ -252,7 +252,7 @@ class StreamMarkerExportTest {
         val index = TextRecordScanner.scan(recording, timing = null, fallbackEpochMs = BASE_EPOCH_MS, includeUnterminatedLastLine = true)
         val three = rows.single { it.msg == "three" }
         val notes = markerNotes(three.id, three.id)
-        val markers = streamMarkerWindows(notes, rows, index, dlt = false) { logcatRowLines(recording, index.indexedBytes, rows.size) }
+        val markers = streamMarkerWindows(notes, rows, index, dlt = false, rowLines = { logcatRowLines(recording, index.indexedBytes, rows.size) })
         val destination = File(files.newFolder(), "logcat-cut.zip")
         val manifest = manifest(recording).copy(kind = StreamCaptureKind.SCRIPT, endpoint = null, profileJson = logFormatProfileJson(logcat))
 
@@ -283,5 +283,50 @@ class StreamMarkerExportTest {
             listOf(CaptureArchiveMarker("a", 2, 2), CaptureArchiveMarker("b", 1, 1), CaptureArchiveMarker("c", 3, 3)),
             archiveMarkersFor(shuffled, 1..3),
         )
+    }
+
+    @Test
+    fun aCutOfACsvWithARawRowBeforeItsHeaderCountsThatRowWhichEveryCutCopies() {
+        val csv = LogFormatProfile(id = "marker-csv", name = "CSV", engine = LogFormatEngine.CSV, fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"))
+        // Line 1 is no CSV row (a stray quote): kept as raw text, then the header, then three records.
+        val text = "x\"y\ntime,message\n1,one\n2,two\n3,three\n"
+        val recording = File(files.newFolder(), "bench.csv").apply { writeText(text) }
+        val rows = recording.inputStream().use { parseLogContent(it, profile = csv).entries }
+        assertEquals(4, rows.size)
+        assertEquals(listOf("one", "two", "three"), rows.drop(1).map { it.msg })
+        val headerLines = requireNotNull(streamHeaderLines(csv, recording))
+        val index = TextRecordScanner.scan(
+            recording, timing = null, fallbackEpochMs = BASE_EPOCH_MS, headerLines = headerLines,
+            recordStartLines = mergedRecordStartLines(rows), includeUnterminatedLastLine = true,
+        )
+        val three = rows.last()
+        val notes = markerNotes(three.id, three.id)
+        val markers = streamMarkerWindows(notes, rows, index, dlt = false)
+        val destination = File(files.newFolder(), "csv-cut.zip")
+        val manifest = manifest(recording).copy(kind = StreamCaptureKind.SCRIPT, endpoint = null, profileJson = logFormatProfileJson(csv))
+
+        // Records 1..2: "two" and "three", after the header lines (the raw row included) every cut starts with.
+        exporter.export(
+            StreamArchiveRequest(recording, manifest, csv, index, destination, notes, range = CaptureRange.EXPLICIT, records = 1..2, markers = markers),
+        )
+
+        CaptureArchiveReader.open(destination, File(files.newFolder(), "cache")).use { imported ->
+            assertEquals(listOf(CaptureArchiveMarker(NOTE_ID, 3, 3)), imported.descriptor.markers)
+            val reopened = imported.logFile.inputStream().use { parseLogContent(it, profile = csv).entries }
+            val anchored = reanchorImportedCaptureNotes(requireNotNull(imported.notes), imported.descriptor.markers, reopened)
+            val logRef = anchored.blocks.filterIsInstance<AnnBlock.LogRef>().single()
+            assertEquals(listOf("three"), logRef.logIds.map { id -> reopened.first { it.id == id }.msg })
+        }
+    }
+
+    @Test
+    fun aWholeSaveMapsNoRowsSoItNeverReadsTheRecordingForTheirLines() {
+        val (_, index, _) = dltRecording()
+        val logcatRows = (1..3).map { LogEntry(it, "12:00:0$it.000", LogLevel.I, "Tag", "line $it") }
+
+        val whole = streamMarkerWindows(markerNotes(1, 3), logcatRows, index, dlt = false, rowLines = { error("a whole save reads no lines") }, cut = false)
+
+        assertEquals(listOf(StreamMarkerWindow(NOTE_ID, 1, 3)), whole.windows)
+        assertEquals(listOf(CaptureArchiveMarker(NOTE_ID, 1, 3)), archiveMarkersFor(whole, null))
     }
 }

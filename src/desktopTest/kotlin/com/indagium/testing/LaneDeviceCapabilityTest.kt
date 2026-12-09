@@ -218,10 +218,15 @@ class LaneDeviceCapabilityTest {
     }
 
     @Test
-    fun aResetIsCancelledAtItsStepAttemptsDeadlineLikeTheOtherLongDeviceActions() {
-        assertTrue(enforcesAttemptDeadline("reset_target"))
-        assertTrue(enforcesAttemptDeadline("wait_for_ui"))
-        assertFalse(enforcesAttemptDeadline("finish_step"))
+    fun aStreamLanesResetAndControlActionsEndWithTheirAttemptButAnAndroidScriptRunsToItsOwnEnd() {
+        assertTrue(enforcesAttemptDeadline("reset_target", streamLane = true))
+        assertTrue(enforcesAttemptDeadline("tap", streamLane = true))
+        assertTrue(enforcesAttemptDeadline("input_text", streamLane = true))
+        // On Android a library script may be named reset_target: it is a script, never cut at the deadline.
+        assertFalse(enforcesAttemptDeadline("reset_target", streamLane = false))
+        assertFalse(enforcesAttemptDeadline("tap", streamLane = false))
+        assertTrue(enforcesAttemptDeadline("wait_for_ui", streamLane = false))
+        assertFalse(enforcesAttemptDeadline("finish_step", streamLane = true))
     }
 
     @Test
@@ -233,6 +238,11 @@ class LaneDeviceCapabilityTest {
         val answer = runBlocking { lane.gateway.executeSuspending("reset_target", emptyMap()) } as Map<*, *>
         assertEquals(true, answer["ok"], answer.toString())
         assertEquals(listOf("resetTarget"), device.calls.filter { it == "resetTarget" })
+        // What the reset script printed reaches the agent as untrusted data only.
+        assertNull(answer["output"], answer.toString())
+        val untrusted = answer["untrusted_data"] as Map<*, *>
+        assertEquals("rebooted", untrusted["output"])
+        assertEquals("reset_script", untrusted["source"])
     }
 
     @Test

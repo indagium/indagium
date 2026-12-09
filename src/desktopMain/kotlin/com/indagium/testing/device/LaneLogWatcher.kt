@@ -153,18 +153,24 @@ internal class LaneLogWatcher(
      * judges only that record: rows written after it are past the deadline. A record still not released by then has no verdict: that
      * throws [UNSETTLED_LOG_RECORD_REASON] (a check reports it as an error, not a pass or a fail). A wait or watch that ends here keeps
      * [cursor]: a read from it gets the record whole.
+     *
+     * A held row the source marks [LogRow.settled] is whole already (a CRI stream's ended record behind another stream's open one): it
+     * decides at once, unless the first record matches as it stands and is judged first.
      */
     private suspend fun judgeHeldRecord(matcher: LogRowMatcher, cursor: Long): HeldVerdict? {
-        val asItStands = withContext(Dispatchers.IO) { firstRecord(source.readRowsIncludingHeld(cursor).rows) }
-        if (asItStands.none(matcher::matchesWhole)) return null
+        val held = withContext(Dispatchers.IO) { source.readRowsIncludingHeld(cursor).rows }
+        val asItStands = firstRecord(held)
+        val settledMatch = held.firstOrNull { it.settled && matcher.matchesWhole(it) }
+        if (asItStands.none(matcher::matchesWhole)) return settledMatch?.let(::HeldVerdict)
+        if (asItStands.all { it.settled }) return HeldVerdict(asItStands.first(matcher::matchesWhole))
         val graceStartedNanos = System.nanoTime()
         while (elapsedMs(graceStartedNanos) < heldRecordGraceMs) {
             val chunk = withContext(Dispatchers.IO) { source.readRows(cursor) }
             ensureLive()
             val record = firstRecord(chunk.rows)
-            if (record.isNotEmpty()) return HeldVerdict(record.firstOrNull(matcher::matchesWhole))
+            if (record.isNotEmpty()) return HeldVerdict(record.firstOrNull(matcher::matchesWhole) ?: settledMatch)
             // The held bytes turned out to hold no row at all (only lines a row is never made of).
-            if (chunk.endOffset > cursor) return HeldVerdict(null)
+            if (chunk.endOffset > cursor) return HeldVerdict(settledMatch)
             delay(LOG_POLL_INTERVAL_MS)
         }
         error(UNSETTLED_LOG_RECORD_REASON)

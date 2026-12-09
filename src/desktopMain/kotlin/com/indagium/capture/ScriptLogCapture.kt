@@ -34,6 +34,7 @@ internal class ScriptLogCapture : Closeable {
         limits: CaptureSettings,
         onStarted: (File) -> Unit,
         onOutput: ((ByteArray, Int, Long) -> Long)?,
+        otherBytes: () -> Long = { 0L },
         shouldStopForMemory: () -> Boolean,
     ): String? {
         Files.createDirectories(directory.toPath())
@@ -52,7 +53,7 @@ internal class ScriptLogCapture : Closeable {
                     runCatching { child.errorStream.use { it.drainDiagnostic(diagnostics) } }
                 }
                 onStarted(file)
-                val reason = copyLog(child.inputStream, file, limits, onOutput, shouldStopForMemory)
+                val reason = copyLog(child.inputStream, file, limits, onOutput, otherBytes, shouldStopForMemory)
                 if (reason != null || isStopping) return reason
                 if (!child.waitFor(SCRIPT_EXIT_GRACE_MS, TimeUnit.MILLISECONDS)) return "The capture script closed stdout."
                 stderr.join(SCRIPT_EXIT_GRACE_MS)
@@ -73,6 +74,7 @@ internal class ScriptLogCapture : Closeable {
         file: File,
         limits: CaptureSettings,
         onOutput: ((ByteArray, Int, Long) -> Long)?,
+        otherBytes: () -> Long,
         shouldStopForMemory: () -> Boolean,
     ): String? {
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -82,9 +84,10 @@ internal class ScriptLogCapture : Closeable {
             while (!isStopping) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                // The receipt file the output callback keeps beside the log counts too: at most one event per read.
+                // The receipt file the output callback keeps beside the log counts too (at most one event per read), and so do the
+                // capture's other files (a video).
                 val sidecarReserve = if (onOutput != null) MAX_SIDECAR_BYTES_PER_READ else 0L
-                if (limits.sessionLimitBytes > 0 && written + count + sidecarReserve > limits.sessionLimitBytes) {
+                if (limits.sessionLimitBytes > 0 && written + count + sidecarReserve + otherBytes() > limits.sessionLimitBytes) {
                     return "Capture reached the session storage limit."
                 }
                 if (written >= nextSpaceCheck && limits.freeSpaceReserveBytes > 0) {

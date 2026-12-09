@@ -24,8 +24,10 @@ data class StreamMarkerWindow(
 
 /**
  * The markers of the notes being saved ([windows]) and, for a cut, the record of every tab row in tab order ([rowIds], [rowRecords]:
- * -1 for a row that maps to no record). A cut reopens as the rows of its records in this order, so a marker's export-local row
- * numbers are counted over them ([archiveMarkersFor]): one record can hold several rows (CRI output whose streams interleave).
+ * -1 for a row that maps to no record, [HEADER_ROW] for one inside the header lines every cut starts with). A cut reopens as the header's
+ * rows and then the rows of its records, in this order, so a marker's export-local row numbers are counted over them
+ * ([archiveMarkersFor]): one record can hold several rows (CRI output whose streams interleave), and a CSV's header lines can hold rows
+ * kept as raw text before the header row.
  */
 class StreamMarkers internal constructor(
     val windows: List<StreamMarkerWindow>,
@@ -34,15 +36,19 @@ class StreamMarkers internal constructor(
 ) {
     companion object {
         val NONE = StreamMarkers(emptyList(), IntArray(0), IntArray(0))
+
+        /** [rowRecords] of a row inside the header lines: every cut copies it. */
+        internal const val HEADER_ROW = -2
     }
 }
 
 /**
  * The markers in [notes] that have a window, and the record of [index] every one of [rows] maps to. [rows] are the tab's rows as the
- * user sees them: a text row with a source line belongs to the record that line is in; a row without one (the Logcat profile's) to the
- * record of the line [rowLines] gives for its position (read only when there are markers; null: such rows map to no record); a DLT frame
- * row is the next record, in order (every row but the parser's "skipped bytes" rows, which stand for no frame; a frame need not carry an
- * ECU id).
+ * user sees them: a text row with a source line belongs to the record that line is in (or to the header, for a line among its
+ * [StreamRecordIndex.headerLines]); a row without one (the Logcat profile's) to the record of the line [rowLines] gives for its position
+ * (read only when there are markers; null: such rows map to no record); a DLT frame row is the next record, in order (every row but the
+ * parser's "skipped bytes" rows, which stand for no frame; a frame need not carry an ECU id). Without [cut] (a whole recording, saved
+ * verbatim, reopens as the tab's rows) no row is mapped.
  */
 fun streamMarkerWindows(
     notes: Annotations?,
@@ -50,6 +56,7 @@ fun streamMarkerWindows(
     index: StreamRecordIndex,
     dlt: Boolean,
     rowLines: (() -> LongArray)? = null,
+    cut: Boolean = true,
 ): StreamMarkers {
     val windows = notes?.blocks.orEmpty().filterIsInstance<AnnBlock.Note>().mapNotNull { note ->
         val header = parseMarkerHeader(note.text) ?: return@mapNotNull null
@@ -58,13 +65,16 @@ fun streamMarkerWindows(
         if (first == null || last == null) null else StreamMarkerWindow(note.id, first, last)
     }
     if (windows.isEmpty()) return StreamMarkers.NONE
+    if (!cut) return StreamMarkers(windows, IntArray(0), IntArray(0))
     val lines = if (dlt || rows.all { it.sourceStartLine != null }) null else rowLines?.invoke()
     val rowIds = IntArray(rows.size)
     val rowRecords = IntArray(rows.size)
     var frames = 0
     for ((position, row) in rows.withIndex()) {
         val record = when {
-            !dlt -> (row.sourceStartLine ?: lines?.getOrNull(position))?.let(index::recordIndexForLine)
+            !dlt -> (row.sourceStartLine ?: lines?.getOrNull(position))?.let { line ->
+                if (line <= index.headerLines) StreamMarkers.HEADER_ROW else index.recordIndexForLine(line)
+            }
             !isDltFrameRow(row) -> null
             else -> (frames++).takeIf { it < index.size }
         }
@@ -149,7 +159,7 @@ internal fun archiveMarkersFor(markers: StreamMarkers, records: IntRange?): List
     val ids = markers.rowIds
     // kept[i]: how many of the first i rows the cut holds.
     val kept = IntArray(ids.size + 1)
-    for (position in ids.indices) kept[position + 1] = kept[position] + if (markers.rowRecords[position] in records) 1 else 0
+    for (position in ids.indices) kept[position + 1] = kept[position] + if (keeps(markers.rowRecords[position], records)) 1 else 0
     val ascending = (1 until ids.size).all { ids[it] > ids[it - 1] }
     return windows.mapNotNull { window ->
         val (low, high) = if (ascending) {
@@ -163,6 +173,9 @@ internal fun archiveMarkersFor(markers: StreamMarkers, records: IntRange?): List
         if (high < low) null else CaptureArchiveMarker(window.noteBlockId, low, high)
     }.distinctBy { it.noteBlockId }
 }
+
+/** Whether a cut of [records] reopens to a row of [record]: one of its records, or a row of the header lines every cut copies. */
+private fun keeps(record: Int, records: IntRange): Boolean = record == StreamMarkers.HEADER_ROW || record in records
 
 /** The first position of [ids] (ascending) whose id is at least [id]. */
 private fun lowerBound(ids: IntArray, id: Int): Int {
@@ -181,7 +194,7 @@ private fun windowOrdinals(markers: StreamMarkers, records: IntRange, window: St
     var first: Int? = null
     var last = 0
     for (position in markers.rowIds.indices) {
-        if (markers.rowRecords[position] !in records) continue
+        if (!keeps(markers.rowRecords[position], records)) continue
         ordinal++
         if (markers.rowIds[position] !in window.firstRow..window.lastRow) continue
         if (first == null) first = ordinal

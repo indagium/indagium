@@ -41,10 +41,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -788,7 +791,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
                 }
             }
             val remainingMs = remainingExecutionMs(identity)
-            val enforceAttemptDeadline = enforcesAttemptDeadline(tool)
+            val enforceAttemptDeadline = enforcesAttemptDeadline(tool, streamLane = env.session.streamGuidance != null)
 
             suspend fun executeWithinAdmission(): AdmittedToolResult {
                 val value = if (mutatesDevice(tool)) {
@@ -816,13 +819,14 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
             val outcome = if (remainingMs <= 0L) {
                 null
             } else if (enforceAttemptDeadline) {
-                withTimeoutOrNull(remainingMs) { executeWithinAdmission() }
+                // Cut at the allowance, and as soon as the attempt ends for any other reason: it never runs on into the next attempt.
+                withTimeoutOrNull(remainingMs) { whileAttemptCurrent(identity) { executeWithinAdmission() } ?: ATTEMPT_ENDED_RESULT }
             } else {
                 executeWithinAdmission()
             }
-            val result = if (outcome == null) {
+            val result = if (outcome == null || outcome === ATTEMPT_ENDED_RESULT) {
                 refundUnstarted()
-                mapOf("error" to "The step execution allowance expired before this tool completed.")
+                outcome?.value ?: mapOf("error" to "The step execution allowance expired before this tool completed.")
             } else {
                 outcome.value
             }
@@ -848,6 +852,29 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
             withContext(NonCancellable) {
                 if (admission.paid) mutex.withLock { activePaidDispatches = (activePaidDispatches - 1).coerceAtLeast(0) }
                 completed?.let { call -> runCatching { env.listener.toolCallFinished(call) } }
+            }
+        }
+    }
+
+    /**
+     * Runs [block] while the attempt [identity] is current (checked every [ATTEMPT_WATCH_MS]): cancelled, with null, once it is not. A
+     * caller without an identity (a direct engine callback) runs [block] as it is.
+     */
+    private suspend fun <T : Any> whileAttemptCurrent(identity: LaneStepIdentity?, block: suspend () -> T): T? {
+        if (identity == null) return block()
+        return coroutineScope {
+            val work = async { block() }
+            val watch = launch {
+                while (isCurrent(identity)) delay(ATTEMPT_WATCH_MS)
+                work.cancel()
+            }
+            try {
+                work.await()
+            } catch (cancelled: CancellationException) {
+                if (!work.isCancelled || !isActive) throw cancelled
+                null
+            } finally {
+                watch.cancel()
             }
         }
     }
@@ -2378,10 +2405,20 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
 }
 
 /**
- * Whether [tool] is cancelled when its step attempt's execution allowance runs out, rather than run to its own end. A stream lane's
- * `reset_target` is: it runs the target's reset script, which can take long, and is killed at the deadline so it never runs on into the
- * next attempt.
+ * Whether [tool] is cancelled when its step attempt's execution allowance runs out or the attempt ends, rather than run to its own end.
+ * On a [streamLane] its device actions are too: `reset_target` (always the built-in reset there) and the input the control script
+ * performs run scripts that can take long, and are killed so they never run on into the next attempt. On an Android lane a library
+ * script named `reset_target` runs to its own end, as every script does.
  */
-internal fun enforcesAttemptDeadline(tool: String): Boolean = tool in DEADLINE_BOUND_TOOLS
+internal fun enforcesAttemptDeadline(tool: String, streamLane: Boolean): Boolean =
+    tool in DEADLINE_BOUND_TOOLS || (streamLane && tool in STREAM_DEVICE_ACTIONS)
 
-private val DEADLINE_BOUND_TOOLS = setOf("perform_input_sequence", "wait_for_ui", "wait_for_device_ready", "gesture", RESET_TARGET_TOOL)
+private val DEADLINE_BOUND_TOOLS = setOf("perform_input_sequence", "wait_for_ui", "wait_for_device_ready", "gesture")
+
+private val STREAM_DEVICE_ACTIONS = setOf(RESET_TARGET_TOOL, "tap", "swipe", "press_key", "input_text")
+
+private const val ATTEMPT_WATCH_MS = 100L
+
+/** What a tool bound to its attempt returns when the attempt ended before it did. */
+private val ATTEMPT_ENDED_RESULT =
+    AdmittedToolResult(mapOf("error" to "This step attempt ended before this tool completed; inspect the current step."))

@@ -335,6 +335,9 @@ internal class CaptureResetOutcome(val exitCode: Int?, val timedOut: Boolean, va
 
 private const val VIDEO_STORAGE_POLL_MS = 500L
 
+// How often a log transport's session-limit check looks at the video file's size.
+private const val VIDEO_BYTES_REFRESH_NANOS = 200_000_000L
+
 /** A running video script that has written nothing this long after its launch is reported on the Video tile. */
 private const val VIDEO_NO_OUTPUT_HINT_MS = 10_000L
 private const val STREAM_CAPTURE_MANIFEST_CACHE_LIMIT = 64
@@ -3744,8 +3747,11 @@ class AppState(
      * A share of [tabId]'s live picture, or null when its capture has no MKV video recording running. Release it when done; the decoder
      * stops with the last release. Never waits for the decoder.
      */
-    internal fun acquireLivePreview(tabId: String): LivePreviewLease? =
-        liveStreamVideo(tabId)?.takeIf { it.container == CaptureVideoContainer.MKV }?.let { streamLivePreviews.acquire(tabId, it.file) }
+    internal fun acquireLivePreview(tabId: String): LivePreviewLease? {
+        val live = liveStreamVideo(tabId)?.takeIf { it.container == CaptureVideoContainer.MKV } ?: return null
+        // A picture taken after the video script exited reads what the file holds and ends: no more is coming.
+        return streamLivePreviews.acquire(tabId, live.file).also { if (live.problemKind == LiveVideoProblemKind.EXITED) it.preview.finish() }
+    }
 
     private fun setLiveStreamVideo(tabId: String, update: (LiveStreamVideo?) -> LiveStreamVideo?) {
         val next = synchronized(stateLock) {
@@ -3753,7 +3759,8 @@ class AppState(
         }
         when {
             next == null -> streamLivePreviews.discard(tabId)
-            next.finishing -> streamLivePreviews.finish(tabId)
+            // A video script that exited before Stop writes no more: the shared picture (the card's and the AI's) reads the rest and ends.
+            next.finishing || next.problemKind == LiveVideoProblemKind.EXITED -> streamLivePreviews.finish(tabId)
         }
     }
 
@@ -6414,6 +6421,7 @@ class AppState(
         val receiver = DltTcpCapture()
         val limits = saved.captureSettings
         val statusSink = AtomicReference<((String?) -> Unit)?>(null)
+        val otherBytes = AtomicReference<() -> Long> { 0L }
         return StreamCapturePlan(
             sourceId = "dlt", title = title, kind = StreamCaptureKind.DLT_TCP, endpoint = "$host:$port",
             profile = builtinProfileFor(LogFormat.DLT), output = StreamCaptureOutput.DECODED,
@@ -6421,8 +6429,10 @@ class AppState(
             isStopping = { receiver.isStopping }, limits = limits, flush = receiver::flush,
             // Only a test lane can ask for a reconnect (around its reset_target); a manual capture never opens the window.
             reconnect = if (laneReconnect) receiver::allowReconnectUntil else null,
-            statusSink = statusSink,
-        ) { started, rows, _ -> receiver.record(host, port, directory, limits, started, rows) { statusSink.get()?.invoke(it) } }
+            statusSink = statusSink, otherStorageBytes = otherBytes,
+        ) { started, rows, _ ->
+            receiver.record(host, port, directory, limits, started, rows, { statusSink.get()?.invoke(it) }) { otherBytes.get()() }
+        }
     }
 
     internal fun saveDltCaptureConnection(host: String, port: Int) {
@@ -6520,6 +6530,7 @@ class AppState(
         limits: CaptureSettings = settings.captureSettings,
     ): StreamCapturePlan {
         val receiver = ScriptLogCapture()
+        val otherBytes = AtomicReference<() -> Long> { 0L }
         return StreamCapturePlan(
             sourceId = configuration.id, title = title, kind = StreamCaptureKind.SCRIPT, endpoint = null, profile = profile,
             // An AI test lane reads this recording's rows by the same choice: testing/device/StreamLaneLogSources.kt `streamLaneLogKind`
@@ -6530,12 +6541,13 @@ class AppState(
                 StreamCaptureOutput.LIVE_TEXT
             },
             reset = scriptResetAction(configuration), stop = receiver::close, isStopping = { receiver.isStopping }, limits = limits,
+            otherStorageBytes = otherBytes,
         ) { started, _, onOutput ->
             val extension = profile.detection.extensions.firstOrNull()?.trimStart('.')
                 ?.takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "log"
-            receiver.record(configuration.script.command(configuration.parameters), directory, extension, limits, started, onOutput) {
-                heapPressure == HeapPressure.CRITICAL
-            }
+            receiver.record(
+                configuration.script.command(configuration.parameters), directory, extension, limits, started, onOutput, { otherBytes.get()() },
+            ) { heapPressure == HeapPressure.CRITICAL }
         }
     }
 
@@ -6567,6 +6579,11 @@ class AppState(
         val reconnect: ((Long) -> Unit)? = null,
         /** Where the transport reports a status of its own (null: back to the resting one); [StreamCaptureRun] sets it before recording. */
         val statusSink: AtomicReference<((String?) -> Unit)?> = AtomicReference(null),
+        /**
+         * What the capture's files other than the log hold now (its video), which the transport counts toward the session limit with the
+         * log; [StreamCaptureRun] sets it before recording.
+         */
+        val otherStorageBytes: AtomicReference<() -> Long> = AtomicReference { 0L },
         val record: ((File) -> Unit, (List<LogEntry>) -> Unit, ((ByteArray, Int, Long) -> Long)?) -> String?,
     )
 
@@ -6710,6 +6727,7 @@ class AppState(
         fun run() {
             var transportMessage: String? = null
             plan.statusSink.set { message -> updateStatus { message ?: streamRestingStatus.getValue(plan.output) } }
+            plan.otherStorageBytes.set(::videoBytes)
             try {
                 transportMessage = plan.record(::onStarted, ::onRows, if (needsOutputCallback()) ::onOutput else null)
             } catch (failure: IOException) {
@@ -6722,6 +6740,24 @@ class AppState(
             } finally {
                 finish(transportMessage)
             }
+        }
+
+        @Volatile private var videoBytesSeen = 0L
+
+        @Volatile private var videoBytesCheckedNanos = 0L
+
+        /**
+         * The video's size for the log transport's session limit: the transport asks on every read or frame, so the file is looked at no
+         * more often than every [VIDEO_BYTES_REFRESH_NANOS].
+         */
+        private fun videoBytes(): Long {
+            val recorder = video ?: return 0L
+            val now = System.nanoTime()
+            if (now - videoBytesCheckedNanos >= VIDEO_BYTES_REFRESH_NANOS) {
+                videoBytesSeen = recorder.file.length()
+                videoBytesCheckedNanos = now
+            }
+            return videoBytesSeen
         }
 
         /** Live text keeps receipt times for every capture; a video also needs the first output time. */
@@ -6790,7 +6826,8 @@ class AppState(
                     while (isActive && !plan.isStopping()) {
                         if (!recorder.firstFrameReported) refreshVideoStart(recorder, file)
                         checkVideoHealth(recorder, health)
-                        val reason = recorder.storageLimitMessage(file, plan.limits)
+                        // The session limit is for all of the capture's files together: the log, its receipts and the video.
+                        val reason = recorder.storageLimitMessage(file.length() + (receiptWriter?.file?.length() ?: 0L), plan.limits)
                         if (reason != null) {
                             storageLimit.set(reason)
                             plan.stop()
@@ -7068,7 +7105,7 @@ class AppState(
         firstLogOutputEpochMs: Long?,
     ) {
         val tab = tab(tabId) ?: return
-        val link = streamVideoLink(tab, videoStartEpochMs, receiptTiming, captureWindow, firstLogOutputEpochMs)
+        val link = streamVideoLink(tab, videoStartEpochMs, receiptTiming, captureWindow, firstLogOutputEpochMs, tab.sourcePath?.let(::File))
         val source = VideoSource.LocalFile(file.absolutePath)
         attachVideo(tabId, source, source.annotationDisplayLabel(), link.anchor, link.receiptTiming)
     }
@@ -7079,14 +7116,17 @@ class AppState(
     /**
      * The video anchor of a stream capture on the host clock, shared by capture stop and the archive import. Order: the
      * first row with a receipt time (then [receiptTiming] is kept as the tab's clock), else the first row whose parsed time
-     * lies inside [captureWindow], else the first timed row at [firstLogOutputEpochMs] (or at the video start).
+     * lies inside [captureWindow], else the first timed row at its own receipt time (a Logcat-profile row has no source line:
+     * its line in [recording] is found by the parser's rule), else at [firstLogOutputEpochMs], else at the video start.
      */
+    @Suppress("LongParameterList")
     private fun streamVideoLink(
         tab: LogTab,
         videoStartEpochMs: Long,
         receiptTiming: ScriptLogReceiptTiming?,
         captureWindow: LongRange,
         firstLogOutputEpochMs: Long?,
+        recording: File?,
     ): StreamVideoLink {
         val receiptAnchor = receiptTiming?.let { timing ->
             streamCaptureAnchor(tab.logData, videoStartEpochMs) { entry ->
@@ -7099,13 +7139,22 @@ class AppState(
                 (entry.parsedTime ?: canonicalDltParsedTime(entry))?.epochMillis
                     ?.takeIf { it in captureWindow && elapsed.indexOfId(entry.id) >= 0 }
             } ?: elapsed.ids.firstOrNull()?.let { logId ->
-                // The first row arrived with the first log output: known while recording; after a reopen (a kept recording, an archive)
-                // the receipts still say when the first line came. Without either, the video start stands in.
-                val firstOutput = firstLogOutputEpochMs ?: receiptTiming?.epochMillis(1L) ?: videoStartEpochMs
+                // The first timed row came when its own line did, as the receipts say (lines before it, a separator or rows without a
+                // time, came earlier); without receipts, with the first log output, known while recording. Else the video start.
+                val ownReceipt = receiptTiming?.let { timing -> firstTimedRowLine(tab, logId, recording)?.let(timing::epochMillis) }
+                val firstOutput = ownReceipt ?: firstLogOutputEpochMs ?: videoStartEpochMs
                 VideoAnchor(firstOutput - videoStartEpochMs, logId)
             }
         }
         return StreamVideoLink(anchor, receiptTiming.takeIf { receiptAnchor != null })
+    }
+
+    /** The source line of row [logId] of [tab]: its own, or for a Logcat-profile row the one the parser made it of in [recording]. */
+    private fun firstTimedRowLine(tab: LogTab, logId: Int, recording: File?): Long? {
+        val position = tab.logData.indexOfFirst { it.id == logId }.takeIf { it >= 0 } ?: return null
+        tab.logData[position].sourceStartLine?.let { return it }
+        val file = recording?.takeIf { it.isFile } ?: return null
+        return com.indagium.capture.logcatRowLines(file, file.length(), position + 1).getOrNull(position)
     }
 
     private fun streamCaptureAnchor(
@@ -16300,7 +16349,7 @@ class AppState(
     private fun streamArchiveVideoLink(tab: LogTab, imported: com.indagium.capture.ImportedCapture): StreamVideoLink? {
         val videoStart = imported.descriptor.videoStartEpochMs ?: return null
         if (imported.videoFile == null) return null
-        return streamVideoLink(tab, videoStart, imported.lineTiming, streamArchiveWindow(imported.descriptor), null)
+        return streamVideoLink(tab, videoStart, imported.lineTiming, streamArchiveWindow(imported.descriptor), null, imported.logFile)
     }
 
     private fun streamArchiveVideoAttachment(file: File, imported: com.indagium.capture.ImportedCapture, link: StreamVideoLink): VideoAttachment {

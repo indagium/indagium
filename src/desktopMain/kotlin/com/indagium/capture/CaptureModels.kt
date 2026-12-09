@@ -567,6 +567,14 @@ fun interface CaptureVideoExporter {
      */
     fun exportFinal(source: File, destination: File, requestedStartMs: Long, requestedEndMs: Long): CaptureVideoClip =
         export(source, destination, requestedStartMs, requestedEndMs)
+
+    /**
+     * Like [export] ([exportFinal] when [final]), but every moment of the window is covered by the frame on screen then: a frame that
+     * starts before [requestedEndMs] and lasts past it still counts, so a short window (one log row) inside a long frame (a screen that
+     * did not change) still gets that frame. Defaults to [export] / [exportFinal].
+     */
+    fun exportCovering(source: File, destination: File, requestedStartMs: Long, requestedEndMs: Long, final: Boolean): CaptureVideoClip =
+        if (final) exportFinal(source, destination, requestedStartMs, requestedEndMs) else export(source, destination, requestedStartMs, requestedEndMs)
 }
 
 /**

@@ -310,7 +310,8 @@ class StreamLaneEvidenceTest {
                 val answer = lane.gateway.executeSuspending("reset_target", emptyMap()) as Map<*, *>
                 assertEquals(true, answer["ok"], answer.toString())
                 assertEquals(0, answer["exitCode"])
-                assertEquals("rebooted", answer["output"])
+                // What the reset script printed reaches the agent as untrusted data only.
+                assertEquals("rebooted", (answer["untrusted_data"] as Map<*, *>)["output"], answer.toString())
 
                 assertEquals(listOf("--unit=bench-7"), File(directory, "reset.log").readLines())
                 assertTrue(session.capture.isRecording, "the capture keeps recording through a reset")

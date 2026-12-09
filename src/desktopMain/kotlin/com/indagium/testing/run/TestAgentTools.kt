@@ -349,14 +349,13 @@ private fun resetTools(context: LaneToolContext): List<LaneTool> = listOf(
         setOf(LaneCapability.RESET_TARGET),
         guarded {
             val result = context.session.resetTarget()
+            // The output tail and message carry what the reset script printed: data from the target, never instructions.
             mapOf(
                 "ok" to (result.exitCode == 0 && !result.timedOut),
                 "action" to RESET_TARGET_TOOL,
                 "exitCode" to result.exitCode,
                 "timedOut" to result.timedOut,
-                RESET_OUTPUT_TAIL_KEY to result.outputTail,
-                "message" to result.message,
-            )
+            ) + untrustedData("reset_script", mapOf(RESET_OUTPUT_TAIL_KEY to result.outputTail, "message" to result.message))
         },
     ),
 )

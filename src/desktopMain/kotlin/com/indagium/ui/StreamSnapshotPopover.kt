@@ -84,7 +84,7 @@ internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnap
     return StreamSnapshotOptions(
         manifest = manifest,
         live = live,
-        cutSupport = streamRecordingCutSupport(profile, recording),
+        cutSupport = streamRecordingCutSupport(profile, recording, live),
         videoAvailable = video != null && video.isFile && video.length() > 0 && manifest.videoStartEpochMs != null,
         videoIsMp4 = video?.extension.equals("mp4", ignoreCase = true),
         videoPossible = video != null,

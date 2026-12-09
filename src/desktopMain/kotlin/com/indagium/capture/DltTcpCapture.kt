@@ -71,7 +71,10 @@ internal class DltTcpCapture : Closeable {
 
     private fun mayReconnect(): Boolean = !isStopping && System.currentTimeMillis() < reconnectUntilEpochMs
 
-    /** [onStatus] gets [DLT_RECONNECTING_STATUS] while a dropped connection is being retried and null once it is back. */
+    /**
+     * [onStatus] gets [DLT_RECONNECTING_STATUS] while a dropped connection is being retried and null once it is back. [otherBytes] is what
+     * the capture's other files (a video) hold now: the session limit counts them with the log.
+     */
     @Suppress("LongParameterList")
     fun record(
         host: String,
@@ -81,6 +84,7 @@ internal class DltTcpCapture : Closeable {
         onStarted: (File) -> Unit,
         onRows: (List<LogEntry>) -> Unit,
         onStatus: (String?) -> Unit = {},
+        otherBytes: () -> Long = { 0L },
     ): String? {
         val address = InetSocketAddress(host, port)
         if (address.isUnresolved) throw java.net.UnknownHostException(host)
@@ -94,7 +98,7 @@ internal class DltTcpCapture : Closeable {
                 return captureFile.outputStream().buffered().use { output ->
                     sink = output
                     onStarted(captureFile)
-                    Recording(output, address, directory, settings, onRows, onStatus, first.getInputStream().buffered()).run()
+                    Recording(output, address, directory, settings, onRows, onStatus, first.getInputStream().buffered(), otherBytes).run()
                 }
             } finally {
                 if (captureFile.length() == 0L) captureFile.delete()
@@ -114,6 +118,7 @@ internal class DltTcpCapture : Closeable {
         private val onRows: (List<LogEntry>) -> Unit,
         private val onStatus: (String?) -> Unit,
         private var input: InputStream,
+        private val otherBytes: () -> Long,
     ) {
         private val header = ByteArray(DLT_STANDARD_HEADER_SIZE)
         private var pending = ArrayList<LogEntry>(DLT_BATCH_ROWS)
@@ -183,7 +188,7 @@ internal class DltTcpCapture : Closeable {
             val storageHeader = dltTcpStorageHeader(receivedAt, row.dltEcuId)
             val frameSize = storageHeader.size + header.size + body.size
             // Free space is checked once per batch: usableSpace is a filesystem call.
-            settings.storageLimitReached(storedBytes + frameSize, directory.takeIf { pending.isEmpty() })?.let { return it }
+            settings.storageLimitReached(storedBytes + frameSize + otherBytes(), directory.takeIf { pending.isEmpty() })?.let { return it }
             output.write(storageHeader)
             output.write(header)
             output.write(body)

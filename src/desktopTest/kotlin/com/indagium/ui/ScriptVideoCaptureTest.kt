@@ -28,6 +28,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -292,6 +293,17 @@ class ScriptVideoCaptureTest {
             assertEquals("Video script ended before Stop. The video so far is kept.", live.problem)
             assertEquals(LiveVideoProblemKind.EXITED, live.problemKind)
             assertEquals("Video script stopped", streamLiveVideoStatus(LiveRecordingPreviewState.Live, live.finishing, live.problemKind))
+            // The exit is still the status when the rest of the picture cannot be read.
+            assertEquals("Video script stopped", streamLiveVideoStatus(LiveRecordingPreviewState.Failed("bad"), live.finishing, live.problemKind))
+            // The shared picture reads what the file holds and ends; the AI never gets its last frame as the screen now.
+            val lease = requireNotNull(state.acquireLivePreview(tabId))
+            try {
+                rule.waitUntil(8_000) { lease.preview.state.value == LiveRecordingPreviewState.Ended }
+            } finally {
+                lease.release()
+            }
+            val read = assertFailsWith<IllegalStateException> { state.streamTabControl.readRawScreen(tabId) }
+            assertEquals(STREAM_VIDEO_ENDED_MESSAGE, read.message)
             state.stopStreamCaptureTab(tabId)
             rule.waitUntil(10_000) { state.manualCaptureTabId == null }
         } finally {
