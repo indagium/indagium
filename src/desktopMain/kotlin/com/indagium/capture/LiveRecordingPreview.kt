@@ -482,6 +482,9 @@ internal class LiveRecordingPreview(
     /** Called on the decode thread when a start gave up waiting for the header; tests replace it to write more then. */
     @Volatile internal var afterStartGaveUp: () -> Unit = {}
 
+    /** Test observer for each live conversion decision, with null when the frame was skipped. */
+    @Volatile internal var observeLiveVideoConversion: ((displayed: Boolean, convertedAtMs: Long?) -> Unit)? = null
+
     // Starts at once: every property it uses is declared above it (a property declared below is not set yet when it runs).
     private val decodeThread = Thread(::run, threadName).apply {
         isDaemon = true
@@ -763,11 +766,17 @@ internal class LiveRecordingPreview(
 
     private fun present(frame: Frame) {
         val now = System.currentTimeMillis()
+        val finishing = finished
+        val displaying = displayed
         // The pacer sees every frame, converted or not, so its anchor stays right for the frames that are shown.
-        val dueMs = if (finished) now else pacer.dueAtMs(frame.timestamp / 1_000L, now)
-        if (!displayed && !finished && now - lastConvertedAtMs < UNDISPLAYED_FRAME_INTERVAL_MS) return
+        val dueMs = if (finishing) now else pacer.dueAtMs(frame.timestamp / 1_000L, now)
+        if (!displaying && !finishing && now - lastConvertedAtMs < UNDISPLAYED_FRAME_INTERVAL_MS) {
+            observeLiveVideoConversion?.invoke(displaying, null)
+            return
+        }
         val picture = frame.toLivePreviewFrame() ?: return
         lastConvertedAtMs = now
+        if (!finishing) observeLiveVideoConversion?.invoke(displaying, now)
         presenter.postVideo(dueMs) {
             if (!ended) {
                 frames.value = picture
