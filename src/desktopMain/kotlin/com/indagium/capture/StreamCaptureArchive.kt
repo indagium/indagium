@@ -107,7 +107,7 @@ class StreamCaptureArchiveExporter(
         requireLogWithinLimit(request, span)
         val parent = destination.parentFile ?: throw IOException("The capture destination has no folder: $destination")
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create the folder $parent")
-        val videoStaged = videoTakesRoom(request, inputs)
+        val videoStaged = videoTakesRoom(request, inputs, span)
         // Compact transcodes the video into a second file before the original is dropped, so it needs the video's size once more.
         val transcodeBytes = if (request.format == CaptureExportFormat.COMPACT && videoStaged) inputs.video?.length() ?: 0L else 0L
         requireFreeSpace(parent, inputs.payloadBytes(span?.byteCount ?: request.recording.length(), videoStaged), transcodeBytes)
@@ -380,10 +380,17 @@ class StreamCaptureArchiveExporter(
 
     private fun megabytes(bytes: Long): Long = bytes / BYTES_PER_MEGABYTE
 
-    /** Whether the archive gets the video: wanted, and not a live MP4 a cut leaves for after Stop ([cutLeavesVideoForStop]). */
-    private fun videoTakesRoom(request: StreamArchiveRequest, inputs: StreamExportInputs): Boolean {
+    /**
+     * Whether the archive may get the video, so its size counts toward the free space it needs: wanted, and for a cut ([span]) one the
+     * cut takes (see stageCut and cutVideo): never a live MP4 left for after Stop ([cutLeavesVideoForStop]), nor a video with no start
+     * or one that starts after the selection ends.
+     */
+    private fun videoTakesRoom(request: StreamArchiveRequest, inputs: StreamExportInputs, span: StreamCutSpan?): Boolean {
         val video = inputs.video ?: return false
-        return request.includeVideo && !(request.records != null && cutLeavesVideoForStop(video, request.videoLive))
+        if (!request.includeVideo) return false
+        if (request.records == null || span == null) return true
+        val videoStart = request.manifest.videoStartEpochMs ?: return false
+        return span.endEpochMs >= videoStart && !cutLeavesVideoForStop(video, request.videoLive)
     }
 
     private fun requireFreeSpace(parent: File, payloadBytes: Long, extraBytes: Long) {

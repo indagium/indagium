@@ -11,6 +11,8 @@ import com.indagium.capture.mirror.openDefaultAudioLine
 import com.indagium.debug.AppLogger
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.guardedFrameGrabber
+import com.indagium.video.isAudioDecoderFailure
+import com.indagium.video.openNoAudio
 import com.indagium.video.seekToTimestampUs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +37,10 @@ import javax.sound.sampled.AudioFormat
 
 private const val LIVE_PREVIEW_LONG_EDGE_PX = 1280
 private const val FILE_POLL_MS = 100L
+
+// How long a start of the decoder waits for more of the header before it gives up and tries again later. JavaCV starts every grabber
+// inside one app-wide lock, so a start waiting on a header the script has not written yet would hold every other video open meanwhile.
+internal const val LIVE_HEADER_WAIT_MS = 250L
 
 // How far the decode thread may run ahead of what is on screen. The picture is shown at its own time (see LivePacer), so the
 // decoder reading further ahead only costs memory (one frame is up to 1280x720 pixels), but a little read-ahead lets the audio
@@ -82,6 +88,16 @@ internal class GrowingFileInputStream(private val file: File, private val pollMs
     @Volatile var reachedEndOnce: Boolean = false
         private set
 
+    /**
+     * While positive: how long a read waits at the end of the file before it gives up and returns -1 (setting [gaveUpWaiting]), for a
+     * caller that must not wait without limit (a decoder start, see [LIVE_HEADER_WAIT_MS]). Zero: it waits as long as the file grows.
+     */
+    @Volatile var waitLimitMs: Long = 0L
+
+    /** True once a read gave up waiting ([waitLimitMs]): what it returned is no end of the file, and whatever read it must start over. */
+    @Volatile var gaveUpWaiting: Boolean = false
+        private set
+
     /** The writer is done: reads return what is left, then -1. */
     fun finish() {
         finished = true
@@ -95,6 +111,7 @@ internal class GrowingFileInputStream(private val file: File, private val pollMs
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
+        var waitedSinceNanos = 0L
         while (!closed) {
             // Read the flag first: when it was already set, an empty read below means everything has been consumed.
             val writerDone = finished
@@ -109,6 +126,14 @@ internal class GrowingFileInputStream(private val file: File, private val pollMs
                 return count
             }
             if (writerDone || !file.isFile || file.length() < position) return -1
+            val limitMs = waitLimitMs
+            if (limitMs > 0L) {
+                if (waitedSinceNanos == 0L) waitedSinceNanos = System.nanoTime()
+                if (System.nanoTime() - waitedSinceNanos >= TimeUnit.MILLISECONDS.toNanos(limitMs)) {
+                    gaveUpWaiting = true
+                    return -1
+                }
+            }
             reachedEndOnce = true
             synchronized(wake) { if (!finished && !closed) wake.wait(pollMs) }
         }
@@ -538,32 +563,64 @@ internal class LiveRecordingPreview(
         return !closed
     }
 
+    /**
+     * Opens the growing file and follows it. A start reads the header inside JavaCV's app-wide lock, so it waits at most
+     * [LIVE_HEADER_WAIT_MS] for bytes the script has not written yet; then it starts over from the beginning a poll later, never
+     * holding other videos' opens back meanwhile. A start that fails on the audio track (a codec the decoder guard does not allow, say)
+     * is tried again without it: the picture, and the screen an AI reads from it, never depend on the sound.
+     */
     private fun decode() {
-        val input = GrowingFileInputStream(file)
-        stream = input
-        if (closed) input.close()
-        if (finished) input.finish()
-        // Zero maximum size: the stream is not seekable, and the default would buffer it for a seek that never comes.
-        val grabber = guardedFrameGrabber(input, 0)
-        try {
-            grabber.format = "matroska"
-            grabber.pixelFormat = AV_PIX_FMT_BGRA
-            // Sound, when it is wanted, comes out as what the output line takes whatever the track is: 16-bit stereo, 48 kHz.
-            grabber.sampleFormat = AV_SAMPLE_FMT_S16
-            grabber.sampleRate = LIVE_AUDIO_SAMPLE_RATE_HZ
-            grabber.audioChannels = LIVE_AUDIO_CHANNELS
-            grabber.start(false)
-            audioAvailable.value = grabber.audioStream >= 0
-            livePreviewDecodeSize(grabber.imageWidth, grabber.imageHeight)?.let { (width, height) ->
-                grabber.imageWidth = width
-                grabber.imageHeight = height
+        var withoutAudio = false
+        var attempt = 0
+        while (!closed) {
+            if (attempt++ > 0) synchronized(pause) { if (!closed) pause.wait(FILE_POLL_MS) }
+            val input = GrowingFileInputStream(file)
+            stream = input
+            if (closed) input.close()
+            if (finished) input.finish()
+            input.waitLimitMs = LIVE_HEADER_WAIT_MS
+            // Zero maximum size: the stream is not seekable, and the default would buffer it for a seek that never comes.
+            val grabber = guardedFrameGrabber(input, 0)
+            try {
+                configure(grabber, withoutAudio)
+                val failure = try {
+                    grabber.start(false)
+                    null
+                } catch (problem: Exception) {
+                    problem
+                }
+                // The header was not all there yet: what was read is no file, start again from the beginning.
+                if (input.gaveUpWaiting) continue
+                if (failure != null) {
+                    if (withoutAudio || closed || !failure.isAudioDecoderFailure()) throw failure
+                    AppLogger.warn("capture", "Live recording preview opens the video without its audio", failure)
+                    withoutAudio = true
+                    continue
+                }
+                input.waitLimitMs = 0L
+                audioAvailable.value = !withoutAudio && grabber.audioStream >= 0
+                livePreviewDecodeSize(grabber.imageWidth, grabber.imageHeight)?.let { (width, height) ->
+                    grabber.imageWidth = width
+                    grabber.imageHeight = height
+                }
+                followRecording(grabber, input)
+                return
+            } finally {
+                runCatching { grabber.stop() }
+                runCatching { grabber.release() }
+                input.close()
             }
-            followRecording(grabber, input)
-        } finally {
-            runCatching { grabber.stop() }
-            runCatching { grabber.release() }
-            input.close()
         }
+    }
+
+    private fun configure(grabber: FFmpegFrameGrabber, withoutAudio: Boolean) {
+        grabber.format = "matroska"
+        grabber.pixelFormat = AV_PIX_FMT_BGRA
+        // Sound, when it is wanted, comes out as what the output line takes whatever the track is: 16-bit stereo, 48 kHz.
+        grabber.sampleFormat = AV_SAMPLE_FMT_S16
+        grabber.sampleRate = LIVE_AUDIO_SAMPLE_RATE_HZ
+        grabber.audioChannels = LIVE_AUDIO_CHANNELS
+        if (withoutAudio) grabber.openNoAudio()
     }
 
     private fun followRecording(grabber: FFmpegFrameGrabber, input: GrowingFileInputStream) {
@@ -590,6 +647,8 @@ internal class LiveRecordingPreview(
         try {
             grabber.format = "matroska"
             grabber.pixelFormat = AV_PIX_FMT_BGRA
+            // Only the picture: a sound track it cannot decode (one the guard refuses) never keeps the last frame from showing.
+            grabber.openNoAudio()
             grabber.start(false)
             livePreviewDecodeSize(grabber.imageWidth, grabber.imageHeight)?.let { (width, height) ->
                 grabber.imageWidth = width

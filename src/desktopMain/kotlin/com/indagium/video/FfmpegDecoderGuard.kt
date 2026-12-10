@@ -148,15 +148,21 @@ internal fun FFmpegFrameGrabber.startWithSilentFallback() {
         if (!e.isAudioDecoderFailure()) throw e
         AppLogger.warn("video", "opening the video without sound: ${e.message}")
         runCatching { release() }
-        // JavaCV takes the audio stream whose index matches when one is set; no stream has this index, so it takes none.
-        audioStream = Int.MAX_VALUE
+        openNoAudio()
         start()
     }
 }
 
-private fun FFmpegFrameGrabber.Exception.isAudioDecoderFailure(): Boolean {
+/** Whether [this] start failure is the audio decoder being refused (the guard, or an unsupported format): the picture may still open. */
+internal fun Exception.isAudioDecoderFailure(): Boolean {
+    if (this !is FFmpegFrameGrabber.Exception) return false
     val text = message ?: return false
     return "Could not open audio codec" in text || "Unsupported audio format" in text
+}
+
+/** Makes [this] grabber open no audio stream: JavaCV takes the audio stream whose index matches, and no stream has this one. */
+internal fun FFmpegFrameGrabber.openNoAudio() {
+    audioStream = Int.MAX_VALUE
 }
 
 /** Whether the whole guard (decoders, demuxers, protocols) is on [context] (an input opened by [guardedFormatOpenInput]). */

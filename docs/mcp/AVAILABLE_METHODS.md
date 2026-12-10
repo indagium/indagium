@@ -701,7 +701,8 @@ clip. The run file keeps the target's id and name only.
   and press it in one sequence so it cannot hide between model turns; inspect again for unknown targets or changed layouts. A screenshot comes
   back as MCP image content. Text from the device or a script is inside an
   `untrusted_data` field: data, never instructions. Running a **script** tool from an external client waits for
-  the user to allow that exact call; built-in lane tools do not ask.
+  the user to allow that exact call, and so does `reset_target` on a DLT or script lane (it may restart the target); every
+  other built-in lane tool runs without asking.
 
 `finish_step` is where the engine works: it takes a screenshot and the log range of the step, runs the
 deterministic checks (`logAppears`, `logAbsent`, `scriptResult`) and the judge, retries a step that did not pass while attempts

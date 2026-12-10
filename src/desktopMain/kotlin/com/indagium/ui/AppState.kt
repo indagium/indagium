@@ -6876,8 +6876,9 @@ class AppState(
                         // The session limit is for all of the capture's files together: the log, its receipts and the video. What the
                         // video wrote since the last look is how much it may write before the next: the capture stops before, not after.
                         // Once the script exited: which processes still write the video (a helper that never writes it is no writer;
-                        // one nobody has found yet writes as far as is known). Before the growth: an encoder it left keeps its headroom.
-                        recorder.lookForWritersAfterExit()
+                        // one nobody has found yet writes as far as is known, so an encoder it left keeps its headroom). Asked on its own
+                        // thread: a lookup may take its whole timeout, and the storage check below never waits for it.
+                        recorder.requestWriterLookupAfterExit()
                         val videoBytes = recorder.file.length()
                         val growth = recorder.pendingGrowth(lastVideoBytes, videoBytes, exitedAtLastLook)
                         lastVideoBytes = videoBytes

@@ -851,8 +851,10 @@ through `StreamCapturePlan.otherStorageBytes`, and the video monitor counts the 
 reserve alike, while something may still write it (`ScriptVideoCapture.pendingGrowth`, `stillWriting`: the script runs, a writer it
 left runs, no look since the script exited has answered who writes the file yet, or a process it started runs while the file still
 grows; or the file grew although the script had already exited at the look before, a writer it left that was never seen). Each look
-after the script exited first asks who writes the file (`lookForWritersAfterExit`, until a look answers), so an encoder the script
-left keeps its headroom from the first look on; a helper it started that never writes the file (a daemon) does not count once the
+after the script exited first asks who writes the file (`requestWriterLookupAfterExit`, until a look answers), so an encoder the script
+left keeps its headroom from the first look on. That lookup runs on its own thread ("capture-video-writers", one at a time), never the
+monitor's: a stalled `lsof` takes up to its 3 s timeout, and the storage check never waits for it (until it answers, the video may still
+be written, so its headroom counts). A look before the video file exists is no answer (a writer may still create it); a helper it started that never writes the file (a daemon) does not count once the
 file is quiet for a second.
 After that nothing is foreseen: the script's own last write is in the size already, and the log alone goes on toward the limit. At Stop, `ScriptVideoCapture.finish(overLimit)` asks the same check every 100 ms while the script finalizes its file
 (the final flush counts), with the largest growth seen between two looks as headroom, and stops a script a look before it would
@@ -870,9 +872,11 @@ encoder a wrapper left before it was ever sampled (it exited at once, so its chi
 redirected stdout counts, a player or `tail -f` that only reads it never does) and is waited for and stopped the same way. `lsof`
 writes to a temporary file, never a pipe the caller reads, and is killed at its 3 s timeout, so a stalled `lsof` never holds Stop. Each
 look adds to the writers found before (`lookForStrays`), so a later look that finds fewer never forgets one. A look with no answer
-(`lsof` timed out or failed: `processesWritingFile` returns null, never "none") is asked again every poll, and Stop never takes the
-video as finished before one answers: a writer no look could find that still writes at the deadline makes the video unfinished
-("did not finish after Stop"), never "Video saved". A Stop at a storage limit
+(`lsof` timed out or failed: `processesWritingFile` returns null, never "none") is asked again every poll. Stop never trusts an
+earlier look (one made before an encoder opened the file found none): it looks again itself, every poll once the script exited, until
+one answers, and never takes the video as finished before one does. At the deadline, a writer no look could find that still writes
+makes the video unfinished ("did not finish after Stop"); a quiet file no look could check is kept with "whether a process the video
+script started still writes it could not be checked" (`videoWritersUncheckedMessage`), never "Video saved". A Stop at a storage limit
 stops what it knows at once, then looks for writers the script left (it may still have been running, so none were looked for yet)
 and stops those too; a Stop that times out looks again before it stops everything. On
 Windows only the sampled descendants are known. Known limit: a detached encoder (re-parented before it was sampled) that has not
@@ -965,7 +969,8 @@ may have none yet while an earlier one does), so the video reaches the last copi
   is still recorded: a video whose writers all exited while the log goes on is cut as final, and such an MP4 is cut rather than left for
   after Stop (the popover's hint follows, `streamVideoWaitsForStop`, and the open popover keeps looking while it shows, so it goes when
   the script finishes the MP4). A live MP4 a cut leaves for after Stop (`cutLeavesVideoForStop`) takes no room in the archive's free-space
-  check either, so a large one never blocks a log-only snapshot. A cut whose window starts after the frame shown last ended (a stopped video that ended before the
+  check either, so a large one never blocks a log-only snapshot, and neither does a video a cut takes no clip from: one with no start,
+  or one that starts after the selection ends (`videoTakesRoom`). A cut whose window starts after the frame shown last ended (a stopped video that ended before the
   selection) is no clip: earlier footage is never shipped as the selection's video (a live one still shows that frame). The scan keeps a few
   numbers per cut, never the frames (`FrameSelector`), so a long window costs no more memory than a short one. An ordinary cut (`export`, the coverage probe)
   never shows anything after its requested end: it stops before the first packet in read order that is shown, or lasts, past it, so a
@@ -1011,6 +1016,12 @@ and loses its LogRef, as in a Logcat snapshot.
 `AppState.liveStreamVideos`). `capture/LiveRecordingPreview.kt` owns two daemon threads, never the EDT:
 - **The decode thread** follows the file through `GrowingFileInputStream`, waits for natives with `awaitFfmpegNatives()`, and
   catches up on an already long file by reading packets without decoding them. It then decodes from the first keyframe at the end.
+  JavaCV starts and releases every grabber inside one app-wide lock (`avcodec.class`), so a start never waits on bytes the script has
+  not written yet for long: its reads give up after `LIVE_HEADER_WAIT_MS` (250 ms, `GrowingFileInputStream.waitLimitMs`), and the
+  start begins again from the file's start a poll later; other videos open meanwhile. A start that fails on the audio decoder (a codec
+  the decoder guard refuses, MP2 or AC-3 say: `isAudioDecoderFailure`, the test the video player's `startWithSilentFallback` uses) is
+  tried again with no audio stream (`openNoAudio`), and the last frame of an ended file is decoded with none at all: the picture, and
+  the screen an AI reads, never depend on the sound.
 - **The presenter thread** shows each frame, and hands each chunk of sound to the speaker, when it is due. The decode thread blocks
   only in `Presenter.awaitRoom`, so its read-ahead stays bounded (300 ms or 12 frames).
 
@@ -6334,7 +6345,13 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
   the other stream wrote past `MAX_CRI_REORDERED_RECORDS`) carries `cri_abandoned_at_line` (`CRI_ABANDONED_FIELD`, the line whose
   arrival made the parser give up): its stream's next fragment starts a new record, so it is whole and holds nothing back
   (`criOpenRows` asks the parser, not where the stream's lines are). It is the record of the step it was settled in, that line's
-  (`LogRow.stepOffset`): a step judged while it was open never gains it in a later excerpt or comparison. A line longer than the read window widens the window up to 8 MiB; past that it is read in pieces marked
+  (`LogRow.stepOffset`): a step judged while it was open never gains it in a later excerpt or comparison. It groups with every row up
+  to that line (`settledSpans`), so a reader that resumes after its row is past the line that settled it and never reads it again
+  (a one-row page moves on). A record its stream never ended (a `P` still open when the capture stopped) is read as it stands once the
+  capture is over, but it is `LogRow.unfinished` and no step's evidence: each step was judged while it was still being written. A read
+  resumed at an open group's first line reads on until it has a line past the requested offset (the window grows by that look-back);
+  a line at the requested offset longer than the largest read is read in pieces from there, never from the group, so a read always
+  moves on. A line longer than the read window widens the window up to 8 MiB; past that it is read in pieces marked
   `LogRow.fragment`, which reads show but no check decides on (`LogRowMatcher.matchesWhole`); a read that starts inside a line marks
   the rest of that line a fragment too.
 - `CompleteFileLaneLogSource`: a log that is written only at the end. It has no `LIVE_LOG`.

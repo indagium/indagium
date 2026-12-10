@@ -49,6 +49,11 @@ internal data class LogRow(
     val stepOffset: Long = recordEndOffset - 1,
     /** Returned only because the read includes held rows: the source still holds it back. Whole all the same when [settled]. */
     val held: Boolean = false,
+    /**
+     * A CRI record its stream never ended (its last fragment is a P): once the capture is over it is read as it stands, but it was
+     * still being written when every step judged, so it is no step's evidence ([isStepEvidence]) then either.
+     */
+    val unfinished: Boolean = false,
 )
 
 /** Whether [row] belongs to the step whose range ends (exclusive) at [upper]; see [LogRow.stepOffset]. */
@@ -58,7 +63,7 @@ internal fun inStepBefore(row: LogRow, upper: Long): Boolean = row.stepOffset < 
  * Whether [row], read with the held rows, is evidence of the step whose range ends (exclusive) at [upper]: its record is whole (a record
  * still being written is not, even one the source holds back) and belongs to that step ([inStepBefore]).
  */
-internal fun isStepEvidence(row: LogRow, upper: Long): Boolean = !(row.held && !row.settled) && inStepBefore(row, upper)
+internal fun isStepEvidence(row: LogRow, upper: Long): Boolean = !row.unfinished && !(row.held && !row.settled) && inStepBefore(row, upper)
 
 /**
  * Whether a reader that already holds [taken] of the [wanted] rows and stands at [cursor] must still take [row]: while it has fewer than

@@ -339,6 +339,18 @@ class StreamCaptureArchiveExporterCutTest {
     }
 
     @Test
+    fun aVideoThatStartsAfterTheSelectionTakesNoRoomInTheSpaceCheck() {
+        // The video starts 20 s into the capture, every record is within the first 3 s, and the video is as large as the free space.
+        val setup = videoSetup(videoStartOffsetMs = 20_000L)
+        java.io.RandomAccessFile(setup.video, "rw").use { it.setLength(setup.root.usableSpace + (1L shl 30)) }
+
+        val result = exporter.export(setup.request(File(setup.root, "early.zip"), records = 0..3, videoExporter = FakeVideoExporter()))
+
+        assertEquals("Saved early.zip · 4 records", result.message)
+        assertFalse(result.videoIncluded)
+    }
+
+    @Test
     fun aStoppedMp4IsCutLikeAnyOtherVideo() {
         val setup = videoSetup(videoStartOffsetMs = 0L, videoName = "script-capture-video.mp4")
         val fake = FakeVideoExporter()

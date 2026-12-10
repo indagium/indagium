@@ -729,6 +729,98 @@ class StreamLaneLogSourcesTest {
     }
 
     @Test
+    fun aReadResumedAtAnOpenRecordsStartMovesPastALineLongerThanOneRead() = runBlocking<Unit> {
+        // An open stdout record, then a 1 MiB line (longer than one read, shorter than the largest), then the record's end.
+        val file = file().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P opened \n")
+            it.appendText("2024-01-01T00:00:00.500000000Z stderr F " + "y".repeat(1 shl 20) + "\n")
+            it.appendText("2024-01-01T00:00:01.000000000Z stdout F closed\n")
+        }
+        val source = text(file, cri, recording = false)
+
+        var cursor = 0L
+        var reads = 0
+        val rows = ArrayList<LogRow>()
+        while (cursor < file.length() && reads++ < 50) {
+            val chunk = source.readRows(cursor, 4_096)
+            assertTrue(chunk.endOffset > cursor, "every read moves on: $cursor -> ${chunk.endOffset}")
+            rows += chunk.rows
+            cursor = chunk.endOffset
+        }
+        assertEquals(file.length(), cursor)
+        assertEquals(1, rows.count { it.entry.msg.startsWith("opened") }, rows.map { it.entry.msg.take(20) }.toString())
+    }
+
+    @Test
+    fun aLineLongerThanTheLookBackBeforeAStepMarkerLosesNoPendingRecordsStart() = runBlocking<Unit> {
+        // Step 1: stdout opens a record, then a 9 MiB line (longer than the 8 MiB look-back) ends the step. Step 2: stdout ends a record.
+        val file = file().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P opened.in.step.one \n")
+            it.appendText("2024-01-01T00:00:00.500000000Z stderr F " + "x".repeat(9 shl 20) + "\n")
+        }
+        val marker = file.length()
+        file.appendText("2024-01-01T00:00:01.000000000Z stdout F ended.in.step.two\n")
+        val source = text(file, cri, recording = false)
+
+        // Read from the marker, step 2 has exactly what a read of the whole log says ends there: the parser gave the first record up at
+        // the long line (it holds more than it waits through), so the F after the marker starts a record of its own, and no prefix of
+        // step 1 is lost from it or added to it.
+        val whole = ArrayList<String>()
+        var cursor = 0L
+        var reads = 0
+        while (cursor < file.length() && reads++ < 50) {
+            val chunk = source.readRows(cursor)
+            assertTrue(chunk.endOffset > cursor, "every read moves on: $cursor -> ${chunk.endOffset}")
+            whole += chunk.rows.filter { it.stepOffset >= marker }.map { it.entry.msg }
+            cursor = chunk.endOffset
+        }
+        val fromMarker = source.readRows(marker).rows.map { it.entry.msg }
+        assertEquals(listOf("ended.in.step.two"), whole)
+        assertEquals(whole, fromMarker)
+    }
+
+    @Test
+    fun pagingOneRowAtATimeThroughAStepWithACriRecordSettledInItEnds() = runBlocking<Unit> {
+        // Step 1 opens a stdout record; step 2 writes more stderr records than the parser waits through, so it gives the record up there.
+        val file = file().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P given.up.in.step.two \n") }
+        val marker = file.length()
+        file.appendText(buildString { repeat(MAX_CRI_REORDERED_RECORDS + 8) { append("2024-01-01T00:00:01.000000000Z stderr F e$it\n") } })
+        val source = text(file, cri, recording = true)
+
+        // A judge that pages one row at a time reaches the end of the step, and sees each row once.
+        val seen = ArrayList<String>()
+        var offset = 0L
+        var pages = 0
+        do {
+            val page = assertNotNull(readStepLogSlice(source, marker, file.length(), offset, 1))
+            seen += page.rows
+            assertTrue(page.nextOffset > offset || !page.more, "every page moves on: $offset -> ${page.nextOffset}")
+            offset = page.nextOffset
+            pages++
+        } while (page.more && pages < 2_000)
+        assertTrue(pages < 2_000, "the paging ended")
+        assertEquals(1, seen.count { "given.up.in.step.two" in it }, seen.take(3).toString())
+        assertEquals(MAX_CRI_REORDERED_RECORDS + 9, seen.size)
+    }
+
+    @Test
+    fun aCriRecordItsStreamNeverEndedIsNoStepsEvidenceOnceTheCaptureStopped() = runBlocking<Unit> {
+        // Step 1 opens a stdout record that never ends; step 2 writes a whole stderr record; then the capture stops.
+        val file = file().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P never.finished \n") }
+        val marker = file.length()
+        file.appendText("2024-01-01T00:00:01.000000000Z stderr F step.two.row\n")
+        val stopped = text(file, cri, recording = false)
+
+        // Step 1 was judged while it was open, so its evidence stays without it, an excerpt or a comparison made after Stop included.
+        val stepOne = assertNotNull(readStepLogSlice(stopped, 0L, marker, 0L, 50)).rows
+        assertTrue(stepOne.none { "never.finished" in it }, stepOne.toString())
+        assertTrue(storedLogRangeTail(stopped, 0L, marker, 4_096)?.contains("never.finished") != true)
+        assertTrue(assertNotNull(readStepLogSlice(stopped, marker, file.length(), 0L, 50)).rows.any { "step.two.row" in it })
+        // A read of the whole log still shows it as it stands.
+        assertTrue(stopped.readRows(0L).rows.any { it.entry.msg.startsWith("never.finished") })
+    }
+
+    @Test
     fun aCriRecordTheParserGaveUpOnHoldsNothingBackThoughItsStreamWroteNothingSince() = runBlocking<Unit> {
         // stdout opens a record and writes nothing more; stderr writes more whole records than the parser waits through.
         val text = buildString {

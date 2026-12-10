@@ -43,6 +43,7 @@ private const val CR = '\r'.code.toByte()
 private const val DLT_MAGIC_BYTES = 4
 
 // A storage-header frame is at most the 16-byte storage header plus the largest declared length (a 16-bit field).
+private const val LINE_SCAN_BYTES = 64 * 1024
 private const val DLT_MAX_STORAGE_FRAME_BYTES = 16 + 0xFFFF
 private const val LOGCAT_SEPARATOR_PREFIX = "-----"
 
@@ -381,8 +382,14 @@ internal class TextProfileLaneLogSource(
         // A read that starts inside a line (after a piece of one longer than the largest read) gets the rest of it: a fragment too.
         val startsInsideLine = requested > 0L && readBytes(file, requested - 1, 1)[0].let { it != LF && it != CR }
         // A CRI read from inside a group starts at the group's first line and keeps the records that end after the requested offset.
-        val start = if (cri && !startsInsideLine && requested > 0L) criResumeOffset(requested) else requested
-        val chunk = readFrom(start, end, finished || stepEnd != null, header, maxBytes, firstEntryId + preamble.size, includeHeld, startsInsideLine)
+        // A line at the requested offset longer than the largest read is read in pieces (fragments) from there, never from a group
+        // before it: a read from there could never reach past it.
+        val resume = cri && !startsInsideLine && requested > 0L && !lineLongerThanAReadAt(requested, end)
+        val start = if (resume) criResumeOffset(requested) else requested
+        val chunk = readFrom(
+            ReadWindow(start, end, reachPast = requested), finished || stepEnd != null, header, maxBytes, firstEntryId + preamble.size,
+            includeHeld, startsInsideLine,
+        )
         // An end with no record open there (every row returned is whole: a group still open is held, and resumes at its first line).
         if (cri && !includeHeld && chunk.endOffset > start && chunk.rows.all { it.settled }) rememberBoundary(chunk.endOffset)
         val owned = if (start == requested) {
@@ -412,10 +419,31 @@ internal class TextProfileLaneLogSource(
             .mapIndexed { index, entry -> LogRow(entry.copy(id = firstEntryId + index), header.last().end) }
     }
 
+    /**
+     * Whether the line that starts at [offset] reaches past the largest read ([maxRecordWindowBytes]) with no terminator, in a log of
+     * [length] bytes.
+     */
+    private fun lineLongerThanAReadAt(offset: Long, length: Long): Boolean {
+        if (length - offset <= maxRecordWindowBytes) return false
+        var position = offset
+        val limit = offset + maxRecordWindowBytes
+        while (position < limit) {
+            val bytes = readBytes(file, position, minOf(LINE_SCAN_BYTES.toLong(), limit - position).toInt())
+            if (bytes.any { it == LF || it == CR }) return false
+            position += bytes.size
+        }
+        return true
+    }
+
+    /** A read of the log from [start] up to [length]; it reads on until it has a line that ends after [reachPast]. */
+    private class ReadWindow(val start: Long, val length: Long, val reachPast: Long) {
+        /** Whether a resumed read's [lines] (from [start]) all end at or before the requested offset. */
+        fun endsBeforeTheRequestedOffset(lines: List<TextLine>): Boolean = reachPast > start && lines.isNotEmpty() && lines.last().end <= reachPast
+    }
+
     @Suppress("LongParameterList")
     private fun readFrom(
-        start: Long,
-        length: Long,
+        range: ReadWindow,
         finished: Boolean,
         header: List<TextLine>,
         maxBytes: Int,
@@ -423,18 +451,28 @@ internal class TextProfileLaneLogSource(
         includeHeld: Boolean,
         startsInsideLine: Boolean,
     ): LogChunk {
-        var windowBytes = maxBytes.toLong().coerceAtLeast(1L)
+        val start = range.start
+        val length = range.length
+        // A read resumed at a group before the requested offset reads that far more: the largest read counts from there.
+        val lookBack = range.reachPast - start
+        var windowBytes = maxBytes.toLong().coerceAtLeast(1L) + lookBack
+        val largestWindow = maxRecordWindowBytes + lookBack
         while (true) {
             val window = minOf(length - start, windowBytes).toInt()
             val cut = start + window < length
             val buffer = readBytes(file, start, window)
             var lines = splitLines(buffer, start, includeUnterminated = finished && !cut)
             var fragment = false
+            // Only lines from before the requested offset: whatever follows it is longer than the window, so read more.
+            if (cut && windowBytes < largestWindow && range.endsBeforeTheRequestedOffset(lines)) {
+                windowBytes = minOf(windowBytes * 2, largestWindow)
+                continue
+            }
             if (lines.isEmpty() && cut) {
                 // One line longer than the window: read it again with room for the rest, up to the largest read. A line longer still
                 // is taken as it is, so a read always moves on, but its pieces are fragments a check never decides on.
-                if (windowBytes < maxRecordWindowBytes) {
-                    windowBytes = minOf(windowBytes * 2, maxRecordWindowBytes)
+                if (windowBytes < largestWindow) {
+                    windowBytes = minOf(windowBytes * 2, largestWindow)
                     continue
                 }
                 lines = listOf(TextLine(String(buffer, Charsets.UTF_8), start, start + window))
@@ -444,11 +482,11 @@ internal class TextProfileLaneLogSource(
             if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId, startsInsideLine).fragments(fragment)
             // A CRI record whose stream's last fragment is a P is not whole yet: quiet never releases it, only its F or the capture's end.
             val liveRelease = finished || (!cri && now() - file.lastModified() >= quietReleaseMs)
-            val lastTry = !cut || windowBytes >= maxRecordWindowBytes
+            val lastTry = !cut || windowBytes >= largestWindow
             val release = RecordRelease(released = liveRelease || includeHeld, releasedWithoutHeld = liveRelease)
             recordRows(header, lines, firstEntryId, release, cut, lastTry, startsInsideLine)?.let { return it.fragments(fragment) }
             // The window held only part of one record: read it again with room for the rest.
-            windowBytes = minOf(windowBytes * 2, maxRecordWindowBytes)
+            windowBytes = minOf(windowBytes * 2, largestWindow)
         }
     }
 
@@ -505,50 +543,66 @@ internal class TextProfileLaneLogSource(
             .mapIndexed { index, entry -> entry.copy(id = firstEntryId + index) }
         val spans = recordSpans(entries, header.size, lines.size)
         val open = if (cri) criOpenRows(entries) else null
+        // How rows group (share an end a reader resumes from): a CRI record the parser gave up on reaches to the line it was settled
+        // at, so a reader that resumes after it is past that line and never reads it again.
+        val groupSpans = if (cri) settledSpans(entries, spans, header.size, lines.size) else spans
 
-        fun holdFrom(released: Boolean) = if ((released && !cut) || spans.isEmpty()) null else heldGroupStart(entries, spans, open)
+        fun holdFrom(released: Boolean) = if ((released && !cut) || spans.isEmpty()) null else heldGroupStart(entries, groupSpans, open)
         val holdFrom = holdFrom(release.released)
         if (holdFrom == 0 && cut && !lastTry) return null
         val keep = if (holdFrom != null && (holdFrom > 0 || !cut)) holdFrom else entries.size
         // The rows a read without the held ones would not have returned: held (a read that includes them marks them).
         val heldFrom = if (release.released == release.releasedWithoutHeld) keep else holdFrom(release.releasedWithoutHeld) ?: keep
-        val rows = rowsOf(entries, spans, lines, keep, open, heldFrom, firstLineFragment, header.size)
-        val endOffset = if (keep < entries.size) lines[spans[keep].first].start else lines.last().end
+        val rows = rowsOf(entries, spans, groupSpans, lines, keep, open, heldFrom, firstLineFragment)
+        val endOffset = if (keep < entries.size) lines[groupSpans[keep].first].start else lines.last().end
         return LogChunk(rows, endOffset)
     }
 
-    /** The first [keep] rows; those from [heldFrom] on are held. [open]: which CRI rows are still open (null: not CRI). */
+    /**
+     * The first [keep] rows; those from [heldFrom] on are held. [open]: which CRI rows are still open (null: not CRI). [spans]: each
+     * row's own lines; [groupSpans]: the lines it groups by (see [settledSpans]).
+     */
     @Suppress("LongParameterList")
     private fun rowsOf(
         entries: List<LogEntry>,
         spans: List<IntRange>,
+        groupSpans: List<IntRange>,
         lines: List<TextLine>,
         keep: Int,
         open: BooleanArray?,
         heldFrom: Int,
         firstLineFragment: Boolean,
-        headerCount: Int,
     ): List<LogRow> {
-        val ends = groupEnds(spans, keep)
+        val ends = groupEnds(groupSpans, keep)
         return List(keep) { index ->
             val recordStart = lines[spans[index].first].start
             val recordEnd = lines[spans[index].last].end
             // A CRI record ends with its F, or where the parser gave up on it (a later line, maybe a later step's): it is the record of
             // the step it was settled in, so a step's evidence never gains it after that step was judged.
-            val settledEnd = abandonedAtLine(entries[index])?.let { line ->
-                lines[(line - 1 - headerCount).toInt().coerceIn(spans[index].last, lines.size - 1)].end
-            }
+            val settledEnd = lines[groupSpans[index].last].end.takeIf { abandonedAtLine(entries[index]) != null }
             LogRow(
                 entries[index], lines[ends[index]].end, fragment = firstLineFragment && spans[index].first == 0,
                 // A CRI row whose record ended (an F, or a P its stream went on past) is whole, even when it is held behind another
                 // stream's open record.
                 settled = open != null && !open[index],
+                // A CRI record its stream never ended: read as it is once the capture is over, but never a step's evidence.
+                unfinished = open != null && open[index],
                 recordEndOffset = recordEnd, recordStartOffset = recordStart,
                 stepOffset = if (open != null) (settledEnd ?: recordEnd) - 1 else recordStart,
                 held = index >= heldFrom,
             )
         }
     }
+
+    /**
+     * [spans] with each CRI record the parser gave up on reaching to the line whose arrival made it give up ([CRI_ABANDONED_FIELD]):
+     * it was settled only there, so it groups with every row up to that line.
+     */
+    private fun settledSpans(entries: List<LogEntry>, spans: List<IntRange>, headerCount: Int, lineCount: Int): List<IntRange> =
+        spans.mapIndexed { index, span ->
+            abandonedAtLine(entries[index])?.let { line -> span.first..(line - 1 - headerCount).toInt().coerceIn(span.last, lineCount - 1) }
+                ?: span
+        }
 
     /** Each row's first and last chunk line (0-based, inclusive). A row that names no line follows the previous one. */
     private fun recordSpans(entries: List<LogEntry>, headerCount: Int, lineCount: Int): List<IntRange> {

@@ -236,6 +236,99 @@ class LiveRecordingPreviewTest {
         }
     }
 
+    @Test
+    fun aHeaderTheScriptHasNotWrittenYetNeverHoldsOtherVideosBack() {
+        // A whole recording, of which the script has written only the first bytes of the header so far.
+        val whole = File(files.root, "whole.mkv")
+        val writer = newWriter(whole)
+        try {
+            fixture.samples.forEach { writer.writeVideoPacket(it.ptsUs, it.keyFrame, it.data) }
+            writer.finish()
+        } finally {
+            writer.close()
+        }
+        val bytes = whole.readBytes()
+        val file = File(files.root, "header-pending.mkv").apply { writeBytes(bytes.copyOf(24)) }
+        val preview = LiveRecordingPreview(file, "live-preview-test-header")
+        try {
+            Thread.sleep(600)
+            // Another video opened meanwhile (a player, an export): JavaCV starts every grabber inside one app-wide lock.
+            val opened = AtomicBoolean()
+            val other = thread(isDaemon = true, name = "live-preview-test-other") {
+                com.indagium.video.awaitFfmpegNatives()
+                com.indagium.video.guardedFrameGrabber(whole).apply {
+                    start()
+                    stop()
+                    release()
+                }
+                opened.set(true)
+            }
+            other.join(3_000)
+            assertTrue(opened.get(), "another video opens while the live header is still incomplete")
+        } finally {
+            // The script writes the rest: the picture comes.
+            file.appendBytes(bytes.copyOfRange(24, bytes.size))
+            preview.finish()
+        }
+        try {
+            waitFor("the picture") { preview.frame.value != null && preview.state.value == LiveRecordingPreviewState.Ended }
+        } finally {
+            preview.close()
+        }
+    }
+
+    @Test
+    fun anAudioTrackTheDecoderGuardRefusesLeavesThePictureShown() {
+        // Video the guard allows (MPEG-4) with sound it does not (MP2).
+        val file = File(files.root, "mp2-audio.mkv")
+        val width = 64
+        val height = 48
+        val recorder = org.bytedeco.javacv.FFmpegFrameRecorder(file, width, height, 1).apply {
+            format = "matroska"
+            frameRate = 10.0
+            videoCodec = org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_MPEG4
+            sampleRate = 48_000
+            audioCodec = org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_MP2
+        }
+        try {
+            recorder.start()
+            val pixels = java.nio.ByteBuffer.allocate(width * height * 3)
+            repeat(20) { frame ->
+                pixels.clear()
+                repeat(width * height * 3) { pixels.put((frame * 7).toByte()) }
+                pixels.flip()
+                recorder.recordImage(width, height, 8, 3, width * 3, org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGR24, pixels)
+                recorder.recordSamples(48_000, 1, java.nio.ShortBuffer.wrap(ShortArray(4_800)))
+            }
+            recorder.stop()
+        } finally {
+            runCatching { recorder.release() }
+        }
+
+        // Followed while it may still be written: it opens and reads on (it shows the frames that come next), never fails.
+        val live = LiveRecordingPreview(file, "live-preview-test-refused-audio-live")
+        try {
+            waitFor("the live preview to read the file") { live.state.value != LiveRecordingPreviewState.Waiting }
+            Thread.sleep(1_000)
+            assertTrue(live.state.value !is LiveRecordingPreviewState.Failed, "${live.state.value}")
+            assertFalse(live.hasAudio.value)
+        } finally {
+            live.close()
+        }
+        // Opened once it ended: its last picture is shown.
+        val preview = LiveRecordingPreview(file, "live-preview-test-refused-audio").apply { finish() }
+        try {
+            waitFor("the preview to end") {
+                preview.state.value.let { it == LiveRecordingPreviewState.Ended || it is LiveRecordingPreviewState.Failed }
+            }
+            assertEquals(LiveRecordingPreviewState.Ended, preview.state.value, "the sound it cannot play never fails the picture")
+            assertNotNull(preview.frame.value)
+            assertFalse(preview.hasAudio.value, "no sound offered")
+        } finally {
+            preview.close()
+        }
+    }
+
     private val audioFixture by lazy { SyntheticOpusFixture(packetCount = 150, toneFromPacket = 50, toneUntilPacket = 80) }
 
     private fun newAudioWriter(file: File) = newWriter(file, withAudio = true)

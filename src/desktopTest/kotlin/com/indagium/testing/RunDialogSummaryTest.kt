@@ -76,6 +76,8 @@ class RunDialogSummaryTest {
         // The MCP reference says what the schema says.
         val reference = java.io.File("docs/mcp/AVAILABLE_METHODS.md").readText()
         assertTrue("records an Android lane the same way without a tab" in reference && "opens one either way" in reference)
+        // It never says lane tools run unasked while reset_target asks per call.
+        assertTrue("built-in lane tools do not ask." !in reference && "and so does `reset_target`" in reference)
     }
 
     @Test

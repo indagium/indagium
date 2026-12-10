@@ -491,6 +491,87 @@ class ScriptVideoCaptureTest {
     }
 
     @Test
+    fun aQuietVideoNoLookCouldCheckIsKeptButNeverReportedAsSaved() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // The wrapper writes the video and exits; no look ever answers who still writes it (lsof times out every time).
+        val script = File(directory, "video.sh").apply { writeText("out=\"\${1#--output=}\"\nprintf 'whole video' > \"\$out\"\nexit 0\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> null }
+        try {
+            waitFor { recorder.exitCodeIfExited() != null }
+            val result = recorder.finish()
+            assertNotNull(result.video, "the video is kept")
+            assertTrue("could not be checked" in result.message, "never \"Video saved\" while a writer may still run: ${result.message}")
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aWriterThatOpensTheVideoAfterAnEarlierLookIsStillFoundAtStop() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // The script exits at once and writes nothing itself.
+        val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        var encoder: Process? = null
+        try {
+            waitFor { recorder.exitCodeIfExited() != null }
+            // An encoder no sampling of the script's processes ever saw (started apart from it here) opens the video a second later.
+            encoder = ProcessBuilder(
+                "/bin/sh", "-c", "sleep 1; exec 3>\"$0\"; i=0; while [ \$i -lt 300 ]; do printf x >&3; sleep 0.05; i=\$((i+1)); done",
+                recorder.file.path,
+            ).start()
+            // The capture's monitor looked before the file existed: nobody wrote it then.
+            recorder.lookForWritersAfterExit()
+            waitFor { recorder.file.length() > 4L }
+            val result = recorder.finish()
+            val size = recorder.file.length()
+            Thread.sleep(400)
+            assertEquals(size, recorder.file.length(), "Stop looked again and stopped the encoder: ${result.message}")
+        } finally {
+            encoder?.destroyForcibly()
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun theMonitorsWriterLookupNeverHoldsItsStorageCheck() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply { writeText("out=\"\${1#--output=}\"\nprintf 'video' > \"\$out\"\nexit 0\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        // A lookup as slow as a stalled lsof.
+        recorder.writerLookup = { _, _ ->
+            Thread.sleep(2_000)
+            emptyList()
+        }
+        try {
+            waitFor { recorder.exitCodeIfExited() != null }
+            val started = System.nanoTime()
+            repeat(3) { recorder.requestWriterLookupAfterExit() }
+            val tookMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue(tookMs < 500, "the monitor's look goes on at once: $tookMs ms")
+            assertTrue(recorder.stillWriting(), "until the lookup answers, the video may still be written")
+            waitFor { !recorder.stillWriting() }
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
     fun aHelperThatNeverWritesTheVideoDoesNotKeepItWritten() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
