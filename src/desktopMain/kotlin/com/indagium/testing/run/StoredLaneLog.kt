@@ -59,10 +59,9 @@ private fun readStoredLogRangeTail(source: LaneLogSource, start: Long?, end: Lon
         // A chunk without rows that still moves on (only blank lines or frames that are no rows) is skipped, not the end.
         if (chunk.rows.isEmpty() && chunk.endOffset <= cursor) break
         for (row in chunk.rows) {
-            if (row.endOffset > upper) {
-                cursor = upper
-                break
-            }
+            // A row is in the range when its own record ended in it. Its group's end can lie past it (a CRI record of the other stream
+            // that opened inside it and goes on into the next step): that must not take this record out of this step's excerpt.
+            if (row.recordEndOffset > upper) continue
             val line = formatLogRow(row.entry)
             lines.addLast(line)
             size += line.length + 1
@@ -71,7 +70,7 @@ private fun readStoredLogRangeTail(source: LaneLogSource, start: Long?, end: Lon
                 dropped++
             }
         }
-        if (cursor >= upper || chunk.endOffset <= cursor) break
+        if (chunk.endOffset >= upper || chunk.endOffset <= cursor) break
         cursor = chunk.endOffset
     }
     if (lines.isEmpty()) return null

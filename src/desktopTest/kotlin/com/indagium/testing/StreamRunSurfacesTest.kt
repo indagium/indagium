@@ -264,6 +264,13 @@ class StreamRunSurfacesTest {
 
         val blind = streamLaneSystemPrompt(guidance(null, setOf(LaneCapability.LIVE_LOG), emptyList()))
         assertTrue("no screen" in blind && "no control script" in blind, blind)
+
+        // A control script that only swipes, or only types, still performs input steps: never "report it blocked".
+        for (only in listOf(LaneCapability.SWIPE, LaneCapability.TEXT)) {
+            val prompt = streamLaneSystemPrompt(guidance(null, setOf(LaneCapability.LIVE_LOG, only), emptyList()))
+            assertTrue("accepts input through the tools you are offered" in prompt, prompt)
+            assertFalse("report it blocked" in prompt, prompt)
+        }
     }
 
     @Test

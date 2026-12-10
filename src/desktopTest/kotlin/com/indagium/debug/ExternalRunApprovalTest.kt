@@ -4,20 +4,29 @@ import com.indagium.capture.CaptureScript
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.testing.FIXTURE_SERIAL
 import com.indagium.testing.ScriptedAdbRunner
+import com.indagium.testing.model.LaneConfig
+import com.indagium.testing.model.LaneKind
+import com.indagium.testing.model.RunConfig
 import com.indagium.testing.model.ScriptPermission
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestScript
 import com.indagium.testing.model.TestStep
 import com.indagium.testing.openFixtureSession
+import com.indagium.testing.run.ApprovedStreamScripts
 import com.indagium.testing.run.EngineTuning
 import com.indagium.testing.run.LaneDeviceOpener
+import com.indagium.testing.run.RUN_CHANGED_SINCE_APPROVAL
+import com.indagium.testing.run.RUN_NOT_SHOWN_FOR_APPROVAL
 import com.indagium.testing.run.STREAM_SCRIPTS_CHANGED_SINCE_APPROVAL
+import com.indagium.testing.run.StartRunResult
+import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.script.TestScriptRunner
 import com.indagium.testing.store.StoreResult
 import com.indagium.ui.AppState
 import com.indagium.ui.TestRunOverrides
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeFalse
 import java.io.File
@@ -250,5 +259,51 @@ class ExternalRunApprovalTest {
         assertTrue(call.get().body().contains("exitCode"))
         assertEquals("reset", File(dir, "reset.txt").readText())
         state.testRunCoordinator.cancel(runId)
+    }
+
+    private fun androidRun(caseIds: List<String>?, laneId: String = "lane-a") =
+        RunConfig(suiteId, caseIds, listOf(LaneConfig(laneId, LaneKind.EXTERNAL, deviceSerial = FIXTURE_SERIAL)))
+
+    @Test
+    fun aRunStartThatHadNoCardNeverStartsEvenWhenItBecamePossible() {
+        // A re-run refused while its card was prepared (no failed case yet) goes to the tool unapproved: it must not start a run.
+        val result = runBlocking {
+            withContext(ApprovedStreamScripts(emptyMap(), startRefused = true)) { state.testRunCoordinator.start(androidRun(null)) }
+        }
+        val rejected = result as? StartRunResult.Rejected ?: error("started without approval: $result")
+        assertTrue(rejected.errors.contains(RUN_NOT_SHOWN_FOR_APPROVAL), rejected.errors.toString())
+        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty())
+    }
+
+    @Test
+    fun aReRunIsBoundToTheCasesItsCardShowed() {
+        val caseId = state.testLibrary.suite(suiteId)!!.cases.single().id
+        val shown = androidRun(listOf("case-shown"))
+        val changed = runBlocking {
+            withContext(ApprovedStreamScripts(emptyMap(), shown)) { state.testRunCoordinator.start(androidRun(listOf(caseId))) }
+        }
+        assertTrue((changed as StartRunResult.Rejected).errors.contains(RUN_CHANGED_SINCE_APPROVAL), changed.errors.toString())
+
+        // The same run with new lane ids (every re-run makes them) is the run the card showed.
+        val same = runBlocking {
+            withContext(ApprovedStreamScripts(emptyMap(), androidRun(listOf(caseId), "lane-old"))) {
+                state.testRunCoordinator.start(androidRun(listOf(caseId), "lane-new"))
+            }
+        }
+        val started = same as? StartRunResult.Started ?: error("refused: $same")
+        state.testRunCoordinator.cancel(started.runId)
+    }
+
+    @Test
+    fun aRunCardNamesTheScriptsOfTheSettingsItIsFingerprintedFrom() {
+        val shown = ScriptCaptureConfiguration("script-1", "Shown rig", CaptureScript(File(dir, "shown.sh").absolutePath, "/bin/sh"), logProfileId = "dlt")
+        val snapshot = state.settings.copy(scriptCaptureConfigurations = listOf(shown))
+        // The live settings hold another script under another name: the card must describe the snapshot, never mix the two.
+        state.updateSettings { it.copy(scriptCaptureConfigurations = listOf(shown.copy(name = "Live rig"))) }
+        val lane = mapOf("profileId" to "external", "target" to mapOf("kind" to "script", "configurationId" to "script-1"))
+        val details = assertNotNull(describeRunSuiteCall(state, mapOf("suiteId" to suiteId, "lanes" to listOf(lane)), "Developer Claude", snapshot))
+        val text = details.fields.joinToString("\n") { it.second }
+        assertTrue(text.contains("Shown rig") && !text.contains("Live rig"), text)
+        assertEquals(streamScriptFingerprints(snapshot).keys, streamScriptFingerprints(state.settings).keys)
     }
 }

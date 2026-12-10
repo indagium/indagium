@@ -67,6 +67,9 @@ import kotlin.math.roundToInt
 private const val MICROS_PER_SECOND = 1_000_000L
 private const val MILLIS_PER_SECOND = 1_000L
 private const val COPY_BUFFER_BYTES = 1024 * 1024
+
+// Packets read past a window's end: more than any encoder's reorder depth (H.264/HEVC allow at most 16 frames).
+private const val FRAMES_READ_PAST_WINDOW_END = 32
 private const val FFMPEG_ERROR_BUFFER_BYTES = 256L
 private val NO_FORMAT_OPTIONS: PointerPointer<*>? = null
 
@@ -256,7 +259,7 @@ class FfmpegCaptureVideoExporter(
             // the bytes remux() reads. For a growing source that means one frozen copy (also half
             // the I/O of taking two); for a final source the file itself is that frozen input.
             val clip = if (snapshot) {
-                withPrefixSnapshot(source) { copy -> exportWindow(copy, staging, requestedStartMs, requestedEndMs, mp4, covering) }
+                withPrefixSnapshot(source) { copy -> exportWindow(copy, staging, requestedStartMs, requestedEndMs, mp4, covering, live = true) }
             } else {
                 // Same guard copyCurrentPrefix applies to the snapshot path.
                 if (source.length() <= 0L) throw IOException("Capture video has no readable bytes: ${source.absolutePath}")
@@ -276,8 +279,10 @@ class FfmpegCaptureVideoExporter(
         requestedEndMs: Long,
         mp4: Boolean,
         covering: Boolean = false,
+        // A snapshot of a recording still being written.
+        live: Boolean = false,
     ): CaptureVideoClip {
-        val window = scanWindow(input, requestedStartMs, requestedEndMs, covering)
+        val window = scanWindow(input, requestedStartMs, requestedEndMs, covering, live = covering && live)
         // A covering cut starts at the frame on screen at the requested start, which may have begun before it.
         val startMs = if (covering) window.visibleStartUs / MILLIS_PER_SECOND else requestedStartMs
         val keyframeGapMs = startMs - window.actualStartUs / MILLIS_PER_SECOND
@@ -1285,9 +1290,15 @@ private data class ExportWindow(
     val audioEndUs: Long = coveredEndUs,
     // The start of the frame on screen at the requested start (the last video frame starting at or before it).
     val visibleStartUs: Long = actualStartUs,
-    // The decode time of the last video packet the cut keeps: every packet from the start keyframe up to it in decode order is kept,
-    // so a frame in the window that refers to a reference frame shown after it (a B-frame) still decodes.
-    val videoEndDecodeUs: Long = Long.MAX_VALUE,
+    // The video packets the cut keeps, by their place in read (decode) order among the video stream's packets: every packet from the
+    // start keyframe up to the last one the window selects, so a frame in the window that refers to a reference frame shown after it (a
+    // B-frame) still decodes. Read order, not decode timestamps: Matroska may carry no DTS, and a PTS is not a place in decode order.
+    val videoStartOrdinal: Long = 0L,
+    val videoEndOrdinal: Long = Long.MAX_VALUE,
+    // The kept frame shown last and how long it stays on screen (until the next frame in presentation order: a variable-frame-rate
+    // capture writes a frame only when the screen changes, so its nominal packet duration can be far shorter). -1: leave as recorded.
+    val lastFrameOrdinal: Long = -1L,
+    val lastFrameDurationUs: Long = 0L,
 )
 
 /** File.length() is sampled once: bytes appended after this point are deliberately invisible. */
@@ -1319,8 +1330,13 @@ private fun copyCurrentPrefix(source: File, snapshot: File) {
 
 /** Scans a static, already-copied snapshot file — used by [export]/[reencodeFromRequestedStart],
  * where the bytes [remux] reads must be exactly the bytes this scan saw. */
-private fun scanWindow(snapshot: File, requestedStartMs: Long, requestedEndMs: Long, covering: Boolean = false): ExportWindow =
-    withInput(snapshot) { input -> scanWindow(input, snapshot.length(), requestedStartMs, requestedEndMs, covering) }
+private fun scanWindow(
+    snapshot: File,
+    requestedStartMs: Long,
+    requestedEndMs: Long,
+    covering: Boolean = false,
+    live: Boolean = false,
+): ExportWindow = withInput(snapshot) { input -> scanWindow(input, snapshot.length(), requestedStartMs, requestedEndMs, covering, live) }
 
 /**
  * Core scan, parameterized by an explicit [inputLength] rather than re-reading `File.length()`
@@ -1336,70 +1352,160 @@ private fun scanWindow(
     requestedEndMs: Long,
     // A packet that starts in the window but ends after it counts too (it is on screen at the window's end): see exportCovering.
     covering: Boolean = false,
+    // The recording is still being written: the frame it wrote last is still on screen (see FrameSelector).
+    live: Boolean = false,
 ): ExportWindow {
     val videoStreamIndex = firstVideoStream(input)
     val hasAudio = (0 until input.nb_streams()).any { input.streams(it).codecpar().codec_type() == AVMEDIA_TYPE_AUDIO }
     val requestedStartUs = requestedStartMs * MILLIS_PER_SECOND
     val requestedEndUs = requestedEndMs * MILLIS_PER_SECOND
     var actualStartUs: Long? = null
-    var coveredEndUs = Long.MIN_VALUE
-    var visibleStartUs = Long.MIN_VALUE
+    var startOrdinal = 0L
     var readableVideoPackets = 0L
-    // Packets come in decode order: the latest end among those read since the start keyframe, and the decode time of the last one the
-    // window selects. Everything read up to that one is kept (see ExportWindow.videoEndDecodeUs), so the coverage includes it all.
-    var decodedEndUs = Long.MIN_VALUE
-    var videoEndDecodeUs = Long.MIN_VALUE
+    // Every video packet's place in read order, the ones without timestamps included: remux counts the same packets the same way.
+    var ordinal = -1L
+    val frames = FrameSelector(requestedStartUs, requestedEndUs, covering, live)
+    // Frames are read in decode order, so a frame shown before the window's end can still follow one shown after it (B-frames): a few
+    // packets past the end are read too, which also gives the frame on screen at the end the start of the one that replaces it.
+    var readPastEnd = 0
     readPackets(input, inputLength) { packet ->
         if (packet.stream_index() != videoStreamIndex) return@readPackets
+        ordinal++
         val stream = input.streams(videoStreamIndex)
         val startUs = packetTimestampUs(packet, stream) ?: return@readPackets
-        val endUs = packetEndUs(packet, stream, startUs)
         readableVideoPackets++
         if ((packet.flags() and AV_PKT_FLAG_KEY) != 0) {
-            when {
-                startUs <= requestedStartUs -> {
-                    // A later preceding keyframe supersedes any earlier candidate and its
-                    // coverage. Starting at an earlier keyframe would include unnecessary
-                    // video and can make the reported interval inconsistent with remuxing.
-                    actualStartUs = startUs
-                    coveredEndUs = Long.MIN_VALUE
-                    decodedEndUs = Long.MIN_VALUE
-                    videoEndDecodeUs = Long.MIN_VALUE
-                }
-                actualStartUs == null && startUs < requestedEndUs -> {
-                    // Video may start after the session's monotonic zero (for example when
-                    // another stream starts first). Report the first usable video keyframe.
-                    actualStartUs = startUs
-                    coveredEndUs = Long.MIN_VALUE
-                    decodedEndUs = Long.MIN_VALUE
-                    videoEndDecodeUs = Long.MIN_VALUE
-                }
+            // A later keyframe at or before the requested start supersedes any earlier one: starting earlier would include unneeded
+            // video. Video may also start after the session's zero (another stream started first): then the first keyframe in the window.
+            val current = actualStartUs
+            if (startUs <= requestedStartUs || (current == null && startUs < requestedEndUs)) {
+                actualStartUs = startUs
+                startOrdinal = ordinal
+                frames.reset()
+                readPastEnd = 0
             }
         }
-        val selectedStartUs = actualStartUs
-        if (selectedStartUs != null && startUs in selectedStartUs..requestedStartUs) visibleStartUs = maxOf(visibleStartUs, startUs)
-        if (selectedStartUs != null && startUs >= selectedStartUs) decodedEndUs = maxOf(decodedEndUs, endUs)
-        val endsInWindow = covering || endUs <= requestedEndUs
-        if (selectedStartUs != null && startUs in selectedStartUs until requestedEndUs && endsInWindow) {
-            coveredEndUs = maxOf(coveredEndUs, decodedEndUs)
-            videoEndDecodeUs = packetDecodeUs(packet, stream) ?: startUs
-        }
+        val selectedStartUs = actualStartUs ?: return@readPackets
+        // A frame shown before the start keyframe (an open GOP's leading B-frame) refers to the previous GOP: never kept.
+        if (startUs < selectedStartUs || readPastEnd >= FRAMES_READ_PAST_WINDOW_END) return@readPackets
+        frames.add(ordinal, startUs, packetEndUs(packet, stream, startUs))
+        if (startUs >= requestedEndUs) readPastEnd++
     }
     if (readableVideoPackets == 0L) throw IOException("Capture snapshot contains no readable video packets")
     val actualStart = actualStartUs
         ?: throw IOException("Capture snapshot has no readable keyframe in the requested interval")
-    if (coveredEndUs <= actualStart) {
+    val selection = frames.selection()
+        ?: throw IOException("Capture snapshot contains no complete video in the requested interval")
+    val visibleStartUs = maxOf(actualStart, frames.visibleStartUs)
+    if (selection.coveredEndUs <= actualStart) {
         throw IOException("Capture snapshot contains no complete video in the requested interval")
     }
     return ExportWindow(
         actualStart,
-        coveredEndUs,
+        selection.coveredEndUs,
         videoStreamIndex,
         hasAudio,
-        audioEndUs = minOf(coveredEndUs, requestedEndUs),
-        visibleStartUs = maxOf(visibleStartUs, actualStart),
-        videoEndDecodeUs = videoEndDecodeUs,
+        audioEndUs = minOf(selection.coveredEndUs, requestedEndUs),
+        visibleStartUs = visibleStartUs,
+        videoStartOrdinal = startOrdinal,
+        videoEndOrdinal = selection.endOrdinal,
+        lastFrameOrdinal = selection.lastFrameOrdinal,
+        lastFrameDurationUs = selection.lastFrameDurationUs,
     )
+}
+
+private class FrameSelection(val endOrdinal: Long, val coveredEndUs: Long, val lastFrameOrdinal: Long, val lastFrameDurationUs: Long)
+
+/**
+ * Chooses, frame by frame in read order, what a cut ending at [requestedEndUs] keeps: every packet in read order up to the last one it
+ * selects, and what that shows. It keeps a few numbers, never the frames, so a window of any length costs the same memory.
+ *
+ * A covering cut selects every frame that starts before the end and keeps the reference frames they need even when those are shown
+ * after it (the cut then shows them too, and says so). Each frame stays on screen until the next one in presentation order replaces it,
+ * so its covered end is the start of the first frame read that starts at or after the end; with none, the frame shown last ends where
+ * its packet says, except in a [live] recording, where it is still on screen and so lasts at least to the requested end.
+ *
+ * An ordinary cut never shows anything after the end: it stops before the first packet in read order that is shown, or lasts, past it,
+ * so a B-frame whose reference frame lies past the end is left out rather than kept with it.
+ */
+private class FrameSelector(
+    private val requestedStartUs: Long,
+    private val requestedEndUs: Long,
+    private val covering: Boolean,
+    private val live: Boolean,
+) {
+    // The start of the frame on screen at the requested start: the latest start at or before it.
+    var visibleStartUs = Long.MIN_VALUE
+        private set
+    private var endOrdinal = -1L
+    private var stopped = false
+    private var nominalCoveredEndUs = Long.MIN_VALUE
+
+    // The selected frame shown last (the first one read with the latest start) and the latest nominal end among frames sharing that start.
+    private var shownLastOrdinal = -1L
+    private var shownLastStartUs = Long.MIN_VALUE
+    private var shownLastEndUs = Long.MIN_VALUE
+    private var shownLastTiedEndUs = Long.MIN_VALUE
+
+    // Covering: the earliest start among the frames read that start at or after the end (the frame that replaces the one shown last).
+    private var nextStartUs = Long.MAX_VALUE
+
+    /** Forgets every frame so far: a later keyframe became the cut's start. */
+    fun reset() {
+        visibleStartUs = Long.MIN_VALUE
+        endOrdinal = -1L
+        stopped = false
+        nominalCoveredEndUs = Long.MIN_VALUE
+        shownLastOrdinal = -1L
+        shownLastStartUs = Long.MIN_VALUE
+        shownLastEndUs = Long.MIN_VALUE
+        shownLastTiedEndUs = Long.MIN_VALUE
+        nextStartUs = Long.MAX_VALUE
+    }
+
+    fun add(ordinal: Long, startUs: Long, endUs: Long) {
+        if (startUs <= requestedStartUs) visibleStartUs = maxOf(visibleStartUs, startUs)
+        if (stopped) return
+        val inWindow = startUs < requestedEndUs
+        if (covering) {
+            if (!inWindow) {
+                nextStartUs = minOf(nextStartUs, startUs)
+                return
+            }
+        } else if (!inWindow || endUs > requestedEndUs) {
+            stopped = true
+            return
+        }
+        endOrdinal = ordinal
+        nominalCoveredEndUs = maxOf(nominalCoveredEndUs, endUs)
+        when {
+            startUs > shownLastStartUs -> {
+                shownLastOrdinal = ordinal
+                shownLastStartUs = startUs
+                shownLastEndUs = endUs
+                shownLastTiedEndUs = endUs
+            }
+            startUs == shownLastStartUs -> shownLastTiedEndUs = maxOf(shownLastTiedEndUs, endUs)
+        }
+    }
+
+    /** What the frames added since the last [reset] select; null when none is. */
+    fun selection(): FrameSelection? {
+        if (endOrdinal < 0) return null
+        if (!covering) return FrameSelection(endOrdinal, nominalCoveredEndUs, lastFrameOrdinal = -1L, lastFrameDurationUs = 0L)
+        val replacedAtUs = when {
+            nextStartUs != Long.MAX_VALUE -> nextStartUs
+            live -> maxOf(shownLastTiedEndUs, requestedEndUs)
+            else -> shownLastTiedEndUs
+        }
+        val holdsLongerThanRecorded = replacedAtUs > shownLastEndUs
+        return FrameSelection(
+            endOrdinal = endOrdinal,
+            coveredEndUs = replacedAtUs,
+            lastFrameOrdinal = if (holdsLongerThanRecorded) shownLastOrdinal else -1L,
+            lastFrameDurationUs = replacedAtUs - shownLastStartUs,
+        )
+    }
 }
 
 private fun remux(snapshot: File, staging: File, window: ExportWindow, mp4: Boolean) {
@@ -1438,18 +1544,12 @@ private fun remux(snapshot: File, staging: File, window: ExportWindow, mp4: Bool
             ffmpegCheck(avformat_write_header(context, headerOptions), "write export header")
             headerWritten = true
 
+            // The video packets' place in read order, counted exactly as scanWindow counted them on the same bytes.
+            var videoOrdinal = -1L
             readPackets(input, snapshot.length()) { packet ->
-                val inputIndex = packet.stream_index()
-                val outputIndex = streamMap[inputIndex]
-                if (outputIndex < 0) return@readPackets
-                val inputStream = input.streams(inputIndex)
-                if (!packetIsInWindow(packet, inputStream, inputIndex == window.videoStreamIndex, window)) {
-                    return@readPackets
-                }
-                val outputStream = context.streams(outputIndex)
-                rebasePacket(packet, inputStream, outputStream, window.actualStartUs)
-                packet.stream_index(outputIndex).pos(-1L)
-                ffmpegCheck(av_interleaved_write_frame(context, packet), "write export packet")
+                val video = packet.stream_index() == window.videoStreamIndex
+                if (video) videoOrdinal++
+                writeWindowPacket(input, context, streamMap, packet, if (video) videoOrdinal else null, window)
             }
             checkInterrupted()
             val trailerResult = av_write_trailer(context)
@@ -1530,17 +1630,41 @@ private fun copyStreams(input: AVFormatContext, output: AVFormatContext): IntArr
     return mapping
 }
 
+/** Writes [packet] to [output] when the cut keeps it ([packetIsInWindow]); [videoOrdinal] as there. */
+@Suppress("LongParameterList")
+private fun writeWindowPacket(
+    input: AVFormatContext,
+    output: AVFormatContext,
+    streamMap: IntArray,
+    packet: AVPacket,
+    videoOrdinal: Long?,
+    window: ExportWindow,
+) {
+    val inputIndex = packet.stream_index()
+    val outputIndex = streamMap[inputIndex]
+    if (outputIndex < 0) return
+    val inputStream = input.streams(inputIndex)
+    if (!packetIsInWindow(packet, inputStream, videoOrdinal, window)) return
+    // The last frame shown stays on screen until the next one would have replaced it (see ExportWindow.lastFrameOrdinal).
+    if (videoOrdinal != null && videoOrdinal == window.lastFrameOrdinal) packet.duration(microsToTicks(window.lastFrameDurationUs, inputStream))
+    val outputStream = output.streams(outputIndex)
+    rebasePacket(packet, inputStream, outputStream, window.actualStartUs)
+    packet.stream_index(outputIndex).pos(-1L)
+    ffmpegCheck(av_interleaved_write_frame(output, packet), "write export packet")
+}
+
+/** [videoOrdinal]: the packet's place in read order among the cut's video packets, or null for any other stream's packet. */
 private fun packetIsInWindow(
     packet: AVPacket,
     stream: AVStream,
-    video: Boolean,
+    videoOrdinal: Long?,
     window: ExportWindow,
 ): Boolean {
     val startUs = packetTimestampUs(packet, stream) ?: return false
     val endUs = packetEndUs(packet, stream, startUs)
-    return if (video) {
-        // In decode order up to the last packet the window selected (its reference frames included, see ExportWindow).
-        startUs >= window.actualStartUs && (packetDecodeUs(packet, stream) ?: startUs) <= window.videoEndDecodeUs
+    return if (videoOrdinal != null) {
+        // In read order from the start keyframe up to the last packet the window selected (its reference frames included, see ExportWindow).
+        startUs >= window.actualStartUs && videoOrdinal in window.videoStartOrdinal..window.videoEndOrdinal
     } else {
         // Only audio heard wholly inside the cut: a packet across either edge would carry sound from outside it.
         startUs >= window.actualStartUs && endUs <= window.audioEndUs
@@ -1623,12 +1747,6 @@ private fun packetTimestampUs(packet: AVPacket, stream: AVStream): Long? {
     val timestamp = if (packet.pts() != AV_NOPTS_VALUE) packet.pts() else packet.dts()
     if (timestamp == AV_NOPTS_VALUE || stream.time_base().den() == 0) return null
     return ticksToMicros(timestamp, stream)
-}
-
-/** The packet's decode time (its position in decode order), or null when it has none. */
-private fun packetDecodeUs(packet: AVPacket, stream: AVStream): Long? {
-    if (packet.dts() == AV_NOPTS_VALUE || stream.time_base().den() == 0) return null
-    return ticksToMicros(packet.dts(), stream)
 }
 
 private fun packetEndUs(packet: AVPacket, stream: AVStream, startUs: Long): Long {

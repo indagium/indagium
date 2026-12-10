@@ -118,7 +118,10 @@ internal fun streamLaneSystemPrompt(guidance: StreamLaneGuidance): String {
                 STREAM_SCREEN_LAG_NOTE + " Tap and swipe use the pixels of the latest screenshot.\n"
         null -> "- This target has no screen: there is no screenshot to read, so judge only from the log and from what your input tools report.\n"
     }
-    val input = if (LaneCapability.TAP in guidance.capabilities || guidance.keys.isNotEmpty()) {
+    // Any input the control script takes counts: a target that only swipes, or only types text, can still perform an input step.
+    val takesInput = guidance.keys.isNotEmpty() ||
+        setOf(LaneCapability.TAP, LaneCapability.SWIPE, LaneCapability.TEXT, LaneCapability.KEYS).any { it in guidance.capabilities }
+    val input = if (takesInput) {
         val keys = if (guidance.keys.isEmpty()) {
             "It accepts no keys."
         } else {

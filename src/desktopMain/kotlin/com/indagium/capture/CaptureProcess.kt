@@ -11,6 +11,10 @@ import kotlin.concurrent.thread
 
 private const val DESCENDANT_FOLLOW_INTERVAL_MS = 250L
 
+// A wrapper script usually starts its real process at once and may exit soon after: the first second is sampled often.
+private const val DESCENDANT_EARLY_INTERVAL_MS = 10L
+private const val DESCENDANT_EARLY_WINDOW_MS = 1_000L
+
 /**
  * Remembers every descendant of [root] seen so far, so ones that outlive it can still be found and stopped: a descendant re-parented
  * when its parent exits is no longer among its descendants. Shared by the capture scripts and the test-suite HostCommandRunner.
@@ -26,13 +30,20 @@ internal class ProcessDescendants(private val root: ProcessHandle) {
 
     fun anyAlive(): Boolean = seen.values.any { it.isAlive }
 
-    /** Samples every [intervalMs] on a daemon thread for as long as [root] lives (a long-running capture script). */
+    /**
+     * Samples on a daemon thread for as long as [root] lives (a long-running capture script): every [DESCENDANT_EARLY_INTERVAL_MS] in
+     * its first second, when a wrapper starts its real process and may exit soon after, then every [intervalMs]. A child started and
+     * left by a wrapper that exits between two samples is not seen here; a caller that knows what such a child writes looks for it
+     * by that (ScriptVideoCapture.writersOfFile).
+     */
     fun followWhileAlive(intervalMs: Long = DESCENDANT_FOLLOW_INTERVAL_MS): ProcessDescendants = also {
         thread(name = "process-descendants", isDaemon = true) {
+            val started = System.nanoTime()
             while (root.isAlive) {
                 sample()
+                val early = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < DESCENDANT_EARLY_WINDOW_MS
                 try {
-                    Thread.sleep(intervalMs)
+                    Thread.sleep(if (early) DESCENDANT_EARLY_INTERVAL_MS else intervalMs)
                 } catch (_: InterruptedException) {
                     return@thread
                 }

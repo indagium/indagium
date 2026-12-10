@@ -239,6 +239,7 @@ internal class TestRunCoordinator(
         val problems = ArrayList(validation.errors)
         // An external client's start was approved on the scripts the card showed: never run one edited while the card waited.
         currentCoroutineContext()[ApprovedStreamScripts]?.let { approved ->
+            approved.refusal(config)?.let { problems += it }
             changedSinceApproval(config.lanes.map { it.target }, approved.fingerprints, streamTargets?.scriptFingerprints.orEmpty())
                 ?.let { problems += it }
         }

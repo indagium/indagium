@@ -5,6 +5,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.lang.management.ManagementFactory
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -201,10 +202,169 @@ class ScriptVideoCaptureTest {
         try {
             waitFor { recorder.file.length() > 2L }
             Thread.sleep(400) // the descendants are sampled while the script runs
-            recorder.finish()
+            val cpu = ManagementFactory.getThreadMXBean()
+            val cpuBefore = cpu.currentThreadCpuTime
+            val result = recorder.finish()
+            val cpuMs = (cpu.currentThreadCpuTime - cpuBefore) / 1_000_000
             val size = recorder.file.length()
             Thread.sleep(300)
             assertEquals(size, recorder.file.length(), "the background encoder was stopped with the script")
+            // The script exited at once, its encoder wrote on to the deadline: the video was never finished.
+            assertEquals(null, result.video, result.message)
+            assertTrue(result.message.contains("did not finish after Stop"), result.message)
+            assertTrue(cpuMs < 1_500, "Stop waited for the encoder without spinning: $cpuMs ms of CPU")
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun anEncoderAWrapperLeftBeforeItWasEverSeenIsStillWaitedForAndStopped() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // The wrapper starts the encoder through a subshell that exits at once, then exits too: the encoder is re-parented before any
+        // descendant sample could see it. It writes the video through its redirected stdout, so its command line never names the file.
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "( sh -c 'i=0; while [ \$i -lt 300 ]; do printf x; sleep 0.05; i=\$((i+1)); done' > \"\$out\" & )\n" +
+                    "exit 0\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        try {
+            waitFor { recorder.file.length() > 4L }
+            val result = recorder.finish()
+            val size = recorder.file.length()
+            Thread.sleep(300)
+            assertEquals(size, recorder.file.length(), "the encoder the wrapper left was stopped")
+            assertTrue(result.message.contains("did not finish after Stop"), "it was still writing the video: ${result.message}")
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aScriptFinishingItsVideoIsStoppedALookBeforeTheSessionLimit() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // Ignores the stop request and flushes on, 40 bytes every 20 ms.
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "printf 'x' > \"\$out\"\n" +
+                    "IFS= read -r stop\n" +
+                    "while :; do printf '0123456789012345678901234567890123456789' >> \"\$out\"; sleep 0.02; done\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        val limits = CaptureSettings(sessionLimitBytes = 1_200L)
+        val headrooms = mutableListOf<Long>()
+        try {
+            waitFor { recorder.file.length() > 0L }
+            val result = recorder.finish { headroom ->
+                headrooms += headroom
+                recorder.storageLimitMessage(0L, limits, headroomBytes = headroom) != null
+            }
+            assertEquals(STORAGE_LIMIT_VIDEO_MESSAGE, result.message)
+            assertTrue(headrooms.max() > 0L, "each look is told how much the video grew between looks: $headrooms")
+            assertTrue(recorder.file.length() <= limits.sessionLimitBytes, "the flush never passed the limit: ${recorder.file.length()} bytes")
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aProgramThatOnlyReadsTheVideoIsNeitherWaitedForNorStopped() {
+        assumeTrue(File("/bin/sh").canExecute() && File("/usr/bin/tail").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply {
+            writeText("out=\"\${1#--output=}\"\nprintf 'frames' > \"\$out\"\nIFS= read -r stop\nexit 0\n")
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        // Someone follows the growing video (a player, tail -f): started after the launch, by this user, naming the file.
+        var reader: Process? = null
+        try {
+            waitFor { recorder.file.length() > 0L }
+            reader = ProcessBuilder("/usr/bin/tail", "-f", recorder.file.path).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+            Thread.sleep(200)
+            val started = System.nanoTime()
+            val result = recorder.finish()
+            val waitedMs = (System.nanoTime() - started) / 1_000_000
+            assertEquals("Video saved", result.message)
+            assertTrue(waitedMs < 3_000, "Stop did not wait for the reader: $waitedMs ms")
+            assertTrue(reader.isAlive, "the reader was left alone")
+        } finally {
+            reader?.destroyForcibly()
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aVideoFinishedWithinItsBudgetIsNotReportedAsStoppedAtTheLimit() {
+        assumeTrue(File("/bin/sh").canExecute() && File("/usr/bin/printf").canExecute())
+        val directory = files.newFolder()
+        // At Stop: one large write, a pause, then a last small one as it exits. The large one is the headroom every later look allows.
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "printf 'x' > \"\$out\"\n" +
+                    "IFS= read -r stop\n" +
+                    "sleep 0.25\n" +
+                    "printf '%0450d' 0 >> \"\$out\"\n" +
+                    "sleep 0.3\n" +
+                    "exec /usr/bin/printf '%0100d' 0 >> \"\$out\"\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        // 551 bytes in the end: within the limit, though 551 plus the 450 a look allows for is not.
+        val limits = CaptureSettings(sessionLimitBytes = 1_000L)
+        try {
+            waitFor { recorder.file.length() > 0L }
+            val result = recorder.finish { headroom -> recorder.storageLimitMessage(0L, limits, headroomBytes = headroom) != null }
+            assertEquals(551L, recorder.file.length())
+            assertEquals("Video saved", result.message)
+            assertEquals(recorder.file, result.video)
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aLastWritePastTheLimitKeepsTheVideoAndSaysSo() {
+        assumeTrue(File("/bin/sh").canExecute() && File("/usr/bin/printf").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "printf 'x' > \"\$out\"\n" +
+                    "IFS= read -r stop\n" +
+                    "exec /usr/bin/printf '%01200d' 0 >> \"\$out\"\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        val limits = CaptureSettings(sessionLimitBytes = 1_000L)
+        try {
+            waitFor { recorder.file.length() > 0L }
+            val result = recorder.finish { headroom -> recorder.storageLimitMessage(0L, limits, headroomBytes = headroom) != null }
+            assertTrue(recorder.file.length() > limits.sessionLimitBytes)
+            assertEquals(STORAGE_LIMIT_PASSED_VIDEO_MESSAGE, result.message)
+            assertEquals(recorder.file, result.video)
         } finally {
             recorder.finish()
         }

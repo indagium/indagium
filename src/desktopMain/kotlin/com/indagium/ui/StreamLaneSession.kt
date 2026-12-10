@@ -166,7 +166,14 @@ internal class StreamLaneSession(
 
     override val supportedKeys: List<String> = abilities.keys
 
-    override val streamGuidance = StreamLaneGuidance(target.kind, target.label(), abilities.screenSource, abilities.capabilities, abilities.keys)
+    /**
+     * What the agent is told about this target, as it is now: once the live video its screen came from has ended, it has no screen (the
+     * system prompt of the next agent segment says so, and the take_screenshot tool is no longer offered, see StepSequence.tools).
+     */
+    override val streamGuidance: StreamLaneGuidance
+        get() = StreamLaneGuidance(
+            target.kind, target.label(), abilities.screenSource.takeUnless { videoScreenEnded }, capabilities, abilities.keys,
+        )
 
     override val logSource: LaneLogSource get() = capture.logSource
 

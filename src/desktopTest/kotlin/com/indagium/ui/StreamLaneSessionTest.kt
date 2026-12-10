@@ -249,6 +249,10 @@ class StreamLaneSessionTest {
             // Its last frame is the screen as it was then: the lane no longer offers a screen, and says why.
             assertFalse(LaneCapability.SCREEN in session.capabilities)
             assertEquals(STREAM_VIDEO_ENDED_MESSAGE, session.missingReason(LaneCapability.SCREEN))
+            // What the next agent segment is told follows it: no screen, so no live-video screenshot guidance.
+            val guidance = assertNotNull(session.streamGuidance)
+            assertEquals(null, guidance.screenSource)
+            assertFalse(LaneCapability.SCREEN in guidance.capabilities)
             runBlocking { session.close() }
         } finally {
             state.close()

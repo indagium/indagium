@@ -19,7 +19,9 @@ import com.indagium.testing.model.TestScript
 import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.label
 import com.indagium.testing.model.targetKey
+import com.indagium.testing.run.ApprovedStreamScripts
 import com.indagium.testing.run.rerunConfig
+import com.indagium.testing.run.rerunFailedCasesConfig
 import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.run.streamTargetCatalog
 import com.indagium.testing.script.ScriptArgsResult
@@ -36,9 +38,6 @@ import com.indagium.ui.ExternalActionDetails
 private const val MAX_SCRIPTS_SHOWN = 12
 private const val MAX_SCRIPT_COMMAND_CHARS = 300
 private const val MAX_CASE_NAMES_SHOWN = 12
-private const val CARD_SNAPSHOT_TRIES = 3
-internal const val SCRIPTS_CHANGED_WHILE_DESCRIBED =
-    "The capture scripts kept changing while the approval was prepared; nothing was started. Try again once they are saved."
 internal const val DECLINED_RUN_MESSAGE = "The user declined to start this test run, or did not answer in time; nothing was started."
 private const val DECLINED_LANE_SCRIPT_MESSAGE = "The user declined to run this script, or did not answer in time; nothing was run."
 private const val DECLINED_LANE_RESET_MESSAGE = "The user declined to reset the target, or did not answer in time; nothing was run."
@@ -130,10 +129,11 @@ internal fun judgeLine(
     judgeMode: String,
     judgeModel: String? = null,
     judgeReasoningEffort: String? = null,
+    settings: AppSettings = appState.settings,
 ): String? {
     val mode = JudgeMode.parse(judgeMode) ?: return null
     if (mode == JudgeMode.OFF || judgeProfileId.isNullOrBlank()) return null
-    val name = appState.settings.aiProviderProfiles.firstOrNull { it.id == judgeProfileId }?.displayName ?: judgeProfileId
+    val name = settings.aiProviderProfiles.firstOrNull { it.id == judgeProfileId }?.displayName ?: judgeProfileId
     val overrides = overrideText(judgeModel, judgeReasoningEffort).let { if (it.isEmpty()) "" else " · $it" }
     return "AI profile $name$overrides (${mode.label.lowercase()})"
 }
@@ -141,20 +141,26 @@ internal fun judgeLine(
 internal fun laneLine(appState: AppState, profileId: String, serial: String, model: String? = null, reasoningEffort: String? = null): String =
     laneLine(appState, profileId, LaneTarget.AndroidDevice(serial), model, reasoningEffort)
 
-internal fun laneLine(appState: AppState, profileId: String, target: LaneTarget, model: String? = null, reasoningEffort: String? = null): String {
-    val profileName = appState.settings.aiProviderProfiles.firstOrNull { it.id == profileId }?.displayName ?: profileId
+internal fun laneLine(
+    appState: AppState,
+    profileId: String,
+    target: LaneTarget,
+    model: String? = null,
+    reasoningEffort: String? = null,
+    settings: AppSettings = appState.settings,
+): String {
+    val profileName = settings.aiProviderProfiles.firstOrNull { it.id == profileId }?.displayName ?: profileId
     val overrides = overrideText(model, reasoningEffort).let { if (it.isEmpty()) "" else " · $it" }
     val driver = if (profileId.equals(EXTERNAL_LANE_PROFILE_ID, ignoreCase = true)) "driven by you over MCP" else "AI profile $profileName$overrides"
     val where = when (target) {
         is LaneTarget.AndroidDevice -> "device ${target.serial.ifBlank { "(no device)" }}"
-        is LaneTarget.Stream -> "target ${target.label()}${streamScriptsText(appState, target)}"
+        is LaneTarget.Stream -> "target ${target.label()}${streamScriptsText(settings, target)}"
     }
     return "$where — $driver"
 }
 
 /** " (video script V, control script C)" of a stream lane by the saved configurations' names; "(no video script, no control script)" when it has none. */
-private fun streamScriptsText(appState: AppState, target: LaneTarget.Stream): String {
-    val settings = appState.settings
+private fun streamScriptsText(settings: AppSettings, target: LaneTarget.Stream): String {
     val video = target.videoConfigurationId?.let { id -> "video script " + (settings.scriptVideoConfigurations.firstOrNull { it.id == id }?.name ?: id) }
     val control = target.controlConfigurationId?.let { id ->
         "control script " + (settings.scriptControlConfigurations.firstOrNull { it.id == id }?.name ?: id)
@@ -162,12 +168,17 @@ private fun streamScriptsText(appState: AppState, target: LaneTarget.Stream): St
     return " (${video ?: "no video script"}, ${control ?: "no control script"})"
 }
 
-internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
+internal fun describeRunSuiteCall(
+    appState: AppState,
+    arguments: Map<String, Any?>,
+    clientName: String,
+    settings: AppSettings = appState.settings,
+): ExternalActionDetails? {
     val library = appState.testLibrary
     val suite = (arguments["suiteId"] as? String)?.let(library::suite) ?: return null
     val laneItems = (arguments["lanes"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
     if (laneItems.isEmpty()) return null
-    val streamTargets = streamTargetCatalog(appState.settings, appState::logFormatProfile)
+    val streamTargets = streamTargetCatalog(settings, appState::logFormatProfile)
     // The same parsing the tool does, so the dialog names the target the run would drive; a lane the tool would refuse shows what was asked.
     val targets = laneItems.mapIndexed { index, item ->
         runCatching {
@@ -176,7 +187,7 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
         }.getOrNull() ?: LaneTarget.AndroidDevice((item["deviceSerial"] as? String).orEmpty())
     }
     val laneLines = laneItems.zip(targets) { item, target ->
-        laneLine(appState, (item["profileId"] as? String).orEmpty(), target, item["model"] as? String, item["reasoningEffort"] as? String)
+        laneLine(appState, (item["profileId"] as? String).orEmpty(), target, item["model"] as? String, item["reasoningEffort"] as? String, settings)
     }
     val chosen = (arguments["caseIds"] as? List<*>)?.filterIsInstance<String>()
     val caseNames = suite.cases.filter { chosen == null || it.id in chosen }.map { it.name }
@@ -184,9 +195,9 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
     val shownCases = caseNames.take(MAX_CASE_NAMES_SHOWN).joinToString(", ") + if (caseNames.size > MAX_CASE_NAMES_SHOWN) ", …" else ""
     val judge = judgeLine(
         appState, arguments["judgeProfileId"] as? String, (arguments["judgeMode"] as? String).orEmpty(),
-        arguments["judgeModel"] as? String, arguments["judgeReasoningEffort"] as? String,
+        arguments["judgeModel"] as? String, arguments["judgeReasoningEffort"] as? String, settings,
     )
-    val capture = runCatching { parseRunCapture(arguments["capture"], appState.settings.captureSettings) }.getOrNull()
+    val capture = runCatching { parseRunCapture(arguments["capture"], settings.captureSettings) }.getOrNull()
     val recording = recordingFields(capture, targets, arguments["openLaneTabs"] as? Boolean ?: true)
     return ExternalActionDetails(
         title = "Start a test run?",
@@ -198,32 +209,40 @@ internal fun describeRunSuiteCall(appState: AppState, arguments: Map<String, Any
             "Repeat" to ((arguments["repeat"] as? Number)?.toInt() ?: 1).toString(),
             judge?.let { "Judge" to it },
         ) + recording + listOf(
-            "Scripts that may run" to scriptLines(library, suite, streamCaptureScriptLines(appState.settings, targets)),
+            "Scripts that may run" to scriptLines(library, suite, streamCaptureScriptLines(settings, targets)),
         ),
         allowLabel = "Start run",
         declinedMessage = DECLINED_RUN_MESSAGE,
     )
 }
 
-/** An approval card ([details], null when the call would be refused anyway) and the capture-script fingerprints of the settings it showed. */
-internal class FingerprintedCard(val details: ExternalActionDetails?, val fingerprints: Map<String, String>)
+/**
+ * The approval card of a run-starting call ([details], null when the tool would refuse the call anyway), the capture-script
+ * [fingerprints] of the settings it was built from, and the run it showed ([config], for a re-run; a new run's is read from the call).
+ */
+internal class RunStartCard(val details: ExternalActionDetails?, val fingerprints: Map<String, String>, val config: RunConfig? = null) {
+    /**
+     * What the start is bound to: the scripts and the run the card showed. With no card, no run may start at all: a call that was
+     * refused while the card was prepared (a re-run with no failed case yet) must not start one that became possible meanwhile.
+     */
+    fun approval(): ApprovedStreamScripts = ApprovedStreamScripts(fingerprints, config, startRefused = details == null)
+}
 
 /**
- * Describes a call with [describe] and fingerprints the capture scripts of the same [settings]: the fingerprints are taken before and
- * after, and the card is described again when a script changed meanwhile (describing a re-run reads the run from disk first, so an edit
- * can land in between). The run is then bound to the scripts its card showed, never to ones read a moment earlier. Null when they kept
- * changing.
+ * Describes a run-starting call ([RUN_STARTING_MCP_TOOLS]) from ONE settings snapshot: the card names the scripts of the same settings
+ * its fingerprints are taken from, so the run is bound to exactly what the card showed (an edit afterwards refuses the start).
  */
-internal suspend fun describeWithStableScripts(
-    settings: () -> AppSettings,
-    describe: suspend () -> ExternalActionDetails?,
-): FingerprintedCard? {
-    repeat(CARD_SNAPSHOT_TRIES) {
-        val before = streamScriptFingerprints(settings())
-        val details = describe()
-        if (streamScriptFingerprints(settings()) == before) return FingerprintedCard(details, before)
+internal suspend fun describeRunStartCall(appState: AppState, toolName: String, arguments: Map<String, Any?>, clientName: String): RunStartCard {
+    val settings = appState.settings
+    val fingerprints = streamScriptFingerprints(settings)
+    return when (toolName) {
+        "run_test_suite" -> RunStartCard(describeRunSuiteCall(appState, arguments, clientName, settings), fingerprints)
+        "rerun_test_step" -> describeRerunStepCall(appState, arguments, clientName, settings)
+            .let { RunStartCard(it?.first, fingerprints, it?.second) }
+        "rerun_failed_test_cases" -> describeRerunFailedCall(appState, arguments, clientName, settings)
+            .let { RunStartCard(it?.first, fingerprints, it?.second) }
+        else -> RunStartCard(null, fingerprints)
     }
-    return null
 }
 
 /** The case, step and lane of a re-run an external client asks for, as far as the library still has them. */
@@ -242,8 +261,16 @@ private suspend fun rerunTarget(appState: AppState, arguments: Map<String, Any?>
     return if (stepNumber == 0) null else RerunTarget(config, suite, case, stepNumber)
 }
 
-/** What the user is asked before an external client may re-run a step: a new run of one case, on the lane's device. Null when it would be refused anyway. */
-internal suspend fun describeRerunStepCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
+/**
+ * What the user is asked before an external client may re-run a step (a new run of one case, on the lane's device), with the run it
+ * starts. Null when it would be refused anyway.
+ */
+internal suspend fun describeRerunStepCall(
+    appState: AppState,
+    arguments: Map<String, Any?>,
+    clientName: String,
+    settings: AppSettings = appState.settings,
+): Pair<ExternalActionDetails, RunConfig>? {
     val target = rerunTarget(appState, arguments) ?: return null
     val (config, suite, case) = target
     val stepNumber = target.stepNumber
@@ -255,14 +282,47 @@ internal suspend fun describeRerunStepCall(appState: AppState, arguments: Map<St
         fields = listOfNotNull(
             "Suite" to suite.name,
             "Case" to "${case.name} (steps 1–$stepNumber of ${case.steps.size})",
-            "Lane" to laneLine(appState, lane.profileId ?: EXTERNAL_LANE_PROFILE_ID, lane.target, lane.model, lane.reasoningEffort),
-            judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort)?.let { "Judge" to it },
+            "Lane" to laneLine(appState, lane.profileId ?: EXTERNAL_LANE_PROFILE_ID, lane.target, lane.model, lane.reasoningEffort, settings),
+            judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort, settings)?.let { "Judge" to it },
         ) + recordingFields(config.capture, config.lanes.map { it.target }, config.openLaneTabs) + listOf(
-            "Scripts that may run" to scriptLines(appState.testLibrary, suite, streamCaptureScriptLines(appState.settings, config.lanes.map { it.target })),
+            "Scripts that may run" to scriptLines(appState.testLibrary, suite, streamCaptureScriptLines(settings, config.lanes.map { it.target })),
         ),
         allowLabel = "Start run",
         declinedMessage = DECLINED_RUN_MESSAGE,
-    )
+    ) to config
+}
+
+/** What the user is asked before an external client may re-run a run's failed cases, with the run it starts. Null when it would be refused anyway. */
+internal suspend fun describeRerunFailedCall(
+    appState: AppState,
+    arguments: Map<String, Any?>,
+    clientName: String,
+    settings: AppSettings = appState.settings,
+): Pair<ExternalActionDetails, RunConfig>? {
+    val runId = arguments["runId"] as? String ?: return null
+    val run = appState.testRunCoordinator.loadRun(runId) ?: return null
+    val config = rerunFailedCasesConfig(run).getOrNull() ?: return null
+    val suite = appState.testLibrary.suite(config.suiteId) ?: return null
+    val selected = config.caseIds.orEmpty()
+    if (selected.isEmpty() || selected.any { id -> suite.cases.none { it.id == id } }) return null
+    return ExternalActionDetails(
+        title = "Re-run failed cases?",
+        summary =
+            "$clientName wants to run ${selected.size} case(s) that failed, blocked, or errored in ${suite.name}. " +
+                "It drives the configured devices and may run scripts.",
+        fields = listOfNotNull(
+            "Cases" to suite.cases.filter { it.id in selected }.joinToString(", ") { it.name },
+            "Lanes" to config.lanes.joinToString("\n") {
+                laneLine(appState, it.profileId ?: EXTERNAL_LANE_PROFILE_ID, it.target, it.model, it.reasoningEffort, settings)
+            },
+            "Repeat" to config.repeat.toString(),
+            judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort, settings)?.let { "Judge" to it },
+        ) + recordingFields(config.capture, config.lanes.map { it.target }, config.openLaneTabs) + listOf(
+            "Scripts that may run" to scriptLines(appState.testLibrary, suite, streamCaptureScriptLines(settings, config.lanes.map { it.target })),
+        ),
+        allowLabel = "Start run",
+        declinedMessage = DECLINED_RUN_MESSAGE,
+    ) to config
 }
 
 /**

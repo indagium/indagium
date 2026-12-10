@@ -411,8 +411,101 @@ class FfmpegCaptureVideoExporterTest {
                 }
                 assertEquals(packets, frames, "every packet of the cut decodes (covering=$covering, end=$endMs, $clip)")
                 assertTrue(lastUs / 1_000 + 100 >= clip.coveredEndMs - clip.actualStartMs, "the clip shows video to its covered end: $clip, last $lastUs")
+                if (!covering) {
+                    // An ordinary cut keeps a B-frame's reference frame only when it is shown inside the window too.
+                    assertTrue(lastUs / 1_000 + 100 <= endMs, "an ordinary cut shows nothing after its requested end: end $endMs, last $lastUs, $clip")
+                    assertTrue(clip.coveredEndMs <= endMs, "an ordinary cut never claims video past its end: $clip")
+                }
             }
         }
+    }
+
+    @Test
+    fun aCutOfH264WhoseReferencePacketsCarryNoDecodeTimeStillDecodesEveryPacket() {
+        // libx264 with B-frames in Matroska: the demuxer gives the first reference packets (the one shown after the B-frames decoded
+        // behind it) no DTS, so a decode-order bound taken from decode times would drop a reference frame a kept B-frame needs.
+        val source = tempFile("h264-bframes", ".mkv")
+        source.writeBytes(javaClass.getResourceAsStream("/video/h264-bframes-no-dts.mkv")!!.readBytes())
+        for (covering in listOf(false, true)) {
+            for (endMs in 150L..1_550L step 100L) {
+                val destination = tempFile("h264-cut", ".mkv")
+                val exporter = FfmpegCaptureVideoExporter()
+                val clip = if (covering) {
+                    exporter.exportCovering(source, destination, 0, endMs, final = true)
+                } else {
+                    exporter.export(source, destination, 0, endMs)
+                }
+                val packets = FFmpegFrameGrabber(destination).use { grabber ->
+                    grabber.start()
+                    generateSequence { grabber.grabPacket() }.count { it.stream_index() == grabber.videoStream }
+                }
+                var frames = 0
+                var lastUs = -1L
+                FFmpegFrameGrabber(destination).use { grabber ->
+                    grabber.start()
+                    while (true) {
+                        val frame = grabber.grabImage() ?: break
+                        frames++
+                        lastUs = maxOf(lastUs, frame.timestamp)
+                    }
+                }
+                assertEquals(packets, frames, "every packet of the cut decodes (covering=$covering, end=$endMs, $clip)")
+                if (covering) {
+                    assertTrue(lastUs / 1_000 + 100 >= endMs, "a covering cut shows the frame on screen at its end: end $endMs, last $lastUs")
+                } else {
+                    assertTrue(lastUs / 1_000 + 100 <= endMs, "an ordinary cut shows nothing after its end: end $endMs, last $lastUs")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aCoveringCutHoldsAFrameUntilTheNextOneInAVariableFrameRateGap() {
+        // Frames every 100 ms up to 1 900, each packet 100 ms long; the screen then did not change until 3 500, the next frame written.
+        val source = variableFrameRateCapture(lastBeforeGapMs = 1_900, nextAfterGapMs = 3_500)
+        val destination = tempFile("vfr-gap", ".mkv")
+
+        val clip = FfmpegCaptureVideoExporter().exportCovering(source, destination, 0, 2_600, final = true)
+
+        assertTrue(clip.coveredEndMs >= 2_600, "the frame shown from 1 900 is still on screen at the window's end: $clip")
+        FFmpegFrameGrabber(destination).use { grabber ->
+            grabber.start()
+            assertTrue(grabber.lengthInTime / 1_000 >= 2_600, "the clip holds that frame up to the end it reports: ${grabber.lengthInTime} us, $clip")
+        }
+    }
+
+    @Test
+    fun aLiveCoveringCutHoldsTheFrameStillOnScreenToTheRequestedEnd() {
+        // A live variable-frame-rate recording: frames every 100 ms up to 1 900, and nothing written since (the screen has not changed).
+        val source = variableFrameRateCapture(lastBeforeGapMs = 1_900, nextAfterGapMs = Long.MIN_VALUE)
+
+        val live = FfmpegCaptureVideoExporter().exportCovering(source, tempFile("vfr-live", ".mkv"), 0, 2_600, final = false)
+        assertTrue(live.coveredEndMs >= 2_600, "the frame shown from 1 900 is still on screen while it records: $live")
+        // A stopped recording has nothing after its last frame: that frame ends where its packet says.
+        val stopped = FfmpegCaptureVideoExporter().exportCovering(source, tempFile("vfr-stopped", ".mkv"), 0, 2_600, final = true)
+        assertEquals(2_000L, stopped.coveredEndMs)
+    }
+
+    /** [syntheticCapture]'s sparse-keyframe frames up to [lastBeforeGapMs] and the one at [nextAfterGapMs], with their nominal durations. */
+    private fun variableFrameRateCapture(lastBeforeGapMs: Long, nextAfterGapMs: Long): File {
+        val base = syntheticCapture(gopSize = TEST_FRAME_COUNT, sparseKeyframes = true, withAudio = false)
+        val output = tempFile("vfr-source", ".mkv")
+        FFmpegFrameGrabber(base).use { grabber ->
+            grabber.start()
+            FFmpegFrameRecorder(output, grabber.imageWidth, grabber.imageHeight, 0).use { recorder ->
+                recorder.format = "matroska"
+                recorder.videoCodec = grabber.videoCodec
+                recorder.start(grabber.formatContext)
+                val timeBase = grabber.formatContext.streams(grabber.videoStream).time_base()
+
+                fun ticks(ms: Long) = ms * timeBase.den() / (1_000L * timeBase.num())
+                while (true) {
+                    val packet = grabber.grabPacket() ?: break
+                    if (packet.pts() <= ticks(lastBeforeGapMs) || packet.pts() == ticks(nextAfterGapMs)) recorder.recordPacket(packet)
+                }
+            }
+        }
+        return output
     }
 
     @Test

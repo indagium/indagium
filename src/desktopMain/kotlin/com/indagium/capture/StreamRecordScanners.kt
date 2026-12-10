@@ -237,24 +237,25 @@ private const val UTF8_BOM_TEXT = "\uFEFF"
  * non-whitespace byte opens a root array, are not valid JSON after a byte slice, so they are saved whole. Reads
  * at most 64 KiB.
  */
-fun streamCutSupport(profile: LogFormatProfile, recording: File): StreamCutSupport = when (profile.engine) {
+fun streamCutSupport(profile: LogFormatProfile, recording: File, limitBytes: Long = recording.length()): StreamCutSupport = when (profile.engine) {
     LogFormatEngine.METADATA_JSON -> StreamCutSupport.ALL_ONLY
-    LogFormatEngine.JSON_LINES -> if (opensRootArray(recording)) StreamCutSupport.ALL_ONLY else StreamCutSupport.PARTIAL
+    LogFormatEngine.JSON_LINES -> if (opensRootArray(recording, limitBytes)) StreamCutSupport.ALL_ONLY else StreamCutSupport.PARTIAL
     else -> StreamCutSupport.PARTIAL
 }
 
-private fun opensRootArray(recording: File): Boolean = jsonFirstByte(recording) == '['.code.toByte()
+private fun opensRootArray(recording: File, limitBytes: Long): Boolean = jsonFirstByte(recording, limitBytes) == '['.code.toByte()
 
 /**
- * True when [recording]'s JSON shape is known: a byte that is not whitespace (or a BOM) has been written in the part [streamCutSupport]
- * reads, or that part is full. Before, a JSON Lines recording may still turn out to be one root array, which is only saved whole.
+ * True when [recording]'s JSON shape is known from its first [limitBytes]: a byte that is not whitespace (or a BOM) has been written in
+ * the part [streamCutSupport] reads, or that part is full. Before, a JSON Lines recording may still turn out to be one root array, which
+ * is only saved whole.
  */
-internal fun jsonShapeKnown(recording: File): Boolean =
-    recording.isFile && (jsonFirstByte(recording) != null || recording.length() >= JSON_SNIFF_BYTES)
+internal fun jsonShapeKnown(recording: File, limitBytes: Long = recording.length()): Boolean =
+    recording.isFile && (jsonFirstByte(recording, limitBytes) != null || limitBytes >= JSON_SNIFF_BYTES)
 
-private fun jsonFirstByte(recording: File): Byte? {
+private fun jsonFirstByte(recording: File, limitBytes: Long): Byte? {
     if (!recording.isFile) return null
-    val head = recording.inputStream().use { it.readNBytes(JSON_SNIFF_BYTES) }
+    val head = recording.inputStream().use { it.readNBytes(limitBytes.coerceIn(0L, JSON_SNIFF_BYTES.toLong()).toInt()) }
     val bomSize = if (head.size >= UTF8_BOM.size && head.copyOf(UTF8_BOM.size).contentEquals(UTF8_BOM)) UTF8_BOM.size else 0
     return (bomSize until head.size).firstOrNull { head[it] !in JSON_WHITESPACE }?.let { head[it] }
 }

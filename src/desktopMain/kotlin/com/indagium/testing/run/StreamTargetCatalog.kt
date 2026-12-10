@@ -11,6 +11,7 @@ import com.indagium.model.LogFormatProfile
 import com.indagium.testing.device.StreamLaneLogKind
 import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.model.LaneTarget
+import com.indagium.testing.model.RunConfig
 import com.indagium.testing.model.StreamTargetKind
 import java.security.MessageDigest
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -154,14 +155,33 @@ internal fun streamLaneScriptKeys(target: LaneTarget.Stream): List<String> = bui
 }
 
 /**
- * The capture-script fingerprints taken before the user was shown an approval card for a run start (an external MCP client's
- * run_test_suite, rerun_test_step or rerun_failed_test_cases). [TestRunCoordinator.start] reads it from the coroutine context and refuses
- * a run whose lanes would launch a script changed since, so a launcher edit while the card waits never runs a command the card did not
- * show.
+ * What the user was shown on the approval card of a run start (an external MCP client's run_test_suite, rerun_test_step or
+ * rerun_failed_test_cases): the capture-script [fingerprints] of the settings the card was built from and, for a re-run, the run it
+ * showed ([config]). [TestRunCoordinator.start] reads it from the coroutine context and refuses a run whose lanes would launch a script
+ * changed since, a run other than [config], and any run at all when [startRefused] (no card was shown, because the call would have been
+ * refused then), so nothing starts that the card did not show.
  */
-internal class ApprovedStreamScripts(val fingerprints: Map<String, String>) : AbstractCoroutineContextElement(Key) {
+internal class ApprovedStreamScripts(
+    val fingerprints: Map<String, String>,
+    val config: RunConfig? = null,
+    val startRefused: Boolean = false,
+) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ApprovedStreamScripts>
+
+    /** Why [started] may not start under this approval, or null when the card showed it. Lane ids are new on every re-run, so they are not compared. */
+    fun refusal(started: RunConfig): String? = when {
+        startRefused -> RUN_NOT_SHOWN_FOR_APPROVAL
+        config != null && config.withoutLaneIds() != started.withoutLaneIds() -> RUN_CHANGED_SINCE_APPROVAL
+        else -> null
+    }
 }
+
+private fun RunConfig.withoutLaneIds(): RunConfig = copy(lanes = lanes.map { it.copy(id = "") })
+
+internal const val RUN_NOT_SHOWN_FOR_APPROVAL =
+    "This run could not be started when the approval was prepared, so it was never shown for approval and nothing was started. Ask again."
+internal const val RUN_CHANGED_SINCE_APPROVAL =
+    "The run changed while the approval was waiting (for example, more cases failed), so nothing was started. Ask again to see the new run."
 
 /** Why a run on [targets] may not start with the scripts [current] holds when [approved] were shown, or null when every one is unchanged. */
 internal fun changedSinceApproval(targets: List<LaneTarget>, approved: Map<String, String>, current: Map<String, String>): String? {

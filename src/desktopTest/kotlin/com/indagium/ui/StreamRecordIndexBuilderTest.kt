@@ -188,6 +188,28 @@ class StreamRecordIndexBuilderTest {
         assertEquals(StreamCutSupport.ALL_ONLY, streamRecordingCutSupport(json, blank, live = true))
     }
 
+    @Test
+    fun theCutChoicesAndWhetherTheyAreSettledDescribeTheSameBytesOfAGrowingRecording() {
+        // The popover samples the length once: the root array written after that sample must change neither answer, or a cut choice read
+        // before it would be kept as settled by a look made after it.
+        val json = LogFormatProfile(id = "prefix-json", name = "JSON", engine = LogFormatEngine.JSON_LINES)
+        val growing = File(files.root, "growing.json").apply { writeText("  \n[{\"message\":\"a\"}") }
+        val sampled = 3L
+        assertTrue(streamCutSupportProvisional(json, growing, live = true, limitBytes = sampled))
+        assertEquals(StreamCutSupport.PARTIAL, streamRecordingCutSupport(json, growing, live = true, limitBytes = sampled))
+        val csv = LogFormatProfile(
+            id = "prefix-csv", name = "CSV", engine = LogFormatEngine.CSV, hasHeader = true,
+            fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+        )
+        val csvGrowing = File(files.root, "growing.csv").apply { writeText("\ntime,message\n1,first\n") }
+        assertTrue(streamCutSupportProvisional(csv, csvGrowing, live = true, limitBytes = 1L), "no header in the sampled byte yet")
+        assertFalse(streamCutSupportProvisional(csv, csvGrowing, live = true, limitBytes = csvGrowing.length()))
+        // DLT: too few sampled bytes to tell, however many there are by now.
+        val dltGrowing = File(files.root, "growing.dlt").apply { writeBytes(ByteArray(4_096) { 0x41 }) }
+        assertTrue(streamCutSupportProvisional(dlt, dltGrowing, live = true, limitBytes = 2L))
+        assertEquals(StreamCutSupport.PARTIAL, streamRecordingCutSupport(dlt, dltGrowing, live = true, limitBytes = 2L))
+    }
+
     private fun row(id: Int, startLine: Long, endLine: Long = startLine) = LogEntry(
         id, "", LogLevel.I, "T", "row $id", recordMetadata = LogRecordMetadata(sourceStartLine = startLine, sourceEndLine = endLine),
     )

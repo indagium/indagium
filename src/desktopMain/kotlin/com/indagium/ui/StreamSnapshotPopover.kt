@@ -89,18 +89,34 @@ internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnap
     val profile = state.pinnedLogFormatProfile(tab.id) ?: logFormatProfileFromJson(manifest.profileJson) ?: return null
     val live = tab.tailing && state.manualCaptureTabId == tab.id
     val video = manifest.videoFileName?.takeIf { File(it).name == it }?.let { File(recording.absoluteFile.parentFile, it) }
+    // One sampled length for every answer about a growing recording: the cut choices and whether they are settled must describe the
+    // same bytes, or a choice read before the header (or the JSON shape) arrived could be kept as settled by a look made after it.
+    val length = if (recording.isFile) recording.length() else 0L
+    val headerLines = if (streamHasHeader(profile)) streamHeaderLines(profile, recording, length, includeUnterminatedLastLine = !live) else 0
     return StreamSnapshotOptions(
         manifest = manifest,
         live = live,
-        cutSupport = streamRecordingCutSupport(profile, recording, live),
+        cutSupport = streamRecordingCutSupport(profile, recording, live, length),
         videoAvailable = video != null && video.isFile && video.length() > 0 && manifest.videoStartEpochMs != null,
         videoIsMp4 = video?.extension.equals("mp4", ignoreCase = true),
         videoPossible = video != null,
         dlt = profile.engine == LogFormatEngine.DLT,
         endEpochMs = if (live) null else manifest.endedEpochMs ?: recording.lastModified(),
-        provisional = streamCutSupportProvisional(profile, recording, live),
-        firstRecordLine = if (streamHasHeader(profile)) (streamHeaderLines(profile, recording, includeUnterminatedLastLine = !live) ?: 0) + 1L else 1L,
+        provisional = streamCutSupportProvisional(profile, recording, live, length),
+        firstRecordLine = (headerLines ?: 0) + 1L,
     )
+}
+
+/**
+ * Whether the popover can stop reading the options again: they no longer change while it is open. Not yet while the cut choices are
+ * [StreamSnapshotOptions.provisional], while a live recording's manifest cannot be read yet ([loaded] null; its choices are not known
+ * either), and while a live recording's video is still to come (its script names the file at its start, then writes it and its start
+ * time), so Include video becomes available as soon as the video does.
+ */
+internal fun streamSnapshotOptionsSettled(loaded: StreamSnapshotOptions?, tailing: Boolean): Boolean = when {
+    loaded == null -> !tailing
+    loaded.provisional -> false
+    else -> !(loaded.live && loaded.videoPossible && !loaded.videoAvailable)
 }
 
 /** Whether "Current selection" can be saved, and if not, why. */
@@ -197,8 +213,7 @@ internal fun StreamSnapshotPopover(
         while (true) {
             val loaded = withContext(Dispatchers.IO) { loadStreamSnapshotOptions(state, tab) }
             value = loaded
-            // A live recording whose manifest cannot be read yet is read again too: its choices are not known yet either.
-            if (if (loaded == null) !tab.tailing else !loaded.provisional) break
+            if (streamSnapshotOptionsSettled(loaded, tab.tailing)) break
             delay(PROVISIONAL_OPTIONS_POLL_MS)
         }
     }

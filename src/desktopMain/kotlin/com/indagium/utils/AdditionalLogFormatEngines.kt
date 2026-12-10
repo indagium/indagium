@@ -473,6 +473,9 @@ private fun parseCriLine(raw: String): CriRow? {
 
 private fun parseCriLineForDetection(raw: String): Boolean = parseCriLine(raw) != null
 
+/** The stream (`stdout`/`stderr`) of a CRI line and whether it is a partial fragment (`P`, its record goes on); null for any other line. */
+internal fun criLineStreamAndPartial(raw: String): Pair<String, Boolean>? = parseCriLine(raw)?.let { it.stream to (it.tag == CRI_PARTIAL_TAG) }
+
 private fun parseLogfmtFields(raw: String): Map<String, String>? {
     val result = linkedMapOf<String, String>()
     var index = 0

@@ -66,11 +66,23 @@ internal class RawScreen(val bytes: ByteArray, val source: String, val lagMs: In
 /** A screen read made ready for an agent: the bounded JPEG it is shown and the original [raw] image. */
 internal class StreamScreenImage(val raw: RawScreen, val image: BoundedDeviceScreenImage)
 
-/** The size of the image the AI was last given for a tab, and of the picture it was made from. */
-private class ShownScreen(val imageWidth: Int, val imageHeight: Int, val sourceWidth: Int, val sourceHeight: Int)
+/**
+ * The size of the image the AI was last given for a tab, and of the picture it was made from. [fromVideo]: a frame of the live video,
+ * whose pixels map to the screen only while that video runs.
+ */
+private class ShownScreen(val imageWidth: Int, val imageHeight: Int, val sourceWidth: Int, val sourceHeight: Int, val fromVideo: Boolean = false)
+
+/** Why a tap or swipe in the pixels of a live-video frame is refused once that video ended. */
+internal fun streamShownVideoEndedMessage(width: Int?, height: Int?): String =
+    "The live video ended after the screenshot these coordinates are pixels of, so they no longer map to the screen. Coordinates are " +
+        "now pixels of the control script's own screen" + (if (width != null && height != null) " ($width×$height)" else "") +
+        ": send the action again in those."
 
 internal class StreamTabControl(private val state: AppState) {
     private val shown = ConcurrentHashMap<String, ShownScreen>()
+
+    /** Test seam: reads a live-video frame in place of the decoder (a test's video may end while it reads). Null in production. */
+    @Volatile internal var liveFrameReader: ((tabId: String, file: File) -> ByteArray)? = null
 
     /** Forgets what the AI was last shown for [tabId]: its capture is over. */
     fun forget(tabId: String) {
@@ -131,14 +143,17 @@ internal class StreamTabControl(private val state: AppState) {
         // After the video script exited the last frame is the screen as it was then, not now: never passed off as the live screen.
         if (state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED) error(STREAM_VIDEO_ENDED_MESSAGE)
         val file = liveVideoFile(tabId) ?: error(STREAM_NO_SCREEN_MESSAGE)
-        return RawScreen(liveVideoFrame(tabId, file), STREAM_FRAME_SOURCE_VIDEO, STREAM_VIDEO_LAG_MS)
+        val frame = liveFrameReader?.invoke(tabId, file) ?: liveVideoFrame(tabId, file)
+        // The video may have ended while this waited for its frame: that frame is then the screen as it was, never passed off as now.
+        if (liveVideoFile(tabId) != file) error(STREAM_VIDEO_ENDED_MESSAGE)
+        return RawScreen(frame, STREAM_FRAME_SOURCE_VIDEO, STREAM_VIDEO_LAG_MS)
     }
 
     /** Reads the screen, bounds it for an agent and remembers its size: later coordinates are pixels of this image. */
     fun readScreen(tabId: String): StreamScreenImage {
         val raw = readRawScreen(tabId)
         val image = encodeBoundedDeviceScreen(raw.bytes)
-        shown[tabId] = ShownScreen(image.width, image.height, image.sourceWidth, image.sourceHeight)
+        shown[tabId] = ShownScreen(image.width, image.height, image.sourceWidth, image.sourceHeight, fromVideo = raw.source == STREAM_FRAME_SOURCE_VIDEO)
         return StreamScreenImage(raw, image)
     }
 
@@ -187,9 +202,18 @@ internal class StreamTabControl(private val state: AppState) {
         perform(tabId, ScriptControlAction.TEXT) { it.text(text) }
     }
 
-    /** The image coordinates are pixels of; with no screen to read (its video script exited), the control script's own screen. */
+    /**
+     * The image coordinates are pixels of; with no screen to read (its video script exited), the control script's own screen. A frame of
+     * a live video that has ended since is refused once, with what the coordinates are from then on: an agent that still means that
+     * frame's pixels must not have them taken as the control script's, nor one told it has no screen the other way round.
+     */
     private fun requireShown(tabId: String): ShownScreen {
-        shown[tabId]?.let { return it }
+        shown[tabId]?.let { last ->
+            if (!last.fromVideo || liveVideoFile(tabId) != null) return last
+            shown.remove(tabId, last)
+            val capabilities = state.liveStreamControl(tabId)?.capabilities
+            error(streamShownVideoEndedMessage(capabilities?.screenWidth, capabilities?.screenHeight))
+        }
         if (!hasLiveScreen(tabId) && requireControl(tabId).canTouch) {
             assumeControlScreen(tabId)
             return shown.getValue(tabId)

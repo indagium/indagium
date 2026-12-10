@@ -848,12 +848,23 @@ transport (`ScriptLogCapture.record` / `DltTcpCapture.record`, `otherBytes`) cou
 through `StreamCapturePlan.otherStorageBytes`, and the video monitor counts the log and its receipts
 (`ScriptVideoCapture.storageLimitMessage(otherBytes, …, headroomBytes)`). The script writes the video itself, so the monitor (every
 500 ms) stops the capture a look early: it adds what the video wrote since the last look, to the session cap and to the free-space
-reserve alike. At Stop, `ScriptVideoCapture.finish(overLimit)` asks the same check while the script finalizes its file (the final flush
-counts) and stops a script that writes past it: the file is kept with "the video may be incomplete" (`STORAGE_LIMIT_VIDEO_MESSAGE`; an
+reserve alike. At Stop, `ScriptVideoCapture.finish(overLimit)` asks the same check every 100 ms while the script finalizes its file
+(the final flush counts), with the largest growth seen between two looks as headroom, and stops a script a look before it would
+write past it: the file is kept with "the video may be incomplete" (`STORAGE_LIMIT_VIDEO_MESSAGE`; an
 MP4 stopped there may lack its index), or, when it wrote nothing, the tab and manifest get no video (`STORAGE_LIMIT_NO_VIDEO_MESSAGE`).
-The log and video scripts' descendants are followed while they run (`ProcessDescendants.followWhileAlive`, every 250 ms,
-`capture/CaptureProcess.kt`) and stopped with them (`stopScriptProcess(process, knownDescendants)`), so an encoder the script started
-and left behind never writes after Stop; a video script counts as exited only when no such child is alive. It counts lines like the writer (LF, CRLF, lone CR) and so does
+The headroom is foreseen only while something still writes: once the script and every process it left have exited, the video is
+judged as it is, so one that finished within the limits is "Video saved". A last write larger than any before can still pass a limit
+(the writer was not running when looked at last); that video is kept and says so (`STORAGE_LIMIT_PASSED_VIDEO_MESSAGE`).
+The log and video scripts' descendants are followed while they run (`ProcessDescendants.followWhileAlive`, every 10 ms in the first
+second, when a wrapper starts its real process, then every 250 ms, `capture/CaptureProcess.kt`) and stopped with them
+(`stopScriptProcess(process, knownDescendants)`), so an encoder the script started and left behind never writes after Stop. A video
+encoder a wrapper left before it was ever sampled (it exited at once, so its child was re-parented) is found at Stop by what it writes
+(`ScriptVideoCapture.writersOfFile`: a process of this user, started since the launch, that holds the video file open for writing,
+`capture/FileWriters.kt`: `lsof` access modes on macOS, `/proc/<pid>/fd` and `fdinfo` flags on Linux; one that writes through a
+redirected stdout counts, a player or `tail -f` that only reads it never does) and is waited for and stopped the same way. On Windows
+only the sampled descendants are known. While the script has exited and such a child still runs, Stop polls every 100 ms (never a
+busy loop); at the 5 s deadline the video counts as unfinished ("did not finish after Stop") when the script or a writer it left still
+runs, or the file grew within the last second; a child that only lingers without writing (a daemon) does not hold the result back. It counts lines like the writer (LF, CRLF, lone CR) and so does
 not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
 `sourceStartLine`, they anchor the video to the rows (`AppState.streamVideoLink`: the first row with a receipt, else
 parsed times inside the capture window, else the first timed row at its own line's receipt (a Logcat-profile row's line is found by
@@ -877,7 +888,11 @@ The popover and the exporter ask the same `streamRecordingCutSupport`. While a l
 shorter than the content sniff, a CSV whose header is not complete, JSON Lines with no non-blank byte yet that says whether it is one
 root array, `jsonShapeKnown`), the popover's choices are provisional
 (`streamCutSupportProvisional`): it asks again every second (also while a live tab's manifest cannot be read yet), and again when
-the tab's pinned profile changes, so it never keeps offering cuts the exporter refuses. An empty file read with a DLT profile is an empty DLT log (a
+the tab's pinned profile changes, so it never keeps offering cuts the exporter refuses. `loadStreamSnapshotOptions` samples the
+recording's length once and answers the cut support, whether it is provisional and the header's line count from those bytes
+(`limitBytes`), so a choice read before the header or the JSON shape arrived is never kept as settled by a look made after it. A live
+recording's video can arrive after the popover opened (its script names the file at its start, then writes it and its start time):
+the popover keeps asking every second until it has (`streamSnapshotOptionsSettled`), so Include video turns on when it can. An empty file read with a DLT profile is an empty DLT log (a
 video-only DLT capture keeps one; its tab keeps the recording's path, so it can be saved and reopened). The
 scan is one buffered pass on IO over a length snapshot, so a growing recording gives an index every cut stays inside. A text index
 keeps the receipts it was timed with (`StreamRecordIndex.timing`, with `timingPlanned`), and the export uses that read
@@ -916,9 +931,17 @@ may have none yet while an earlier one does), so the video reaches the last copi
   while recording (`export`); a growing MP4 cannot, so a live snapshot of an MP4 recording is log-only and says "Video is included after
   Stop" (`exportFinal` runs on a stopped recording). The cut uses `exportCovering`: the frame on screen at the window's end counts even
   when it lasts past it, so a short window inside one long frame (a screen that did not change) still gets that frame. It starts
-  at the frame on screen at the window's start (`ExportWindow.visibleStartUs`), also without audio. A remux keeps every packet up to
-  the last one in decode order that the kept frames need (`videoEndDecodeUs`: in Matroska file order is decode order), so the last
-  B-frames keep their reference frame; the clip may then reach past the requested end, and its reported covered end says so. Audio is
+  at the frame on screen at the window's start (`ExportWindow.visibleStartUs`), also without audio. A remux keeps the video packets by
+  their place in read order (`videoStartOrdinal`..`videoEndOrdinal`: in Matroska file order is decode order), never by decode
+  timestamps, which H.264 in Matroska leaves unset on reference packets. A covering cut keeps every packet up to the last one its
+  frames need, so the last B-frames keep their reference frame; the clip may then reach past the requested end, and its reported
+  covered end says so. It shows each frame until the next one in presentation order replaces it, not for its nominal packet
+  duration: a variable-frame-rate capture writes a frame only when the screen changes, so the frame on screen at the end covers the
+  window, and the clip's last frame is written with that duration (`lastFrameOrdinal`). In a live cut (`exportCovering(final = false)`)
+  the frame written last has no successor yet and is still on screen: it lasts at least to the requested end. The scan keeps a few
+  numbers per cut, never the frames (`FrameSelector`), so a long window costs no more memory than a short one. An ordinary cut (`export`, the coverage probe)
+  never shows anything after its requested end: it stops before the first packet in read order that is shown, or lasts, past it, so a
+  B-frame whose reference frame lies past the end is left out rather than kept with it. Audio is
   kept only for packets heard wholly inside the requested window (`audioEndUs`), however long the last frame lasts. A re-encode
   reports the end it wrote (`min(covered end, last frame + one frame interval)`) and, when the source's last frame lasts longer, repeats
   a copy of it so the clip holds it to the covered end. The window asked of the exporter ends one millisecond after
@@ -974,10 +997,16 @@ or closed preview releases its decoder on its own thread.
   code 0 after writing a video says the video so far is kept. Either way the card stops calling it Live and turns its sound off,
   and the shared preview is finished (`StreamLivePreviews.finish`): it reads what the file holds and ends. The card's status
   stays "Video script stopped" even when the rest of the file cannot be decoded, and the AI's screen read
-  (`StreamTabControl.readRawScreen`) refuses with `STREAM_VIDEO_ENDED_MESSAGE` instead of passing the last frame off as the screen now.
+  (`StreamTabControl.readRawScreen`) refuses with `STREAM_VIDEO_ENDED_MESSAGE` instead of passing the last frame off as the screen now,
+  also when the video ended while the read waited for its frame (it checks again after the frame). A tap or swipe in the pixels of
+  a frame of that video read before it ended is refused once (`streamShownVideoEndedMessage`, naming the control script's screen size
+  the coordinates are from then on), so neither reading of them is taken silently.
   The exited video is no live screen any more (`AppState.hasLiveScreen`): a tap or swipe uses the control script's described
   screen when there is one. A lane whose only screen was that video drops `SCREEN` from its capabilities from then on, with
-  `STREAM_VIDEO_ENDED_MESSAGE` as the reason. A Video tile shown again later gets its preview through
+  `STREAM_VIDEO_ENDED_MESSAGE` as the reason; its `streamGuidance` then has no screen source, so the next agent segment's system
+  prompt says it has no screen, and `StepSequence.tools` is built again for the changed capabilities (no `take_screenshot`). A call
+  through a tool list handed out before (an agent segment still running) is refused before it is admitted, for free, with the reason
+  (`LaneTools.requirements`). A Video tile shown again later gets its preview through
   `AppState.acquireLivePreview(tabId, file)`, which finishes it at once after an exit or during Stop, so its new decoder never waits
   for growth; a preview that finds the file already finished before it showed a frame seeks to the last keyframe it skipped and
   shows the recording's last frame (`LiveRecordingPreview.showLastFrame`), never a blank card.
@@ -6230,7 +6259,9 @@ path stays byte-identical. Outcomes on a stream lane:
 (`decideStreamLaneAbilities`) once the capture is ready: the control script's `describe` (at most 15 s) gives the screen size, keys
 and reset ability; the screen is the control screenshot, else the live video's newest frame (`StreamScreenSource`), else none. It
 hands `LaneDriver` a `StreamLaneGuidance`, from which `streamLaneSystemPrompt` (`testing/run/LanePrompts.kt`) builds the
-screen, input, log and reset paragraphs. The Android `LANE_SYSTEM_PROMPT` is the same concatenation of shared pieces as before.
+screen, input, log and reset paragraphs; a target that takes any input (tap, swipe, text or keys) is told to perform input steps
+with the tools it is offered, and only one with none is told to report them blocked. The Android `LANE_SYSTEM_PROMPT` is the same
+concatenation of shared pieces as before.
 `judgeTargetNote` adds one line to the judge header only when a lane drove a stream target.
 
 **Logs.** `LaneLogSource` (`testing/device/CaptureLogReader.kt`) is the lane's view of its recording: `isAvailable`, `length()`,
@@ -6244,8 +6275,16 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
   read an error, `UNREADABLE_CSV_HEADER_REASON`, never an absence pass; `UnreadableLaneLogException`. Optional evidence (an issue's
   log excerpt, the judge's or a comparison's slice) is left out instead) and holds back a
   record that may still continue, releasing it after 1 s of quiet. A CRI record whose last fragment is still a `P` is held from that
-  record on, with every row after it; a held CRI row that is not itself an open fragment (a whole stderr record) is
-  `LogRow.settled`. A line longer than the read window widens the window up to 8 MiB; past that it is read in pieces marked
+  record on, with every row after it, until its `F` or the capture's end: quiet never releases half a message. A CRI group with no
+  open record is whole and is never held. A held CRI row that is not itself an open fragment (a whole stderr record) is
+  `LogRow.settled`. Every row of a group of overlapping CRI records carries the group's end (`endOffset`, where a read may resume) and
+  its own record's end (`recordEndOffset`). A CRI step marker (`completeLength`) is the end of the last complete line, not where a
+  read resumes, so a record belongs to the step it ended in whatever the other stream still has open; a read from an offset inside a
+  group starts at the group's first line (`criResumeOffset`: each stream's last line before the offset says whether its record is
+  open; it looks back to the nearest offset a read found no record open at, at most 8 MiB) and returns the records that end after the
+  offset, whole. The stored excerpt (`storedLogRangeTail`) and the judge's and a comparison's slice (`readStepLogSlice`) keep the rows
+  whose own record ended in the step: a record begun before the step's marker is the step's, one of the other stream that opened
+  inside it and runs on into the next step is not, and it never takes the first one out. A line longer than the read window widens the window up to 8 MiB; past that it is read in pieces marked
   `LogRow.fragment`, which reads show but no check decides on (`LogRowMatcher.matchesWhole`); a read that starts inside a line marks
   the rest of that line a fragment too.
 - `CompleteFileLaneLogSource`: a log that is written only at the end. It has no `LIVE_LOG`.
@@ -6255,7 +6294,10 @@ A settled held row that matches decides at once, whichever held record group it 
 (`HeldVerdict.resumeAt`) is after it only when every held row before it, and every row that ends with it (rows of one CRI group share
 an end), is settled; otherwise it is the held start, so an unfinished record is read again. When any held row up to the last one that
 matches as it stands is not settled, the check waits up to 5 s (`HELD_RECORD_GRACE_MS`) for those rows to be released and judges the
-whole records only, so an open record in a later held group that matches is never an absence pass. A record that grew into one that no longer matches is no match. A record still unreleased after the wait is an
+whole records only, so an open record in a later held group that matches is never an absence pass. Meanwhile one of those records
+that ends (it becomes settled) decides as soon as it is whole, even while the source still holds it back behind the other stream's
+open record; records that started after the deadline never decide (held rows come in the order their records start, so only the
+first ones counted at the deadline are judged). A record that grew into one that no longer matches is no match. A record still unreleased after the wait is an
 `ERROR` (`UNSETTLED_LOG_RECORD_REASON`), never a pass or a fail. A line without its terminator never decides a check.
 
 `streamLaneLogKind` chooses among them. A script capture whose file starts with the DLT storage magic (checked for up to 3 s) counts
@@ -6289,7 +6331,8 @@ call is cancelled (its script killed) when the attempt's allowance runs out or t
 for the script's cleanup (`CANCELLED_ACTION_CLEANUP_MS`). When a stream attempt times out, `afterStreamMutationsSettled` ends the
 attempt first, then waits up to 10 s (`STREAM_MUTATION_SETTLE_MS`) for the device mutation lock before the retry takes its log marker
 or the step settles, so a timed-out action's cleanup never lands in the retry's evidence window. A paused timeout does the same before
-the person's Retry or Continue is acted on. A lock taken just as the wait times out is still released.
+the person's Retry or Continue is acted on. The lock is taken inside the `try` that releases it (`Mutex.withLockWithin`), so a lock
+taken just as the wait times out, or by a caller that is cancelled as the wait returns, is still released.
 `DltTcpCapture.allowReconnectUntil` opens a reconnect window: with no end while the reset script runs, then
 `RESET_RECONNECT_WINDOW_MS` (120 s) after it. Inside the window a dropped connection is retried every 2 s, and the new connection's
 frames are appended to the same recording with continuing ids. The tab shows "Reconnecting…" meanwhile. When the window passes,
@@ -6302,11 +6345,14 @@ captures and video and control scripts. The run dialog's picker, `validateRun` a
 lane `target` (`{kind, host, port | configurationId, videoConfigurationId?, controlConfigurationId?}`) instead of `deviceSerial`, exactly
 one of the two (`debug/TestRunTargets.kt`). The read-only `list_test_targets` returns the devices, the endpoint and the
 configurations by id and name only. On a re-run, a target or script that is gone is not replaced by a default: the lane stays
-without a target and the dialog says what is missing. An external client's run start (`RUN_STARTING_MCP_TOOLS`) is bound to the
-capture scripts its approval card showed: `ControlServer` takes their fingerprints (every field length-prefixed, the parameter count
-first, so two parameter lists whose text reads alike differ) before and after it builds the card, and builds it again when a script
-changed meanwhile (`describeWithStableScripts`; a re-run's card reads the run from disk first), so the card and the fingerprints come
-from the same settings. It passes them as `ApprovedStreamScripts` in the coroutine context. `TestRunCoordinator.start` refuses the run when a script a lane uses changed since.
+without a target and the dialog says what is missing. An external client's run start (`RUN_STARTING_MCP_TOOLS`) is bound to what
+its approval card showed (`describeRunStartCall`, `debug/ExternalRunApproval.kt`): the card is built from one settings snapshot and
+the capture-script fingerprints are taken from that same snapshot (every field length-prefixed, the parameter count first, so two
+parameter lists whose text reads alike differ); a re-run's card also names the run it starts (`RunStartCard.config`). `ControlServer`
+passes them as `ApprovedStreamScripts` in the coroutine context, and `TestRunCoordinator.start` refuses a run when a script a lane uses
+changed since, when the run is not the re-run the card showed (lane ids aside: more cases failed meanwhile), and any run at all when
+no card was shown (`startRefused`): a call that would have been refused when the card was prepared (a re-run with no failed case
+yet) still goes to the tool, so it can name its own refusal, but never starts a run that became possible meanwhile.
 
 **Limits.** No borrowing of a running manual stream capture. One stream lane at a time. No DLT reconnect outside a lane reset. A
 complete-file log gives no live log checks. Text log tags have no trailing-part match.

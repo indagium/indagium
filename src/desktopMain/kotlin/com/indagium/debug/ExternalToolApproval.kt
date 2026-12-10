@@ -5,10 +5,8 @@ import com.indagium.testing.authoring.MAX_TEST_SCRIPT_FILE_BYTES
 import com.indagium.testing.limits.LimitDecision
 import com.indagium.testing.limits.LimitOperation
 import com.indagium.testing.limits.decide
-import com.indagium.testing.model.EXTERNAL_LANE_PROFILE_ID
 import com.indagium.testing.model.ScriptTarget
 import com.indagium.testing.model.TestScript
-import com.indagium.testing.run.rerunFailedCasesConfig
 import com.indagium.testing.script.ScriptArgsResult.Invalid
 import com.indagium.testing.script.ScriptArgsResult.Valid
 import com.indagium.testing.script.scriptArgsFromToolValues
@@ -51,8 +49,8 @@ internal suspend fun describePerCallApproval(appState: AppState, toolName: Strin
     when (toolName) {
         "try_test_script" -> describeTryScriptCall(appState, arguments, clientName)
         "run_test_suite" -> describeRunSuiteCall(appState, arguments, clientName)
-        "rerun_test_step" -> describeRerunStepCall(appState, arguments, clientName)
-        "rerun_failed_test_cases" -> describeRerunFailedCall(appState, arguments, clientName)
+        "rerun_test_step" -> describeRerunStepCall(appState, arguments, clientName)?.first
+        "rerun_failed_test_cases" -> describeRerunFailedCall(appState, arguments, clientName)?.first
         "draft_test_steps" -> describeDraftStepCall(appState, arguments, clientName)
         "improve_test_case" -> describeImproveCaseCall(appState, arguments, clientName)
         "rewrite_test_recording" -> describeRewriteRecordingCall(appState, arguments, clientName)
@@ -305,33 +303,6 @@ private fun describeRecordingApplyCall(appState: AppState, arguments: Map<String
         ),
         allowLabel = "Apply reviewed steps",
         declinedMessage = "The user declined to apply the recording; the test library was not changed.",
-    )
-}
-
-private suspend fun describeRerunFailedCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val runId = arguments["runId"] as? String ?: return null
-    val run = appState.testRunCoordinator.loadRun(runId) ?: return null
-    val config = rerunFailedCasesConfig(run).getOrNull() ?: return null
-    val suite = appState.testLibrary.suite(config.suiteId) ?: return null
-    val selected = config.caseIds.orEmpty()
-    if (selected.isEmpty() || selected.any { id -> suite.cases.none { it.id == id } }) return null
-    return ExternalActionDetails(
-        title = "Re-run failed cases?",
-        summary =
-            "$clientName wants to run ${selected.size} case(s) that failed, blocked, or errored in ${suite.name}. " +
-                "It drives the configured devices and may run scripts.",
-        fields = listOfNotNull(
-            "Cases" to suite.cases.filter { it.id in selected }.joinToString(", ") { it.name },
-            "Lanes" to config.lanes.joinToString("\n") {
-                laneLine(appState, it.profileId ?: EXTERNAL_LANE_PROFILE_ID, it.target, it.model, it.reasoningEffort)
-            },
-            "Repeat" to config.repeat.toString(),
-            judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort)?.let { "Judge" to it },
-        ) + recordingFields(config.capture, config.lanes.map { it.target }, config.openLaneTabs) + listOf(
-            "Scripts that may run" to scriptLines(appState.testLibrary, suite, streamCaptureScriptLines(appState.settings, config.lanes.map { it.target })),
-        ),
-        allowLabel = "Start run",
-        declinedMessage = DECLINED_RUN_MESSAGE,
     )
 }
 

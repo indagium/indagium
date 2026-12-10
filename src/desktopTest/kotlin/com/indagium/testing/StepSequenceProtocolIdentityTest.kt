@@ -277,6 +277,45 @@ class StepSequenceProtocolIdentityTest {
         }
     }
 
+    /** A fake whose screen can go away while the case runs, as a stream lane's does when its live video ends. */
+    private class LosingScreen(private val fake: FakeLaneDevice) : LaneDevice by fake {
+        @Volatile var screen = true
+
+        override val capabilities: Set<LaneCapability>
+            get() = if (screen) fake.capabilities else fake.capabilities - LaneCapability.SCREEN
+
+        override fun missingReason(capability: LaneCapability): String =
+            if (capability == LaneCapability.SCREEN && !screen) "the video ended" else fake.missingReason(capability)
+    }
+
+    @Test
+    fun aScreenThatWentAwayIsNoLongerOfferedAndAnOldToolListIsRefusedForFree() = runBlocking {
+        var device: LosingScreen? = null
+        val guidance = StreamLaneGuidance(StreamTargetKind.SCRIPT, "Bench", null, setOf(LaneCapability.TAP), emptyList())
+        val fixture = sequenceFixture(
+            listOf(step("Look", timeoutMs = 60_000)),
+            HoldingSequenceListener("none"),
+            AtomicLong(),
+            laneDevice = { directory ->
+                LosingScreen(FakeLaneDevice(directory, setOf(LaneCapability.TAP, LaneCapability.SCREEN), streamGuidance = guidance))
+                    .also { device = it }
+            },
+        )
+        try {
+            fixture.sequence.begin(0)
+            val before = fixture.sequence.gateway(runEpoch = null)
+            assertTrue(before.tools.any { it.name == "take_screenshot" })
+
+            requireNotNull(device).screen = false
+            assertTrue(fixture.sequence.gateway(runEpoch = null).tools.none { it.name == "take_screenshot" }, "the next tool list has no screenshot")
+            val stale = assertIs<Map<*, *>>(before.executeSuspending("take_screenshot", emptyMap()))
+            // Refused before it is admitted (the fake would still have taken a screenshot): no budget is spent on it.
+            assertEquals("the video ended", stale["error"], stale.toString())
+        } finally {
+            fixture.close()
+        }
+    }
+
     private suspend fun sequenceFixture(
         steps: List<com.indagium.testing.model.TestStep>,
         listener: HoldingSequenceListener,

@@ -259,6 +259,58 @@ class ScriptControlCaptureTest {
         }
     }
 
+    @Test
+    fun aScreenReadOrATapFromAVideoThatEndsMeanwhileIsNeverTakenAsTheScreenNow() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        File(directory, "sample.mkv").writeBytes(requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() })
+        val script = controlScript(directory)
+        val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        // The video script keeps running (its picture is live) until the test ends it.
+        val video = File(directory, "video.sh").apply {
+            writeText("echo \$\$ > video.pid\ncp sample.mkv \"${'$'}{1#--output=}\"\nexec sleep 30\n")
+        }
+        val state = appForRecording(directory)
+
+        fun endTheVideo(tabId: String) {
+            ProcessHandle.of(File(directory, "video.pid").readText().trim().toLong()).ifPresent { it.destroy() }
+            rule.waitUntil(8_000) { state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED }
+        }
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            state.saveScriptControlConfiguration(ScriptControlConfiguration("hmi", "HMI", CaptureScript(script.path)))
+            val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(8_000) { state.streamTabControl.liveVideoFile(tabId) != null && File(directory, "video.pid").isFile }
+            rule.waitUntil(5_000) { state.liveStreamControl(tabId)?.capabilities != null }
+            val control = state.streamTabControl
+
+            // A 640×360 frame of the live picture, then a tap in its pixels while the video still runs: mapped to the 1280×720 screen.
+            val frame = java.io.ByteArrayOutputStream().also {
+                javax.imageio.ImageIO.write(java.awt.image.BufferedImage(640, 360, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+            }.toByteArray()
+            control.liveFrameReader = { _, _ -> frame }
+            assertEquals(STREAM_FRAME_SOURCE_VIDEO, control.readScreen(tabId).raw.source)
+            assertEquals(641 to 361, control.tap(tabId, 320, 180), "a pixel of the 640×360 frame is the middle of its 2×2 on screen")
+
+            // The video ends while a read waits for its frame: the frame it got is the screen as it was, never the screen now.
+            control.liveFrameReader = { id, _ -> frame.also { endTheVideo(id) } }
+            val read = kotlin.test.assertFailsWith<IllegalStateException> { control.readRawScreen(tabId) }
+            assertEquals(STREAM_VIDEO_ENDED_MESSAGE, read.message)
+            control.liveFrameReader = null
+
+            // The coordinates of the frame shown before are refused once, saying what they are from now on; then they are the
+            // control script's own 1280×720.
+            val tap = kotlin.test.assertFailsWith<IllegalStateException> { control.tap(tabId, 320, 180) }
+            assertEquals(streamShownVideoEndedMessage(1280, 720), tap.message)
+            assertEquals(320 to 180, control.tap(tabId, 320, 180))
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(10_000) { state.manualCaptureTabId == null }
+        } finally {
+            state.close()
+        }
+    }
+
     private fun runningControlAction(directory: File, state: AppState): Pair<String, Long> {
         val script = controlScript(directory, body = "echo \$\$ > \"\$d/action.pid\"\nexec sleep 60\n")
         val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }

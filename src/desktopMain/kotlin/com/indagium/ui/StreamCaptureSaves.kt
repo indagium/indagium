@@ -386,11 +386,16 @@ internal fun streamMarkersFor(
  * ([streamHeaderLines] is null) are saved whole. [live]: the recording is still written. Reads at most the content sniff of the file, or
  * the header scan of a CSV.
  */
-internal fun streamRecordingCutSupport(profile: LogFormatProfile, recording: File, live: Boolean = false): StreamCutSupport = when {
+internal fun streamRecordingCutSupport(
+    profile: LogFormatProfile,
+    recording: File,
+    live: Boolean = false,
+    limitBytes: Long = recording.length(),
+): StreamCutSupport = when {
     profile.engine == LogFormatEngine.DLT ->
-        if (recording.isFile && !isDltStorageRecording(recording, recording.length())) StreamCutSupport.ALL_ONLY else StreamCutSupport.PARTIAL
-    streamHeaderLines(profile, recording, includeUnterminatedLastLine = !live) == null -> StreamCutSupport.ALL_ONLY
-    else -> streamCutSupport(profile, recording)
+        if (recording.isFile && !isDltStorageRecording(recording, limitBytes)) StreamCutSupport.ALL_ONLY else StreamCutSupport.PARTIAL
+    streamHeaderLines(profile, recording, limitBytes, includeUnterminatedLastLine = !live) == null -> StreamCutSupport.ALL_ONLY
+    else -> streamCutSupport(profile, recording, limitBytes)
 }
 
 /**
@@ -398,10 +403,15 @@ internal fun streamRecordingCutSupport(profile: LogFormatProfile, recording: Fil
  * CSV recording whose header row has not been written yet, or a JSON Lines recording with nothing but whitespace yet (it may still turn
  * out to be one root array). A view showing the cut choices reads them again until this is false.
  */
-internal fun streamCutSupportProvisional(profile: LogFormatProfile, recording: File, live: Boolean): Boolean = live && when {
-    profile.engine == LogFormatEngine.DLT -> !recording.isFile || recording.length() < CONTENT_SNIFF_BYTES
-    streamHasHeader(profile) -> streamHeaderLines(profile, recording, includeUnterminatedLastLine = false) == 0
-    profile.engine == LogFormatEngine.JSON_LINES -> !jsonShapeKnown(recording)
+internal fun streamCutSupportProvisional(
+    profile: LogFormatProfile,
+    recording: File,
+    live: Boolean,
+    limitBytes: Long = recording.length(),
+): Boolean = live && when {
+    profile.engine == LogFormatEngine.DLT -> !recording.isFile || limitBytes < CONTENT_SNIFF_BYTES
+    streamHasHeader(profile) -> streamHeaderLines(profile, recording, limitBytes, includeUnterminatedLastLine = false) == 0
+    profile.engine == LogFormatEngine.JSON_LINES -> !jsonShapeKnown(recording, limitBytes)
     else -> false
 }
 

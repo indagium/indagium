@@ -226,8 +226,16 @@ internal class LaneToolContext(
     val inputSequence: InputSequenceCallbacks = InputSequenceCallbacks(),
 )
 
-/** [skippedScripts] maps the tool name of each script that was NOT offered to the reason. */
-internal class LaneTools(val gateway: IndagiumToolGateway, val skippedScripts: Map<String, String>)
+/**
+ * [skippedScripts] maps the tool name of each script that was NOT offered to the reason. [requirements]: the capabilities each built-in
+ * tool needs, for every built-in whether this device offered it or not, so a call made
+ * through an older tool list after a capability went away (a live video that ended) is refused by what it needs now.
+ */
+internal class LaneTools(
+    val gateway: IndagiumToolGateway,
+    val skippedScripts: Map<String, String>,
+    val requirements: Map<String, Set<LaneCapability>> = emptyMap(),
+)
 
 /** One lane tool. [requires] are the capabilities the device must have for the tool to be offered at all; none for the step protocol and the references. */
 private class LaneTool(
@@ -240,7 +248,9 @@ private class LaneTool(
 
 internal fun buildLaneTools(context: LaneToolContext): LaneTools {
     val allowed = context.allowedTools
-    val builtIns = builtInTools(context)
+    val every = builtInTools(context)
+    val requirements = every.filter { it.requires.isNotEmpty() }.associate { it.descriptor.name to it.requires }
+    val builtIns = every
         .filter { allowed == null || it.descriptor.name in allowed || it.descriptor.name in LANE_PROTOCOL_TOOL_NAMES }
         .filter { context.session.hasAll(it.requires) }
     val taken = builtIns.map { it.descriptor.name }.toMutableSet()
@@ -279,7 +289,8 @@ internal fun buildLaneTools(context: LaneToolContext): LaneTools {
         extraConfirmationRequired = ask,
         confirmationDescriptions = confirmationText,
     )
-    return LaneTools(gateway, skipped)
+    // A script offered under a built-in's name (an Android lane's own reset_target) is that script: the built-in's needs do not apply.
+    return LaneTools(gateway, skipped, requirements - scriptTools.map { it.descriptor.name }.toSet())
 }
 
 private fun scriptToolProblem(script: TestScript, taken: Set<String>, allowed: Set<String>?): String? = when {

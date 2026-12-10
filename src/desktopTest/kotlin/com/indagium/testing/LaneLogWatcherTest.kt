@@ -296,4 +296,47 @@ class LaneLogWatcherTest {
         val wait = assertFailsWith<IllegalStateException> { watcher.waitFor("boom", null, 0L, 100) }
         assertEquals(UNSETTLED_LOG_RECORD_REASON, wait.message)
     }
+
+    @Test
+    fun aCriRecordThatEndsDuringTheGraceDecidesWhileTheOtherStreamStaysOpen() = runBlocking<Unit> {
+        // At the deadline both streams have an open record and stderr's matches as it stands; stderr then ends it, stdout never does.
+        val file = files.newFile().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P first half \n2024-01-01T00:00:00.100000000Z stderr P boom \n")
+        }
+        val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 3_000L) { source.completeLength() }
+
+        val ender = kotlin.concurrent.thread {
+            Thread.sleep(400)
+            file.appendText("2024-01-01T00:00:00.200000000Z stderr F tail\n")
+        }
+        try {
+            val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("boom", null, 0L, 100))
+            assertEquals("boom tail", found.entry.msg, "the whole stderr record decided, without waiting for stdout")
+            val matched = assertIs<LogWaitResult.Matched>(watcher.waitFor("boom", null, 0L, 100))
+            assertEquals(0L, matched.endOffset, "the still-open stdout record started before the match: a read after it starts there")
+        } finally {
+            ender.join()
+        }
+    }
+
+    @Test
+    fun aRecordThatStartedAfterTheDeadlineNeverDecidesDuringTheGrace() = runBlocking<Unit> {
+        // The deadline saw one open stdout record that matches as it stands; a whole matching stderr record is written only afterwards.
+        val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P boom \n") }
+        val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.completeLength() }
+
+        val later = kotlin.concurrent.thread {
+            Thread.sleep(300)
+            file.appendText("2024-01-01T00:00:00.300000000Z stderr F boom later\n")
+        }
+        try {
+            // Only the open stdout record can decide, and it never ends: no verdict, never the later stderr record's match.
+            val absence = assertFailsWith<IllegalStateException> { watcher.ensureAbsent("boom", null, 0L, 100) }
+            assertEquals(UNSETTLED_LOG_RECORD_REASON, absence.message)
+        } finally {
+            later.join()
+        }
+    }
 }

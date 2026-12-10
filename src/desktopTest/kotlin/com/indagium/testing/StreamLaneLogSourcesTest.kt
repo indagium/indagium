@@ -676,9 +676,63 @@ class StreamLaneLogSourcesTest {
         assertEquals(emptyList(), held.rows.map { it.entry.msg })
         assertEquals(0L, held.endOffset)
 
-        // Joined, the stdout record surrounds the stderr row: the group is released once a later record follows it.
+        // Joined, the stdout record surrounds the stderr row: the group is released once its last record ended. A record that ended
+        // (its F) is whole, so the one after it is read at once too.
         file.appendText("2024-01-01T00:00:00.200000000Z stdout F second half\n2024-01-01T00:00:01.000000000Z stdout F after\n")
-        assertEquals(listOf("first half second half", "boom"), source.readRows(0L).rows.map { it.entry.msg })
+        assertEquals(listOf("first half second half", "boom", "after"), source.readRows(0L).rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun anOpenCriRecordIsNeverReleasedByQuietOnlyByItsLastFragment() = runBlocking<Unit> {
+        val file = file().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P connection fail\n") }
+        // Long quiet: a held record of another profile would be released by now.
+        val source = text(file, cri, recording = true, sinceWriteMs = 60_000L)
+
+        assertEquals(emptyList(), source.readRows(0L).rows.map { it.entry.msg }, "half a message decides nothing")
+        file.appendText("2024-01-01T00:00:00.100000000Z stdout F ed over\n")
+        assertEquals(listOf("connection failed over"), source.readRows(0L).rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun aCriRecordBelongsToTheStepItEndedInWhateverTheOtherStreamStillHasOpen() = runBlocking<Unit> {
+        // Step 1: stdout opens a record, stderr writes a whole one. Its marker is taken while stdout's record is still open.
+        val file = file().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P slow \n2024-01-01T00:00:00.100000000Z stderr F step one error\n")
+        }
+        var recording = true
+        val source = TextProfileLaneLogSource(file, cri, { recording }, 1_000L) { file.lastModified() + 10L }
+        val marker = source.completeLength()
+        assertEquals(file.length(), marker, "the step boundary is the end of its last line, not the start of the open record")
+
+        // Step 2: stdout's record ends.
+        file.appendText("2024-01-01T00:00:01.000000000Z stdout F tail\n2024-01-01T00:00:01.100000000Z stderr F step two\n")
+        recording = false
+        val end = file.length()
+
+        assertEquals(listOf("slow tail", "step two"), source.readRows(marker).rows.map { it.entry.msg }, "a read from the marker gets step 2")
+        val stepOne = storedLogRangeTail(source, 0L, marker, 4_096)
+        assertTrue(stepOne?.contains("step one error") == true, "the stderr record ended in step 1: $stepOne")
+        assertFalse(stepOne.contains("slow"), "stdout's record ended in step 2: $stepOne")
+        val stepTwo = storedLogRangeTail(source, marker, end, 4_096)
+        assertTrue(stepTwo?.contains("slow tail") == true, "step 2's excerpt has the record it ended, begun before it: $stepTwo")
+        assertFalse(stepTwo.contains("step one error"), stepTwo)
+
+        val judgedOne = assertNotNull(readStepLogSlice(source, 0L, marker, 0L, 50)).rows
+        assertTrue(judgedOne.any { "step one error" in it } && judgedOne.none { "slow" in it }, judgedOne.toString())
+        val judgedTwo = assertNotNull(readStepLogSlice(source, marker, end, 0L, 50)).rows
+        assertTrue(judgedTwo.any { "slow tail" in it } && judgedTwo.none { "step one error" in it }, judgedTwo.toString())
+    }
+
+    @Test
+    fun aJudgeSliceKeepsARecordThatEndedInTheStepWhenItsGroupRunsOnPastIt() = runBlocking<Unit> {
+        // stderr opens a record on line 1 that ends on line 3, after the step; stdout's record on line 2 ended inside the step.
+        val inStep = "2024-01-01T00:00:00.000000000Z stderr P slow \n2024-01-01T00:00:00.100000000Z stdout F step one done\n"
+        val file = file().also { it.writeText(inStep + "2024-01-01T00:00:00.200000000Z stderr F tail\n") }
+        val source = text(file, cri, recording = false)
+
+        val rows = assertNotNull(readStepLogSlice(source, 0L, inStep.length.toLong(), 0L, 50)).rows
+        assertTrue(rows.any { "step one done" in it }, "the record that ended in the step is its evidence: $rows")
+        assertTrue(rows.none { "slow" in it }, rows.toString())
     }
 
     @Test
@@ -806,5 +860,17 @@ class StreamLaneLogSourcesTest {
 
         assertEquals(listOf("first half ", "boom"), held.rows.map { it.entry.msg })
         assertEquals(listOf(false, true), held.rows.map { it.settled })
+    }
+
+    @Test
+    fun aStepsExcerptKeepsARecordThatEndedInItWhenAnotherStreamsRecordRunsOnIntoTheNextStep() {
+        // Step 1 ends after line 2: stdout's record ended in it, stderr's (opened on line 1) ends only in step 2, on line 3.
+        val stepOne = "2024-01-01T00:00:00.000000000Z stderr P slow \n2024-01-01T00:00:00.100000000Z stdout F step one done\n"
+        val file = file().also { it.writeText(stepOne + "2024-01-01T00:00:00.200000000Z stderr F tail\n") }
+        val source = text(file, cri, recording = false)
+
+        val excerpt = storedLogRangeTail(source, 0L, stepOne.length.toLong(), 4_096)
+        assertTrue(excerpt?.contains("step one done") == true, "the record that ended in step 1 is its evidence: $excerpt")
+        assertFalse(excerpt.contains("slow tail"), "the record that ended in step 2 is not: $excerpt")
     }
 }

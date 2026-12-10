@@ -456,8 +456,20 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
     /** The log marker taken when the current attempt began: the base of wait_for_log and read_log_since_step. */
     val stepLogOffset: Long get() = attemptLogOffset
 
-    /** The lane tools of this sequence; the case's allowed-tool list narrows them. */
-    val tools: LaneTools by lazy {
+    @Volatile private var builtTools: Pair<Set<LaneCapability>, LaneTools>? = null
+
+    /**
+     * The lane tools of this sequence; the case's allowed-tool list narrows them. Built again when the device's capabilities changed (a
+     * live video that ended takes the screen away), so the next agent segment and the next external call are offered what it has now.
+     */
+    val tools: LaneTools
+        get() {
+            val capabilities = env.session.capabilities
+            builtTools?.let { (builtFor, built) -> if (builtFor == capabilities) return built }
+            return buildTools().also { builtTools = capabilities to it }
+        }
+
+    private fun buildTools(): LaneTools =
         buildLaneTools(
             LaneToolContext(
                 session = env.session,
@@ -513,9 +525,8 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
                 ),
             ),
         )
-    }
 
-    private val externalGateway: IndagiumToolGateway by lazy { gateway(null) }
+    private val externalGateway: IndagiumToolGateway get() = gateway(null)
 
     /** What an external client's `test_lane_tool_call` runs against. */
     fun externalGateway(): IndagiumToolGateway = externalGateway
@@ -654,6 +665,10 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
 
     /** Serializes paid dispatch admission with finish/abort, and keeps finish from overtaking an admitted action. */
     private suspend fun dispatchTool(tool: String, arguments: Map<String, Any?>, runEpoch: Long?, execute: suspend () -> Any?): Any? {
+        // A tool list handed out before a capability went away still names its tools: such a call is refused for free, with the reason.
+        tools.requirements[tool]?.firstOrNull { it !in env.session.capabilities }?.let { missing ->
+            return mapOf("error" to env.session.missingReason(missing))
+        }
         val admission = mutex.withLock { admitToolLocked(tool, arguments, runEpoch) }
         admission.refusal?.let { return mapOf("error" to it) }
         if (admission.paid) attemptPaidCalls.incrementAndGet()
@@ -2377,18 +2392,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
     private suspend fun <T> afterStreamMutationsSettled(evaluation: Evaluation, staleFirst: Boolean = true, block: suspend () -> T): T {
         if (env.session.streamGuidance == null) return block()
         if (staleFirst) mutex.withLock { if (isCurrentLocked(evaluation)) epoch.incrementAndGet() }
-        // Set right after lock() returns, with no suspension between: the timeout may still win after that (withTimeoutOrNull then
-        // answers null), and the lock must be released all the same.
-        var locked = false
-        withTimeoutOrNull(STREAM_MUTATION_SETTLE_MS) {
-            deviceMutationLock.lock()
-            locked = true
-        }
-        try {
-            return block()
-        } finally {
-            if (locked) deviceMutationLock.unlock()
-        }
+        return deviceMutationLock.withLockWithin(STREAM_MUTATION_SETTLE_MS, block)
     }
 
     // ── Aborting ─────────────────────────────────────────────────────
@@ -2454,3 +2458,22 @@ private const val STREAM_MUTATION_SETTLE_MS = 10_000L
 /** What a tool bound to its attempt returns when the attempt ended before it did. */
 private val ATTEMPT_ENDED_RESULT =
     AdmittedToolResult(mapOf("error" to "This step attempt ended before this tool completed; inspect the current step."))
+
+/**
+ * Runs [block] holding this lock once it can be taken within [timeoutMs], else without it. The lock is never left held, whatever ends
+ * the call: it is taken inside the `try` its release is in, so a cancelled caller (which may learn of it only as the wait that took the
+ * lock returns, after the lock is already its own) or a timeout that wins right after the lock was taken still releases it.
+ */
+internal suspend fun <T> Mutex.withLockWithin(timeoutMs: Long, block: suspend () -> T): T {
+    // Set right after lock() returns, with no suspension between.
+    var locked = false
+    try {
+        withTimeoutOrNull(timeoutMs) {
+            lock()
+            locked = true
+        }
+        return block()
+    } finally {
+        if (locked) unlock()
+    }
+}

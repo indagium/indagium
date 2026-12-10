@@ -32,6 +32,12 @@ internal data class LogRow(
      * at its deadline can judge it without waiting for the source to release it.
      */
     val settled: Boolean = false,
+    /**
+     * Where the row's own record ends. [endOffset] is its group's end (see StreamLaneLogSources.groupEnds): a CRI record of the other
+     * stream that opened inside it can end much later. A reader that asks which records ended by some offset (a step's excerpt) reads
+     * this one.
+     */
+    val recordEndOffset: Long = endOffset,
 )
 
 /**

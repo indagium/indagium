@@ -7067,8 +7067,10 @@ class AppState(
             val recorder = video ?: return null
             updateStatus { "Finalizing video…" }
             setLiveStreamVideo(capture.tabId) { live -> live?.copy(finishing = true) }
-            // The script may still write while it finishes: it is stopped once the session limit or the free-space reserve is reached.
-            val overLimit = { recorder.storageLimitMessage(recording?.let(::otherCaptureBytes) ?: 0L, plan.limits) != null }
+            // The script may still write while it finishes: it is stopped a look before the session limit or the free-space reserve.
+            val overLimit = { headroom: Long ->
+                recorder.storageLimitMessage(recording?.let(::otherCaptureBytes) ?: 0L, plan.limits, headroomBytes = headroom) != null
+            }
             return recorder.finish(overLimit).also {
                 videoMessage = it.message
                 if (it.video == null) AppLogger.warn("capture", it.message)

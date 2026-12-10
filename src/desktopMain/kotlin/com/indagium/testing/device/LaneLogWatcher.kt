@@ -171,6 +171,14 @@ internal class LaneLogWatcher(
         if (judged == 0) return null
         val graceStartedNanos = System.nanoTime()
         while (elapsedMs(graceStartedNanos) < heldRecordGraceMs) {
+            // A record the deadline saw that ended meanwhile decides as soon as it is whole, even while the source still holds it back
+            // behind another stream's open record (CRI). Rows come in the order their records start, so the first [judged] held rows
+            // are still the deadline's records: one that started later can never decide.
+            val again = withContext(Dispatchers.IO) { source.readRowsIncludingHeld(cursor).rows }
+            ensureLive()
+            val deadlineRecords = again.take(judged)
+            deadlineRecords.firstOrNull { it.settled && matcher.matchesWhole(it) }?.let { return HeldVerdict(it, resumeAfter(again, it, cursor)) }
+            if (deadlineRecords.size == judged && deadlineRecords.all { it.settled }) return NO_MATCH
             val chunk = withContext(Dispatchers.IO) { source.readRows(cursor) }
             ensureLive()
             // Released in order and whole: once the first [judged] rows are out, those are the records the deadline saw, judged whole.

@@ -5,6 +5,7 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -16,9 +17,19 @@ private const val STDERR_TAIL_COMPACT_BYTES = 16_384
 private const val DEFAULT_DIAGNOSTICS_TAIL_CHARS = 600
 private const val FINISH_SIZE_POLL_MS = 100L
 
+// A video file that grew this recently is still being written: a process the script left behind has not finished it.
+private const val FINISH_QUIET_MS = 1_000L
+
+// A process started this long before the launch can still be the script's (clocks round its start time).
+private const val STRAY_START_SLACK_MS = 1_000L
+
 /** What a video stopped at the session storage limit while it finished says. */
 internal const val STORAGE_LIMIT_VIDEO_MESSAGE =
     "The video script was stopped at the storage limit while it finished: the video may be incomplete."
+
+/** What a video that reached a storage limit only as the script finished it (its last write was larger than any before) says. */
+internal const val STORAGE_LIMIT_PASSED_VIDEO_MESSAGE =
+    "Video saved. It reached the session storage limit or the free-space reserve as the script finished it."
 
 /** What a video script stopped at the limit before it wrote anything says. */
 internal const val STORAGE_LIMIT_NO_VIDEO_MESSAGE = "The video script was stopped at the storage limit before it wrote any video."
@@ -36,6 +47,35 @@ internal class ScriptVideoCapture private constructor(
 
     // Every process the script started, so one it leaves running when it exits (an encoder in the background) is stopped at Stop too.
     private val descendants = ProcessDescendants(process.toHandle()).followWhileAlive()
+
+    // Writers of the video the script left behind that were never seen as its descendants (see [writersOfFile]); found at Stop.
+    @Volatile private var strays: List<ProcessHandle> = emptyList()
+
+    private fun knownProcesses(): List<ProcessHandle> = (descendants.handles() + strays).distinctBy { it.pid() }
+
+    /**
+     * Processes of this user, started since the launch, that hold the video file open for writing ([processesWritingFile]): an encoder a
+     * wrapper script started in the background and then exited before it was ever sampled as a descendant (an exited process's children
+     * are re-parented, so they cannot be found from it any more), also one that writes through a redirected stdout and never names the
+     * file. A process that only reads the file (a player, `tail -f`) is never one, nor the script itself or this app. macOS and Linux;
+     * elsewhere only the sampled descendants are known.
+     */
+    private fun writersOfFile(): List<ProcessHandle> {
+        val launched = Instant.ofEpochMilli(launchedAtEpochMs - STRAY_START_SLACK_MS)
+        val self = ProcessHandle.current()
+        val user = self.info().user().orElse(null) ?: return emptyList()
+        val candidates = runCatching {
+            ProcessHandle.allProcesses().use { all ->
+                all.filter { handle ->
+                    val info = handle.info()
+                    handle.pid() != self.pid() && handle.pid() != process.pid() && handle.isAlive &&
+                        info.user().orElse(null) == user &&
+                        info.startInstant().map { !it.isBefore(launched) }.orElse(false)
+                }.toList()
+            }
+        }.getOrDefault(emptyList())
+        return if (file.isFile) processesWritingFile(file, candidates) else emptyList()
+    }
 
     // The newest stderr bytes; [diagnostics] keeps the first ones. A banner such as FFmpeg's can fill the first kilobytes, and the
     // reason the script stopped comes after it.
@@ -108,11 +148,16 @@ internal class ScriptVideoCapture private constructor(
     /**
      * Asks the script to stop and waits for it. With [overLimit] (the session limit or the free-space reserve is reached, see
      * [storageLimitMessage]), a script that keeps writing while it finishes is stopped as soon as it answers true: the video so far is
-     * kept (when there is any), never more than the limits allow.
+     * kept (when there is any). While something still writes, it is given the most the video grew between two looks so far, so the
+     * script is stopped a look before it would reach a limit, not a look after; once nothing runs any more the video is judged as it is
+     * (headroom 0). A last write larger than any before can still pass a limit: the video is then kept and its message says so
+     * ([STORAGE_LIMIT_PASSED_VIDEO_MESSAGE]).
      */
-    fun finish(overLimit: (() -> Boolean)? = null): Result {
+    fun finish(overLimit: ((headroomBytes: Long) -> Boolean)? = null): Result {
         try {
-            if (process.isAlive) {
+            // A script that already exited may have left an encoder still writing the video: Stop waits for that one too.
+            if (!process.isAlive) strays = writersOfFile()
+            if (process.isAlive || descendants.anyAlive() || strays.any { it.isAlive }) {
                 runCatching {
                     process.outputStream.use { input ->
                         if (stopInput.isNotEmpty()) input.write("$stopInput\n".toByteArray(Charsets.UTF_8))
@@ -122,7 +167,7 @@ internal class ScriptVideoCapture private constructor(
                     ScriptExit.TIMED_OUT ->
                         return Result(null, "The video script did not finish after Stop. Check ${file.name} in the capture folder.")
                     ScriptExit.OVER_LIMIT -> {
-                        stopScriptProcess(process, descendants.handles())
+                        stopScriptProcess(process, knownProcesses())
                         // A script stopped before it wrote anything leaves no video: its empty file is deleted below.
                         if (!file.isFile || file.length() == 0L) return Result(null, STORAGE_LIMIT_NO_VIDEO_MESSAGE)
                         return Result(file, STORAGE_LIMIT_VIDEO_MESSAGE, currentStartEpochMs())
@@ -136,9 +181,10 @@ internal class ScriptVideoCapture private constructor(
                 return Result(null, "Video script exited with code ${process.exitValue()}. $detail".trimEnd())
             }
             if (!file.isFile || file.length() == 0L) return Result(null, "The video script produced no recording.")
-            return Result(file, "Video saved", currentStartEpochMs())
+            val message = if (overLimit?.invoke(0L) == true) STORAGE_LIMIT_PASSED_VIDEO_MESSAGE else "Video saved"
+            return Result(file, message, currentStartEpochMs())
         } finally {
-            stopScriptProcess(process, descendants.handles())
+            stopScriptProcess(process, knownProcesses())
             firstFrameTimeFile.delete()
             if (file.isFile && file.length() == 0L) file.delete()
         }
@@ -148,20 +194,43 @@ internal class ScriptVideoCapture private constructor(
 
     /**
      * Waits up to [SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS] for the script, and every process it started, to exit, asking [overLimit]
-     * meanwhile: a child still running after the script exited may still be finishing the file. One still running at the deadline is
-     * stopped by [finish] (the script's own exit decides the result).
+     * meanwhile: a child still running after the script exited may still be finishing the file. Once the script has exited, the
+     * processes it left that write the video ([writersOfFile]) are waited for too. At the deadline the video is still being finished
+     * (timed out) when the script, or a writer it left, still runs or the file grew within the last [FINISH_QUIET_MS]; a process that
+     * merely lingers without writing (a daemon the script started) does not hold the result back. [finish] stops whatever still runs.
      */
-    private fun awaitExit(overLimit: (() -> Boolean)?): ScriptExit {
+    private fun awaitExit(overLimit: ((Long) -> Boolean)?): ScriptExit {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS)
         descendants.sample()
+        var lastBytes = file.length()
+        var lastGrowthNanos = System.nanoTime()
+        var headroom = 0L
+        var straysLooked = false
         while (true) {
-            if (overLimit != null && overLimit()) return ScriptExit.OVER_LIMIT
-            val leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
-            if (leftMs <= 0L) return if (process.isAlive) ScriptExit.TIMED_OUT else ScriptExit.EXITED
-            if (process.isAlive) descendants.sample()
-            if (process.waitFor(minOf(leftMs, FINISH_SIZE_POLL_MS), TimeUnit.MILLISECONDS) && !descendants.anyAlive()) {
-                return ScriptExit.EXITED
+            val bytes = file.length()
+            if (bytes != lastBytes) {
+                headroom = maxOf(headroom, bytes - lastBytes)
+                lastBytes = bytes
+                lastGrowthNanos = System.nanoTime()
             }
+            val scriptAlive = process.isAlive
+            if (scriptAlive) {
+                descendants.sample()
+            } else if (!straysLooked) {
+                straysLooked = true
+                strays = writersOfFile()
+            }
+            // Nothing runs any more: the file is as it will stay, and finish judges it as it is. Growth is foreseen only while it can happen.
+            if (!scriptAlive && !descendants.anyAlive() && strays.none { it.isAlive }) return ScriptExit.EXITED
+            if (overLimit != null && overLimit(headroom)) return ScriptExit.OVER_LIMIT
+            val leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+            if (leftMs <= 0L) {
+                val stillWriting = scriptAlive || strays.any { it.isAlive } ||
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastGrowthNanos) < FINISH_QUIET_MS
+                return if (stillWriting) ScriptExit.TIMED_OUT else ScriptExit.EXITED
+            }
+            // The script's exit ends the wait at once; after it, what it left is looked at again a poll later (never a busy loop).
+            if (scriptAlive) process.waitFor(minOf(leftMs, FINISH_SIZE_POLL_MS), TimeUnit.MILLISECONDS) else Thread.sleep(minOf(leftMs, FINISH_SIZE_POLL_MS))
         }
     }
 
