@@ -129,6 +129,12 @@ internal class ScriptVideoCapture private constructor(
     data class Result(val video: File?, val message: String, val videoStartEpochMs: Long? = null)
 
     /**
+     * What the video may write before the next look, for [storageLimitMessage]: what it wrote between holding [lastBytes] and [bytes],
+     * while the script runs. A script that exited writes no more, so nothing is projected for it (its last write is in [bytes] already).
+     */
+    fun pendingGrowth(lastBytes: Long, bytes: Long): Long = if (exitCodeIfExited() != null) 0L else (bytes - lastBytes).coerceAtLeast(0L)
+
+    /**
      * Why the capture must stop now, or null: the video and [otherBytes] (the log and its receipts) together reach the session limit, or
      * the disk's free space reaches the reserve, or either would before the next look, [headroomBytes] (what the video wrote since the
      * last one) from now. The script writes the file itself, so the capture stops a look early rather than one late, which also leaves

@@ -401,14 +401,17 @@ class FfmpegCaptureVideoExporterTest {
                 }
                 var frames = 0
                 var lastUs = -1L
+                val shownUs = ArrayList<Long>()
                 FFmpegFrameGrabber(destination).use { grabber ->
                     grabber.start()
                     while (true) {
                         val frame = grabber.grabImage() ?: break
                         frames++
                         lastUs = maxOf(lastUs, frame.timestamp)
+                        shownUs += frame.timestamp
                     }
                 }
+                if (covering) assertCoversEveryFrameShown(clip, shownUs)
                 assertEquals(packets, frames, "every packet of the cut decodes (covering=$covering, end=$endMs, $clip)")
                 assertTrue(lastUs / 1_000 + 100 >= clip.coveredEndMs - clip.actualStartMs, "the clip shows video to its covered end: $clip, last $lastUs")
                 if (!covering) {
@@ -441,14 +444,17 @@ class FfmpegCaptureVideoExporterTest {
                 }
                 var frames = 0
                 var lastUs = -1L
+                val shownUs = ArrayList<Long>()
                 FFmpegFrameGrabber(destination).use { grabber ->
                     grabber.start()
                     while (true) {
                         val frame = grabber.grabImage() ?: break
                         frames++
                         lastUs = maxOf(lastUs, frame.timestamp)
+                        shownUs += frame.timestamp
                     }
                 }
+                if (covering) assertCoversEveryFrameShown(clip, shownUs)
                 assertEquals(packets, frames, "every packet of the cut decodes (covering=$covering, end=$endMs, $clip)")
                 if (covering) {
                     assertTrue(lastUs / 1_000 + 100 >= endMs, "a covering cut shows the frame on screen at its end: end $endMs, last $lastUs")
@@ -484,6 +490,17 @@ class FfmpegCaptureVideoExporterTest {
         // A stopped recording has nothing after its last frame: that frame ends where its packet says.
         val stopped = FfmpegCaptureVideoExporter().exportCovering(source, tempFile("vfr-stopped", ".mkv"), 0, 2_600, final = true)
         assertEquals(2_000L, stopped.coveredEndMs)
+    }
+
+    /**
+     * A covering cut's coverage (the video the clip holds, by which frame notes are placed) reaches the end of every frame the clip shows,
+     * a B-frame's reference frame kept past the requested end included: one frame interval past the last one shown.
+     */
+    private fun assertCoversEveryFrameShown(clip: CaptureVideoClip, shownUs: List<Long>) {
+        val sorted = shownUs.sorted()
+        val intervalMs = sorted.zipWithNext { a, b -> b - a }.filter { it > 0 }.minOrNull()?.div(1_000) ?: return
+        val lastShownEndMs = sorted.last() / 1_000 + intervalMs
+        assertTrue(clip.coveredEndMs - clip.actualStartMs + 1 >= lastShownEndMs, "the clip shows video to $lastShownEndMs ms past its start: $clip")
     }
 
     /** [syntheticCapture]'s sparse-keyframe frames up to [lastBeforeGapMs] and the one at [nextAfterGapMs], with their nominal durations. */

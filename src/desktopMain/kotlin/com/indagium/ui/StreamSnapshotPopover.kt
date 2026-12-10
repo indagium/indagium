@@ -60,6 +60,7 @@ private const val POPOVER_MARGIN_DP = 8
 private const val PROVISIONAL_OPTIONS_POLL_MS = 1_000L
 
 /** What the popover needs from disk, read off the UI thread: the manifest as it is now, and what the recording can be cut to. */
+@Suppress("LongParameterList") // A plain value read once per look: one named field per fact the popover shows.
 internal class StreamSnapshotOptions(
     val manifest: StreamCaptureManifest,
     /** The recording is still being written. */
@@ -80,7 +81,14 @@ internal class StreamSnapshotOptions(
     val provisional: Boolean = false,
     /** The first source line after the header lines (a CSV header and raw rows before it): rows before it are in every cut anyway. */
     val firstRecordLine: Long = 1L,
+    /** The capture has a video script it has not started yet: the manifest names its video only once it starts. */
+    val videoStarting: Boolean = false,
+    /** A video script still writes the video (false once it exited, even while the log goes on): a live MP4 is cut only after it ends. */
+    val videoLive: Boolean = live,
 )
+
+/** Whether a save now leaves the video out until Stop: a live MP4 has no index to cut by until its script finishes it. */
+internal fun streamVideoWaitsForStop(options: StreamSnapshotOptions): Boolean = options.videoAvailable && options.videoLive && options.videoIsMp4
 
 /** Reads [StreamSnapshotOptions] for [tab]; null for a tab without a readable manifest or profile. Blocks on disk: run it on IO. */
 internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnapshotOptions? {
@@ -104,19 +112,21 @@ internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnap
         endEpochMs = if (live) null else manifest.endedEpochMs ?: recording.lastModified(),
         provisional = streamCutSupportProvisional(profile, recording, live, length),
         firstRecordLine = (headerLines ?: 0) + 1L,
+        videoStarting = live && state.streamCaptureVideoStarting(tab.id),
+        videoLive = live && state.streamVideoStillRecording(recording),
     )
 }
 
 /**
  * Whether the popover can stop reading the options again: they no longer change while it is open. Not yet while the cut choices are
  * [StreamSnapshotOptions.provisional], while a live recording's manifest cannot be read yet ([loaded] null; its choices are not known
- * either), and while a live recording's video is still to come (its script names the file at its start, then writes it and its start
- * time), so Include video becomes available as soon as the video does.
+ * either), and while a live recording's video is still to come (a configured script not started yet, one that named its file but has
+ * not written it or its start time), so Include video becomes available as soon as the video does.
  */
 internal fun streamSnapshotOptionsSettled(loaded: StreamSnapshotOptions?, tailing: Boolean): Boolean = when {
     loaded == null -> !tailing
     loaded.provisional -> false
-    else -> !(loaded.live && loaded.videoPossible && !loaded.videoAvailable)
+    else -> !(loaded.live && (loaded.videoStarting || (loaded.videoPossible && !loaded.videoAvailable)))
 }
 
 /** Whether "Current selection" can be saved, and if not, why. */
@@ -513,7 +523,7 @@ private fun StreamVideoSection(form: StreamSnapshotForm, availability: StreamSna
     if (!videoAvailable) {
         AppText("This recording has no video. The archive will contain the log only.", color = colors.td, fontSize = 10.sp)
     }
-    if (videoAvailable && options.live && options.videoIsMp4) {
+    if (streamVideoWaitsForStop(options)) {
         AppText("Video is included after Stop", color = colors.td, fontSize = 10.sp)
     }
 }

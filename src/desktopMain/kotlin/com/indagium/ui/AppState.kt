@@ -3716,6 +3716,23 @@ class AppState(
     /** The growing video recording for [tabId] right now, or null when its capture has no video script running. */
     internal fun liveStreamVideo(tabId: String): LiveStreamVideo? = liveStreamVideos[tabId]
 
+    /** Whether [tabId]'s running capture has a video script it has not started yet (the manifest does not name its video yet). */
+    internal fun streamCaptureVideoStarting(tabId: String): Boolean {
+        val capture = synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId } } ?: return false
+        // Ready once it started everything it starts: by then a started video is named in the manifest, and one that failed never will be.
+        return capture.video != null && !capture.ready.isCompleted
+    }
+
+    /**
+     * Whether a video script still writes the video of the capture recording to [recording] now. A live snapshot of a recording whose
+     * video ended (the script exited while the log goes on) cuts the video as final: the frame written last is not still on screen.
+     */
+    internal fun streamVideoStillRecording(recording: File): Boolean {
+        val path = recording.absolutePath
+        val tabIds = synchronized(stateLock) { tabs.filter { it.sourcePath?.let(::File)?.absolutePath == path }.map { it.id } }
+        return tabIds.any { liveStreamVideo(it)?.stillRecording == true }
+    }
+
     /** How long a running video script may write nothing before the Video tile says so; tests shorten it. */
     internal var videoNoOutputHintMs: Long = VIDEO_NO_OUTPUT_HINT_MS
 
@@ -3759,7 +3776,7 @@ class AppState(
     internal fun acquireLivePreview(tabId: String, file: File): LivePreviewLease {
         val lease = streamLivePreviews.acquire(tabId, file)
         val live = liveStreamVideo(tabId)
-        if (live == null || live.finishing || live.problemKind == LiveVideoProblemKind.EXITED) lease.preview.finish()
+        if (live == null || !live.stillRecording) lease.preview.finish()
         return lease
     }
 
@@ -6827,7 +6844,7 @@ class AppState(
             val message = try {
                 val recorder = ScriptVideoCapture.start(configuration, file)
                 video = recorder
-                showLiveStreamVideo(LiveStreamVideo(recorder.file, configuration.container))
+                showLiveStreamVideo(LiveStreamVideo(recorder.file, configuration.container, processRunning = { recorder.exitCodeIfExited() == null }))
                 // Provisional until the script reports its first frame (and until Stop writes the final values): a live snapshot
                 // cuts the growing video from the manifest.
                 writeManifest(file, update = true) {
@@ -6843,7 +6860,7 @@ class AppState(
                         // The session limit is for all of the capture's files together: the log, its receipts and the video. What the
                         // video wrote since the last look is how much it may write before the next: the capture stops before, not after.
                         val videoBytes = recorder.file.length()
-                        val growth = videoBytes - lastVideoBytes
+                        val growth = recorder.pendingGrowth(lastVideoBytes, videoBytes)
                         lastVideoBytes = videoBytes
                         val reason = recorder.storageLimitMessage(otherCaptureBytes(file), plan.limits, headroomBytes = growth)
                         if (reason != null) {

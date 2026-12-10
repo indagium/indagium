@@ -59,7 +59,13 @@ internal data class LiveStreamVideo(
     val finishing: Boolean = false,
     val problem: String? = null,
     val problemKind: LiveVideoProblemKind? = null,
+    /** Whether the video script's process is still running now; the health poll sees an exit only at its next look. */
+    val processRunning: () -> Boolean = { true },
 )
+
+/** Whether the video script still writes this recording: not finishing, not seen to exit, and its process still running now. */
+internal val LiveStreamVideo.stillRecording: Boolean
+    get() = !finishing && problemKind != LiveVideoProblemKind.EXITED && processRunning()
 
 internal const val STREAM_LIVE_AUDIO_TOOLTIP = "Play the video script's audio on this computer (about 1 s behind)"
 

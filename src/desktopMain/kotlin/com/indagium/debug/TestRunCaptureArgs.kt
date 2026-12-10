@@ -106,13 +106,15 @@ internal fun recordingFields(capture: CaptureSettings?, targets: List<LaneTarget
     val android = targets.any { it is LaneTarget.AndroidDevice }
     val stream = targets.any { it is LaneTarget.Stream }
     val androidLine = capture?.takeIf { android }?.let { (if (stream) "Recording (Android lanes)" else "Recording") to it.recordingSummary(openLaneTabs) }
-    val streamLine = if (stream) (if (android) "Recording (DLT and script lanes)" else "Recording") to streamRecordingSummary(openLaneTabs) else null
+    val streamLine = if (stream) (if (android) "Recording (DLT and script lanes)" else "Recording") to STREAM_RECORDING_SUMMARY else null
     return listOfNotNull(androidLine, streamLine)
 }
 
-/** What a DLT or script lane records, in the words of [recordingSummary]. */
-internal fun streamRecordingSummary(openLaneTabs: Boolean): String =
-    "the target's log; video from its video script, if it has one; " + if (openLaneTabs) "a live capture tab per lane" else "no lane tabs"
+/**
+ * What a DLT or script lane records, in the words of [recordingSummary]. Its capture tab is where it records, so it opens whatever
+ * `openLaneTabs` says (that choice is the Android lanes').
+ */
+internal const val STREAM_RECORDING_SUMMARY = "the target's log; video from its video script, if it has one; a live capture tab per lane"
 
 /** One line for an approval card or a report: what a run records, in plain words. */
 internal fun CaptureSettings.recordingSummary(openLaneTabs: Boolean): String {

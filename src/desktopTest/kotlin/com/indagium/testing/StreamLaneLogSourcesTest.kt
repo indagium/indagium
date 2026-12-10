@@ -29,6 +29,7 @@ import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.device.streamLaneLogSource
 import com.indagium.testing.run.readStepLogSlice
 import com.indagium.testing.run.storedLogRangeTail
+import com.indagium.utils.MAX_CRI_REORDERED_RECORDS
 import com.indagium.utils.parseLogContent
 import com.indagium.utils.parseProfileLines
 import kotlinx.coroutines.runBlocking
@@ -691,6 +692,63 @@ class StreamLaneLogSourcesTest {
         assertEquals(emptyList(), source.readRows(0L).rows.map { it.entry.msg }, "half a message decides nothing")
         file.appendText("2024-01-01T00:00:00.100000000Z stdout F ed over\n")
         assertEquals(listOf("connection failed over"), source.readRows(0L).rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun aCriFragmentTheParserGaveUpOnHoldsNothingBackOnceItsStreamWentOn() = runBlocking<Unit> {
+        // stdout opens a record, stderr writes more whole records than the parser waits through, then stdout goes on with a new one.
+        val text = buildString {
+            append("2024-01-01T00:00:00.000000000Z stdout P abandoned \n")
+            repeat(MAX_CRI_REORDERED_RECORDS + 8) { append("2024-01-01T00:00:01.000000000Z stderr F e$it\n") }
+            append("2024-01-01T00:00:02.000000000Z stdout F later\n")
+        }
+        val file = file().also { it.writeText(text) }
+        val source = text(file, cri, recording = true)
+
+        // Both streams' last lines end their records: nothing is open, so nothing is held.
+        val rows = source.readRows(0L).rows.map { it.entry.msg }
+        assertTrue("e0" in rows && "later" in rows, "every row is read while it records: ${rows.take(3)} … ${rows.takeLast(2)}")
+        assertEquals(file.length(), source.readRows(0L).endOffset)
+    }
+
+    @Test
+    fun aRecordReleasedAfterQuietStaysInItsStepWhenALaterStepContinuesIt() = runBlocking<Unit> {
+        // A multi-line regex profile: a record starts with a timestamp, other lines continue it.
+        val regex = LogFormatProfile(
+            id = "lane-multiline", name = "Multiline", engine = LogFormatEngine.REGEX,
+            regexPattern = "^(\\d\\d:\\d\\d) (.*)$", fieldMappings = mapOf(LogFieldRole.MESSAGE to "2"), joinUnmatchedLines = true,
+        )
+        val stepOne = "10:00 Crash in step one\n"
+        val file = file().also { it.writeText(stepOne) }
+        // Quiet for long enough: the record is released in step 1, and the marker moves past it.
+        var recording = true
+        val source = TextProfileLaneLogSource(file, regex, { recording }, 1_000L) { file.lastModified() + 5_000L }
+        val marker = source.completeLength()
+        assertEquals(stepOne.length.toLong(), marker)
+        // Step 2 writes a continuation line: read again from the start, the parser joins it to step 1's record.
+        file.appendText("  at continued.in.step.two\n10:01 next\n")
+        recording = false
+
+        val excerpt = storedLogRangeTail(source, 0L, marker, 4_096)
+        assertTrue(excerpt?.contains("Crash in step one") == true, "step 1 keeps the record it saw: $excerpt")
+        val judged = assertNotNull(readStepLogSlice(source, 0L, marker, 0L, 50)).rows
+        assertTrue(judged.any { "Crash in step one" in it }, judged.toString())
+    }
+
+    @Test
+    fun aLiveJudgeSliceHasAWholeRecordHeldBehindAnOpenOne() = runBlocking<Unit> {
+        // stdout's record is still open; stderr's ended inside it and is whole, though the source still holds it back.
+        val file = file().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P slow \n2024-01-01T00:00:00.100000000Z stderr F step error\n")
+        }
+        val source = text(file, cri, recording = true)
+
+        val rows = assertNotNull(readStepLogSlice(source, 0L, file.length(), 0L, 50)).rows
+        assertTrue(rows.any { "step error" in it }, "the whole stderr record is evidence: $rows")
+        assertTrue(rows.none { "slow" in it }, "the open stdout record is not yet: $rows")
+        // An issue draft written while the lane still records has it too.
+        val excerpt = storedLogRangeTail(source, 0L, file.length(), 4_096)
+        assertTrue(excerpt?.contains("step error") == true && "slow" !in excerpt, "the issue excerpt: $excerpt")
     }
 
     @Test

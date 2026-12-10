@@ -272,9 +272,12 @@ class ScriptControlCaptureTest {
         }
         val state = appForRecording(directory)
 
-        fun endTheVideo(tabId: String) {
-            ProcessHandle.of(File(directory, "video.pid").readText().trim().toLong()).ifPresent { it.destroy() }
-            rule.waitUntil(8_000) { state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED }
+        // Ends the video script and waits for its process only: the health poll (every half second) has not looked again yet.
+        fun endTheVideo(@Suppress("UNUSED_PARAMETER") tabId: String) {
+            ProcessHandle.of(File(directory, "video.pid").readText().trim().toLong()).ifPresent {
+                it.destroy()
+                it.onExit().get(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
         }
         try {
             state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
@@ -292,12 +295,15 @@ class ScriptControlCaptureTest {
             control.liveFrameReader = { _, _ -> frame }
             assertEquals(STREAM_FRAME_SOURCE_VIDEO, control.readScreen(tabId).raw.source)
             assertEquals(641 to 361, control.tap(tabId, 320, 180), "a pixel of the 640×360 frame is the middle of its 2×2 on screen")
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            assertTrue(state.streamVideoStillRecording(recording), "a live snapshot holds the running video's last frame on screen")
 
             // The video ends while a read waits for its frame: the frame it got is the screen as it was, never the screen now.
             control.liveFrameReader = { id, _ -> frame.also { endTheVideo(id) } }
             val read = kotlin.test.assertFailsWith<IllegalStateException> { control.readRawScreen(tabId) }
             assertEquals(STREAM_VIDEO_ENDED_MESSAGE, read.message)
             control.liveFrameReader = null
+            assertFalse(state.streamVideoStillRecording(recording), "the log goes on, the video ended: a snapshot cuts it as final")
 
             // The coordinates of the frame shown before are refused once, saying what they are from now on; then they are the
             // control script's own 1280×720.

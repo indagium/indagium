@@ -4,6 +4,7 @@ import com.indagium.capture.StreamCaptureManifest
 import com.indagium.testing.device.LaneLogSource
 import com.indagium.testing.device.LogcatLaneLogSource
 import com.indagium.testing.device.UnreadableLaneLogException
+import com.indagium.testing.device.isStepEvidence
 import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.device.streamLaneLogSource
 import com.indagium.testing.model.LaneResult
@@ -55,13 +56,16 @@ private fun readStoredLogRangeTail(source: LaneLogSource, start: Long?, end: Lon
     var dropped = 0L
     var cursor: Long = start
     while (cursor < upper) {
-        val chunk = source.readRows(cursor, STORED_LOG_CHUNK_BYTES)
+        // Held rows too: an issue draft is written while the lane may still record, and a whole record a live source holds back behind
+        // another one's open record (CRI) is the step's already.
+        val chunk = source.readRowsIncludingHeld(cursor, STORED_LOG_CHUNK_BYTES)
         // A chunk without rows that still moves on (only blank lines or frames that are no rows) is skipped, not the end.
         if (chunk.rows.isEmpty() && chunk.endOffset <= cursor) break
         for (row in chunk.rows) {
-            // A row is in the range when its own record ended in it. Its group's end can lie past it (a CRI record of the other stream
-            // that opened inside it and goes on into the next step): that must not take this record out of this step's excerpt.
-            if (row.recordEndOffset > upper) continue
+            // A row is in the range when its record belongs to the step (see LogRow.stepOffset). Its group's end can lie past it (a CRI
+            // record of the other stream that opened inside it and goes on into the next step), and a record of another profile can have
+            // been continued in a later step after a quiet spell released it: neither takes it out of this step's excerpt.
+            if (!isStepEvidence(row, upper)) continue
             val line = formatLogRow(row.entry)
             lines.addLast(line)
             size += line.length + 1

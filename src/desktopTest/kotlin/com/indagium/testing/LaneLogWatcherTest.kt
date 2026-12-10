@@ -321,6 +321,30 @@ class LaneLogWatcherTest {
     }
 
     @Test
+    fun aRecordThatCrossesTheStepMarkerDuringTheGraceNeverTakesTheMatchingRecordsPlace() = runBlocking<Unit> {
+        // Before the step's marker stdout opened a record; after it stderr opened one that matches as it stands.
+        val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P slow \n") }
+        val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val marker = source.completeLength()
+        file.appendText("2024-01-01T00:00:00.100000000Z stderr P boom \n")
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 3_000L) { source.completeLength() }
+
+        // During the grace stdout's record ends first (it starts before stderr's, so it is read first from then on), then stderr's.
+        val writer = kotlin.concurrent.thread {
+            Thread.sleep(300)
+            file.appendText("2024-01-01T00:00:00.200000000Z stdout F tail\n")
+            Thread.sleep(500)
+            file.appendText("2024-01-01T00:00:00.300000000Z stderr F !\n")
+        }
+        try {
+            val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("boom", null, marker, 100))
+            assertEquals("boom !", found.entry.msg)
+        } finally {
+            writer.join()
+        }
+    }
+
+    @Test
     fun aRecordThatStartedAfterTheDeadlineNeverDecidesDuringTheGrace() = runBlocking<Unit> {
         // The deadline saw one open stdout record that matches as it stands; a whole matching stderr record is written only afterwards.
         val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P boom \n") }

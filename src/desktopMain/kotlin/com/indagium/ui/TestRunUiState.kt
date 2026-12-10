@@ -405,7 +405,7 @@ internal fun runCasesSummary(cases: List<TestCase>, selectedIds: Set<String>): S
  * The "Record" row of the run dialog in one line, for example "video to file · device audio · mic off · no earlier logs". Without
  * [capture] (the dialog has not read the saved settings yet) it says so; [openLaneTabs] off is the only tab state worth a mention.
  */
-internal fun recordingSummary(capture: CaptureSettings?, openLaneTabs: Boolean): String {
+internal fun recordingSummary(capture: CaptureSettings?, openLaneTabs: Boolean, streamLanes: Boolean = false): String {
     if (capture == null) return "Recording as in Settings"
     val parts = buildList {
         add(if (capture.recordVideo) "video to file" else "no video")
@@ -419,7 +419,8 @@ internal fun recordingSummary(capture: CaptureSettings?, openLaneTabs: Boolean):
         )
         add(if (capture.includeBufferedLogs) "earlier logs included" else "no earlier logs")
         if (capture.audio && capture.keepDeviceAudio) add("sound kept on the device")
-        if (!openLaneTabs) add("no live tab per lane")
+        // A DLT or script lane records in its capture tab: it opens one either way.
+        if (!openLaneTabs) add(if (streamLanes) "no live tab per Android lane" else "no live tab per lane")
     }
     return parts.joinToString(" · ")
 }

@@ -63,6 +63,11 @@ data class StreamArchiveRequest(
     val records: IntRange? = null,
     /** The recording is still being written: a cut only, video snapshots the growing file, and an MP4 is not cut yet. */
     val live: Boolean = false,
+    /**
+     * The video script still writes the video: a live cut holds the frame written last on screen to the requested end. False once the
+     * video ended while the log goes on (the script exited): the video is cut as final, as it stands.
+     */
+    val videoLive: Boolean = live,
     val includeVideo: Boolean = true,
     val videoExporter: CaptureVideoExporter = FfmpegCaptureVideoExporter(),
     /** Compact only: turns the video into AV1; the reduced live variant is used while [live]. */
@@ -251,7 +256,7 @@ class StreamCaptureArchiveExporter(
         val videoStart = manifest.videoStartEpochMs
         if (videoEntry != null && videoSource != null && videoStart != null) {
             onStatus?.invoke("Cutting the video…")
-            videoCut = cutVideo(request.videoExporter, videoSource, resolveSafe(work, videoEntry), videoStart, span, request.live)
+            videoCut = cutVideo(request.videoExporter, videoSource, resolveSafe(work, videoEntry), videoStart, span, request.videoLive)
         }
         val clip = videoCut.clip
         val video = if (clip != null && videoEntry != null) asset(videoEntry, resolveSafe(work, videoEntry)) else null

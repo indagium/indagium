@@ -1447,8 +1447,13 @@ private class FrameSelector(
     private var shownLastEndUs = Long.MIN_VALUE
     private var shownLastTiedEndUs = Long.MIN_VALUE
 
-    // Covering: the earliest start among the frames read that start at or after the end (the frame that replaces the one shown last).
-    private var nextStartUs = Long.MAX_VALUE
+    // Covering: the frames read that start at or after the end, at most FRAMES_READ_PAST_WINDOW_END of them (the scan reads no more). One
+    // read before the last selected frame is a reference frame the cut keeps, so the cut shows it too; the earliest start among them
+    // replaces the frame shown last.
+    private var pastEndCount = 0
+    private val pastEndOrdinals = LongArray(FRAMES_READ_PAST_WINDOW_END)
+    private val pastEndStarts = LongArray(FRAMES_READ_PAST_WINDOW_END)
+    private val pastEndEnds = LongArray(FRAMES_READ_PAST_WINDOW_END)
 
     /** Forgets every frame so far: a later keyframe became the cut's start. */
     fun reset() {
@@ -1460,7 +1465,7 @@ private class FrameSelector(
         shownLastStartUs = Long.MIN_VALUE
         shownLastEndUs = Long.MIN_VALUE
         shownLastTiedEndUs = Long.MIN_VALUE
-        nextStartUs = Long.MAX_VALUE
+        pastEndCount = 0
     }
 
     fun add(ordinal: Long, startUs: Long, endUs: Long) {
@@ -1469,7 +1474,12 @@ private class FrameSelector(
         val inWindow = startUs < requestedEndUs
         if (covering) {
             if (!inWindow) {
-                nextStartUs = minOf(nextStartUs, startUs)
+                if (pastEndCount < pastEndOrdinals.size) {
+                    pastEndOrdinals[pastEndCount] = ordinal
+                    pastEndStarts[pastEndCount] = startUs
+                    pastEndEnds[pastEndCount] = endUs
+                    pastEndCount++
+                }
                 return
             }
         } else if (!inWindow || endUs > requestedEndUs) {
@@ -1493,17 +1503,36 @@ private class FrameSelector(
     fun selection(): FrameSelection? {
         if (endOrdinal < 0) return null
         if (!covering) return FrameSelection(endOrdinal, nominalCoveredEndUs, lastFrameOrdinal = -1L, lastFrameDurationUs = 0L)
+        // The frame the clip shows last: the selected one, or a reference frame past the end that the kept packets include.
+        var lastOrdinal = shownLastOrdinal
+        var lastStartUs = shownLastStartUs
+        var lastEndUs = shownLastEndUs
+        var lastTiedEndUs = shownLastTiedEndUs
+        for (index in 0 until pastEndCount) {
+            if (pastEndOrdinals[index] > endOrdinal) continue
+            when {
+                pastEndStarts[index] > lastStartUs -> {
+                    lastOrdinal = pastEndOrdinals[index]
+                    lastStartUs = pastEndStarts[index]
+                    lastEndUs = pastEndEnds[index]
+                    lastTiedEndUs = pastEndEnds[index]
+                }
+                pastEndStarts[index] == lastStartUs -> lastTiedEndUs = maxOf(lastTiedEndUs, pastEndEnds[index])
+            }
+        }
+        var nextStartUs = Long.MAX_VALUE
+        for (index in 0 until pastEndCount) if (pastEndStarts[index] > lastStartUs) nextStartUs = minOf(nextStartUs, pastEndStarts[index])
         val replacedAtUs = when {
             nextStartUs != Long.MAX_VALUE -> nextStartUs
-            live -> maxOf(shownLastTiedEndUs, requestedEndUs)
-            else -> shownLastTiedEndUs
+            // Still recording: the frame written last is still on screen, at least to the requested end.
+            live -> maxOf(lastTiedEndUs, requestedEndUs)
+            else -> lastTiedEndUs
         }
-        val holdsLongerThanRecorded = replacedAtUs > shownLastEndUs
         return FrameSelection(
             endOrdinal = endOrdinal,
             coveredEndUs = replacedAtUs,
-            lastFrameOrdinal = if (holdsLongerThanRecorded) shownLastOrdinal else -1L,
-            lastFrameDurationUs = replacedAtUs - shownLastStartUs,
+            lastFrameOrdinal = if (replacedAtUs > lastEndUs) lastOrdinal else -1L,
+            lastFrameDurationUs = replacedAtUs - lastStartUs,
         )
     }
 }

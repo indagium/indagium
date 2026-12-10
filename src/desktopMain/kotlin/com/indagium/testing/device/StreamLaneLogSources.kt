@@ -377,7 +377,8 @@ internal class TextProfileLaneLogSource(
         val owned = if (start == requested) {
             chunk
         } else {
-            val rows = chunk.rows.filter { it.recordEndOffset > requested }
+            // The rows of the step that starts at the requested offset (see LogRow.stepOffset), and a record still open: it ends later.
+            val rows = chunk.rows.filter { it.stepOffset >= requested || (it.held && !it.settled) }
                 .mapIndexed { index, row -> row.copy(entry = row.entry.copy(id = firstEntryId + preamble.size + index)) }
             // A group still held back resumes where it starts, which may lie before the requested offset: never move a reader back.
             LogChunk(rows, maxOf(chunk.endOffset, requested))
@@ -430,8 +431,9 @@ internal class TextProfileLaneLogSource(
             if (lines.isEmpty()) return LogChunk(emptyList(), start)
             if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId, startsInsideLine).fragments(fragment)
             // A CRI record whose stream's last fragment is a P is not whole yet: quiet never releases it, only its F or the capture's end.
-            val release = finished || includeHeld || (!cri && now() - file.lastModified() >= quietReleaseMs)
+            val liveRelease = finished || (!cri && now() - file.lastModified() >= quietReleaseMs)
             val lastTry = !cut || windowBytes >= maxRecordWindowBytes
+            val release = RecordRelease(released = liveRelease || includeHeld, releasedWithoutHeld = liveRelease)
             recordRows(header, lines, firstEntryId, release, cut, lastTry, startsInsideLine)?.let { return it.fragments(fragment) }
             // The window held only part of one record: read it again with room for the rest.
             windowBytes = minOf(windowBytes * 2, maxRecordWindowBytes)
@@ -481,7 +483,7 @@ internal class TextProfileLaneLogSource(
         header: List<TextLine>,
         lines: List<TextLine>,
         firstEntryId: Int,
-        release: Boolean,
+        release: RecordRelease,
         cut: Boolean,
         lastTry: Boolean,
         firstLineFragment: Boolean,
@@ -490,21 +492,43 @@ internal class TextProfileLaneLogSource(
             .filter { entry -> (entry.sourceStartLine ?: Long.MAX_VALUE) > header.size }
             .mapIndexed { index, entry -> entry.copy(id = firstEntryId + index) }
         val spans = recordSpans(entries, header.size, lines.size)
-        val holdFrom = if ((release && !cut) || spans.isEmpty()) null else heldGroupStart(entries, spans)
+        val open = if (cri) criOpenRows(entries, spans, lines) else null
+
+        fun holdFrom(released: Boolean) = if ((released && !cut) || spans.isEmpty()) null else heldGroupStart(entries, spans, open)
+        val holdFrom = holdFrom(release.released)
         if (holdFrom == 0 && cut && !lastTry) return null
         val keep = if (holdFrom != null && (holdFrom > 0 || !cut)) holdFrom else entries.size
-        val ends = groupEnds(spans, keep)
-        val rows = ArrayList<LogRow>(keep)
-        for (index in 0 until keep) {
-            // A CRI row whose stream ended its record (an F) is whole, even when it is held behind another stream's open record.
-            val settled = profile.engine == LogFormatEngine.CRI && !isOpenCriFragment(entries[index])
-            rows += LogRow(
-                entries[index], lines[ends[index]].end, fragment = firstLineFragment && spans[index].first == 0, settled = settled,
-                recordEndOffset = lines[spans[index].last].end,
-            )
-        }
+        // The rows a read without the held ones would not have returned: held (a read that includes them marks them).
+        val heldFrom = if (release.released == release.releasedWithoutHeld) keep else holdFrom(release.releasedWithoutHeld) ?: keep
+        val rows = rowsOf(entries, spans, lines, keep, open, heldFrom, firstLineFragment)
         val endOffset = if (keep < entries.size) lines[spans[keep].first].start else lines.last().end
         return LogChunk(rows, endOffset)
+    }
+
+    /** The first [keep] rows; those from [heldFrom] on are held. [open]: which CRI rows are still open (null: not CRI). */
+    @Suppress("LongParameterList")
+    private fun rowsOf(
+        entries: List<LogEntry>,
+        spans: List<IntRange>,
+        lines: List<TextLine>,
+        keep: Int,
+        open: BooleanArray?,
+        heldFrom: Int,
+        firstLineFragment: Boolean,
+    ): List<LogRow> {
+        val ends = groupEnds(spans, keep)
+        return List(keep) { index ->
+            val recordStart = lines[spans[index].first].start
+            val recordEnd = lines[spans[index].last].end
+            LogRow(
+                entries[index], lines[ends[index]].end, fragment = firstLineFragment && spans[index].first == 0,
+                // A CRI row whose record ended (an F, or a P its stream went on past) is whole, even when it is held behind another
+                // stream's open record.
+                settled = open != null && !open[index],
+                recordEndOffset = recordEnd, recordStartOffset = recordStart, stepOffset = if (open != null) recordEnd - 1 else recordStart,
+                held = index >= heldFrom,
+            )
+        }
     }
 
     /** Each row's first and last chunk line (0-based, inclusive). A row that names no line follows the previous one. */
@@ -547,7 +571,7 @@ internal class TextProfileLaneLogSource(
      * The index of the first row of the last record (rows whose spans overlap are one record, as CRI's are) when that record may still
      * grow, else null.
      */
-    private fun heldGroupStart(entries: List<LogEntry>, spans: List<IntRange>): Int? {
+    private fun heldGroupStart(entries: List<LogEntry>, spans: List<IntRange>, open: BooleanArray?): Int? {
         var firstEntry = 0
         var groupEnd = spans[0].last
         for (index in 1 until spans.size) {
@@ -560,7 +584,7 @@ internal class TextProfileLaneLogSource(
         }
         // A CRI stream whose last fragment is a P is still open, however many rows of the other stream follow it: hold from its group.
         // A CRI record that ended (its F) is whole, so a CRI group with no open record is never held.
-        if (cri) return entries.indexOfFirst(::isOpenCriFragment).takeIf { it >= 0 }?.let { groupStartOf(spans, it) }
+        if (open != null) return open.indexOfFirst { it }.takeIf { it >= 0 }?.let { groupStartOf(spans, it) }
         val spansLines = groupEnd > spans[firstEntry].first
         val unfinished = profile.engine in UNFINISHED_AS_RAW_ENGINES &&
             entries.subList(firstEntry, entries.size).any { it.recordMetadata?.rawFallback == true }
@@ -582,8 +606,23 @@ internal class TextProfileLaneLogSource(
         return start
     }
 
-    /** A CRI row the parser closed only because the input ended: its stream's last fragment is a P, so more of it may follow. */
+    /** A CRI row whose last fragment is a P: the parser closed it because the input ended, or because it held too much (see [criOpenRows]). */
     private fun isOpenCriFragment(entry: LogEntry): Boolean = entry.recordMetadata?.profileFields?.get(CRI_TAG_FIELD) == CRI_PARTIAL_TAG
+
+    /**
+     * For each CRI row, whether its record is still open: its last fragment is a P and its stream wrote no line after it. A P record whose
+     * stream went on is one the parser gave up waiting for (at its reorder limit, while the other stream wrote on): it never continues,
+     * so it is whole as it stands and holds nothing back.
+     */
+    private fun criOpenRows(entries: List<LogEntry>, spans: List<IntRange>, lines: List<TextLine>): BooleanArray {
+        val streams = lines.map { criLineStreamAndPartial(it.text)?.first }
+        val lastLineOf = HashMap<String, Int>()
+        streams.forEachIndexed { index, stream -> if (stream != null) lastLineOf[stream] = index }
+        return BooleanArray(entries.size) { index ->
+            val last = spans[index].last
+            isOpenCriFragment(entries[index]) && streams[last]?.let { lastLineOf[it] == last } == true
+        }
+    }
 
     private fun recordsMayContinue(profile: LogFormatProfile): Boolean =
         (profile.engine == LogFormatEngine.REGEX && profile.multilineStartPattern.isNotBlank()) ||
@@ -630,6 +669,9 @@ private fun openRecordStart(lines: List<Pair<String, Boolean>?>, point: Int, str
 }
 
 private val CRI_STREAM_NAMES = listOf("stdout", "stderr")
+
+/** Whether a read releases the last record: [released] for this read, [releasedWithoutHeld] for one that does not include held rows. */
+private class RecordRelease(val released: Boolean, val releasedWithoutHeld: Boolean)
 
 /** This chunk with every row marked a [LogRow.fragment] when [fragment]. */
 private fun LogChunk.fragments(fragment: Boolean): LogChunk = if (fragment) copy(rows = rows.map { it.copy(fragment = true) }) else this

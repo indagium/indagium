@@ -17,6 +17,7 @@ import com.indagium.ui.withReportExtension
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The one-line summaries of the run dialog and the export dialog's file naming (no Compose). */
 class RunDialogSummaryTest {
@@ -49,6 +50,22 @@ class RunDialogSummaryTest {
         assertEquals("No cases selected", runCasesSummary(cases, emptySet()))
         assertEquals("No cases selected", runCasesSummary(cases, setOf("deleted")))
         assertEquals("No cases selected", runCasesSummary(emptyList(), setOf(login.id)))
+    }
+
+    @Test
+    fun aRunWithoutLaneTabsNeverPromisesThatOfItsDltAndScriptLanes() {
+        // A DLT or script lane records in its capture tab, so it opens one whatever the run says about lane tabs.
+        val stream = com.indagium.testing.model.LaneTarget.Stream(
+            kind = com.indagium.testing.model.StreamTargetKind.SCRIPT, configurationId = "logs", name = "Bench", endpoint = null,
+            videoConfigurationId = null, controlConfigurationId = null,
+        )
+        val android = com.indagium.testing.model.LaneTarget.AndroidDevice("emulator-5554")
+        val card = com.indagium.debug.recordingFields(CaptureSettings(), listOf(android, stream), openLaneTabs = false).toMap()
+        assertTrue(card.getValue("Recording (Android lanes)").contains("no lane tabs"), card.toString())
+        assertTrue(card.getValue("Recording (DLT and script lanes)").contains("a live capture tab per lane"), card.toString())
+        val streamOnly = com.indagium.debug.recordingFields(null, listOf(stream), openLaneTabs = false).toMap()
+        assertTrue(streamOnly.getValue("Recording").contains("a live capture tab per lane"), streamOnly.toString())
+        assertTrue(recordingSummary(CaptureSettings(), openLaneTabs = false, streamLanes = true).endsWith("no live tab per Android lane"))
     }
 
     @Test

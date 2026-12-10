@@ -9,6 +9,7 @@ import java.lang.management.ManagementFactory
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val WAIT_MS = 10_000L
@@ -305,6 +306,30 @@ class ScriptVideoCaptureTest {
             assertTrue(reader.isAlive, "the reader was left alone")
         } finally {
             reader?.destroyForcibly()
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aVideoScriptThatExitedIsProjectedToWriteNothingMore() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // One write of 500 bytes, then it waits to be told to exit.
+        val script = File(directory, "video.sh").apply {
+            writeText("out=\"\${1#--output=}\"\nprintf '%0500d' 0 > \"\$out\"\nIFS= read -r stop\n")
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        try {
+            waitFor { recorder.file.length() == 500L }
+            assertEquals(500L, recorder.pendingGrowth(0L, recorder.file.length()), "while it runs, what it wrote last may come again")
+            recorder.finish()
+            assertNotNull(recorder.exitCodeIfExited())
+            // Its last write is in the file's size already; no more is coming, so a limit check after it projects none.
+            assertEquals(0L, recorder.pendingGrowth(0L, recorder.file.length()))
+        } finally {
             recorder.finish()
         }
     }

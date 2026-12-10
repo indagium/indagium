@@ -125,7 +125,7 @@ internal class StreamTabControl(private val state: AppState) {
      * exited shows the screen as it was then, so it is no live screen.
      */
     fun liveVideoFile(tabId: String): File? = state.liveStreamVideo(tabId)
-        ?.takeIf { it.container == CaptureVideoContainer.MKV && !it.finishing && it.problemKind != LiveVideoProblemKind.EXITED }
+        ?.takeIf { it.container == CaptureVideoContainer.MKV && it.stillRecording }
         ?.file
 
     /** True while [tabId] has a screen to read now: the control script's screenshot action, or a running video. */
@@ -140,8 +140,10 @@ internal class StreamTabControl(private val state: AppState) {
         if (capabilities?.supports(ScriptControlAction.SCREENSHOT) == true) {
             return RawScreen(scriptScreenshot(tabId), STREAM_FRAME_SOURCE_SCREENSHOT, null)
         }
-        // After the video script exited the last frame is the screen as it was then, not now: never passed off as the live screen.
-        if (state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED) error(STREAM_VIDEO_ENDED_MESSAGE)
+        // After the video script exited the last frame is the screen as it was then, not now: never passed off as the live screen. Its
+        // process says so at once; the health poll only at its next look.
+        val live = state.liveStreamVideo(tabId)
+        if (live != null && !live.finishing && !live.stillRecording) error(STREAM_VIDEO_ENDED_MESSAGE)
         val file = liveVideoFile(tabId) ?: error(STREAM_NO_SCREEN_MESSAGE)
         val frame = liveFrameReader?.invoke(tabId, file) ?: liveVideoFrame(tabId, file)
         // The video may have ended while this waited for its frame: that frame is then the screen as it was, never passed off as now.

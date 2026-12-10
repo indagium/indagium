@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit
 
 private const val LSOF = "/usr/sbin/lsof"
 private const val LSOF_TIMEOUT_MS = 3_000L
+private const val NULL_DEVICE = "/dev/null"
 private const val PROC = "/proc"
 
 // open(2) access mode bits, as /proc/<pid>/fdinfo/<fd> prints them (octal "flags:").
@@ -31,27 +32,39 @@ internal fun processesWritingFile(file: File, candidates: List<ProcessHandle>): 
     return candidates.filter { it.pid() in writers }
 }
 
-/** `lsof -F pa`: a `p<pid>` line opens each process, then an `a<mode>` line per descriptor (r, w or u for read-write). */
-private fun lsofWriters(file: File): Set<Long> {
-    if (!File(LSOF).canExecute()) return emptySet()
-    val process = ProcessBuilder(LSOF, "-n", "-P", "-w", "-F", "pa", "--", file.absolutePath)
-        .redirectError(ProcessBuilder.Redirect.DISCARD)
-        .start()
-    process.outputStream.close()
-    val output = process.inputStream.bufferedReader().use { it.readText() }
-    if (!process.waitFor(LSOF_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-        process.destroyForcibly()
-        return emptySet()
-    }
-    val writers = HashSet<Long>()
-    var pid: Long? = null
-    for (line in output.lineSequence()) {
-        when (line.firstOrNull()) {
-            'p' -> pid = line.substring(1).toLongOrNull()
-            'a' -> if (line.length > 1 && (line[1] == 'w' || line[1] == 'u')) pid?.let(writers::add)
+/**
+ * `lsof -F pa`: a `p<pid>` line opens each process, then an `a<mode>` line per descriptor (r, w or u for read-write). Its output goes to a
+ * file, never a pipe this thread reads, so a stalled `lsof` costs at most [timeoutMs] and is then killed (no answer: none).
+ */
+internal fun lsofWriters(
+    file: File,
+    command: List<String> = listOf(LSOF, "-n", "-P", "-w", "-F", "pa", "--", file.absolutePath),
+    timeoutMs: Long = LSOF_TIMEOUT_MS,
+): Set<Long> {
+    if (!File(command.first()).canExecute()) return emptySet()
+    val output = File.createTempFile("indagium-lsof", ".txt")
+    try {
+        val process = ProcessBuilder(command)
+            .redirectInput(ProcessBuilder.Redirect.from(File(NULL_DEVICE)))
+            .redirectOutput(output)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        if (!process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly()
+            return emptySet()
         }
+        val writers = HashSet<Long>()
+        var pid: Long? = null
+        output.forEachLine { line ->
+            when (line.firstOrNull()) {
+                'p' -> pid = line.substring(1).toLongOrNull()
+                'a' -> if (line.length > 1 && (line[1] == 'w' || line[1] == 'u')) pid?.let(writers::add)
+            }
+        }
+        return writers
+    } finally {
+        output.delete()
     }
-    return writers
 }
 
 private fun procWriters(file: File, pids: List<Long>): Set<Long> {

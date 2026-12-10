@@ -169,27 +169,43 @@ internal class LaneLogWatcher(
         // The held rows up to the last one that matches as it stands are the ones written by the deadline that can decide.
         val judged = held.indexOfLast(matcher::matchesWhole) + 1
         if (judged == 0) return null
+        val deadline = DeadlineRecords(held.take(judged))
         val graceStartedNanos = System.nanoTime()
         while (elapsedMs(graceStartedNanos) < heldRecordGraceMs) {
             // A record the deadline saw that ended meanwhile decides as soon as it is whole, even while the source still holds it back
-            // behind another stream's open record (CRI). Rows come in the order their records start, so the first [judged] held rows
-            // are still the deadline's records: one that started later can never decide.
+            // behind another stream's open record (CRI). The deadline's records are found by where they start, so a record read only
+            // now (one that crossed the step's marker, or started after the deadline) never takes the place of one of them.
             val again = withContext(Dispatchers.IO) { source.readRowsIncludingHeld(cursor).rows }
             ensureLive()
-            val deadlineRecords = again.take(judged)
-            deadlineRecords.firstOrNull { it.settled && matcher.matchesWhole(it) }?.let { return HeldVerdict(it, resumeAfter(again, it, cursor)) }
-            if (deadlineRecords.size == judged && deadlineRecords.all { it.settled }) return NO_MATCH
+            val records = deadline.among(again)
+            records.firstOrNull { it.settled && matcher.matchesWhole(it) }?.let { return HeldVerdict(it, resumeAfter(again, it, cursor)) }
+            if (records.size == deadline.size && records.all { it.settled }) return NO_MATCH
             val chunk = withContext(Dispatchers.IO) { source.readRows(cursor) }
             ensureLive()
-            // Released in order and whole: once the first [judged] rows are out, those are the records the deadline saw, judged whole.
-            if (chunk.rows.size >= judged) {
-                return chunk.rows.take(judged).firstOrNull(matcher::matchesWhole)?.let { HeldVerdict(it, it.endOffset) } ?: NO_MATCH
-            }
+            // Released and whole: once every record the deadline saw is out, those are judged whole.
+            val released = deadline.among(chunk.rows)
+            if (released.size == deadline.size) return released.firstOrNull(matcher::matchesWhole)?.let { HeldVerdict(it, it.endOffset) } ?: NO_MATCH
             // The held bytes turned out to hold no row at all (only lines a row is never made of).
             if (chunk.rows.isEmpty() && chunk.endOffset > cursor) return NO_MATCH
             delay(LOG_POLL_INTERVAL_MS)
         }
         error(UNSETTLED_LOG_RECORD_REASON)
+    }
+
+    /**
+     * The records a check saw at its deadline, found again in a later read by where each starts ([LogRow.recordStartOffset]). A row
+     * without a known start (a source that does not say) is found by its place among the first rows instead, as the rows come in the
+     * order their records start. A [LogRow.fragment] (a piece of an over-long line) never decides and is read again from another start,
+     * so it is not one of them.
+     */
+    private class DeadlineRecords(rows: List<LogRow>) {
+        private val byStart = rows.all { it.recordStartOffset >= 0 }
+        private val starts = if (byStart) rows.filterNot { it.fragment }.map { it.recordStartOffset } else emptyList()
+        private val count = rows.size
+        val size = if (byStart) starts.size else count
+
+        fun among(rows: List<LogRow>): List<LogRow> =
+            if (byStart) starts.mapNotNull { start -> rows.firstOrNull { it.recordStartOffset == start && !it.fragment } } else rows.take(count)
     }
 
     /** Where a read after [match], one of the [held] rows read from [cursor], goes on: see [HeldVerdict.resumeAt]. */

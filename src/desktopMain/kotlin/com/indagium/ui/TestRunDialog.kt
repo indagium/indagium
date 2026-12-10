@@ -610,12 +610,13 @@ private fun RetrySection(model: RunDialogModel, onModel: (RunDialogModel) -> Uni
 private fun RecordingRow(model: RunDialogModel, onModel: (RunDialogModel) -> Unit, open: Boolean, onToggle: () -> Unit) {
     val ui = LocalTestsUi.current
     val capture = model.capture
+    val streamLanes = model.allLanes().any { it.stream != null }
     if (capture == null) {
-        AppText(recordingSummary(null, model.openLaneTabs), color = tc().ts, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+        AppText(recordingSummary(null, model.openLaneTabs, streamLanes), color = tc().ts, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
         return
     }
     TestsSummaryRow(
-        recordingSummary(capture, model.openLaneTabs), open, onToggle,
+        recordingSummary(capture, model.openLaneTabs, streamLanes), open, onToggle,
         toggleDescription = if (open) "Close run recording options" else "Configure run recording",
     )
     if (!open) return
@@ -641,7 +642,8 @@ private fun RecordingRow(model: RunDialogModel, onModel: (RunDialogModel) -> Uni
                 "Each lane appears as a capture tab (without taking focus). It stays as a stopped capture tab after the lane ends, " +
                     "so you can review it and Save ZIP."
             } else {
-                "Lanes record the same way without a tab. A failed step's issue can still include the whole capture archive."
+                "Lanes record the same way without a tab. A failed step's issue can still include the whole capture archive." +
+                    if (streamLanes) " DLT and script lanes record in their capture tab, so each still opens one." else ""
             },
         )
         val liveSerial = ui.state.liveCaptureSerial()

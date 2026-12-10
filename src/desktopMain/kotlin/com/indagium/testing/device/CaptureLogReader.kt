@@ -38,7 +38,26 @@ internal data class LogRow(
      * this one.
      */
     val recordEndOffset: Long = endOffset,
+    /** Where the row's own record starts: it names the record across reads (a held record keeps its start while it grows). -1: unknown. */
+    val recordStartOffset: Long = -1L,
+    /**
+     * An offset in the row's record that says which step it belongs to: the step whose range `[start, end)` holds it. A CRI record is the
+     * step's it ended in (its last byte), whatever the other stream still has open; a record of another profile is the step's it started
+     * in, so one released after a quiet spell and continued in a later step stays in the step that saw it. By default its last byte.
+     */
+    val stepOffset: Long = recordEndOffset - 1,
+    /** Returned only because the read includes held rows: the source still holds it back. Whole all the same when [settled]. */
+    val held: Boolean = false,
 )
+
+/** Whether [row] belongs to the step whose range ends (exclusive) at [upper]; see [LogRow.stepOffset]. */
+internal fun inStepBefore(row: LogRow, upper: Long): Boolean = row.stepOffset < upper
+
+/**
+ * Whether [row], read with the held rows, is evidence of the step whose range ends (exclusive) at [upper]: its record is whole (a record
+ * still being written is not, even one the source holds back) and belongs to that step ([inStepBefore]).
+ */
+internal fun isStepEvidence(row: LogRow, upper: Long): Boolean = !(row.held && !row.settled) && inStepBefore(row, upper)
 
 /**
  * Whether a reader that already holds [taken] of the [wanted] rows and stands at [cursor] must still take [row]: while it has fewer than

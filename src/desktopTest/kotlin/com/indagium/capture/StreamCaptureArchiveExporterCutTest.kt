@@ -267,6 +267,21 @@ class StreamCaptureArchiveExporterCutTest {
     }
 
     @Test
+    fun aVideoThatEndedWhileTheLogGoesOnIsCutAsItStands() {
+        // The video script exited; the log is still recorded. Its last frame is not still on screen: the video is cut as final.
+        val mkv = videoSetup(videoStartOffsetMs = 0L)
+        val fake = FakeVideoExporter()
+        exporter.export(mkv.request(File(mkv.root, "ended.zip"), records = 0..3, live = true, videoExporter = fake, videoLive = false))
+        assertEquals(listOf(FakeCall("final", 0L, 3_001L)), fake.calls)
+
+        // An MP4 the script finished writing has its index: it is cut, not left for after Stop.
+        val mp4 = videoSetup(videoStartOffsetMs = 0L, videoName = "script-capture-video.mp4")
+        val mp4Fake = FakeVideoExporter()
+        exporter.export(mp4.request(File(mp4.root, "ended-mp4.zip"), records = 0..3, live = true, videoExporter = mp4Fake, videoLive = false))
+        assertEquals(listOf(FakeCall("final", 0L, 3_001L)), mp4Fake.calls)
+    }
+
+    @Test
     fun aSingleRecordAsksForAWindowThatHoldsAFrameStartingAtItsTime() {
         val setup = videoSetup(videoStartOffsetMs = 0L)
         val fake = FakeVideoExporter()
@@ -509,9 +524,10 @@ class StreamCaptureArchiveExporterCutTest {
             notes: Annotations? = null,
             includeVideo: Boolean = true,
             videoExporter: CaptureVideoExporter,
+            videoLive: Boolean = live,
         ) = StreamArchiveRequest(
             recording, manifest, profile, index, destination, notes, range = CaptureRange.CUSTOM, records = records, live = live,
-            includeVideo = includeVideo, videoExporter = videoExporter,
+            videoLive = videoLive, includeVideo = includeVideo, videoExporter = videoExporter,
         )
     }
 

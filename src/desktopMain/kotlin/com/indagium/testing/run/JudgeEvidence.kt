@@ -3,6 +3,7 @@ package com.indagium.testing.run
 import com.indagium.debug.encodeBoundedDeviceScreen
 import com.indagium.testing.device.LaneLogSource
 import com.indagium.testing.device.UnreadableLaneLogException
+import com.indagium.testing.device.isStepEvidence
 import com.indagium.testing.device.takesRow
 import com.indagium.testing.model.CheckResult
 import com.indagium.testing.model.StepCheck
@@ -134,13 +135,15 @@ private fun readStepLogSliceOrThrow(source: LaneLogSource, start: Long?, end: Lo
     var cursor = start + offset.coerceAtLeast(0L)
     var done = false
     while (!done && rows.size < wanted && cursor < upper) {
-        val chunk = source.readRows(cursor, JUDGE_LOG_CHUNK_BYTES)
+        // Held rows too: a whole record a live source still holds back behind another one's open record (CRI) is evidence already.
+        val chunk = source.readRowsIncludingHeld(cursor, JUDGE_LOG_CHUNK_BYTES)
         // A chunk without rows that still moves on (only blank lines or frames that are no rows) is skipped, not the end.
         if (chunk.rows.isEmpty() && chunk.endOffset <= cursor) break
         for (row in chunk.rows) {
-            // In the range when its own record ended in it: its group may run on past it (a CRI record of the other stream that opened
-            // inside it and ends in a later step), and a row of that group that ended inside the range is still this step's.
-            if (row.recordEndOffset > upper) continue
+            // A record still being written is no evidence yet. A row is in the range when its record belongs to the step (see
+            // LogRow.stepOffset): its group may run on past it (a CRI record of the other stream that opened inside it and ends in a
+            // later step), and a row of that group that ended inside the range is still this step's.
+            if (!isStepEvidence(row, upper)) continue
             // Never stops inside a group of rows that share an end (see LogRow): the next page would skip the rest of it.
             if (!takesRow(row, rows.size, wanted, cursor)) break
             rows += formatLogRow(row.entry)

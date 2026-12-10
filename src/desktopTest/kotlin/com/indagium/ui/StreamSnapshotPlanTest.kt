@@ -265,20 +265,40 @@ class StreamSnapshotPlanTest {
 
     @Test
     fun anOpenPopoverKeepsLookingUntilALiveRecordingsVideoArrives() {
-        fun options(live: Boolean, videoAvailable: Boolean, videoPossible: Boolean = true, provisional: Boolean = false) = StreamSnapshotOptions(
+        fun options(
+            live: Boolean,
+            videoAvailable: Boolean,
+            videoPossible: Boolean = true,
+            provisional: Boolean = false,
+            videoStarting: Boolean = false,
+        ) = StreamSnapshotOptions(
             manifest = manifest(ended = null, videoStart = null), live = live, cutSupport = StreamCutSupport.PARTIAL,
             videoAvailable = videoAvailable, videoIsMp4 = false, videoPossible = videoPossible, dlt = false, endEpochMs = null,
-            provisional = provisional,
+            provisional = provisional, videoStarting = videoStarting,
         )
 
         // The video script named its file but has not written it (or its start time) yet: Include video must still become available.
         assertFalse(streamSnapshotOptionsSettled(options(live = true, videoAvailable = false), tailing = true))
         assertTrue(streamSnapshotOptionsSettled(options(live = true, videoAvailable = true), tailing = true))
         assertTrue(streamSnapshotOptionsSettled(options(live = true, videoAvailable = false, videoPossible = false), tailing = true))
+        // Opened before the video script started: the manifest does not name a video yet, but one is coming.
+        assertFalse(
+            streamSnapshotOptionsSettled(options(live = true, videoAvailable = false, videoPossible = false, videoStarting = true), tailing = true),
+        )
         assertTrue(streamSnapshotOptionsSettled(options(live = false, videoAvailable = false), tailing = false), "a stopped one never gets one")
         assertFalse(streamSnapshotOptionsSettled(options(live = true, videoAvailable = true, provisional = true), tailing = true))
         assertFalse(streamSnapshotOptionsSettled(null, tailing = true))
         assertTrue(streamSnapshotOptionsSettled(null, tailing = false))
+    }
+
+    @Test
+    fun anMp4WhoseScriptEndedIsNotPromisedForAfterStop() {
+        fun options(videoLive: Boolean) = StreamSnapshotOptions(
+            manifest = manifest(ended = null, videoStart = STARTED), live = true, cutSupport = StreamCutSupport.PARTIAL,
+            videoAvailable = true, videoIsMp4 = true, videoPossible = true, dlt = false, endEpochMs = null, videoLive = videoLive,
+        )
+        assertTrue(streamVideoWaitsForStop(options(videoLive = true)), "a running MP4 has no index yet")
+        assertFalse(streamVideoWaitsForStop(options(videoLive = false)), "the script finished the MP4 while the log goes on: it is cut now")
     }
 
     @Test
