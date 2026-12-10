@@ -4,6 +4,10 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -27,5 +31,28 @@ class FileWritersTest {
 
         assertNull(writers, "no answer, never \"nobody writes it\"")
         assertTrue(tookMs < 5_000, "the lookup ended at its timeout, not when lsof did: $tookMs ms")
+    }
+
+    @Test
+    fun anUnreadableDescriptorDirectoryDoesNotHideTheWritersThatWereFound() {
+        assumeTrue(File.separatorChar == '/')
+        val target = files.newFile("video.mkv")
+        val proc = files.newFolder("proc").toPath()
+        val writer = ProcessHandle.current()
+        val writerDirectory = proc.resolve(writer.pid().toString())
+        val fd = Files.createDirectories(writerDirectory.resolve("fd"))
+        val fdInfo = Files.createDirectories(writerDirectory.resolve("fdinfo"))
+        Files.createSymbolicLink(fd.resolve("1"), target.toPath().toRealPath())
+        Files.writeString(fdInfo.resolve("1"), "flags:\t01\n")
+        val unreadable = ProcessBuilder("sleep", "30").start()
+        try {
+            val blocked = Files.createDirectory(proc.resolve(unreadable.pid().toString()))
+            Files.createFile(blocked.resolve("fd"))
+            val scan = procWriters(target, listOf(unreadable.toHandle(), writer), proc)
+            assertFalse(scan.complete)
+            assertEquals(listOf(writer), scan.writers)
+        } finally {
+            unreadable.destroyForcibly()
+        }
     }
 }

@@ -591,14 +591,13 @@ fun interface CaptureVideoCoverageProbe {
     fun coverageEndMs(source: File, requestedStartMs: Long, requestedEndMs: Long): Long
 }
 
-/** How long a finished video lasts, as its container says (null when it says nothing usable); read without decoding it. */
-fun interface CaptureVideoDurationProbe {
-    fun durationMs(source: File): Long?
+/** End times on the source packet's clock, used to reserve disk space for a cut. */
+fun interface CaptureVideoEndProbe {
+    /** An upper bound from container metadata, or null when the metadata cannot establish one. */
+    fun containerEndMs(source: File): Long?
 
     /**
-     * How long the finished video's frames last, from its first video packet to the end of its last, read from every packet without
-     * decoding them (null when that cannot be read): for a container that states no duration (a recording that was killed, or written
-     * to a pipe). It reads the whole file: ask only when the answer decides something.
+     * The end of the last video packet, or null when it cannot be read. This scans the whole file without decoding it.
      */
-    fun framesDurationMs(source: File): Long? = null
+    fun framesEndMs(source: File): Long? = null
 }

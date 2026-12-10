@@ -433,35 +433,42 @@ class ControlServer(
                 }
                 registerRestRoutes()
             }
-            // Application is itself a CoroutineScope tied to the server's lifecycle, so this loop
-            // is cancelled for free when stop() calls engine.stop() — no separate Job to track.
+            // The reaper is cancelled with the application when the control server stops.
             reapStaleMcpSessions(mcp)
         }
-        server.start(wait = false)
         resolvedPort = try {
+            server.start(wait = false)
             runBlocking { server.engine.resolvedConnectors().first().port }
         } catch (failure: Exception) {
             // CIO reports a failed bind here as a cancellation of the connector wait, not the
             // BindException itself, so any failure tears the half-started server down.
-            runCatching { server.stop() }
             scope.cancel()
             serverScope = null
+            mcpServer = null
+            runCatching { server.stop() }
+            runCatching { runBlocking { mcp.close() } }
             throw failure
         }
         engine = server
     }
 
     fun stop() {
-        mcpServer?.sessions?.keys?.forEach(appState::revokeExternalDeviceAiApproval)
-        engine?.stop()
+        val running = engine
         engine = null
+        val servers = listOfNotNull(mcpServer) + managedMcpServers.values
+        val sessions = servers.flatMap { it.sessions.keys }
+        // CIO waits for connector jobs, including streaming requests. Cancel their parent before
+        // joining the engine so an idle MCP connection cannot hold shutdown open.
         serverScope?.cancel()
         serverScope = null
         mcpServer = null
-        managedMcpServers.values.forEach { server ->
-            server.sessions.values.forEach { session -> runCatching { runBlocking { session.close() } } }
-        }
         managedMcpServers.clear()
+        sessions.forEach(appState::revokeExternalDeviceAiApproval)
+        try {
+            running?.stop()
+        } finally {
+            runBlocking { servers.forEach { server -> runCatching { server.close() } } }
+        }
     }
 
     // ── REST transport (curl escape hatch + ControlServerTest) ─────────────

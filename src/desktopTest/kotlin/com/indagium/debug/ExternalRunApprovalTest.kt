@@ -35,6 +35,8 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -98,9 +100,13 @@ class ExternalRunApprovalTest {
 
     @AfterTest
     fun tearDown() {
-        server.stop()
-        state.close()
-        dir.deleteRecursively()
+        try {
+            client.shutdownNow()
+            if (::server.isInitialized) server.stop()
+        } finally {
+            if (::state.isInitialized) state.close()
+            if (::dir.isInitialized) dir.deleteRecursively()
+        }
     }
 
     private fun post(json: String, sessionId: String? = null): CompletableFuture<HttpResponse<String>> {
@@ -110,7 +116,7 @@ class ExternalRunApprovalTest {
             .header("Authorization", "Bearer ${server.token}")
             .POST(HttpRequest.BodyPublishers.ofString(json))
         if (sessionId != null) request = request.header("Mcp-Session-Id", sessionId)
-        return client.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString())
+        return client.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString()).orTimeout(AWAIT_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun session(): String {
@@ -158,6 +164,19 @@ class ExternalRunApprovalTest {
         assertTrue(body.contains("runId"), body)
         assertEquals(1, state.testRunCoordinator.runsFlow.value.size)
         state.testRunCoordinator.runsFlow.value.forEach { state.testRunCoordinator.cancel(it.id) }
+    }
+
+    @Test
+    fun stoppingWithAPendingApprovalClosesTheRequestAndRemovesThePrompt() {
+        val response = callTool(session(), "run_test_suite", """{"suiteId":"$suiteId","lanes":$lanes}""")
+        awaitApproval()
+
+        CompletableFuture.runAsync(server::stop).get(AWAIT_MS, TimeUnit.MILLISECONDS)
+
+        assertTrue(state.externalDeviceAiApprovals.isEmpty())
+        val responseFailure = response.handle { _, failure -> failure }.get(AWAIT_MS, TimeUnit.MILLISECONDS)
+        assertFalse(responseFailure is TimeoutException, "server shutdown must close the pending response")
+        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty())
     }
 
     @Test

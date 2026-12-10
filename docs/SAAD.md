@@ -887,19 +887,20 @@ the script's, and the wrapper prints nothing). Everything the script starts stay
 with `&` or `nohup` that no look finds, so every stop signals the whole group (SIGTERM, SIGKILL after 750 ms) as well as every
 process known: ending Stop never depends on a look. A group's id is its leader's pid, which the system never hands out again while
 the group has a member; once all of it exited another process may take the pid, so a group whose leader runs but is not the script
-(another start time, or one far from the launch) is never signalled. Only a process that starts a session of its own (`setsid`, a
-daemon) leaves the group: that one is still found by looks. A Stop at a storage limit stops the group and what it knows at once,
-then looks for writers the script left until a look answers (at most 5 s) and stops those too; when none answers, the video is not
-added (`storageLimitWritersUncheckedMessage`). A Stop that times out looks again before it stops everything. A look that finds a
-writer after Stop stopped what it knew stops that writer itself. Whenever Stop ends without an answer since the script was gone, it
-goes on looking for 60 s (`WRITER_SWEEP_AFTER_STOP_SECONDS`, once a second) and stops the writers a look finds, so one outside the
-group never fills the disk after the capture ended; an empty video is kept until that ends, as a look finds its writer by its path.
-On Windows there is no group and only the sampled descendants are known. Known limit: a detached encoder (re-parented before it was sampled) that has not
-opened the video file yet when Stop looks is not found; naming the file in its arguments would not tell it from a player started on
-the same file, so it is not used. While the script has exited and such a child still runs, Stop polls every 100 ms (never a
-busy loop); at the 5 s deadline the video counts as unfinished ("did not finish after Stop") when the script or a writer it left still
-runs, or the file grew within the last second; a child that only lingers without writing (a daemon) does not hold the result back,
-and once a look answered who writes the file, it ends the wait after a quiet second rather than at the deadline. It counts lines like the writer (LF, CRLF, lone CR) and so does
+(another start time, or one far from the launch) is never signalled. A process that leaves the group, for example by calling
+`setsid`, is tracked as a sampled descendant or found by writer checks. A Stop at a storage limit stops the group and what it knows at once,
+then has up to 5 s for asynchronous writer checks and a quiet output. A Stop that times out also stops everything it knows before
+retrying writer checks. A video is attached only if the output stayed quiet for a second and still matches the file Stop checked
+after cleanup. A writer lookup started before changes to the file cannot confirm the new state. A look that finds a writer after
+Stop stopped what it knew stops that writer itself. When no video was confirmed, the app keeps looking while the capture folder
+exists, including before a delayed output file appears, with backoff up to 30 s. An empty video is kept until a successful check
+confirms it has no writers. Group signals happen in a single termination attempt.
+On Windows the bundled `indagium_capture_job.exe` launcher joins a Job Object before it starts the script. The kernel puts child
+processes in the same job even when the parent exits before the app could sample them. The launcher waits for the job to drain and
+returns the script's exit status. Terminating the launcher closes the sole job handle and kills remaining members. A forced
+storage-limit Stop leaves any partial video in the capture folder. On Unix, a writer beyond the script's group and sampled
+descendants can be found only while it has the output open and the app is still running.
+The log counts lines like the writer (LF, CRLF, lone CR) and so does
 not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
 `sourceStartLine`, they anchor the video to the rows (`AppState.streamVideoLink`: the first row with a receipt, else
 parsed times inside the capture window, else the first timed row at its own line's receipt (a Logcat-profile row's line is found by
@@ -986,9 +987,9 @@ may have none yet while an earlier one does), so the video reaches the last copi
   the script finishes the MP4). A live MP4 a cut leaves for after Stop (`cutLeavesVideoForStop`) takes no room in the archive's free-space
   check either, so a large one never blocks a log-only snapshot, and neither does a video a cut takes no clip from: one with no start,
   or one that starts after the selection ends, or a finished one whose container says it ended (with 1 s to spare) before the
-  selection starts (`videoTakesRoom`, `CaptureVideoDurationProbe`). A container that states no duration (a recording that was killed
-or written to a pipe) counts until its video packets are read to the end of the last one (`framesDurationMs`), which is done only
-when counting it would refuse a save that fits without it. A cut whose window starts after the frame shown last ended (a stopped video that ended before the
+  selection starts (`videoTakesRoom`, `CaptureVideoEndProbe`). When metadata cannot establish that end, the video packets are read
+  to their latest end timestamp (`framesEndMs`) only when counting the video would refuse a save that fits without it. Both checks
+  use the source timestamps that the cut uses. A cut whose window starts after the frame shown last ended (a stopped video that ended before the
   selection) is no clip: earlier footage is never shipped as the selection's video (a live one still shows that frame). The scan keeps a few
   numbers per cut, never the frames (`FrameSelector`), so a long window costs no more memory than a short one. An ordinary cut (`export`, the coverage probe)
   never shows anything after its requested end: it stops before the first packet in read order that is shown, or lasts, past it, so a
@@ -4145,9 +4146,13 @@ crafted file (an AVI is enough) can ask for any of them; several have known memo
   `VIDEO_FILE_EXTENSIONS` and every recording Indagium makes, plus `h264` and `hevc` for the raw streams Android tooling
   sometimes writes). The embedded mirror's scrcpy stream asks for `MIRROR_FFMPEG_FORMATS` (`h264`, `hevc`, `obu`) instead.
 - **Protocols:** `protocol_whitelist` is `file`, so no playlist-style demuxer can open a URL.
+- **MOV input:** The seekable file reader checks bytes as FFmpeg reads them for protection headers and compressed QuickTime headers
+  (CVE-2026-107678). The check covers initial metadata, later fragments and reads across seek boundaries. It uses bounded buffers
+  and keeps ordinary MP4 playback seekable. A literal marker in media data is also rejected by this conservative check. Other
+  readers exclude the MOV demuxer.
 
 Every production `FFmpegFrameGrabber` comes from `guardedFrameGrabber`, and every direct `avformat_open_input` goes through
-`guardedFormatOpenInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open, and checks each list against plain FFmpeg
+`withGuardedFormatInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open, and checks each list against plain FFmpeg
 with synthetic files: MagicYUV, CineForm HD and FFV1 video, a VobSub index named `.mp4`, a raw MPEG-4 stream and a `data:`
 URL all open without the guard and are refused with it; AC-3 sound is dropped while its picture plays; mp4, mov, Matroska
 and AVI still play. Widen a list only for a format a real recording uses.

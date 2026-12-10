@@ -5,8 +5,12 @@ import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -52,9 +56,11 @@ private const val GROUP_EXIT_GRACE_MS = 750L
 // How long a background thread waits for the group's id once the script started (the wrapper writes it at once).
 private const val GROUP_ID_WAIT_MS = 2_000L
 
-/** How long after Stop writers no look could find are still looked for, and stopped once found. */
-internal const val WRITER_SWEEP_AFTER_STOP_SECONDS = 60L
-private const val WRITER_SWEEP_INTERVAL_MS = 1_000L
+private const val WRITER_SWEEP_INITIAL_INTERVAL_MS = 1_000L
+private const val WRITER_SWEEP_MAX_INTERVAL_MS = 30_000L
+private val writerSweeps by lazy {
+    ScheduledThreadPoolExecutor(2) { task -> Thread(task, "capture-video-writers-after-stop").apply { isDaemon = true } }
+}
 
 /** What a video script stopped at the limit before it wrote anything says. */
 internal const val STORAGE_LIMIT_NO_VIDEO_MESSAGE = "The video script was stopped at the storage limit before it wrote any video."
@@ -69,11 +75,19 @@ internal class ScriptVideoCapture private constructor(
     val launchedAtEpochMs: Long,
     /** The process group the script leads (macOS and Linux): Stop stops all of it, found by no look or not. */
     private val group: ScriptProcessGroup? = null,
+    /** The Windows launcher holds an owned job until every script process exits. */
+    private val windowsJob: Boolean = false,
 ) {
     private val diagnostics = ByteArrayOutputStream()
 
     // Every process the script started, so one it leaves running when it exits (an encoder in the background) is stopped at Stop too.
-    private val descendants = ProcessDescendants(process.toHandle()).followWhileAlive()
+    private val descendants = ProcessDescendants(process.toHandle()).apply {
+        if (!windowsJob) followWhileAlive()
+    }
+
+    private fun sampleDescendants() {
+        if (!windowsJob) descendants.sample()
+    }
 
     // Writers of the video the script left behind that were never seen as its descendants (see [writersOfFile]); found at Stop.
     @Volatile private var strays: List<ProcessHandle> = emptyList()
@@ -81,7 +95,11 @@ internal class ScriptVideoCapture private constructor(
     private fun knownProcesses(): List<ProcessHandle> = (descendants.handles() + strays).distinctBy { it.pid() }
 
     /** How [writersOfFile] asks which candidates write the file (null: no answer); tests replace it. */
-    internal var writerLookup: (File, List<ProcessHandle>) -> List<ProcessHandle>? = ::processesWritingFile
+    @Volatile internal var writerLookup: (File, List<ProcessHandle>) -> List<ProcessHandle>? = { file, candidates ->
+        val scan = processesWritingFile(file, candidates)
+        if (!scan.complete) rememberStrays(scan.writers)
+        scan.writers.takeIf { scan.complete }
+    }
 
     /** Whether this system can tell which processes write the file ([canFindFileWriters]); tests replace it. */
     internal var writersFindable: Boolean = canFindFileWriters()
@@ -95,17 +113,22 @@ internal class ScriptVideoCapture private constructor(
      */
     private fun lookForStrays(): Boolean {
         val started = System.nanoTime()
-        val found = writersOfFile() ?: return false
+        val found = runCatching { writersOfFile() }.getOrNull() ?: return false
+        rememberStrays(found, started)
+        return true
+    }
+
+    private fun rememberStrays(found: List<ProcessHandle>, started: Long? = null) {
         // A look may run on the lookup thread while Stop looks too: neither loses what the other found.
         val stopNow = synchronized(strayLock) {
             val fresh = found.filter { writer -> strays.none { it.pid() == writer.pid() } }
             strays = (strays + found).distinctBy { it.pid() }
-            answeredLookStartedNanos = answeredLookStartedNanos?.let { if (started - it > 0) started else it } ?: started
+            val previous = answeredLookStartedNanos
+            if (started != null && (previous == null || started - previous > 0)) answeredLookStartedNanos = started
             fresh.takeIf { cleanedUp }
         }
         // Stop already stopped what it knew: a writer only this look found is stopped here, or nothing would stop it.
         if (!stopNow.isNullOrEmpty()) stopScriptProcess(process, stopNow)
-        return true
     }
 
     /** Called by [finish] right after it stopped every process it knew; tests replace it to finish a look then. */
@@ -114,8 +137,10 @@ internal class ScriptVideoCapture private constructor(
     // Set (under strayLock) once Stop stops what it knows: a look that finds a writer after that stops it itself.
     @Volatile private var cleanedUp = false
 
-    /** Stops the script's group ([group]) and every process known to be the script's or to write its video. */
+    /** Stops the group once and any processes discovered individually. */
     private fun stopEverything() {
+        // Terminating the Windows launcher closes the job even when none of its children were sampled.
+        if (windowsJob && process.isAlive) process.destroyForcibly()
         group?.terminate(Duration.ofMillis(GROUP_EXIT_GRACE_MS))
         stopScriptProcess(process, knownProcesses())
     }
@@ -136,6 +161,17 @@ internal class ScriptVideoCapture private constructor(
 
     /** Whether a look that started at or after [nanos] has answered. */
     private fun answeredSince(nanos: Long): Boolean = answeredLookStartedNanos?.let { it - nanos >= 0 } == true
+
+    private data class OutputState(val bytes: Long, val modified: FileTime, val key: Any?)
+
+    private fun outputState(): OutputState? = try {
+        val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+        if (attrs.isRegularFile) OutputState(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey()) else null
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun knownWriterAlive(): Boolean = strays.any { it.isAlive } || (!writersFindable && descendants.anyAlive())
 
     /** One look ([lookForStrays]) on a lookup thread, unless one guarded by [running] runs already; it may take the lookup's whole timeout. */
     private fun lookInBackground(running: AtomicBoolean = lookupRunning) {
@@ -317,113 +353,122 @@ internal class ScriptVideoCapture private constructor(
      * ([STORAGE_LIMIT_PASSED_VIDEO_MESSAGE]).
      */
     fun finish(overLimit: ((headroomBytes: Long) -> Boolean)? = null): Result {
-        try {
-            stopAndAwait(overLimit)?.let { return it }
-            stderr.join(STDERR_DRAIN_JOIN_MS)
-            if (process.exitValue() != 0) {
-                val detail = synchronized(diagnostics) { diagnostics.toString(Charsets.UTF_8).trim() }
-                return Result(null, "Video script exited with code ${process.exitValue()}. $detail".trimEnd())
-            }
-            if (!file.isFile || file.length() == 0L) return Result(null, "The video script produced no recording.")
-            val message = if (overLimit?.invoke(0L) == true) STORAGE_LIMIT_PASSED_VIDEO_MESSAGE else "Video saved"
-            return Result(file, message, currentStartEpochMs())
-        } finally {
-            synchronized(strayLock) { cleanedUp = true }
-            stopEverything()
-            afterStopStoppedKnownProcesses()
-            group?.close()
-            // No look since the script was gone has said who writes the video: one it left (outside its group) may still write,
-            // unseen. It is looked for a while longer and stopped once found, so it never fills the disk after the capture ended; an
-            // empty video is kept until then, as the looks find its writer by its path.
-            val gone = scriptGoneNanos ?: System.nanoTime()
-            val sweep = writersFindable && file.isFile && !answeredSince(gone)
-            if (sweep) keepStoppingWritersAfterStop()
-            firstFrameTimeFile.delete()
-            if (!sweep) deleteIfEmpty()
+        val attempt = runCatching { finishAndCleanUp(overLimit) }.getOrElse { failure ->
+            if (writersFindable) keepStoppingWritersAfterStop()
+            throw failure
         }
+        val result = attempt.result
+        if (attempt.output != null && attempt.output == outputState() && !knownWriterAlive()) return result
+        if (writersFindable) keepStoppingWritersAfterStop()
+        if (result.video == null) return result
+        val message = if (result.message == STORAGE_LIMIT_VIDEO_MESSAGE) storageLimitWritersUncheckedMessage(file.name)
+        else videoWritersUncheckedMessage(file.name)
+        return Result(null, message)
+    }
+
+    private data class FinishAttempt(val result: Result, val output: OutputState? = null)
+
+    private fun finishAndCleanUp(overLimit: ((Long) -> Boolean)?): FinishAttempt = try {
+        finishRecording(overLimit)
+    } finally {
+        synchronized(strayLock) { cleanedUp = true }
+        stopEverything()
+        afterStopStoppedKnownProcesses()
+        group?.close()
+        firstFrameTimeFile.delete()
+    }
+
+    private fun finishRecording(overLimit: ((Long) -> Boolean)?): FinishAttempt {
+        runCatching {
+            process.outputStream.use { input ->
+                if (stopInput.isNotEmpty()) input.write("$stopInput\n".toByteArray(Charsets.UTF_8))
+            }
+        }
+        val wait = awaitExit(overLimit)
+        return when (wait.exit) {
+            ScriptExit.TIMED_OUT -> FinishAttempt(
+                Result(null, "The video script did not finish after Stop. Check ${file.name} in the capture folder."),
+            )
+            ScriptExit.OVER_LIMIT -> stopAtTheLimit()
+            else -> completedRecording(wait, overLimit)
+        }
+    }
+
+    private fun completedRecording(wait: StopWait, overLimit: ((Long) -> Boolean)?): FinishAttempt {
+        if (process.exitValue() != 0) {
+            stderr.join(STDERR_DRAIN_JOIN_MS)
+            val detail = synchronized(diagnostics) { diagnostics.toString(Charsets.UTF_8).trim() }
+            return FinishAttempt(Result(null, "Video script exited with code ${process.exitValue()}. $detail".trimEnd()))
+        }
+        if (wait.exit == ScriptExit.UNCHECKED) return FinishAttempt(Result(null, videoWritersUncheckedMessage(file.name)))
+        if (wait.output == null || wait.output.bytes == 0L) {
+            return FinishAttempt(Result(null, "The video script produced no recording."))
+        }
+        val message = if (overLimit?.invoke(0L) == true) STORAGE_LIMIT_PASSED_VIDEO_MESSAGE else "Video saved"
+        return FinishAttempt(Result(file, message, currentStartEpochMs()), wait.output)
     }
 
     private fun deleteIfEmpty() {
         if (file.isFile && file.length() == 0L) file.delete()
     }
 
-    /** Looks for writers of the video every [WRITER_SWEEP_INTERVAL_MS] for [WRITER_SWEEP_AFTER_STOP_SECONDS], stopping them once a look answers. */
+    /** Retries while the output is absent or the lookup cannot answer, with backoff when there is no new activity. */
     private fun keepStoppingWritersAfterStop() {
-        thread(name = "capture-video-writers-after-stop", isDaemon = true) {
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WRITER_SWEEP_AFTER_STOP_SECONDS)
+        if (!sweepRunning.compareAndSet(false, true)) return
+        scheduleWriterSweep(0L)
+    }
+
+    private fun scheduleWriterSweep(delayMs: Long) {
+        writerSweeps.schedule({
+            var retryDelay: Long? = null
             try {
-                while (System.nanoTime() - deadline < 0) {
-                    if (lookForStrays()) {
-                        stopEverything()
-                        return@thread
+                if (file.parentFile.isDirectory) {
+                    val before = outputState()
+                    val answered = before != null && lookForStrays()
+                    if (answered) stopScriptProcess(process, knownProcesses())
+                    val changed = before != outputState()
+                    if (answered && !changed && !grewRecently() && !knownWriterAlive()) {
+                        deleteIfEmpty()
+                    } else {
+                        retryDelay = if (changed) WRITER_SWEEP_INITIAL_INTERVAL_MS
+                        else (delayMs * 2L).coerceIn(WRITER_SWEEP_INITIAL_INTERVAL_MS, WRITER_SWEEP_MAX_INTERVAL_MS)
                     }
-                    Thread.sleep(WRITER_SWEEP_INTERVAL_MS)
                 }
             } finally {
-                deleteIfEmpty()
+                if (retryDelay == null) sweepRunning.set(false) else scheduleWriterSweep(retryDelay)
             }
-        }
+        }, delayMs, TimeUnit.MILLISECONDS)
     }
 
-    /** Looks until a look answers, for at most [SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS]; whether one did (or there is nothing to look for). */
-    private fun lookUntilAnswered(): Boolean {
-        if (!writersFindable || !file.isFile) return true
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS)
-        while (true) {
-            if (lookForStrays()) return true
-            if (System.nanoTime() - deadline >= 0) return false
-            Thread.sleep(FINISH_SIZE_POLL_MS)
-        }
-    }
+    private val sweepRunning = AtomicBoolean(false)
 
-    /**
-     * Asks the script to stop and waits for it and what it left ([awaitExit]): the result when that decides it (unfinished, stopped at
-     * a limit, unchecked), null when the video is judged as it is.
-     */
-    private fun stopAndAwait(overLimit: ((headroomBytes: Long) -> Boolean)?): Result? {
-        // A script that already exited may have left an encoder still writing the video: Stop waits for that one too. Stop always
-        // looks for it itself (awaitExit), never trusting an earlier look: one made before the encoder opened the file found none.
-        if (!(process.isAlive || descendants.anyAlive() || strays.any { it.isAlive } || writersFindable)) return null
-        runCatching {
-            process.outputStream.use { input ->
-                if (stopInput.isNotEmpty()) input.write("$stopInput\n".toByteArray(Charsets.UTF_8))
-            }
-        }
-        when (awaitExit(overLimit)) {
-            ScriptExit.TIMED_OUT -> {
-                // Stopped below with everything known: a writer the script left while it still ran is looked for first.
-                lookForStrays()
-                return Result(null, "The video script did not finish after Stop. Check ${file.name} in the capture folder.")
-            }
-            ScriptExit.OVER_LIMIT -> return stopAtTheLimit()
-            ScriptExit.UNCHECKED -> {
-                stderr.join(STDERR_DRAIN_JOIN_MS)
-                if (process.exitValue() == 0 && file.isFile && file.length() > 0L) return Result(null, videoWritersUncheckedMessage(file.name))
-            }
-            ScriptExit.EXITED -> Unit
-        }
-        return null
-    }
-
-    /**
-     * A Stop at the storage limit: everything known stops at once (it writes while a lookup runs); a script stopped while it still ran
-     * may have detached writers never looked for: they are looked for then, until a look answers, and stopped too.
-     */
-    private fun stopAtTheLimit(): Result {
+    /** Stop known writers immediately and stop any new writer as soon as a lookup finds it. */
+    private fun stopAtTheLimit(): FinishAttempt {
+        synchronized(strayLock) { cleanedUp = true }
+        val forceWindowsJob = windowsJob && process.isAlive
         stopEverything()
+        if (forceWindowsJob) {
+            // A forced launcher exit doesn't report that the job finished normally. Keep any partial
+            // recording in the capture folder without attaching it as a completed video.
+            val message = if ((outputState()?.bytes ?: 0L) == 0L) {
+                STORAGE_LIMIT_NO_VIDEO_MESSAGE
+            } else {
+                "The video script was stopped at the storage limit. Check ${file.name} in the capture folder."
+            }
+            return FinishAttempt(Result(null, message))
+        }
         scriptGoneNanos = System.nanoTime()
-        val answered = lookUntilAnswered()
-        stopEverything()
+        val wait = awaitExit(overLimit = null)
         return when {
-            // A script stopped before it wrote anything leaves no video: its empty file is deleted by finish.
-            !file.isFile || file.length() == 0L -> Result(null, STORAGE_LIMIT_NO_VIDEO_MESSAGE)
-            // A writer no look could find may still write it: never added as a finished video (finish goes on looking for it).
-            !answered -> Result(null, storageLimitWritersUncheckedMessage(file.name))
-            else -> Result(file, STORAGE_LIMIT_VIDEO_MESSAGE, currentStartEpochMs())
+            wait.exit == ScriptExit.NO_OUTPUT || wait.output?.bytes == 0L -> FinishAttempt(Result(null, STORAGE_LIMIT_NO_VIDEO_MESSAGE))
+            wait.exit != ScriptExit.EXITED -> FinishAttempt(Result(null, storageLimitWritersUncheckedMessage(file.name)))
+            else -> FinishAttempt(Result(file, STORAGE_LIMIT_VIDEO_MESSAGE, currentStartEpochMs()), wait.output)
         }
     }
 
-    private enum class ScriptExit { EXITED, TIMED_OUT, OVER_LIMIT, UNCHECKED }
+    private enum class ScriptExit { EXITED, NO_OUTPUT, TIMED_OUT, OVER_LIMIT, UNCHECKED }
+
+    private data class StopWait(val exit: ScriptExit, val output: OutputState? = null)
 
     /**
      * Waits up to [SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS] for the script, and every process it started, to exit, asking [overLimit]
@@ -434,68 +479,56 @@ internal class ScriptVideoCapture private constructor(
      * out) when the script, or a writer it left, still runs or the file grew within the last [FINISH_QUIET_MS]: so a writer no look
      * could find, still writing, makes the video unfinished rather than saved. [finish] stops whatever still runs.
      */
-    private fun awaitExit(overLimit: ((Long) -> Boolean)?): ScriptExit {
+    private fun awaitExit(overLimit: ((Long) -> Boolean)?): StopWait {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SCRIPT_VIDEO_STOP_TIMEOUT_SECONDS)
-        descendants.sample()
-        var lastBytes = file.length()
+        sampleDescendants()
+        var output = outputState()
         var lastGrowthNanos = System.nanoTime()
         var headroom = 0L
         while (true) {
-            val bytes = file.length()
-            if (bytes != lastBytes) {
-                headroom = maxOf(headroom, bytes - lastBytes)
-                lastBytes = bytes
+            val current = outputState()
+            if (current != output) {
+                headroom = maxOf(headroom, (current?.bytes ?: 0L) - (output?.bytes ?: 0L))
+                output = current
                 lastGrowthNanos = System.nanoTime()
             }
             val scriptAlive = process.isAlive
-            // Looks run on the lookup thread, so the size is still read every poll while one takes its whole timeout. Only a look that
-            // started once the script was gone counts: an earlier one may have run before a writer opened the file.
-            if (scriptAlive) descendants.sample() else lookAtStop()
-            // Nothing writes any more: the file is as it will stay, and finish judges it as it is. Growth is foreseen only while it can
-            // happen. Where writers can be found, an answer is needed first; then a process the script started that no look found
-            // writing holds the wait only while the file still grows (it may open the file for each write), never a quiet helper.
+            val answered = if (scriptAlive) {
+                sampleDescendants()
+                false
+            } else {
+                checkWritersAtStop(output, lastGrowthNanos)
+            }
             val quiet = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastGrowthNanos) >= FINISH_QUIET_MS
-            // No file at all (this poll): nothing writes it, so there is nothing to look for; one that appears is looked for then. An
-            // encoder that has not opened it yet by the deadline is a known limit.
-            val answered = !writersFindable || !file.isFile || scriptGoneNanos?.let(::answeredSince) == true
-            val othersDone = !descendants.anyAlive() || (writersFindable && quiet)
-            if (!scriptAlive && answered && othersDone && strays.none { it.isAlive }) return ScriptExit.EXITED
+            val stillWriting = scriptAlive || !quiet || knownWriterAlive()
+            if (!stillWriting && output == null) return StopWait(ScriptExit.NO_OUTPUT)
+            if (!stillWriting && answered) return StopWait(ScriptExit.EXITED, output)
             // Growth is foreseen while something may still write: the script, a writer found, a process it started while the file
             // grows, or anything once the file grew after the script was gone. A quiet file after the script exited waits for a look's
             // answer instead, and is then judged as it is ([finish]), as a finished one is.
-            if (overLimit != null && mayStillGrow(scriptAlive, quiet, lastGrowthNanos) && overLimit(headroom)) return ScriptExit.OVER_LIMIT
+            if (overLimit != null && mayStillGrow(scriptAlive, quiet, lastGrowthNanos) && overLimit(headroom)) {
+                return StopWait(ScriptExit.OVER_LIMIT)
+            }
             val leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
-            if (leftMs <= 0L) return deadlineExit(scriptAlive, lastGrowthNanos, answered)
+            if (leftMs <= 0L) return StopWait(if (stillWriting) ScriptExit.TIMED_OUT else ScriptExit.UNCHECKED)
             // The script's exit ends the wait at once; after it, what it left is looked at again a poll later (never a busy loop).
             if (scriptAlive) process.waitFor(minOf(leftMs, FINISH_SIZE_POLL_MS), TimeUnit.MILLISECONDS) else Thread.sleep(minOf(leftMs, FINISH_SIZE_POLL_MS))
         }
+    }
+
+    private fun checkWritersAtStop(output: OutputState?, lastGrowthNanos: Long): Boolean {
+        val gone = scriptGoneNanos ?: System.nanoTime().also { scriptGoneNanos = it }
+        if (!writersFindable) return true
+        val freshSince = if (gone - lastGrowthNanos > 0) gone else lastGrowthNanos
+        if (answeredSince(freshSince)) return true
+        if (output != null) lookInBackground(stopLookupRunning)
+        return false
     }
 
     /** Whether something may still write the video while Stop waits (see [awaitExit]); the file last grew at [lastGrowthNanos]. */
     private fun mayStillGrow(scriptAlive: Boolean, quiet: Boolean, lastGrowthNanos: Long): Boolean {
         val grewSinceGone = scriptGoneNanos?.let { lastGrowthNanos - it > 0 } == true
         return scriptAlive || strays.any { it.isAlive } || (descendants.anyAlive() && !quiet) || grewSinceGone
-    }
-
-    /** Once the script exited (see [awaitExit]): starts one of Stop's own looks unless one since it was gone has answered. */
-    private fun lookAtStop() {
-        val gone = scriptGoneNanos ?: System.nanoTime().also { scriptGoneNanos = it }
-        if (writersFindable && file.isFile && !answeredSince(gone)) lookInBackground(stopLookupRunning)
-    }
-
-    /**
-     * What Stop's wait ends in at its deadline: unfinished while the script or a writer it left runs, or the file grew within the last
-     * [FINISH_QUIET_MS] (since [lastGrowthNanos]); quiet but [answered] by no look, the video is kept and never reported as surely
-     * finished; otherwise finished.
-     */
-    private fun deadlineExit(scriptAlive: Boolean, lastGrowthNanos: Long, answered: Boolean): ScriptExit {
-        val stillWriting = scriptAlive || strays.any { it.isAlive } ||
-            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastGrowthNanos) < FINISH_QUIET_MS
-        return when {
-            stillWriting -> ScriptExit.TIMED_OUT
-            !answered -> ScriptExit.UNCHECKED
-            else -> ScriptExit.EXITED
-        }
     }
 
     private fun readFirstFrameEpochMs(): Long? = try {
@@ -512,10 +545,11 @@ internal class ScriptVideoCapture private constructor(
             val command = configuration.script.command(configuration.parameters + CaptureScriptParameter("output", file.path))
             val launchedAtEpochMs = System.currentTimeMillis()
             // The script leads a process group of its own (macOS and Linux), so Stop stops everything it started, also what no look finds.
-            val groupFile = if (ScriptProcessGroup.supported) File.createTempFile("indagium-video-", ".group") else null
+            val groupFile = if (ScriptProcessGroup.supported) Files.createTempFile("indagium-video-", ".group").toFile() else null
             val (argv, group) = groupFile?.let { ScriptProcessGroup.wrap(command.argv, it, Instant.ofEpochMilli(launchedAtEpochMs)) }
                 ?: (command.argv to null)
-            val builder = ProcessBuilder(argv)
+            val windowsJob = WindowsCaptureJob.supported
+            val builder = (if (windowsJob) WindowsCaptureJob.processBuilder(argv) else ProcessBuilder(argv))
                 .directory(command.workingDirectory)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             sanitizeAppImageRuntimeForChild(builder.environment())
@@ -528,7 +562,7 @@ internal class ScriptVideoCapture private constructor(
             }
             // The group's id and its leader's start, read while the leader is surely the script.
             group?.let { thread(name = "capture-video-group", isDaemon = true) { it.id(GROUP_ID_WAIT_MS) } }
-            return ScriptVideoCapture(process, file, configuration.stopInput, firstFrameTimeFile, launchedAtEpochMs, group)
+            return ScriptVideoCapture(process, file, configuration.stopInput, firstFrameTimeFile, launchedAtEpochMs, group, windowsJob)
         }
     }
 }

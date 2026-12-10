@@ -678,6 +678,98 @@ class ScriptVideoCaptureTest {
     }
 
     @Test
+    fun stopKeepsLookingForTheWriterOfAnOutputThatAppearsAfterCleanup() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        val writer = ProcessBuilder("sleep", "30").start()
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> listOf(writer.toHandle()).filter { it.isAlive } }
+        try {
+            val result = recorder.finish()
+            assertNull(result.video)
+            assertFalse(recorder.file.exists())
+            recorder.file.writeText("late output")
+            waitFor { !writer.isAlive }
+        } finally {
+            writer.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun aNegativeLookupDoesNotPublishAVideoThatKeepsGrowing() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> emptyList() }
+        val writer = unseenEncoder(recorder.file)
+        try {
+            waitFor { recorder.file.length() > 4L }
+            val result = recorder.finish()
+            assertNull(result.video, result.message)
+            assertTrue("did not finish after Stop" in result.message, result.message)
+        } finally {
+            writer.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun stopKeepsAVideoOutOfTheCaptureIfItsContentsChangeDuringCleanup() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply { writeText("printf 'initial' > \"\${1#--output=}\"\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> emptyList() }
+        recorder.afterStopStoppedKnownProcesses = { recorder.file.appendText(" changed") }
+
+        val result = recorder.finish()
+        assertEquals("initial changed", recorder.file.readText())
+        assertNull(result.video, result.message)
+        assertTrue("could not be checked" in result.message, result.message)
+    }
+
+    @Test
+    fun aQuietSampledChildStillPreventsPublicationWhenWriterLookupIsUnavailable() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val pidFile = File(directory, "encoder.pid")
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\nprintf x > \"\$out\"\n" +
+                    "sleep 30 &\necho \$! > \"\$(dirname \"\$0\")/encoder.pid\"\nsleep 0.5\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = false
+        try {
+            waitFor { recorder.exitCodeIfExited() != null }
+            val child = ProcessHandle.of(pidFile.readText().trim().toLong()).orElseThrow()
+            val result = recorder.finish()
+            assertNull(result.video, result.message)
+            assertTrue("did not finish after Stop" in result.message, result.message)
+            assertFalse(child.isAlive)
+        } finally {
+            killEncoder(directory)
+        }
+    }
+
+    @Test
     fun aSlowLookTheMonitorStartedBeforeStopNeverDelaysStopsOwn() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()

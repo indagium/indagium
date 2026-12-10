@@ -13,6 +13,7 @@ import org.bytedeco.javacpp.PointerPointer
 import org.bytedeco.javacv.FFmpegFrameGrabber
 import org.bytedeco.javacv.FFmpegFrameRecorder
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ShortBuffer
 import java.nio.file.Files
@@ -20,8 +21,8 @@ import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -106,6 +107,62 @@ class FfmpegDecoderGuardTest {
     }
 
     @Test
+    fun aRenamedMp4IsSeekableThroughBothGuardedReaders() {
+        awaitFfmpegNatives()
+        val movie = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
+        val renamed = Files.createTempFile("indagium-mov-", ".video").toFile().apply { deleteOnExit() }
+        movie.copyTo(renamed, overwrite = true)
+        guardedFrameGrabber(renamed).use { grabber ->
+            grabber.start()
+            grabber.seekToTimestampUs(0)
+            assertEquals(WIDTH, assertNotNull(grabber.grabImage()).imageWidth)
+        }
+        withGuardedFormatInput(renamed) { context ->
+            assertTrue(hasDecoderGuard(context))
+            assertTrue(context.iformat().name().string.startsWith("mov,"))
+        }
+    }
+
+    @Test
+    fun bothReadersRefuseTheProtectionMarkerBeforeDemuxing() {
+        awaitFfmpegNatives()
+        val movie = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
+        val fixture = Files.createTempFile("indagium-guard-check-", ".mp4").toFile().apply { deleteOnExit() }
+        // The marker is merely text in an inert padding box. There is no protection box or payload.
+        val padding = ByteBuffer.allocate(12).putInt(12).put("freepssh".toByteArray()).array()
+        fixture.outputStream().use { output ->
+            output.write(padding)
+            movie.inputStream().use { it.copyTo(output) }
+        }
+        assertFails { guardedFrameGrabber(fixture).use { it.start() } }
+        val failure = assertFailsWith<IOException> { withGuardedFormatInput(fixture) { fail("native input opened") } }
+        assertTrue(failure.message.orEmpty().contains("protection metadata"))
+    }
+
+    @Test
+    fun movChecksCrossReadAndSeekBoundaries() {
+        val file = Files.createTempFile("indagium-mov-markers-", ".mp4").toFile().apply { deleteOnExit() }
+        for (marker in listOf("pssh", "dcomzlib")) {
+            file.writeText("safe-$marker")
+            GuardedMovInput(file).use { input ->
+                assertEquals(6, input.read(ByteArray(6)))
+                assertFailsWith<IOException> { input.readBytes() }
+            }
+            GuardedMovInput(file).use { input ->
+                assertEquals(6L, input.seek(6L))
+                assertFailsWith<IOException> { input.readBytes() }
+            }
+        }
+    }
+
+    @Test
+    fun theUnseekableCaptureReaderDoesNotEnableTheMovDemuxer() {
+        awaitFfmpegNatives()
+        val movie = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
+        assertFails { movie.inputStream().use { input -> guardedFrameGrabber(input, 0).use { it.start() } } }
+    }
+
+    @Test
     fun aGuardedGrabberPlaysEveryContainerIndagiumOpens() {
         awaitFfmpegNatives()
         for (container in listOf("mp4", "mov", "matroska", "avi")) {
@@ -145,13 +202,6 @@ class FfmpegDecoderGuardTest {
             assertNotNull(grabber.grabImage(), "the data: URL plays without the guard")
         }
         assertFails("a guarded grabber must not open a data: URL") { guardedFrameGrabber(url).use { it.start() } }
-        val context = PointerPointer<Pointer>(1L)
-        context.put(0L, null as Pointer?)
-        try {
-            BytePointer(url).use { name -> assertNotEquals(0, guardedFormatOpenInput(context, name)) }
-        } finally {
-            context.close()
-        }
     }
 
     @Test
@@ -173,15 +223,7 @@ class FfmpegDecoderGuardTest {
     fun aGuardedLibavformatOpenCarriesTheGuardOnTheContext() {
         awaitFfmpegNatives()
         val file = encode("mpeg4", "avi", AV_PIX_FMT_YUV420P)
-        val context = PointerPointer<Pointer>(1L)
-        context.put(0L, null as Pointer?)
-        try {
-            BytePointer(file.absolutePath).use { name -> assertEquals(0, guardedFormatOpenInput(context, name)) }
-            assertTrue(hasDecoderGuard(AVFormatContext(context.get())))
-        } finally {
-            avformat_close_input(context)
-            context.close()
-        }
+        withGuardedFormatInput(file) { input -> assertTrue(hasDecoderGuard(input)) }
     }
 
     @Test
@@ -198,7 +240,7 @@ class FfmpegDecoderGuardTest {
             }
             .toList()
         if (problems.isNotEmpty()) {
-            fail("Open FFmpeg inputs with guardedFrameGrabber / guardedFormatOpenInput (FfmpegDecoderGuard.kt):\n" + problems.joinToString("\n"))
+            fail("Open FFmpeg inputs with guardedFrameGrabber / withGuardedFormatInput (FfmpegDecoderGuard.kt):\n" + problems.joinToString("\n"))
         }
     }
 
@@ -217,13 +259,7 @@ class FfmpegDecoderGuardTest {
 
     private fun assertGuardedOpenFails(file: File) {
         assertFails("a guarded grabber must not open ${file.name}") { guardedFrameGrabber(file).use { it.start() } }
-        val context = PointerPointer<Pointer>(1L)
-        context.put(0L, null as Pointer?)
-        try {
-            BytePointer(file.absolutePath).use { name -> assertNotEquals(0, guardedFormatOpenInput(context, name)) }
-        } finally {
-            context.close()
-        }
+        assertFails { withGuardedFormatInput(file) {} }
     }
 
     /** One small AVI per blocked decoder whose FFmpeg encoder the bundled library has. */

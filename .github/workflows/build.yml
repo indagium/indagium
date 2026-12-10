@@ -248,6 +248,10 @@ jobs:
         if: startsWith(matrix.os, 'windows')
         run: ./gradlew -Pindagium.license=eula compileWindowsMirrorNative
 
+      - name: Verify Windows video capture process cleanup
+        if: startsWith(matrix.os, 'windows')
+        run: ./gradlew -Pindagium.license=eula desktopTest --tests 'com.indagium.capture.WindowsCaptureJobTest'
+
       # The controller uses the host's bundled-by-JavaCV FFmpeg native, so the duration-recovery
       # path must run on every release target rather than only in the macOS-wide verification job.
       # This focused native suite covers headerless containers and raw streams without repeating
@@ -328,7 +332,7 @@ jobs:
             --output "$INDAGIUM_VOICE_MODEL"
           ./gradlew -Pindagium.license=eula --no-daemon desktopTest --tests 'com.indagium.voice.WhisperNativeSmokeTest.baseModelLoadsFromUnicodePathAndTranscribesAutomaticLanguageFixtureWhenConfigured'
 
-      - name: Validate packaged Windows D3D11 mirror bridge
+      - name: Validate packaged Windows native helpers
         if: startsWith(matrix.os, 'windows')
         shell: pwsh
         run: |
@@ -340,18 +344,14 @@ jobs:
           $process = Start-Process -FilePath 'msiexec.exe' -ArgumentList $arguments -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "MSI administrative extraction failed with exit code $($process.ExitCode)." }
           $jarTool = (Get-Command jar.exe -ErrorAction Stop).Source
-          $resource = 'native/windows/indagium_mirror.dll'
-          $found = $false
+          $missing = @('native/windows/indagium_mirror.dll', 'native/windows/indagium_capture_job.exe')
           foreach ($archive in Get-ChildItem -Path $expanded -Recurse -Filter '*.jar' -File) {
             $entries = & $jarTool tf $archive.FullName
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect packaged archive $($archive.FullName)." }
-            if ($entries -contains $resource) {
-              Write-Host "Verified $resource in $($archive.FullName)"
-              $found = $true
-              break
-            }
+            $missing = @($missing | Where-Object { $entries -notcontains $_ })
+            if ($missing.Count -eq 0) { break }
           }
-          if (-not $found) { throw "The packaged MSI is missing $resource." }
+          if ($missing.Count -ne 0) { throw "The packaged MSI is missing $($missing -join ', ')." }
           $appVersion = (Select-String -Path 'gradle.properties' -Pattern '^app\.version=(.+)$').Matches[0].Groups[1].Value
           python scripts/prepare_media_sources.py --app-version $appVersion --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.5.7-4 --validate-package --license-kind eula --platform ${{ matrix.media_platform }} --package-root $expanded
 

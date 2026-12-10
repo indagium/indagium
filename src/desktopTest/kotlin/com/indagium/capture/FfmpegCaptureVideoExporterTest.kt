@@ -650,19 +650,31 @@ class FfmpegCaptureVideoExporterTest {
     fun aFinishedVideosDurationIsReadFromItsContainer() {
         // Video only: the container's duration is its longest stream's, and the synthetic sound track runs on past the picture.
         val source = syntheticCapture(frameCount = 30, withAudio = false)
-        val durationMs = assertNotNull(FfmpegCaptureVideoExporter().durationMs(source))
+        val durationMs = assertNotNull(FfmpegCaptureVideoExporter().containerEndMs(source))
         // 30 frames at 10 fps.
         assertTrue(durationMs in 2_800L..3_300L, "$durationMs ms")
-        assertNull(FfmpegCaptureVideoExporter().durationMs(File(source.parentFile, "missing.mkv")))
+        assertNull(FfmpegCaptureVideoExporter().containerEndMs(File(source.parentFile, "missing.mkv")))
     }
 
     @Test
     fun aFinishedVideosFramesAreReadToTheEndOfItsLast() {
         // The sound runs on past the picture: only the video packets count.
         val source = syntheticCapture(frameCount = 30, withAudio = true)
-        val durationMs = assertNotNull(FfmpegCaptureVideoExporter().framesDurationMs(source))
+        val durationMs = assertNotNull(FfmpegCaptureVideoExporter().framesEndMs(source))
         assertTrue(durationMs in 2_800L..3_300L, "$durationMs ms")
-        assertNull(FfmpegCaptureVideoExporter().framesDurationMs(File(source.parentFile, "missing.mkv")))
+        assertNull(FfmpegCaptureVideoExporter().framesEndMs(File(source.parentFile, "missing.mkv")))
+    }
+
+    @Test
+    fun aVideoWithAnOffsetUsesTheSameEndTimestampForCutsAndSpaceChecks() {
+        val source = syntheticCapture(videoStartOffsetUs = 10_000_000L, frameCount = 30, withAudio = false)
+        val exporter = FfmpegCaptureVideoExporter()
+        val frameEnd = assertNotNull(exporter.framesEndMs(source))
+        val cutEnd = exporter.coverageEndMs(source, requestedStartMs = 11_000L, requestedEndMs = 15_000L)
+
+        assertTrue(frameEnd in 12_800L..13_300L, "$frameEnd ms")
+        assertEquals(cutEnd, frameEnd)
+        assertTrue(assertNotNull(exporter.containerEndMs(source)) >= frameEnd)
     }
 
     private fun syntheticCapture(

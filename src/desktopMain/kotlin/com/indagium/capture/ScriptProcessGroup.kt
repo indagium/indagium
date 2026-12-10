@@ -4,6 +4,7 @@ import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val BASH = "/bin/bash"
 private const val GROUP_POLL_MS = 50L
@@ -35,6 +36,7 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
     @Volatile private var groupId: Long? = null
 
     @Volatile private var leaderStart: Instant? = null
+    private val terminationStarted = AtomicBoolean()
 
     /** The group's id, once the wrapper wrote it (it does at once); waits at most [waitMs] for it. */
     fun id(waitMs: Long = 0L): Long? {
@@ -42,12 +44,10 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs)
         while (true) {
             val read = runCatching { groupFile.readText().trim().toLongOrNull() }.getOrNull()
-            if (read != null) {
-                groupId = read
+            if (read != null && read > 0L) {
                 // Its leader's start, taken while it is surely the script (read at once): a leader seen later with another start is not.
-                ProcessHandle.of(read).ifPresent { leader ->
-                    leaderStart = leader.info().startInstant().orElse(null)?.takeIf(::startedAtLaunch)
-                }
+                leaderStart = ProcessHandle.of(read).orElse(null)?.let(::startOf)?.takeIf(::startedAtLaunch)
+                groupId = read
                 return read
             }
             if (System.nanoTime() - deadline >= 0) return null
@@ -62,7 +62,7 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
      */
     private fun belongsToScript(id: Long): Boolean {
         val leader = ProcessHandle.of(id).orElse(null)?.takeIf { it.isAlive } ?: return true
-        val start = leader.info().startInstant().orElse(null) ?: return false
+        val start = startOf(leader) ?: return false
         leaderStart?.let { return it == start }
         return startedAtLaunch(start)
     }
@@ -70,23 +70,26 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
     private fun startedAtLaunch(start: Instant): Boolean =
         !start.isBefore(launchedAt.minusMillis(LEADER_START_WINDOW_MS)) && start.isBefore(launchedAt.plusMillis(LEADER_START_WINDOW_MS))
 
+    private fun startOf(leader: ProcessHandle): Instant? = runCatching { leader.info().startInstant().orElse(null) }.getOrNull()
+
     /**
      * Stops every process in the group: asks them to end (SIGTERM), then kills what still runs after [grace] (SIGKILL). Nothing when
      * the group has no member left, or is no longer the script's. Blocks up to [grace] and a moment more; never on the UI thread.
      */
     fun terminate(grace: Duration) {
+        if (!terminationStarted.compareAndSet(false, true)) return
         val id = id(GROUP_FILE_WAIT_MS) ?: return
         if (!belongsToScript(id) || !signal(id, "TERM")) return
         val deadline = System.nanoTime() + grace.toNanos()
         while (System.nanoTime() - deadline < 0) {
-            if (!signal(id, "0")) return
+            if (!belongsToScript(id) || !signal(id, "0")) return
             Thread.sleep(GROUP_POLL_MS)
         }
         if (belongsToScript(id)) signal(id, "KILL")
     }
 
     /** Whether any process in the group still runs. */
-    fun anyAlive(): Boolean = id()?.let { belongsToScript(it) && signal(it, "0") } == true
+    fun anyAlive(): Boolean = !terminationStarted.get() && id()?.let { belongsToScript(it) && signal(it, "0") } == true
 
     /** Deletes the file the wrapper wrote the id to; the id is kept. */
     fun close() {
@@ -104,7 +107,6 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
          */
         fun wrap(argv: List<String>, groupFile: File, launchedAt: Instant): Pair<List<String>, ScriptProcessGroup?> {
             if (!supported) return argv to null
-            groupFile.delete()
             return listOf(BASH, "-c", GROUP_WRAPPER, "indagium-video-script", groupFile.path) + argv to
                 ScriptProcessGroup(groupFile, launchedAt)
         }

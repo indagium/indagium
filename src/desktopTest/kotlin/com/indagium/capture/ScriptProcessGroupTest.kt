@@ -20,6 +20,7 @@ class ScriptProcessGroupTest {
         assumeTrue(ScriptProcessGroup.supported)
         val groupFile = files.newFile()
         val (argv, group) = ScriptProcessGroup.wrap(listOf("/bin/sh", "-c", "read x; echo \"got:\$x\" >&2; exit 7"), groupFile, Instant.now())
+        assertTrue(groupFile.isFile, "the group's private file stays reserved until the wrapper writes it")
         val process = ProcessBuilder(argv).start()
         process.outputStream.use { it.write("q\n".toByteArray()) }
         assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
