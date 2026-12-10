@@ -365,6 +365,22 @@ class StreamCaptureArchiveExporterCutTest {
     }
 
     @Test
+    fun aFinishedVideoWithNoStatedDurationIsReadToItsLastFrameOnlyWhenItWouldRefuseTheSave() {
+        // The container states no duration; its frames end half a second in, before the selected records.
+        val setup = videoSetup(videoStartOffsetMs = 0L)
+        val small = FakeVideoExporter(framesDurationMs = 500L)
+        exporter.export(setup.request(File(setup.root, "small.zip"), records = 2..3, videoExporter = small))
+        assertEquals(0, small.framesRead, "a video the free space holds anyway is never read through")
+
+        java.io.RandomAccessFile(setup.video, "rw").use { it.setLength(setup.root.usableSpace + (1L shl 30)) }
+        val large = FakeVideoExporter(framesDurationMs = 500L)
+        val result = exporter.export(setup.request(File(setup.root, "late.zip"), records = 2..3, videoExporter = large))
+
+        assertTrue(result.message.startsWith("Saved late.zip"), result.message)
+        assertEquals(1, large.framesRead)
+    }
+
+    @Test
     fun aStoppedMp4IsCutLikeAnyOtherVideo() {
         val setup = videoSetup(videoStartOffsetMs = 0L, videoName = "script-capture-video.mp4")
         val fake = FakeVideoExporter()
@@ -588,10 +604,14 @@ class StreamCaptureArchiveExporterCutTest {
     private class FakeVideoExporter(
         private val failure: Exception? = null,
         private val videoDurationMs: Long? = null,
+        private val framesDurationMs: Long? = null,
     ) : CaptureVideoExporter, CaptureVideoDurationProbe {
         val calls = mutableListOf<FakeCall>()
+        var framesRead = 0
 
         override fun durationMs(source: File): Long? = videoDurationMs
+
+        override fun framesDurationMs(source: File): Long? = framesDurationMs.also { framesRead++ }
 
         override fun export(source: File, destination: File, requestedStartMs: Long, requestedEndMs: Long): CaptureVideoClip =
             respond("snapshot", destination, requestedStartMs, requestedEndMs)

@@ -1648,7 +1648,9 @@ configuration you added.
 - **A video script (optional).** Under **Video capture**, choose **Add video configuration…** to record a screen or camera beside the
   log. Indagium starts the script with `--output=<file>` (the recording path; do not name your own parameter `output`) and the
   file is saved next to the log. Choose the **Video format** (MKV or MP4). On Stop Indagium writes the **Stop input** line (default `q`,
-  which FFmpeg understands) to the script and closes its input; leave it empty if your script stops when its input closes. For an accurate sync, let the
+  which FFmpeg understands) to the script and closes its input; leave it empty if your script stops when its input closes. When it has finished, or at a storage limit, Indagium stops every process the script started, also one it left running in the
+background (on macOS and Linux the script runs in a process group of its own); a process that starts a session of its own (`setsid`,
+a daemon) is found only while it writes the video file. For an accurate sync, let the
   script write the UTC Unix time in milliseconds of its first frame to the file named by the environment variable
   `INDAGIUM_VIDEO_START_TIME_FILE`. Without it, Indagium uses the moment the script was launched. While the capture runs, the
   Video tile shows a live picture of an **MKV** recording, usually less than a second behind it; for that, flush the file often (with FFmpeg:

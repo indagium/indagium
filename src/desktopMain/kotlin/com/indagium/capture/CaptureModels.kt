@@ -594,4 +594,11 @@ fun interface CaptureVideoCoverageProbe {
 /** How long a finished video lasts, as its container says (null when it says nothing usable); read without decoding it. */
 fun interface CaptureVideoDurationProbe {
     fun durationMs(source: File): Long?
+
+    /**
+     * How long the finished video's frames last, from its first video packet to the end of its last, read from every packet without
+     * decoding them (null when that cannot be read): for a container that states no duration (a recording that was killed, or written
+     * to a pipe). It reads the whole file: ask only when the answer decides something.
+     */
+    fun framesDurationMs(source: File): Long? = null
 }

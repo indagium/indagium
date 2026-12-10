@@ -880,12 +880,21 @@ Growth is foreseen only while something may still write (the script, a writer fo
 anything once the file grew after the script was gone); a quiet, finished file waits for the answer and is then judged as it is. At
 the deadline, a writer no look could find that still writes makes the video unfinished ("did not finish after Stop"); a quiet file no
 look could check is not added either ("could not be checked, so it was not added", `videoWritersUncheckedMessage`): it stays in the
-folder. A Stop at a storage limit stops what it knows at once, then looks for writers the script left until a look answers (at most
-5 s) and stops those too; when none answers, the video is not added (`storageLimitWritersUncheckedMessage`). A Stop that times out
-looks again before it stops everything. Whenever Stop ends without an answer since the script was gone, it goes on looking for 60 s
-(`WRITER_SWEEP_AFTER_STOP_SECONDS`, once a second) and stops the writers a look finds, so one it could not see never fills the disk
-after the capture ended. On
-Windows only the sampled descendants are known. Known limit: a detached encoder (re-parented before it was sampled) that has not
+folder. Stop's own looks run apart from the storage monitor's, so a look the monitor started earlier (which does not count) never
+holds Stop's back. On macOS and Linux the script leads a process group of its own (`ScriptProcessGroup`: `/bin/bash` runs it as a
+job with job control on, writes its pid, the group's id, to a temporary file, and exits with its status; stdin, stdout and stderr are
+the script's, and the wrapper prints nothing). Everything the script starts stays in that group, also an encoder it leaves running
+with `&` or `nohup` that no look finds, so every stop signals the whole group (SIGTERM, SIGKILL after 750 ms) as well as every
+process known: ending Stop never depends on a look. A group's id is its leader's pid, which the system never hands out again while
+the group has a member; once all of it exited another process may take the pid, so a group whose leader runs but is not the script
+(another start time, or one far from the launch) is never signalled. Only a process that starts a session of its own (`setsid`, a
+daemon) leaves the group: that one is still found by looks. A Stop at a storage limit stops the group and what it knows at once,
+then looks for writers the script left until a look answers (at most 5 s) and stops those too; when none answers, the video is not
+added (`storageLimitWritersUncheckedMessage`). A Stop that times out looks again before it stops everything. A look that finds a
+writer after Stop stopped what it knew stops that writer itself. Whenever Stop ends without an answer since the script was gone, it
+goes on looking for 60 s (`WRITER_SWEEP_AFTER_STOP_SECONDS`, once a second) and stops the writers a look finds, so one outside the
+group never fills the disk after the capture ended; an empty video is kept until that ends, as a look finds its writer by its path.
+On Windows there is no group and only the sampled descendants are known. Known limit: a detached encoder (re-parented before it was sampled) that has not
 opened the video file yet when Stop looks is not found; naming the file in its arguments would not tell it from a player started on
 the same file, so it is not used. While the script has exited and such a child still runs, Stop polls every 100 ms (never a
 busy loop); at the 5 s deadline the video counts as unfinished ("did not finish after Stop") when the script or a writer it left still
@@ -977,7 +986,9 @@ may have none yet while an earlier one does), so the video reaches the last copi
   the script finishes the MP4). A live MP4 a cut leaves for after Stop (`cutLeavesVideoForStop`) takes no room in the archive's free-space
   check either, so a large one never blocks a log-only snapshot, and neither does a video a cut takes no clip from: one with no start,
   or one that starts after the selection ends, or a finished one whose container says it ended (with 1 s to spare) before the
-  selection starts (`videoTakesRoom`, `CaptureVideoDurationProbe`). A cut whose window starts after the frame shown last ended (a stopped video that ended before the
+  selection starts (`videoTakesRoom`, `CaptureVideoDurationProbe`). A container that states no duration (a recording that was killed
+or written to a pipe) counts until its video packets are read to the end of the last one (`framesDurationMs`), which is done only
+when counting it would refuse a save that fits without it. A cut whose window starts after the frame shown last ended (a stopped video that ended before the
   selection) is no clip: earlier footage is never shipped as the selection's video (a live one still shows that frame). The scan keeps a few
   numbers per cut, never the frames (`FrameSelector`), so a long window costs no more memory than a short one. An ordinary cut (`export`, the coverage probe)
   never shows anything after its requested end: it stops before the first packet in read order that is shown, or lasts, past it, so a
@@ -1026,7 +1037,8 @@ and loses its LogRef, as in a Logcat snapshot.
   JavaCV starts and releases every grabber inside one app-wide lock (`avcodec.class`), so a start never waits on bytes the script has
   not written yet for long: its reads wait `LIVE_HEADER_WAIT_MS` (250 ms) in all, however the writer dribbles bytes
   (`GrowingFileInputStream.limitWaiting`), then give up, and the start begins again from the file's start once the file has grown (or
-  the recording finished), never on the same bytes; other videos open meanwhile. A failed open frees FFmpeg's context, so JavaCV's
+  the recording finished), never on the same bytes: grown past where its reads stopped (`GrowingFileInputStream.bytesRead`), so
+bytes written as it gave up count. Other videos open meanwhile. A failed open frees FFmpeg's context, so JavaCV's
   static stream map no longer finds its entry on release: the preview takes its stream out of that map itself (`forgetFailedInput`;
   the stream supports mark, so JavaCV keeps it unwrapped). A start that fails on the audio decoder (a codec
   the decoder guard refuses, MP2 or AC-3 say: `isAudioDecoderFailure`, the test the video player's `startWithSilentFallback` uses) is
@@ -6358,13 +6370,16 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
   (`LogRow.stepOffset`): a step judged while it was open never gains it in a later excerpt or comparison. Where a reader resumes after
   it goes by that line (`settledSpans`), so it is past the line that settled it and never reads it again (a one-row page moves on);
   what is held back goes by each row's own lines, so a record settled where the next one of its stream starts (one split at the
-  record size limit) is read at once, never held behind that one. A record its stream never ended (a `P` still open when the capture stopped) is read as it stands once the
+  record size limit) is read at once, never held behind that one. The read then ends after that line, not where the held record
+  starts, so a reader resuming at its end never gets the settled row again (a reader resuming there looks back to the held record's
+  start); such an end has a record open, so it is never remembered as a boundary (`LogChunk.recordOpenAtEnd`). A record its stream never ended (a `P` still open when the capture stopped) is read as it stands once the
   capture is over, but it is `LogRow.unfinished` and no step's evidence: each step was judged while it was still being written. A read
   resumed at an open group's first line reads on until it has a line past the requested offset (the window grows by that look-back);
   a line at the requested offset longer than the largest read is read in pieces from there, never from the group, so a read always
   moves on. Such a line is longer than a record may be and than the parser reorders, so every record open before it settles at it: a
   read from it returns those records first, whole, as that line's step's (`withRecordsSettledByLongLineAt`), and the read that
-  stopped before it does not return them. An open record a read at the largest window still returns as it stands is a fragment. A line longer than the read window widens the window up to 8 MiB; past that it is read in pieces marked
+  stopped before it does not return them. A blank line settles nothing (the parser skips it, however long): what is open before one
+  stays open across it, and a read cut before it returns those records as fragments. An open record a read at the largest window still returns as it stands is a fragment. A line longer than the read window widens the window up to 8 MiB; past that it is read in pieces marked
   `LogRow.fragment`, which reads show but no check decides on (`LogRowMatcher.matchesWhole`); a read that starts inside a line marks
   the rest of that line a fragment too.
 - `CompleteFileLaneLogSource`: a log that is written only at the end. It has no `LIVE_LOG`.

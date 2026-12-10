@@ -340,6 +340,29 @@ class FfmpegCaptureVideoExporter(
         }
     }
 
+    override fun framesDurationMs(source: File): Long? {
+        if (!source.isFile || source.length() == 0L) return null
+        awaitFfmpegNatives()
+        val inputLength = source.length()
+        return runCatching {
+            withInput(source) { input ->
+                val videoStreamIndex = firstVideoStream(input)
+                val stream = input.streams(videoStreamIndex)
+                var firstUs: Long? = null
+                var endUs: Long? = null
+                readPackets(input, inputLength) { packet ->
+                    if (packet.stream_index() != videoStreamIndex) return@readPackets
+                    val startUs = packetTimestampUs(packet, stream) ?: return@readPackets
+                    firstUs = minOf(firstUs ?: startUs, startUs)
+                    endUs = maxOf(endUs ?: startUs, packetEndUs(packet, stream, startUs))
+                }
+                val first = firstUs
+                val end = endUs
+                if (first == null || end == null) null else (end - first) / MILLIS_PER_SECOND
+            }
+        }.getOrNull()
+    }
+
     override fun coverageEndMs(source: File, requestedStartMs: Long, requestedEndMs: Long): Long {
         require(requestedStartMs >= 0L) { "Video coverage probe start must be non-negative" }
         require(requestedEndMs > requestedStartMs) { "Video coverage probe end must be after its start" }

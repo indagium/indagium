@@ -107,10 +107,13 @@ class StreamCaptureArchiveExporter(
         requireLogWithinLimit(request, span)
         val parent = destination.parentFile ?: throw IOException("The capture destination has no folder: $destination")
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create the folder $parent")
-        val videoStaged = videoTakesRoom(request, inputs, span)
-        // Compact transcodes the video into a second file before the original is dropped, so it needs the video's size once more.
-        val transcodeBytes = if (request.format == CaptureExportFormat.COMPACT && videoStaged) inputs.video?.length() ?: 0L else 0L
-        requireFreeSpace(parent, inputs.payloadBytes(span?.byteCount ?: request.recording.length(), videoStaged), transcodeBytes)
+        val logBytes = span?.byteCount ?: request.recording.length()
+        // A finished video whose container states no duration counts until its frames are read, which is done only when counting it
+        // would refuse a save that fits without it.
+        val videoStaged = videoTakesRoom(request, inputs, span, CaptureVideoDurationProbe::durationMs) &&
+            (hasRoom(parent, request, inputs, logBytes, videoStaged = true) || !hasRoom(parent, request, inputs, logBytes, videoStaged = false) ||
+                videoTakesRoom(request, inputs, span, CaptureVideoDurationProbe::framesDurationMs))
+        requireFreeSpace(parent, inputs.payloadBytes(logBytes, videoStaged), transcodeBytes(request, inputs, videoStaged))
         val staging = File(parent, "$STAGING_PREFIX${UUID.randomUUID()}")
         Files.createDirectory(staging.toPath())
         try {
@@ -386,29 +389,52 @@ class StreamCaptureArchiveExporter(
      * one that starts after the selection ends, or a finished one that ended before it starts (its container's duration, with
      * [VIDEO_END_MARGIN_MS] to spare; one whose duration is unknown counts).
      */
-    private fun videoTakesRoom(request: StreamArchiveRequest, inputs: StreamExportInputs, span: StreamCutSpan?): Boolean {
+    private fun videoTakesRoom(
+        request: StreamArchiveRequest,
+        inputs: StreamExportInputs,
+        span: StreamCutSpan?,
+        duration: (CaptureVideoDurationProbe, File) -> Long?,
+    ): Boolean {
         val video = inputs.video ?: return false
         if (!request.includeVideo) return false
         if (request.records == null || span == null) return true
         val videoStart = request.manifest.videoStartEpochMs ?: return false
         if (span.endEpochMs < videoStart || cutLeavesVideoForStop(video, request.videoLive)) return false
-        return request.videoLive || !endedBefore(request, video, videoStart, span.startEpochMs)
+        return request.videoLive || !endedBefore(request, video, videoStart, span.startEpochMs, duration)
     }
 
-    /** Whether the finished [video] ended (as its container says, with [VIDEO_END_MARGIN_MS] to spare) before [epochMs]. */
-    private fun endedBefore(request: StreamArchiveRequest, video: File, videoStart: Long, epochMs: Long): Boolean {
-        val durationMs = (request.videoExporter as? CaptureVideoDurationProbe)?.let { probe -> runCatching { probe.durationMs(video) }.getOrNull() }
+    /** Whether the finished [video] ended (as [duration] says, with [VIDEO_END_MARGIN_MS] to spare) before [epochMs]. */
+    private fun endedBefore(
+        request: StreamArchiveRequest,
+        video: File,
+        videoStart: Long,
+        epochMs: Long,
+        duration: (CaptureVideoDurationProbe, File) -> Long?,
+    ): Boolean {
+        val durationMs = (request.videoExporter as? CaptureVideoDurationProbe)?.let { probe -> runCatching { duration(probe, video) }.getOrNull() }
         return durationMs != null && videoStart + durationMs + VIDEO_END_MARGIN_MS < epochMs
     }
+
+    /** Compact transcodes the video into a second file before the original is dropped, so it needs the video's size once more. */
+    private fun transcodeBytes(request: StreamArchiveRequest, inputs: StreamExportInputs, videoStaged: Boolean): Long =
+        if (request.format == CaptureExportFormat.COMPACT && videoStaged) inputs.video?.length() ?: 0L else 0L
+
+    /** Whether [parent] has the free space a save of [logBytes] of log, with the video or without it ([videoStaged]), needs. */
+    private fun hasRoom(parent: File, request: StreamArchiveRequest, inputs: StreamExportInputs, logBytes: Long, videoStaged: Boolean): Boolean =
+        parent.usableSpace >= requiredFreeSpace(inputs.payloadBytes(logBytes, videoStaged), transcodeBytes(request, inputs, videoStaged))
 
     private companion object {
         // How far past a finished video's duration a selection must start before the space check leaves the video out.
         const val VIDEO_END_MARGIN_MS = 1_000L
     }
 
-    private fun requireFreeSpace(parent: File, payloadBytes: Long, extraBytes: Long) {
+    private fun requiredFreeSpace(payloadBytes: Long, extraBytes: Long): Long {
         val limit = (Long.MAX_VALUE - EXPORT_RESERVE_BYTES - extraBytes) / 2
-        val required = if (payloadBytes > limit) Long.MAX_VALUE else 2 * payloadBytes + extraBytes + EXPORT_RESERVE_BYTES
+        return if (payloadBytes > limit) Long.MAX_VALUE else 2 * payloadBytes + extraBytes + EXPORT_RESERVE_BYTES
+    }
+
+    private fun requireFreeSpace(parent: File, payloadBytes: Long, extraBytes: Long) {
+        val required = requiredFreeSpace(payloadBytes, extraBytes)
         val usable = parent.usableSpace
         if (usable < required) throw IOException("Not enough free space to save the recording (need $required bytes, have $usable bytes)")
     }

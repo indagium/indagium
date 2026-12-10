@@ -80,7 +80,11 @@ internal const val UNDISPLAYED_FRAME_INTERVAL_MS = 250L
 internal class GrowingFileInputStream(private val file: File, private val pollMs: Long = 40L) : InputStream() {
     private val reader = RandomAccessFile(file, "r")
     private val wake = Object()
-    private var position = 0L
+
+    @Volatile private var position = 0L
+
+    /** How many bytes reads returned so far: where the next one starts. */
+    val bytesRead: Long get() = position
 
     @Volatile private var finished = false
 
@@ -472,6 +476,13 @@ internal class LiveRecordingPreview(
     /** True once the recording is known to carry an audio track. */
     val hasAudio: StateFlow<Boolean> = audioAvailable.asStateFlow()
 
+    /** How many times the decoder was started on the file; for tests. Before [decodeThread], which counts from its start. */
+    internal val startAttempts = AtomicInteger()
+
+    /** Called on the decode thread when a start gave up waiting for the header; tests replace it to write more then. */
+    @Volatile internal var afterStartGaveUp: () -> Unit = {}
+
+    // Starts at once: every property it uses is declared above it (a property declared below is not set yet when it runs).
     private val decodeThread = Thread(::run, threadName).apply {
         isDaemon = true
         start()
@@ -612,7 +623,9 @@ internal class LiveRecordingPreview(
                 }
                 // The header was not all there yet: what was read is no file, start again from the beginning once there is more.
                 if (input.gaveUpWaiting) {
-                    retryAfterLength = file.length()
+                    afterStartGaveUp()
+                    // Where it stopped reading, not the length now: bytes written since were never read, so they count as growth.
+                    retryAfterLength = input.bytesRead
                     continue
                 }
                 if (failure != null) {
@@ -643,9 +656,6 @@ internal class LiveRecordingPreview(
     private fun awaitGrowthPast(length: Long) {
         while (!closed && !finished && file.length() <= length) synchronized(pause) { if (!closed) pause.wait(FILE_POLL_MS) }
     }
-
-    /** How many times the decoder was started on the file; for tests. */
-    internal val startAttempts = AtomicInteger()
 
     /**
      * JavaCV keeps every stream it opens in a static map, keyed by the format context. A failed open frees that context, so release

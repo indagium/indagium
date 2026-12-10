@@ -656,6 +656,15 @@ class FfmpegCaptureVideoExporterTest {
         assertNull(FfmpegCaptureVideoExporter().durationMs(File(source.parentFile, "missing.mkv")))
     }
 
+    @Test
+    fun aFinishedVideosFramesAreReadToTheEndOfItsLast() {
+        // The sound runs on past the picture: only the video packets count.
+        val source = syntheticCapture(frameCount = 30, withAudio = true)
+        val durationMs = assertNotNull(FfmpegCaptureVideoExporter().framesDurationMs(source))
+        assertTrue(durationMs in 2_800L..3_300L, "$durationMs ms")
+        assertNull(FfmpegCaptureVideoExporter().framesDurationMs(File(source.parentFile, "missing.mkv")))
+    }
+
     private fun syntheticCapture(
         videoStartOffsetUs: Long = 0L,
         gopSize: Int = TEST_FRAME_RATE.toInt(),

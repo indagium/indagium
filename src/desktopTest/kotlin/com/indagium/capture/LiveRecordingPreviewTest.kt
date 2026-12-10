@@ -313,6 +313,25 @@ class LiveRecordingPreviewTest {
     }
 
     @Test
+    fun bytesWrittenAsAStartGivesUpAreReadByTheNextStart() {
+        val bytes = wholeRecordingBytes()
+        val file = File(files.root, "late-header.mkv").apply { writeBytes(bytes.copyOf(24)) }
+        val preview = LiveRecordingPreview(file, "live-preview-test-late-header")
+        val written = AtomicBoolean()
+        // The rest arrives just as the first start gives up, then the recording is quiet (it is still running).
+        preview.afterStartGaveUp = { if (written.compareAndSet(false, true)) file.appendBytes(bytes.copyOfRange(24, bytes.size)) }
+        try {
+            // Started again on those bytes while the recording is quiet, not only once it grows further or finishes.
+            waitFor("a start on what arrived as the first one gave up") { preview.startAttempts.get() >= 2 }
+            preview.finish()
+            waitFor("the picture") { preview.frame.value != null }
+            assertEquals(2, preview.startAttempts.get())
+        } finally {
+            preview.close()
+        }
+    }
+
+    @Test
     fun aHeaderWrittenAByteAtATimeNeverHoldsOtherVideosBackLong() {
         val bytes = wholeRecordingBytes()
         val other = File(files.root, "other.mkv").apply { writeBytes(bytes) }

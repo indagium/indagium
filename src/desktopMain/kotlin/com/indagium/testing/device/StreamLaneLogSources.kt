@@ -393,7 +393,7 @@ internal class TextProfileLaneLogSource(
         // The records still open before such a line settle at it (see recordsSettledByLongLineAt): this step's, and first.
         val chunk = if (longLine) withRecordsSettledByLongLineAt(requested, header, firstEntryId + preamble.size, read) else read
         // An end with no record open there (every row returned is whole: a group still open is held, and resumes at its first line).
-        if (cri && !includeHeld && chunk.endOffset > start && chunk.rows.all { it.settled }) rememberBoundary(chunk.endOffset)
+        if (cri && !includeHeld && endsAtABoundary(chunk, start)) rememberBoundary(chunk.endOffset)
         val owned = if (start == requested) {
             chunk
         } else {
@@ -402,7 +402,7 @@ internal class TextProfileLaneLogSource(
             val rows = chunk.rows.filter { it.stepOffset >= requested }
                 .mapIndexed { index, row -> row.copy(entry = row.entry.copy(id = firstEntryId + preamble.size + index)) }
             // A group still held back resumes where it starts, which may lie before the requested offset: never move a reader back.
-            LogChunk(rows, maxOf(chunk.endOffset, requested))
+            chunk.copy(rows = rows, endOffset = maxOf(chunk.endOffset, requested))
         }
         return withPreamble(preamble, owned)
     }
@@ -420,6 +420,10 @@ internal class TextProfileLaneLogSource(
         return entries.filter { entry -> entry.sourceStartLine?.let { header.getOrNull((it - 1).toInt())?.start }?.let { it >= fromOffset } == true }
             .mapIndexed { index, entry -> LogRow(entry.copy(id = firstEntryId + index), header.last().end) }
     }
+
+    /** Whether [chunk], read from [start], ends where no record is open: past its start, every row whole, none held open there. */
+    private fun endsAtABoundary(chunk: LogChunk, start: Long): Boolean =
+        !chunk.recordOpenAtEnd && chunk.endOffset > start && chunk.rows.all { it.settled }
 
     /** Whether a CRI read from [requested] (a line start) starts at a line longer than the largest read (see [lineLongerThanAReadAt]). */
     private fun criLongLineAt(requested: Long, end: Long, startsInsideLine: Boolean): Boolean =
@@ -449,6 +453,18 @@ internal class TextProfileLaneLogSource(
         return true
     }
 
+    /** Whether the line that starts at [offset] holds only whitespace, as the parser's `isBlank` sees it (it reads up to its end). */
+    private fun lineIsBlankAt(offset: Long): Boolean = java.io.FileInputStream(file).use { stream ->
+        stream.channel.position(offset)
+        val reader = java.io.InputStreamReader(java.io.BufferedInputStream(stream), Charsets.UTF_8)
+        var char = reader.read()
+        while (char >= 0 && char != LF.toInt() && char != CR.toInt()) {
+            if (!char.toChar().isWhitespace()) return@use false
+            char = reader.read()
+        }
+        true
+    }
+
     /**
      * [chunk], read from [at] (where a line longer than the largest read starts), with the CRI records still open before that line
      * first. Such a line is longer than a record may be and than the parser holds records back for, so every record open before it is
@@ -457,6 +473,8 @@ internal class TextProfileLaneLogSource(
      * that pages by rows takes them together.
      */
     private fun withRecordsSettledByLongLineAt(at: Long, header: List<TextLine>, firstEntryId: Int, chunk: LogChunk): LogChunk {
+        // The parser skips a blank line, however long: it settles nothing, and what is open stays open across it.
+        if (lineIsBlankAt(at)) return chunk
         val groupStart = criResumeOffset(at, trustBoundaryItself = false)
         if (groupStart >= at) return chunk
         val lines = splitLines(readBytes(file, groupStart, (at - groupStart).toInt()), groupStart, includeUnterminated = false)
@@ -602,8 +620,19 @@ internal class TextProfileLaneLogSource(
         // The rows a read without the held ones would not have returned: held (a read that includes them marks them).
         val heldFrom = if (release.released == release.releasedWithoutHeld) keep else holdFrom(release.releasedWithoutHeld) ?: keep
         val rows = rowsOf(entries, spans, groupSpans, lines, keep, open, heldFrom, firstLineFragment)
-        val endOffset = if (keep < entries.size) lines[groupSpans[keep].first].start else lines.last().end
-        return LogChunk(openRowsAtTheLargestRead(rows, open, holdFrom, allKept = keep == entries.size, windowEnd), endOffset)
+        val heldStart = if (keep < entries.size) lines[groupSpans[keep].first].start else null
+        return chunkEndingAfter(openRowsAtTheLargestRead(rows, open, holdFrom, allKept = keep == entries.size, windowEnd), heldStart, lines.last().end)
+    }
+
+    /**
+     * [rows] read up to [lastLineEnd], with the ones from [heldStart] held back (null: none). A row returned may reach past where the held
+     * ones start: a record settled by the line that starts the next one of its stream. The read ends after it then (a reader resuming
+     * there looks back to the held record's start), never before a row it returned, so a read from its end never returns that row again.
+     */
+    private fun chunkEndingAfter(rows: List<LogRow>, heldStart: Long?, lastLineEnd: Long): LogChunk {
+        if (heldStart == null) return LogChunk(rows, lastLineEnd)
+        val endOffset = maxOf(heldStart, rows.maxOfOrNull { it.endOffset } ?: heldStart)
+        return LogChunk(rows, endOffset, recordOpenAtEnd = endOffset > heldStart)
     }
 
     /**
@@ -623,7 +652,7 @@ internal class TextProfileLaneLogSource(
 
     /** How a window that ends at [lastLineEnd] ends; at the largest read, a line longer still may follow: what is open settles at it. */
     private fun windowEnd(cut: Boolean, lastTry: Boolean, lastLineEnd: Long, length: Long) =
-        WindowEnd(cut, lastTry, beforeLongLine = cut && lastTry && cri && lineLongerThanAReadAt(lastLineEnd, length))
+        WindowEnd(cut, lastTry, beforeLongLine = cut && lastTry && cri && lineLongerThanAReadAt(lastLineEnd, length) && !lineIsBlankAt(lastLineEnd))
 
     /** How a window ends: [cut] before the end of the log, at the largest read ([lastTry]), and just before a longer line ([beforeLongLine]). */
     private class WindowEnd(val cut: Boolean, val lastTry: Boolean, val beforeLongLine: Boolean)

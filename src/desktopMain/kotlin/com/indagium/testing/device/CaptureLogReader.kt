@@ -71,8 +71,11 @@ internal fun isStepEvidence(row: LogRow, upper: Long): Boolean = !row.unfinished
  */
 internal fun takesRow(row: LogRow, taken: Int, wanted: Int, cursor: Long): Boolean = taken < wanted || row.endOffset == cursor
 
-/** [rows] are the complete rows read; [endOffset] is where the next read must start. */
-internal data class LogChunk(val rows: List<LogRow>, val endOffset: Long)
+/**
+ * [rows] are the complete rows read; [endOffset] is where the next read must start. [recordOpenAtEnd]: a record is still open there
+ * (a CRI read that returned a record settled by a line after the start of one it holds back), so the end is no record boundary.
+ */
+internal data class LogChunk(val rows: List<LogRow>, val endOffset: Long, val recordOpenAtEnd: Boolean = false)
 
 /** How a row's tag is written, which decides what a tag filter matches (see [LogRowMatcher]). */
 internal enum class LaneTagStyle {

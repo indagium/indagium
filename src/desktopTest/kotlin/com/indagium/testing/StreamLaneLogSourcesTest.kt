@@ -744,6 +744,49 @@ class StreamLaneLogSourcesTest {
     }
 
     @Test
+    fun aReaderResumingWhereAReadOfASplitRecordEndedNeverGetsItsSettledPartAgain() = runBlocking<Unit> {
+        // As above: the settled part is read while the next part is still open.
+        val file = file().also { f ->
+            f.writeText(buildString { repeat(16) { append("2024-01-01T00:00:00.000000000Z stdout P " + "a".repeat(20_000) + "\n") } })
+        }
+        val first = text(file, cri, recording = true).readRows(0L)
+        assertEquals(1, first.rows.size)
+        // A reader that resumes where the read ended, here or with another source (it remembers nothing), never gets it again; the
+        // rest of the record, once it ends, is read whole.
+        file.appendText("2024-01-01T00:00:01.000000000Z stdout F end\n")
+        for (source in listOf(text(file, cri, recording = true), text(file, cri, recording = true))) {
+            val next = source.readRows(first.endOffset).rows
+            assertEquals(listOf(3 * 20_000 + 3), next.map { it.entry.msg.length }, "only the rest: ${next.map { it.entry.msg.length }}")
+        }
+    }
+
+    @Test
+    fun aRecordOpenAcrossABlankLineLongerThanTheLargestReadIsNeverReadAsWhole() = runBlocking<Unit> {
+        // The parser skips a blank line however long: the stdout record goes on after it.
+        val file = file().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P needle- \n") }
+        val marker = file.length()
+        file.appendText(" ".repeat(9 shl 20) + "\n")
+        file.appendText("2024-01-01T00:00:01.000000000Z stdout F rest\n")
+        val source = text(file, cri, recording = false)
+
+        val rows = ArrayList<LogRow>()
+        var cursor = 0L
+        var reads = 0
+        while (cursor < file.length() && reads++ < 50) {
+            val chunk = source.readRows(cursor)
+            assertTrue(chunk.endOffset > cursor, "every read moves on: $cursor -> ${chunk.endOffset}")
+            rows += chunk.rows
+            cursor = chunk.endOffset
+        }
+        val whole = rows.filter { it.settled && !it.fragment && it.entry.msg.startsWith("needle") }.map { it.entry.msg.trim() }
+        assertTrue(whole.none { it == "needle-" }, "never a part read as the whole record: $whole")
+        assertTrue(rows.none { LogRowMatcher("needle-\\s*$", null).matchesWhole(it) })
+        // The step that starts at the blank line gets no part of it as a whole record either.
+        val step = assertNotNull(readStepLogSlice(source, marker, file.length(), 0L, 50)).rows
+        assertTrue(step.none { it.trimEnd().endsWith("needle-") }, step.map { it.take(80) }.toString())
+    }
+
+    @Test
     fun aRecordALineLongerThanTheLargestReadSettlesAtAStepMarkerIsThatStepsAndReadOnce() = runBlocking<Unit> {
         // Step 1 opens a stdout record; step 2 starts with a 9 MiB line, at which the parser settles it, then stdout writes a record.
         val file = file().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P pending.from.step.one \n") }
