@@ -136,7 +136,8 @@ private fun readStepLogSliceOrThrow(source: LaneLogSource, start: Long?, end: Lo
     var done = false
     while (!done && rows.size < wanted && cursor < upper) {
         // Held rows too: a whole record a live source still holds back behind another one's open record (CRI) is evidence already.
-        val chunk = source.readRowsIncludingHeld(cursor, JUDGE_LOG_CHUNK_BYTES)
+        // Each record as it stood at the step's end (see readStepRows).
+        val chunk = source.readStepRows(cursor, upper, JUDGE_LOG_CHUNK_BYTES)
         // A chunk without rows that still moves on (only blank lines or frames that are no rows) is skipped, not the end.
         if (chunk.rows.isEmpty() && chunk.endOffset <= cursor) break
         for (row in chunk.rows) {

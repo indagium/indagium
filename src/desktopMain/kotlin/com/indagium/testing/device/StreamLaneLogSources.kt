@@ -8,6 +8,7 @@ import com.indagium.capture.streamHasHeader
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
+import com.indagium.utils.CRI_ABANDONED_FIELD
 import com.indagium.utils.criLineStreamAndPartial
 import com.indagium.utils.csvHeaderEndLine
 import com.indagium.utils.joinsContinuations
@@ -356,7 +357,15 @@ internal class TextProfileLaneLogSource(
     override fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
         read(fromOffset, maxBytes, firstEntryId, includeHeld = true)
 
-    private fun read(fromOffset: Long, maxBytes: Int, firstEntryId: Int, includeHeld: Boolean): LogChunk {
+    /**
+     * A record of any profile but CRI is the step's it started in (see LogRow.stepOffset), so the step sees it as it stood at [stepEnd]:
+     * the log read as if it ended there. A CRI record is the step's it ended in, so it is read as it is (one ending after [stepEnd] is
+     * another step's).
+     */
+    override fun readStepRows(fromOffset: Long, stepEnd: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
+        read(fromOffset, maxBytes, firstEntryId, includeHeld = true, stepEnd = stepEnd.takeUnless { cri })
+
+    private fun read(fromOffset: Long, maxBytes: Int, firstEntryId: Int, includeHeld: Boolean, stepEnd: Long? = null): LogChunk {
         require(fromOffset >= 0) { "Log offset must not be negative" }
         // Read before the length: a capture that has ended wrote all it ever will, so the length read next is final.
         val finished = !recording()
@@ -366,19 +375,22 @@ internal class TextProfileLaneLogSource(
         if (header == null) throw UnreadableLaneLogException(UNREADABLE_CSV_HEADER_REASON)
         val preamble = preambleRows(header, fromOffset, firstEntryId)
         val requested = maxOf(fromOffset, header.lastOrNull()?.end ?: 0L)
-        if (requested >= length) return LogChunk(preamble, requested)
+        // Read as if the log ended at the step's end: its last record is as whole as it was then.
+        val end = if (stepEnd != null) minOf(length, stepEnd) else length
+        if (requested >= end) return LogChunk(preamble, requested)
         // A read that starts inside a line (after a piece of one longer than the largest read) gets the rest of it: a fragment too.
         val startsInsideLine = requested > 0L && readBytes(file, requested - 1, 1)[0].let { it != LF && it != CR }
         // A CRI read from inside a group starts at the group's first line and keeps the records that end after the requested offset.
         val start = if (cri && !startsInsideLine && requested > 0L) criResumeOffset(requested) else requested
-        val chunk = readFrom(start, length, finished, header, maxBytes, firstEntryId + preamble.size, includeHeld, startsInsideLine)
+        val chunk = readFrom(start, end, finished || stepEnd != null, header, maxBytes, firstEntryId + preamble.size, includeHeld, startsInsideLine)
         // An end with no record open there (every row returned is whole: a group still open is held, and resumes at its first line).
         if (cri && !includeHeld && chunk.endOffset > start && chunk.rows.all { it.settled }) rememberBoundary(chunk.endOffset)
         val owned = if (start == requested) {
             chunk
         } else {
-            // The rows of the step that starts at the requested offset (see LogRow.stepOffset), and a record still open: it ends later.
-            val rows = chunk.rows.filter { it.stepOffset >= requested || (it.held && !it.settled) }
+            // The rows of the step that starts at the requested offset (see LogRow.stepOffset): a record still open before it (all its
+            // lines written before the offset) is not one until it ends after it, so its earlier text never decides a check of this step.
+            val rows = chunk.rows.filter { it.stepOffset >= requested }
                 .mapIndexed { index, row -> row.copy(entry = row.entry.copy(id = firstEntryId + preamble.size + index)) }
             // A group still held back resumes where it starts, which may lie before the requested offset: never move a reader back.
             LogChunk(rows, maxOf(chunk.endOffset, requested))
@@ -492,7 +504,7 @@ internal class TextProfileLaneLogSource(
             .filter { entry -> (entry.sourceStartLine ?: Long.MAX_VALUE) > header.size }
             .mapIndexed { index, entry -> entry.copy(id = firstEntryId + index) }
         val spans = recordSpans(entries, header.size, lines.size)
-        val open = if (cri) criOpenRows(entries, spans, lines) else null
+        val open = if (cri) criOpenRows(entries) else null
 
         fun holdFrom(released: Boolean) = if ((released && !cut) || spans.isEmpty()) null else heldGroupStart(entries, spans, open)
         val holdFrom = holdFrom(release.released)
@@ -610,18 +622,12 @@ internal class TextProfileLaneLogSource(
     private fun isOpenCriFragment(entry: LogEntry): Boolean = entry.recordMetadata?.profileFields?.get(CRI_TAG_FIELD) == CRI_PARTIAL_TAG
 
     /**
-     * For each CRI row, whether its record is still open: its last fragment is a P and its stream wrote no line after it. A P record whose
-     * stream went on is one the parser gave up waiting for (at its reorder limit, while the other stream wrote on): it never continues,
-     * so it is whole as it stands and holds nothing back.
+     * For each CRI row, whether its record is still open: the parser closed it only because the input ended (its last fragment is a P).
+     * A P record the parser gave up on while the input went on ([CRI_ABANDONED_FIELD]: too large, or past its reorder limit while the
+     * other stream wrote on) never continues, so it is whole as it stands and holds nothing back.
      */
-    private fun criOpenRows(entries: List<LogEntry>, spans: List<IntRange>, lines: List<TextLine>): BooleanArray {
-        val streams = lines.map { criLineStreamAndPartial(it.text)?.first }
-        val lastLineOf = HashMap<String, Int>()
-        streams.forEachIndexed { index, stream -> if (stream != null) lastLineOf[stream] = index }
-        return BooleanArray(entries.size) { index ->
-            val last = spans[index].last
-            isOpenCriFragment(entries[index]) && streams[last]?.let { lastLineOf[it] == last } == true
-        }
+    private fun criOpenRows(entries: List<LogEntry>): BooleanArray = BooleanArray(entries.size) { index ->
+        isOpenCriFragment(entries[index]) && entries[index].recordMetadata?.profileFields?.get(CRI_ABANDONED_FIELD) != "true"
     }
 
     private fun recordsMayContinue(profile: LogFormatProfile): Boolean =

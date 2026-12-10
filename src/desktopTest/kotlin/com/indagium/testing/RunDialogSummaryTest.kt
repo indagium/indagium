@@ -66,6 +66,10 @@ class RunDialogSummaryTest {
         val streamOnly = com.indagium.debug.recordingFields(null, listOf(stream), openLaneTabs = false).toMap()
         assertTrue(streamOnly.getValue("Recording").contains("a live capture tab per lane"), streamOnly.toString())
         assertTrue(recordingSummary(CaptureSettings(), openLaneTabs = false, streamLanes = true).endsWith("no live tab per Android lane"))
+        // The MCP schema an external client reads says the same.
+        val runTool = com.indagium.debug.TEST_RUN_MCP_TOOLS.first { it.schema.properties?.containsKey("openLaneTabs") == true }
+        val described = runTool.schema.properties?.get("openLaneTabs").toString()
+        assertTrue("DLT or script lane" in described && "either way" in described, described)
     }
 
     @Test

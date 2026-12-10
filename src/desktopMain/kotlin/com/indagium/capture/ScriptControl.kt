@@ -216,13 +216,19 @@ class ScriptControl(
             }
         }
 
-    fun tap(x: Int, y: Int): CompletableFuture<ScriptControlResult> =
-        action(ScriptControlAction.TAP, "x" to x.toString(), "y" to y.toString(), valid = x >= 0 && y >= 0)
+    /**
+     * A tap at screen position [x], [y]. [stillValid] is asked when its turn comes (it may wait behind other actions): a reason it gives
+     * instead of null refuses the tap with that reason, unrun (the position was read from a picture that is no longer the screen).
+     */
+    fun tap(x: Int, y: Int, stillValid: (() -> String?)? = null): CompletableFuture<ScriptControlResult> =
+        action(ScriptControlAction.TAP, "x" to x.toString(), "y" to y.toString(), valid = x >= 0 && y >= 0, stillValid = stillValid)
 
-    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): CompletableFuture<ScriptControlResult> = action(
-        ScriptControlAction.SWIPE, "x1" to x1.toString(), "y1" to y1.toString(), "x2" to x2.toString(), "y2" to y2.toString(),
-        "duration-ms" to durationMs.toString(), valid = minOf(x1, y1, x2, y2, durationMs) >= 0,
-    )
+    /** A swipe; [stillValid] as for [tap]. */
+    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, stillValid: (() -> String?)? = null): CompletableFuture<ScriptControlResult> =
+        action(
+            ScriptControlAction.SWIPE, "x1" to x1.toString(), "y1" to y1.toString(), "x2" to x2.toString(), "y2" to y2.toString(),
+            "duration-ms" to durationMs.toString(), valid = minOf(x1, y1, x2, y2, durationMs) >= 0, stillValid = stillValid,
+        )
 
     fun key(name: String): CompletableFuture<ScriptControlResult> =
         action(ScriptControlAction.KEY, "key" to name, valid = isValidControlKey(name), invalid = "Key names use A-Z, 0-9 and _ (up to 32).")
@@ -241,16 +247,21 @@ class ScriptControl(
         vararg arguments: Pair<String, String>,
         valid: Boolean,
         invalid: String = "The control action has invalid values.",
+        stillValid: (() -> String?)? = null,
     ): CompletableFuture<ScriptControlResult> {
         if (!valid) return CompletableFuture.completedFuture(ScriptControlResult(invalid))
         val parameters = listOf(CaptureScriptParameter("action", action.wireName)) + arguments.map { CaptureScriptParameter(it.first, it.second) }
-        return submit(parameters, DEFAULT_CAP)
+        return submit(parameters, DEFAULT_CAP, stillValid)
     }
 
-    private fun submit(extra: List<CaptureScriptParameter>, outputCap: Int): CompletableFuture<ScriptControlResult> {
+    private fun submit(
+        extra: List<CaptureScriptParameter>,
+        outputCap: Int,
+        stillValid: (() -> String?)? = null,
+    ): CompletableFuture<ScriptControlResult> {
         val future = CompletableFuture<ScriptControlResult>()
         if (closed) return future.also { it.complete(ScriptControlResult(STOPPED)) }
-        val task = PendingAction(future, extra, outputCap)
+        val task = PendingAction(future, extra, outputCap, stillValid)
         pendingChanged(pending.incrementAndGet())
         try {
             lane.execute(task)
@@ -265,11 +276,19 @@ class ScriptControl(
         val future: CompletableFuture<ScriptControlResult>,
         val extra: List<CaptureScriptParameter>,
         val outputCap: Int,
+        val stillValid: (() -> String?)?,
     ) : Runnable {
         override fun run() {
             // Cancelled while it waited in the queue (its caller stopped waiting): it never runs.
             if (future.isDone) {
                 pendingChanged(pending.decrementAndGet())
+                return
+            }
+            // What it was aimed at changed while it waited (a picture that is no longer the screen): it never runs either.
+            val refused = runCatching { stillValid?.invoke() }.getOrElse { it.message ?: "The control action is no longer valid." }
+            if (refused != null) {
+                pendingChanged(pending.decrementAndGet())
+                future.complete(ScriptControlResult(refused))
                 return
             }
             var result: ScriptControlResult? = null

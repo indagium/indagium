@@ -299,6 +299,9 @@ class StreamSnapshotPlanTest {
         )
         assertTrue(streamVideoWaitsForStop(options(videoLive = true)), "a running MP4 has no index yet")
         assertFalse(streamVideoWaitsForStop(options(videoLive = false)), "the script finished the MP4 while the log goes on: it is cut now")
+        // An open popover keeps looking while the hint shows, so it goes when the script finishes the MP4.
+        assertFalse(streamSnapshotOptionsSettled(options(videoLive = true), tailing = true))
+        assertTrue(streamSnapshotOptionsSettled(options(videoLive = false), tailing = true))
     }
 
     @Test

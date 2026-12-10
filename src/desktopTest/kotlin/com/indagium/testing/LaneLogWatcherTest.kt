@@ -345,6 +345,36 @@ class LaneLogWatcherTest {
     }
 
     @Test
+    fun aCriRecordStillOpenFromBeforeTheStepNeverDecidesItsAbsenceCheck() = runBlocking<Unit> {
+        // Before the step's marker stdout opened a record that matches as it stands; it never ends. The step writes one other record.
+        val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P boom \n") }
+        val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val marker = source.completeLength()
+        file.appendText("2024-01-01T00:00:00.100000000Z stderr F something else\n")
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.completeLength() }
+
+        // Nothing of it was written in the step: it is no record of the step's until it ends there.
+        assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, marker, 100))
+    }
+
+    @Test
+    fun aWholeCriRecordHeldBehindAnOpenOneMatchesWithoutWaitingForTheDeadline() = runBlocking<Unit> {
+        // stdout's record stays open; stderr's matching record is whole, held back behind it.
+        val file = files.newFile().also {
+            it.writeText("2024-01-01T00:00:00.000000000Z stdout P slow \n2024-01-01T00:00:00.100000000Z stderr F step error\n")
+        }
+        val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.completeLength() }
+
+        val matched = assertIs<LogWaitResult.Matched>(watcher.waitFor("step error", null, 0L, 10_000))
+        assertTrue(matched.waitedMs < 5_000, "found while it polls, not at the end of the wait: ${matched.waitedMs} ms")
+        assertEquals(0L, matched.endOffset, "the open stdout record started before it: a read after it starts there")
+        val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("step error", null, 0L, 10_000))
+        assertEquals("step error", found.entry.msg)
+        assertTrue(found.waitedMs < 5_000, "an absence check fails as soon as it sees it: ${found.waitedMs} ms")
+    }
+
+    @Test
     fun aRecordThatStartedAfterTheDeadlineNeverDecidesDuringTheGrace() = runBlocking<Unit> {
         // The deadline saw one open stdout record that matches as it stands; a whole matching stderr record is written only afterwards.
         val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P boom \n") }

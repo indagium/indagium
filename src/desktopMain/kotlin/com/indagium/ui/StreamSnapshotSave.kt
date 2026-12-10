@@ -104,7 +104,7 @@ internal class StreamSnapshotSave(
             StreamArchiveRequest(
                 recording = request.recording, manifest = manifest, profile = profile, index = resolved.index, destination = destination,
                 notes = request.notes, range = plan.range, records = plan.records, live = request.live,
-                videoLive = request.live && appState.streamVideoStillRecording(request.recording),
+                videoLive = request.live && appState.streamVideoMayStillChange(request.recording),
                 includeVideo = request.choice.includeVideo, format = request.choice.format, markers = markers,
             ),
             onStatus = onStatus,

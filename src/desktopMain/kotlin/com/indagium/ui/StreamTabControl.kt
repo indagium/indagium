@@ -174,7 +174,8 @@ internal class StreamTabControl(private val state: AppState) {
     fun tap(tabId: String, x: Int, y: Int): Pair<Int, Int> {
         val capabilities = requireControl(tabId, ScriptControlAction.TAP)
         val position = mapToScreen(tabId, capabilities, x, y)
-        perform(tabId, ScriptControlAction.TAP) { it.tap(position.first, position.second) }
+        val stillValid = shownStillValid(tabId)
+        perform(tabId, ScriptControlAction.TAP) { it.tap(position.first, position.second, stillValid) }
         return position
     }
 
@@ -185,7 +186,8 @@ internal class StreamTabControl(private val state: AppState) {
         requireDeviceSwipe(x1, y1, x2, y2, durationMs, last.imageWidth, last.imageHeight)
         val (screenX1, screenY1) = mapToScreen(tabId, capabilities, x1, y1)
         val (screenX2, screenY2) = mapToScreen(tabId, capabilities, x2, y2)
-        perform(tabId, ScriptControlAction.SWIPE) { it.swipe(screenX1, screenY1, screenX2, screenY2, durationMs) }
+        val stillValid = shownStillValid(tabId)
+        perform(tabId, ScriptControlAction.SWIPE) { it.swipe(screenX1, screenY1, screenX2, screenY2, durationMs, stillValid) }
         return listOf(screenX1, screenY1, screenX2, screenY2)
     }
 
@@ -221,6 +223,24 @@ internal class StreamTabControl(private val state: AppState) {
             return shown.getValue(tabId)
         }
         error("Call get_device_screen first: coordinates are pixels of the image it returns.")
+    }
+
+    /**
+     * For a gesture mapped from a frame of the live video: whether that video still runs when the gesture's turn comes (it may wait behind
+     * other actions). Once it ended, the gesture is refused like [requireShown] refuses one, and the coordinates are the control script's
+     * own from then on. Null for coordinates that are not a video frame's.
+     */
+    private fun shownStillValid(tabId: String): (() -> String?)? {
+        val last = shown[tabId]?.takeIf { it.fromVideo } ?: return null
+        return {
+            if (liveVideoFile(tabId) != null) {
+                null
+            } else {
+                shown.remove(tabId, last)
+                val capabilities = state.liveStreamControl(tabId)?.capabilities
+                streamShownVideoEndedMessage(capabilities?.screenWidth, capabilities?.screenHeight)
+            }
+        }
     }
 
     private fun mapToScreen(tabId: String, capabilities: ScriptControlCapabilities, x: Int, y: Int): Pair<Int, Int> {

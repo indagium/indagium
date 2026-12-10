@@ -324,11 +324,102 @@ class ScriptVideoCaptureTest {
         )
         try {
             waitFor { recorder.file.length() == 500L }
-            assertEquals(500L, recorder.pendingGrowth(0L, recorder.file.length()), "while it runs, what it wrote last may come again")
+            assertEquals(500L, recorder.pendingGrowth(0L, recorder.file.length(), false), "while it runs, what it wrote last may come again")
             recorder.finish()
             assertNotNull(recorder.exitCodeIfExited())
             // Its last write is in the file's size already; no more is coming, so a limit check after it projects none.
-            assertEquals(0L, recorder.pendingGrowth(0L, recorder.file.length()))
+            assertEquals(0L, recorder.pendingGrowth(0L, recorder.file.length(), exitedAtLastLook = false))
+            // Growth seen although the script had already exited at the look before: something it left writes, and may write more.
+            assertEquals(500L, recorder.pendingGrowth(0L, recorder.file.length(), exitedAtLastLook = true))
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aChildStillWritingAfterItsWrapperExitedKeepsItsHeadroom() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // The wrapper starts the encoder (seen as its child), then exits; the encoder writes on.
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "sh -c 'i=0; while [ \$i -lt 200 ]; do printf 0123456789; sleep 0.05; i=\$((i+1)); done' > \"\$out\" &\n" +
+                    "sleep 0.5\nexit 0\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        try {
+            waitFor { recorder.exitCodeIfExited() != null }
+            val before = recorder.file.length()
+            Thread.sleep(300)
+            val after = recorder.file.length()
+            assertTrue(after > before, "the encoder writes on after its wrapper exited")
+            assertTrue(recorder.stillWriting())
+            assertEquals(after - before, recorder.pendingGrowth(before, after, exitedAtLastLook = false), "its growth is still foreseen")
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aStorageLimitStopWhileTheWrapperRunsAlsoStopsTheEncoderItDetached() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // The encoder is detached at once (never seen as a child) and writes through its stdout; the wrapper itself waits on.
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "( sh -c 'i=0; while [ \$i -lt 300 ]; do printf x; sleep 0.05; i=\$((i+1)); done' > \"\$out\" & )\n" +
+                    "exec sleep 30\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        try {
+            waitFor { recorder.file.length() > 4L }
+            // The limit is reached at the first look, while the wrapper still runs.
+            val result = recorder.finish { true }
+            assertEquals(STORAGE_LIMIT_VIDEO_MESSAGE, result.message)
+            val size = recorder.file.length()
+            Thread.sleep(400)
+            assertEquals(size, recorder.file.length(), "the detached encoder was stopped too")
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aWriterFoundOnceIsStoppedEvenWhenALaterLookFindsNone() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "( sh -c 'i=0; while [ \$i -lt 300 ]; do printf x; sleep 0.05; i=\$((i+1)); done' > \"\$out\" & )\n" +
+                    "exit 0\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        // The first look finds the encoder; every later one times out and finds nothing.
+        var looks = 0
+        val real = recorder.writerLookup
+        recorder.writerLookup = { file, candidates -> if (looks++ == 0) real(file, candidates) else emptyList() }
+        try {
+            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
+            recorder.finish()
+            val size = recorder.file.length()
+            Thread.sleep(400)
+            assertTrue(looks >= 2, "Stop looked again: $looks")
+            assertEquals(size, recorder.file.length(), "the encoder the first look found was stopped")
         } finally {
             recorder.finish()
         }

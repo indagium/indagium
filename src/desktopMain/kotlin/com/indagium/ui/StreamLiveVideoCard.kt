@@ -59,13 +59,23 @@ internal data class LiveStreamVideo(
     val finishing: Boolean = false,
     val problem: String? = null,
     val problemKind: LiveVideoProblemKind? = null,
-    /** Whether the video script's process is still running now; the health poll sees an exit only at its next look. */
-    val processRunning: () -> Boolean = { true },
+    /**
+     * Whether the video script, or a process it started or left writing the video, still runs now ([ScriptVideoCapture.stillWriting]);
+     * the health poll sees an exit only at its next look.
+     */
+    val writing: () -> Boolean = { true },
 )
 
-/** Whether the video script still writes this recording: not finishing, not seen to exit, and its process still running now. */
+/** Whether the video is still recorded live (its picture is the screen now): not finishing, not seen to exit, and still written now. */
 internal val LiveStreamVideo.stillRecording: Boolean
-    get() = !finishing && problemKind != LiveVideoProblemKind.EXITED && processRunning()
+    get() = !finishing && problemKind != LiveVideoProblemKind.EXITED && writing()
+
+/**
+ * Whether the video file may still change: it is still written, or Stop is finishing it (an MP4 gets its index only then). A cut of it is
+ * a live one until it is final.
+ */
+internal val LiveStreamVideo.fileMayStillChange: Boolean
+    get() = finishing || writing()
 
 internal const val STREAM_LIVE_AUDIO_TOOLTIP = "Play the video script's audio on this computer (about 1 s behind)"
 
@@ -165,7 +175,8 @@ internal fun StreamLiveVideoCard(
                     maxLines = 3,
                     modifier = Modifier.padding(12.dp).testTag("stream-live-video-hint"),
                 )
-                else -> LivePreviewPicture(preview, control?.capabilities, actions, live.problem, problemKind)
+                // A frame of a video that ended is the screen as it was: it takes no touches (the gesture would aim at what is gone).
+                else -> LivePreviewPicture(preview, control?.capabilities?.takeUnless { ended }, actions, live.problem, problemKind)
             }
         }
         if (control != null) StreamControlBar(control, actions, reclaimFocus)

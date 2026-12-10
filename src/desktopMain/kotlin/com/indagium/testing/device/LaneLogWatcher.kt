@@ -86,7 +86,7 @@ internal class LaneLogWatcher(
         while (true) {
             val scan = scanForMatch(matcher, cursor)
             cursor = scan.cursor
-            scan.match?.let { return LogWaitResult.Matched(it.entry, it.endOffset, elapsedMs(startedNanos)) }
+            scan.match?.let { return LogWaitResult.Matched(it.entry, scan.matchResumeAt, elapsedMs(startedNanos)) }
             ensureLive()
             if (scan.sawRows) continue
             val remaining = timeoutMs - elapsedMs(startedNanos)
@@ -215,13 +215,23 @@ internal class LaneLogWatcher(
         return if (skipped.all { it.settled }) match.endOffset else cursor
     }
 
-    private class MatchScan(val match: LogRow?, val cursor: Long, val sawRows: Boolean)
+    /** [matchResumeAt]: where a read after [match] goes on (its end, or for a held match see [resumeAfter]). */
+    private class MatchScan(val match: LogRow?, val cursor: Long, val sawRows: Boolean, val matchResumeAt: Long = match?.endOffset ?: cursor)
 
-    /** Reads one chunk from [cursor]; [MatchScan.sawRows] says there may be more to read right away (it had rows, or it moved on). */
+    /**
+     * Reads one chunk from [cursor]; [MatchScan.sawRows] says there may be more to read right away (it had rows, or it moved on). Caught
+     * up with what the source releases, it also looks at the rows it still holds back: a whole one ([LogRow.settled], a CRI record held
+     * behind the other stream's open one) that matches decides now, not only at the deadline, which a step may not live to see.
+     */
     private suspend fun scanForMatch(matcher: LogRowMatcher, cursor: Long): MatchScan = withContext(Dispatchers.IO) {
         val chunk = source.readRows(cursor)
         val hit = chunk.rows.firstOrNull(matcher::matchesWhole)
-        MatchScan(hit, if (hit != null) hit.endOffset else chunk.endOffset, chunk.rows.isNotEmpty() || chunk.endOffset > cursor)
+        val sawRows = chunk.rows.isNotEmpty() || chunk.endOffset > cursor
+        if (hit != null || sawRows) return@withContext MatchScan(hit, hit?.endOffset ?: chunk.endOffset, sawRows)
+        val held = source.readRowsIncludingHeld(cursor).rows
+        val settled = held.firstOrNull { it.held && it.settled && matcher.matchesWhole(it) }
+            ?: return@withContext MatchScan(null, chunk.endOffset, sawRows = false)
+        MatchScan(settled, cursor, sawRows = false, matchResumeAt = resumeAfter(held, settled, cursor))
     }
 
     private companion object {

@@ -116,6 +116,14 @@ internal interface LaneLogSource {
      */
     fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int = DEFAULT_CHUNK_BYTES, firstEntryId: Int = 1): LogChunk =
         readRows(fromOffset, maxBytes, firstEntryId)
+
+    /**
+     * What a step's evidence (the judge's or a comparison's slice, an issue's excerpt) reads from [fromOffset] for the step that ends at
+     * [stepEnd]: [readRowsIncludingHeld], with every record as it stood at the step's end. A record of a profile whose records continue
+     * over lines keeps only the lines written before [stepEnd]: a continuation a later step wrote is never evidence of this one.
+     */
+    fun readStepRows(fromOffset: Long, stepEnd: Long, maxBytes: Int = DEFAULT_CHUNK_BYTES, firstEntryId: Int = 1): LogChunk =
+        readRowsIncludingHeld(fromOffset, maxBytes, firstEntryId)
 }
 
 /** The rows of a raw logcat file a capture recorder appends to. */

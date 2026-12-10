@@ -58,7 +58,7 @@ private fun readStoredLogRangeTail(source: LaneLogSource, start: Long?, end: Lon
     while (cursor < upper) {
         // Held rows too: an issue draft is written while the lane may still record, and a whole record a live source holds back behind
         // another one's open record (CRI) is the step's already.
-        val chunk = source.readRowsIncludingHeld(cursor, STORED_LOG_CHUNK_BYTES)
+        val chunk = source.readStepRows(cursor, upper, STORED_LOG_CHUNK_BYTES)
         // A chunk without rows that still moves on (only blank lines or frames that are no rows) is skipped, not the end.
         if (chunk.rows.isEmpty() && chunk.endOffset <= cursor) break
         for (row in chunk.rows) {

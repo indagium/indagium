@@ -147,6 +147,24 @@ class ScriptControlTest {
     }
 
     @Test
+    fun aQueuedGestureWhosePictureEndedMeanwhileNeverRuns() {
+        // The first tap runs for a moment; the second waits behind it, aimed at a picture that stops being the screen meanwhile.
+        val script = script("case \"\$*\" in *--x=1*) sleep 0.5;; esac\nexit 0\n")
+        var pictureEnded = false
+        control(script).use { control ->
+            val running = control.tap(1, 0)
+            val queued = control.tap(2, 0) { if (pictureEnded) "The picture ended." else null }
+            val swipe = control.swipe(3, 0, 4, 0, 100) { if (pictureEnded) "The picture ended." else null }
+            pictureEnded = true
+            assertTrue(running.await().ok)
+            assertEquals("The picture ended.", queued.await().error)
+            assertEquals("The picture ended.", swipe.await().error)
+            assertTrue(control.tap(5, 0) { null }.await().ok, "a gesture still aimed right runs")
+        }
+        assertEquals(listOf("|--action=tap|--x=1|--y=0", "|--action=tap|--x=5|--y=0"), argvLog(script))
+    }
+
+    @Test
     fun actionsRunOneAtATimeInSubmissionOrder() {
         val script = script("echo start >> \"\$d/seq.log\"\nsleep 0.2\necho end >> \"\$d/seq.log\"\n")
         control(script).use { control ->

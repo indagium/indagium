@@ -276,7 +276,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         return StreamCaptureArchiveExporter().export(
             StreamArchiveRequest(
                 recording, manifest, profile, index, destination, notes, records = records, live = live, markers = markers,
-                videoLive = live && appState.streamVideoStillRecording(recording),
+                videoLive = live && appState.streamVideoMayStillChange(recording),
             ),
             onStatus = onStatus,
         )

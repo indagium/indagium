@@ -712,6 +712,23 @@ class StreamLaneLogSourcesTest {
     }
 
     @Test
+    fun aCriRecordTheParserGaveUpOnHoldsNothingBackThoughItsStreamWroteNothingSince() = runBlocking<Unit> {
+        // stdout opens a record and writes nothing more; stderr writes more whole records than the parser waits through.
+        val text = buildString {
+            append("2024-01-01T00:00:00.000000000Z stdout P abandoned \n")
+            repeat(MAX_CRI_REORDERED_RECORDS + 8) { append("2024-01-01T00:00:01.000000000Z stderr F e$it\n") }
+        }
+        val file = file().also { it.writeText(text) }
+        val source = text(file, cri, recording = true)
+
+        // The parser gave the stdout record up: a later stdout fragment would start a new one, so it is whole and holds nothing back.
+        val chunk = source.readRows(0L)
+        val rows = chunk.rows.map { it.entry.msg }
+        assertTrue("abandoned " in rows && "e0" in rows, "every row is read while it records: ${rows.take(3)}")
+        assertEquals(file.length(), chunk.endOffset)
+    }
+
+    @Test
     fun aRecordReleasedAfterQuietStaysInItsStepWhenALaterStepContinuesIt() = runBlocking<Unit> {
         // A multi-line regex profile: a record starts with a timestamp, other lines continue it.
         val regex = LogFormatProfile(
@@ -729,10 +746,11 @@ class StreamLaneLogSourcesTest {
         file.appendText("  at continued.in.step.two\n10:01 next\n")
         recording = false
 
-        val excerpt = storedLogRangeTail(source, 0L, marker, 4_096)
-        assertTrue(excerpt?.contains("Crash in step one") == true, "step 1 keeps the record it saw: $excerpt")
+        val excerpt = assertNotNull(storedLogRangeTail(source, 0L, marker, 4_096))
+        assertTrue("Crash in step one" in excerpt, "step 1 keeps the record it saw: $excerpt")
+        assertTrue("continued.in.step.two" !in excerpt, "but as it stood then: step 2's continuation is not step 1's evidence: $excerpt")
         val judged = assertNotNull(readStepLogSlice(source, 0L, marker, 0L, 50)).rows
-        assertTrue(judged.any { "Crash in step one" in it }, judged.toString())
+        assertTrue(judged.any { "Crash in step one" in it } && judged.none { "continued.in.step.two" in it }, judged.toString())
     }
 
     @Test

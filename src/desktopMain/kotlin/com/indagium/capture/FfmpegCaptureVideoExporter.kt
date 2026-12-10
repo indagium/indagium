@@ -1397,7 +1397,8 @@ private fun scanWindow(
     val selection = frames.selection()
         ?: throw IOException("Capture snapshot contains no complete video in the requested interval")
     val visibleStartUs = maxOf(actualStart, frames.visibleStartUs)
-    if (selection.coveredEndUs <= actualStart) {
+    // Nothing on screen inside the window (it starts after the video's last frame ended): earlier footage is no clip of it.
+    if (selection.coveredEndUs <= actualStart || selection.coveredEndUs <= requestedStartUs) {
         throw IOException("Capture snapshot contains no complete video in the requested interval")
     }
     return ExportWindow(

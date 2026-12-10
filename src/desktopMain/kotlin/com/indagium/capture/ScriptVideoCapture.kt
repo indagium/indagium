@@ -53,6 +53,20 @@ internal class ScriptVideoCapture private constructor(
 
     private fun knownProcesses(): List<ProcessHandle> = (descendants.handles() + strays).distinctBy { it.pid() }
 
+    /** How [writersOfFile] asks which candidates write the file; tests replace it. */
+    internal var writerLookup: (File, List<ProcessHandle>) -> List<ProcessHandle> = ::processesWritingFile
+
+    /**
+     * Looks for writers the script left ([writersOfFile]) and adds them to those found before: a later look that finds fewer (its lookup
+     * timed out, or ran while a writer briefly closed the file) never forgets one, so Stop still stops it.
+     */
+    private fun lookForStrays() {
+        strays = (strays + writersOfFile()).distinctBy { it.pid() }
+    }
+
+    /** Whether the script, or a process it started or left writing the video, still runs. */
+    fun stillWriting(): Boolean = process.isAlive || descendants.anyAlive() || strays.any { it.isAlive }
+
     /**
      * Processes of this user, started since the launch, that hold the video file open for writing ([processesWritingFile]): an encoder a
      * wrapper script started in the background and then exited before it was ever sampled as a descendant (an exited process's children
@@ -74,7 +88,7 @@ internal class ScriptVideoCapture private constructor(
                 }.toList()
             }
         }.getOrDefault(emptyList())
-        return if (file.isFile) processesWritingFile(file, candidates) else emptyList()
+        return if (file.isFile) writerLookup(file, candidates) else emptyList()
     }
 
     // The newest stderr bytes; [diagnostics] keeps the first ones. A banner such as FFmpeg's can fill the first kilobytes, and the
@@ -130,9 +144,14 @@ internal class ScriptVideoCapture private constructor(
 
     /**
      * What the video may write before the next look, for [storageLimitMessage]: what it wrote between holding [lastBytes] and [bytes],
-     * while the script runs. A script that exited writes no more, so nothing is projected for it (its last write is in [bytes] already).
+     * while something may still write it: the script or a process it started runs ([stillWriting]), or the file grew although the script
+     * had already exited at the last look ([exitedAtLastLook]: a writer it left that was never seen). Otherwise nothing: the script's
+     * own last write is in [bytes] already.
      */
-    fun pendingGrowth(lastBytes: Long, bytes: Long): Long = if (exitCodeIfExited() != null) 0L else (bytes - lastBytes).coerceAtLeast(0L)
+    fun pendingGrowth(lastBytes: Long, bytes: Long, exitedAtLastLook: Boolean): Long {
+        val growth = (bytes - lastBytes).coerceAtLeast(0L)
+        return if (stillWriting() || exitedAtLastLook) growth else 0L
+    }
 
     /**
      * Why the capture must stop now, or null: the video and [otherBytes] (the log and its receipts) together reach the session limit, or
@@ -162,7 +181,7 @@ internal class ScriptVideoCapture private constructor(
     fun finish(overLimit: ((headroomBytes: Long) -> Boolean)? = null): Result {
         try {
             // A script that already exited may have left an encoder still writing the video: Stop waits for that one too.
-            if (!process.isAlive) strays = writersOfFile()
+            if (!process.isAlive) lookForStrays()
             if (process.isAlive || descendants.anyAlive() || strays.any { it.isAlive }) {
                 runCatching {
                     process.outputStream.use { input ->
@@ -170,9 +189,16 @@ internal class ScriptVideoCapture private constructor(
                     }
                 }
                 when (awaitExit(overLimit)) {
-                    ScriptExit.TIMED_OUT ->
+                    ScriptExit.TIMED_OUT -> {
+                        // Stopped below with everything known: a writer the script left while it still ran is looked for first.
+                        lookForStrays()
                         return Result(null, "The video script did not finish after Stop. Check ${file.name} in the capture folder.")
+                    }
                     ScriptExit.OVER_LIMIT -> {
+                        // Everything known stops at once (it writes while a lookup runs); a script stopped while it still ran may have
+                        // detached writers never looked for: they are looked for then, and stopped too.
+                        stopScriptProcess(process, knownProcesses())
+                        lookForStrays()
                         stopScriptProcess(process, knownProcesses())
                         // A script stopped before it wrote anything leaves no video: its empty file is deleted below.
                         if (!file.isFile || file.length() == 0L) return Result(null, STORAGE_LIMIT_NO_VIDEO_MESSAGE)
@@ -224,7 +250,7 @@ internal class ScriptVideoCapture private constructor(
                 descendants.sample()
             } else if (!straysLooked) {
                 straysLooked = true
-                strays = writersOfFile()
+                lookForStrays()
             }
             // Nothing runs any more: the file is as it will stay, and finish judges it as it is. Growth is foreseen only while it can happen.
             if (!scriptAlive && !descendants.anyAlive() && strays.none { it.isAlive }) return ScriptExit.EXITED

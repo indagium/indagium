@@ -503,6 +503,26 @@ class FfmpegCaptureVideoExporterTest {
         assertTrue(clip.coveredEndMs - clip.actualStartMs + 1 >= lastShownEndMs, "the clip shows video to $lastShownEndMs ms past its start: $clip")
     }
 
+    @Test
+    fun aWindowAfterAStoppedVideoEndedGetsNoEarlierFootage() {
+        // A stopped recording whose last frame starts at 1 900 and ends at 2 000; the window is from 5 000 to 6 000.
+        val source = variableFrameRateCapture(lastBeforeGapMs = 1_900, nextAfterGapMs = Long.MIN_VALUE)
+        for (covering in listOf(true, false)) {
+            val destination = tempFile("after-end", ".mkv")
+            val exporter = FfmpegCaptureVideoExporter()
+            assertFailsWith<IOException>("covering=$covering") {
+                if (covering) {
+                    exporter.exportCovering(source, destination, 5_000, 6_000, final = true)
+                } else {
+                    exporter.exportFinal(source, destination, 5_000, 6_000)
+                }
+            }
+        }
+        // While it still records, the frame written last is still on screen in that window.
+        val live = FfmpegCaptureVideoExporter().exportCovering(source, tempFile("after-end-live", ".mkv"), 5_000, 6_000, final = false)
+        assertTrue(live.coveredEndMs >= 6_000, live.toString())
+    }
+
     /** [syntheticCapture]'s sparse-keyframe frames up to [lastBeforeGapMs] and the one at [nextAfterGapMs], with their nominal durations. */
     private fun variableFrameRateCapture(lastBeforeGapMs: Long, nextAfterGapMs: Long): File {
         val base = syntheticCapture(gopSize = TEST_FRAME_COUNT, sparseKeyframes = true, withAudio = false)

@@ -37,6 +37,19 @@ class StreamLiveVideoCardTest {
     private fun leaseOf(preview: LiveRecordingPreview) = LivePreviewLease(preview, preview::close)
 
     @Test
+    fun aVideoStopIsStillFinishingIsStillChangingButNoLongerTheScreen() {
+        val file = File(files.root, "video.mkv")
+        val finishing = LiveStreamVideo(file, CaptureVideoContainer.MKV, finishing = true, writing = { false })
+        assertTrue(finishing.fileMayStillChange, "Stop is finishing it: a cut now is still a live one (an MP4 has no index yet)")
+        assertFalse(finishing.stillRecording, "its picture is not the screen now")
+        val ended = LiveStreamVideo(file, CaptureVideoContainer.MKV, writing = { false })
+        assertFalse(ended.fileMayStillChange, "nothing writes it any more: it is final")
+        assertFalse(ended.stillRecording)
+        val writing = LiveStreamVideo(file, CaptureVideoContainer.MKV, problemKind = LiveVideoProblemKind.EXITED, writing = { true })
+        assertTrue(writing.fileMayStillChange, "the wrapper exited, a process it started still writes the file")
+    }
+
+    @Test
     fun theStatusWordFollowsThePreviewStateAndFinalizing() {
         assertEquals("Waiting for video…", streamLiveVideoStatus(LiveRecordingPreviewState.Waiting, finishing = false))
         assertEquals("Catching up…", streamLiveVideoStatus(LiveRecordingPreviewState.CatchingUp, finishing = false))

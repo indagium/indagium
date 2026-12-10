@@ -296,14 +296,17 @@ class ScriptControlCaptureTest {
             assertEquals(STREAM_FRAME_SOURCE_VIDEO, control.readScreen(tabId).raw.source)
             assertEquals(641 to 361, control.tap(tabId, 320, 180), "a pixel of the 640×360 frame is the middle of its 2×2 on screen")
             val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
-            assertTrue(state.streamVideoStillRecording(recording), "a live snapshot holds the running video's last frame on screen")
+            assertTrue(state.streamVideoMayStillChange(recording), "a live snapshot holds the running video's last frame on screen")
 
             // The video ends while a read waits for its frame: the frame it got is the screen as it was, never the screen now.
             control.liveFrameReader = { id, _ -> frame.also { endTheVideo(id) } }
             val read = kotlin.test.assertFailsWith<IllegalStateException> { control.readRawScreen(tabId) }
             assertEquals(STREAM_VIDEO_ENDED_MESSAGE, read.message)
             control.liveFrameReader = null
-            assertFalse(state.streamVideoStillRecording(recording), "the log goes on, the video ended: a snapshot cuts it as final")
+            assertFalse(state.streamVideoMayStillChange(recording), "the log goes on, the video ended: a snapshot cuts it as final")
+            // A touch on the Video tile's frozen frame aims at what is gone: refused, the control script never runs it.
+            assertFalse(state.streamControlTap(tabId, 5, 5))
+            assertEquals(STREAM_VIDEO_ENDED_MESSAGE, state.liveStreamControl(tabId)?.lastError)
 
             // The coordinates of the frame shown before are refused once, saying what they are from now on; then they are the
             // control script's own 1280×720.

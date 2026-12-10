@@ -103,7 +103,8 @@ internal val TEST_RUN_MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
                     "microphone (off|default|<microphone id>), deviceDisplay (${CAPTURE_DISPLAY_WORDS.joinToString("|")}), " +
                     "bufferMode (default|all|custom), buffers (names, for custom), videoQuality (${CAPTURE_QUALITY_WORDS.joinToString("|")}) }.",
                 "openLaneTabs" to "true (default): each lane opens a live capture tab (without taking focus) that stays as a stopped capture " +
-                    "tab afterwards. false: lanes record the same way without a tab.",
+                    "tab afterwards. false: Android lanes record the same way without a tab. A DLT or script lane records in its capture " +
+                    "tab, so it opens one either way.",
                 "manualSteps" to "What to do with manual steps: ${ManualStepsOption.USE_SCRIPT_THEN_WAIT.wire} (default: run the step's automation " +
                     "script when it has one, otherwise wait for a tester), ${ManualStepsOption.WAIT_FOR_TESTER.wire} (always wait for a " +
                     "tester) or ${ManualStepsOption.SKIP.wire} (report manual steps as skipped and go on). A waiting lane is listed in " +

@@ -3724,13 +3724,14 @@ class AppState(
     }
 
     /**
-     * Whether a video script still writes the video of the capture recording to [recording] now. A live snapshot of a recording whose
-     * video ended (the script exited while the log goes on) cuts the video as final: the frame written last is not still on screen.
+     * Whether the video of the capture recording to [recording] may still change: still written, or being finished by Stop
+     * ([LiveStreamVideo.fileMayStillChange]). A live snapshot of a recording whose video ended (its script and what it left exited while
+     * the log goes on) cuts the video as final: the frame written last is not still on screen.
      */
-    internal fun streamVideoStillRecording(recording: File): Boolean {
+    internal fun streamVideoMayStillChange(recording: File): Boolean {
         val path = recording.absolutePath
         val tabIds = synchronized(stateLock) { tabs.filter { it.sourcePath?.let(::File)?.absolutePath == path }.map { it.id } }
-        return tabIds.any { liveStreamVideo(it)?.stillRecording == true }
+        return tabIds.any { liveStreamVideo(it)?.fileMayStillChange == true }
     }
 
     /** How long a running video script may write nothing before the Video tile says so; tests shorten it. */
@@ -6414,11 +6415,23 @@ class AppState(
             it.validationMessage() ?: it.parameters.missingRequiredParameter()?.let { name -> "Enter the control parameter $name to start." }
         }
 
-    /** Sends a tap to the running capture's control script; false when the capture has no control or the script does not offer it. */
-    internal fun streamControlTap(tabId: String, x: Int, y: Int): Boolean = streamControls.tap(tabId, x, y)
+    /**
+     * Sends a tap from the Video tile's picture to the running capture's control script; false when the capture has no control or the
+     * script does not offer it. Refused (now, or when its turn comes) once that video is no longer the screen.
+     */
+    internal fun streamControlTap(tabId: String, x: Int, y: Int): Boolean = streamControls.tap(tabId, x, y, livePictureStillValid(tabId))
 
     internal fun streamControlSwipe(tabId: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): Boolean =
-        streamControls.swipe(tabId, x1, y1, x2, y2, durationMs)
+        streamControls.swipe(tabId, x1, y1, x2, y2, durationMs, livePictureStillValid(tabId))
+
+    /**
+     * A gesture on the Video tile's picture aims at what the live video shows: once the video ended (its script exited, or Stop is
+     * finishing it) that frame is the screen as it was, so the gesture is refused with [STREAM_VIDEO_ENDED_MESSAGE]. A capture without
+     * a video has no picture to aim at, so nothing to check.
+     */
+    private fun livePictureStillValid(tabId: String): () -> String? = {
+        liveStreamVideo(tabId)?.let { if (it.stillRecording) null else STREAM_VIDEO_ENDED_MESSAGE }
+    }
 
     internal fun streamControlKey(tabId: String, key: String): Boolean = streamControls.key(tabId, key)
 
@@ -6844,7 +6857,7 @@ class AppState(
             val message = try {
                 val recorder = ScriptVideoCapture.start(configuration, file)
                 video = recorder
-                showLiveStreamVideo(LiveStreamVideo(recorder.file, configuration.container, processRunning = { recorder.exitCodeIfExited() == null }))
+                showLiveStreamVideo(LiveStreamVideo(recorder.file, configuration.container, writing = recorder::stillWriting))
                 // Provisional until the script reports its first frame (and until Stop writes the final values): a live snapshot
                 // cuts the growing video from the manifest.
                 writeManifest(file, update = true) {
@@ -6854,14 +6867,16 @@ class AppState(
                 videoStorageMonitor = ioScope.launch {
                     val health = VideoHealth()
                     var lastVideoBytes = 0L
+                    var exitedAtLastLook = false
                     while (isActive && !plan.isStopping()) {
                         if (!recorder.firstFrameReported) refreshVideoStart(recorder, file)
                         checkVideoHealth(recorder, health)
                         // The session limit is for all of the capture's files together: the log, its receipts and the video. What the
                         // video wrote since the last look is how much it may write before the next: the capture stops before, not after.
                         val videoBytes = recorder.file.length()
-                        val growth = recorder.pendingGrowth(lastVideoBytes, videoBytes)
+                        val growth = recorder.pendingGrowth(lastVideoBytes, videoBytes, exitedAtLastLook)
                         lastVideoBytes = videoBytes
+                        exitedAtLastLook = recorder.exitCodeIfExited() != null
                         val reason = recorder.storageLimitMessage(otherCaptureBytes(file), plan.limits, headroomBytes = growth)
                         if (reason != null) {
                             storageLimit.set(reason)

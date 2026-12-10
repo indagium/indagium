@@ -91,10 +91,19 @@ internal class StreamControls(private val lock: Any, private val onRemoved: (Str
         return true
     }
 
-    fun tap(tabId: String, x: Int, y: Int) = send(tabId, ScriptControlAction.TAP) { it.tap(x, y) }
+    /**
+     * A tap at a position of the control script's screen. [stillValid] (see [ScriptControl.tap]) is asked now and again when its turn
+     * comes: a gesture read from a picture that is no longer the screen is refused with its reason.
+     */
+    fun tap(tabId: String, x: Int, y: Int, stillValid: (() -> String?)? = null): Boolean {
+        stillValid?.invoke()?.let { return refuse(tabId, it) }
+        return send(tabId, ScriptControlAction.TAP) { it.tap(x, y, stillValid) }
+    }
 
-    fun swipe(tabId: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int) =
-        send(tabId, ScriptControlAction.SWIPE) { it.swipe(x1, y1, x2, y2, durationMs) }
+    fun swipe(tabId: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, stillValid: (() -> String?)? = null): Boolean {
+        stillValid?.invoke()?.let { return refuse(tabId, it) }
+        return send(tabId, ScriptControlAction.SWIPE) { it.swipe(x1, y1, x2, y2, durationMs, stillValid) }
+    }
 
     fun key(tabId: String, name: String): Boolean {
         val declared = state(tabId)?.capabilities?.keys.orEmpty()
