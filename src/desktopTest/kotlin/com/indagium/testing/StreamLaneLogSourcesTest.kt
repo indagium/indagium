@@ -729,6 +729,63 @@ class StreamLaneLogSourcesTest {
     }
 
     @Test
+    fun theSettledPartOfARecordSplitAtTheSizeLimitIsReadWhileTheRestIsStillOpen() = runBlocking<Unit> {
+        // One stdout record in 20,000-character P pieces: past the record size limit the parser settles what it has and starts a new
+        // record with the next piece, which stays open.
+        val file = file().also { f ->
+            f.writeText(buildString { repeat(16) { append("2024-01-01T00:00:00.000000000Z stdout P " + "a".repeat(20_000) + "\n") } })
+        }
+        val source = text(file, cri, recording = true)
+
+        val rows = source.readRows(0L).rows
+        assertEquals(1, rows.size, "the settled part is read now, not when the next part ends")
+        assertTrue(rows.single().settled)
+        assertTrue(rows.single().entry.msg.length > 200_000)
+    }
+
+    @Test
+    fun aRecordALineLongerThanTheLargestReadSettlesAtAStepMarkerIsThatStepsAndReadOnce() = runBlocking<Unit> {
+        // Step 1 opens a stdout record; step 2 starts with a 9 MiB line, at which the parser settles it, then stdout writes a record.
+        val file = file().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P pending.from.step.one \n") }
+        val marker = file.length()
+        file.appendText("2024-01-01T00:00:00.500000000Z stderr F " + "x".repeat(9 shl 20) + "\n")
+        file.appendText("2024-01-01T00:00:01.000000000Z stdout F next\n")
+        val source = text(file, cri, recording = false)
+
+        val stepTwo = assertNotNull(readStepLogSlice(source, marker, file.length(), 0L, 50)).rows
+        assertEquals(1, stepTwo.count { "pending.from.step.one" in it }, stepTwo.map { it.take(60) }.toString())
+        assertTrue(assertNotNull(readStepLogSlice(source, 0L, marker, 0L, 50)).rows.none { "pending.from.step.one" in it })
+        // A read of the whole log returns it once, whole.
+        val whole = ArrayList<LogRow>()
+        var cursor = 0L
+        var reads = 0
+        while (cursor < file.length() && reads++ < 50) {
+            val chunk = source.readRows(cursor)
+            assertTrue(chunk.endOffset > cursor, "every read moves on: $cursor -> ${chunk.endOffset}")
+            whole += chunk.rows
+            cursor = chunk.endOffset
+        }
+        val pending = whole.filter { it.entry.msg.startsWith("pending.from.step.one") }
+        assertEquals(1, pending.size)
+        assertTrue(pending.single().settled && !pending.single().fragment)
+    }
+
+    @Test
+    fun anOpenRecordReturnedAtTheLargestReadDecidesNoCheck() = runBlocking<Unit> {
+        // A small largest read: an open stdout record, then more of the other stream than fits in it.
+        val file = file().also { f ->
+            f.writeText("2024-01-01T00:00:00.000000000Z stdout P needle-and-more-to-come \n")
+            f.appendText(buildString { repeat(60) { append("2024-01-01T00:00:01.000000000Z stderr F filler-$it\n") } })
+        }
+        val source = TextProfileLaneLogSource(file, cri, { true }, 1_000L, maxRecordWindowBytes = 1_024L) { file.lastModified() + 10L }
+
+        val rows = source.readRows(0L, 256).rows
+        val open = rows.filter { it.entry.msg.startsWith("needle") }
+        assertTrue(open.all { it.fragment }, "an open record read as it stands is a fragment: $open")
+        assertTrue(rows.none { LogRowMatcher("needle", null).matchesWhole(it) })
+    }
+
+    @Test
     fun aReadResumedAtAnOpenRecordsStartMovesPastALineLongerThanOneRead() = runBlocking<Unit> {
         // An open stdout record, then a 1 MiB line (longer than one read, shorter than the largest), then the record's end.
         val file = file().also {

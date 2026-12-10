@@ -277,6 +277,76 @@ class LiveRecordingPreviewTest {
         }
     }
 
+    private fun wholeRecordingBytes(): ByteArray {
+        val whole = File(files.root, "whole-${System.nanoTime()}.mkv")
+        val writer = newWriter(whole)
+        try {
+            fixture.samples.forEach { writer.writeVideoPacket(it.ptsUs, it.keyFrame, it.data) }
+            writer.finish()
+        } finally {
+            writer.close()
+        }
+        return whole.readBytes()
+    }
+
+    private fun javaCvOpenStreams(): Int {
+        val field = org.bytedeco.javacv.FFmpegFrameGrabber::class.java.getDeclaredField("inputStreams").apply { isAccessible = true }
+        return (field.get(null) as Map<*, *>).size
+    }
+
+    @Test
+    fun aStalledHeaderIsTriedAgainOnlyOnceTheFileGrewAndLeavesNoStreamInJavaCv() {
+        val bytes = wholeRecordingBytes()
+        val file = File(files.root, "stalled-header.mkv").apply { writeBytes(bytes.copyOf(24)) }
+        val streamsBefore = javaCvOpenStreams()
+        val preview = LiveRecordingPreview(file, "live-preview-test-stalled-header")
+        try {
+            Thread.sleep(2_000)
+            assertEquals(1, preview.startAttempts.get(), "the same bytes are never opened again")
+            assertEquals(streamsBefore, javaCvOpenStreams(), "a failed open leaves no stream behind")
+            file.appendBytes(bytes.copyOfRange(24, bytes.size))
+            preview.finish()
+            waitFor("the picture") { preview.frame.value != null && preview.state.value == LiveRecordingPreviewState.Ended }
+        } finally {
+            preview.close()
+        }
+    }
+
+    @Test
+    fun aHeaderWrittenAByteAtATimeNeverHoldsOtherVideosBackLong() {
+        val bytes = wholeRecordingBytes()
+        val other = File(files.root, "other.mkv").apply { writeBytes(bytes) }
+        val file = File(files.root, "dribbled-header.mkv").apply { writeBytes(bytes.copyOf(8)) }
+        val preview = LiveRecordingPreview(file, "live-preview-test-dribble")
+        val stop = AtomicBoolean()
+        // The script writes its header one byte every 60 ms.
+        val dribble = thread(isDaemon = true, name = "live-preview-test-dribble") {
+            var next = 8
+            while (!stop.get() && next < 200) {
+                file.appendBytes(byteArrayOf(bytes[next++]))
+                Thread.sleep(60)
+            }
+        }
+        try {
+            Thread.sleep(500)
+            repeat(3) {
+                val started = System.nanoTime()
+                com.indagium.video.awaitFfmpegNatives()
+                com.indagium.video.guardedFrameGrabber(other).apply {
+                    start()
+                    stop()
+                    release()
+                }
+                val tookMs = (System.nanoTime() - started) / 1_000_000
+                assertTrue(tookMs < 1_500, "another video opens while the live header trickles in: $tookMs ms")
+            }
+        } finally {
+            stop.set(true)
+            dribble.join(2_000)
+            preview.close()
+        }
+    }
+
     @Test
     fun anAudioTrackTheDecoderGuardRefusesLeavesThePictureShown() {
         // Video the guard allows (MPEG-4) with sound it does not (MP2).

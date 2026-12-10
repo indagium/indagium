@@ -33,13 +33,15 @@ import java.nio.ByteOrder
 import java.nio.ShortBuffer
 import java.util.PriorityQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.sound.sampled.AudioFormat
 
 private const val LIVE_PREVIEW_LONG_EDGE_PX = 1280
 private const val FILE_POLL_MS = 100L
 
-// How long a start of the decoder waits for more of the header before it gives up and tries again later. JavaCV starts every grabber
-// inside one app-wide lock, so a start waiting on a header the script has not written yet would hold every other video open meanwhile.
+// How long one start of the decoder may wait, in all, for bytes the script has not written yet before it gives up and tries again once
+// the file grew. JavaCV starts every grabber inside one app-wide lock, so a start waiting on a header still being written would hold
+// every other video open meanwhile.
 internal const val LIVE_HEADER_WAIT_MS = 250L
 
 // How far the decode thread may run ahead of what is on screen. The picture is shown at its own time (see LivePacer), so the
@@ -88,15 +90,34 @@ internal class GrowingFileInputStream(private val file: File, private val pollMs
     @Volatile var reachedEndOnce: Boolean = false
         private set
 
-    /**
-     * While positive: how long a read waits at the end of the file before it gives up and returns -1 (setting [gaveUpWaiting]), for a
-     * caller that must not wait without limit (a decoder start, see [LIVE_HEADER_WAIT_MS]). Zero: it waits as long as the file grows.
-     */
-    @Volatile var waitLimitMs: Long = 0L
+    // While set: the System.nanoTime() after which a read at the end of the file gives up (see [limitWaiting]).
+    @Volatile private var giveUpAtNanos: Long? = null
 
-    /** True once a read gave up waiting ([waitLimitMs]): what it returned is no end of the file, and whatever read it must start over. */
+    /**
+     * From now on reads wait at the end of the file for [totalMs] in all, then give up and return -1 (setting [gaveUpWaiting]), for a
+     * caller that must not wait without limit (a decoder start, see [LIVE_HEADER_WAIT_MS]): however the writer dribbles bytes, the
+     * reads end by then.
+     */
+    fun limitWaiting(totalMs: Long) {
+        giveUpAtNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalMs)
+    }
+
+    /** Reads wait again as long as the file grows. */
+    fun waitAsLongAsItGrows() {
+        giveUpAtNanos = null
+    }
+
+    /** True once a read gave up waiting ([limitWaiting]): what it returned is no end of the file, and whatever read it must start over. */
     @Volatile var gaveUpWaiting: Boolean = false
         private set
+
+    // JavaCV wraps a stream without mark support in a BufferedInputStream; with it, the stream it keeps is this one (see
+    // forgetFailedInput). It only marks at a maximum size of 0 and never resets one.
+    override fun markSupported(): Boolean = true
+
+    override fun mark(readlimit: Int) = Unit
+
+    override fun reset(): Unit = throw IOException("A growing file cannot be read again from a mark")
 
     /** The writer is done: reads return what is left, then -1. */
     fun finish() {
@@ -111,7 +132,6 @@ internal class GrowingFileInputStream(private val file: File, private val pollMs
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        var waitedSinceNanos = 0L
         while (!closed) {
             // Read the flag first: when it was already set, an empty read below means everything has been consumed.
             val writerDone = finished
@@ -126,16 +146,14 @@ internal class GrowingFileInputStream(private val file: File, private val pollMs
                 return count
             }
             if (writerDone || !file.isFile || file.length() < position) return -1
-            val limitMs = waitLimitMs
-            if (limitMs > 0L) {
-                if (waitedSinceNanos == 0L) waitedSinceNanos = System.nanoTime()
-                if (System.nanoTime() - waitedSinceNanos >= TimeUnit.MILLISECONDS.toNanos(limitMs)) {
-                    gaveUpWaiting = true
-                    return -1
-                }
+            val giveUpAt = giveUpAtNanos
+            val waitMs = if (giveUpAt == null) pollMs else TimeUnit.NANOSECONDS.toMillis(giveUpAt - System.nanoTime()).coerceAtMost(pollMs)
+            if (waitMs <= 0L) {
+                gaveUpWaiting = true
+                return -1
             }
             reachedEndOnce = true
-            synchronized(wake) { if (!finished && !closed) wake.wait(pollMs) }
+            synchronized(wake) { if (!finished && !closed) wake.wait(waitMs) }
         }
         return -1
     }
@@ -571,14 +589,17 @@ internal class LiveRecordingPreview(
      */
     private fun decode() {
         var withoutAudio = false
-        var attempt = 0
+        // The length a start gave up waiting at: the next start waits until the file is longer (never the same bytes again).
+        var retryAfterLength: Long? = null
         while (!closed) {
-            if (attempt++ > 0) synchronized(pause) { if (!closed) pause.wait(FILE_POLL_MS) }
+            retryAfterLength?.let(::awaitGrowthPast)
+            if (closed) return
+            startAttempts.incrementAndGet()
             val input = GrowingFileInputStream(file)
             stream = input
             if (closed) input.close()
             if (finished) input.finish()
-            input.waitLimitMs = LIVE_HEADER_WAIT_MS
+            input.limitWaiting(LIVE_HEADER_WAIT_MS)
             // Zero maximum size: the stream is not seekable, and the default would buffer it for a seek that never comes.
             val grabber = guardedFrameGrabber(input, 0)
             try {
@@ -589,15 +610,19 @@ internal class LiveRecordingPreview(
                 } catch (problem: Exception) {
                     problem
                 }
-                // The header was not all there yet: what was read is no file, start again from the beginning.
-                if (input.gaveUpWaiting) continue
+                // The header was not all there yet: what was read is no file, start again from the beginning once there is more.
+                if (input.gaveUpWaiting) {
+                    retryAfterLength = file.length()
+                    continue
+                }
                 if (failure != null) {
                     if (withoutAudio || closed || !failure.isAudioDecoderFailure()) throw failure
                     AppLogger.warn("capture", "Live recording preview opens the video without its audio", failure)
                     withoutAudio = true
+                    retryAfterLength = null
                     continue
                 }
-                input.waitLimitMs = 0L
+                input.waitAsLongAsItGrows()
                 audioAvailable.value = !withoutAudio && grabber.audioStream >= 0
                 livePreviewDecodeSize(grabber.imageWidth, grabber.imageHeight)?.let { (width, height) ->
                     grabber.imageWidth = width
@@ -609,7 +634,28 @@ internal class LiveRecordingPreview(
                 runCatching { grabber.stop() }
                 runCatching { grabber.release() }
                 input.close()
+                forgetFailedInput(input)
             }
+        }
+    }
+
+    /** Waits until the file is longer than [length], the recording finished, or the preview closed. */
+    private fun awaitGrowthPast(length: Long) {
+        while (!closed && !finished && file.length() <= length) synchronized(pause) { if (!closed) pause.wait(FILE_POLL_MS) }
+    }
+
+    /** How many times the decoder was started on the file; for tests. */
+    internal val startAttempts = AtomicInteger()
+
+    /**
+     * JavaCV keeps every stream it opens in a static map, keyed by the format context. A failed open frees that context, so release
+     * no longer finds the entry, and the stream would stay there for good: it is taken out here (nothing when release already did).
+     */
+    private fun forgetFailedInput(input: InputStream) {
+        runCatching {
+            val field = FFmpegFrameGrabber::class.java.getDeclaredField("inputStreams").apply { isAccessible = true }
+            val streams = field.get(null) as MutableMap<*, *>
+            synchronized(streams) { streams.values.removeIf { it === input } }
         }
     }
 

@@ -351,6 +351,20 @@ class StreamCaptureArchiveExporterCutTest {
     }
 
     @Test
+    fun aFinishedVideoThatEndedBeforeTheSelectionTakesNoRoomInTheSpaceCheck() {
+        // The video starts with the capture and lasts half a second; the selected records are 2 s and 3 s in, and the video file is as
+        // large as the free space.
+        val setup = videoSetup(videoStartOffsetMs = 0L)
+        java.io.RandomAccessFile(setup.video, "rw").use { it.setLength(setup.root.usableSpace + (1L shl 30)) }
+
+        val result = exporter.export(
+            setup.request(File(setup.root, "late.zip"), records = 2..3, videoExporter = FakeVideoExporter(videoDurationMs = 500L)),
+        )
+
+        assertTrue(result.message.startsWith("Saved late.zip"), result.message)
+    }
+
+    @Test
     fun aStoppedMp4IsCutLikeAnyOtherVideo() {
         val setup = videoSetup(videoStartOffsetMs = 0L, videoName = "script-capture-video.mp4")
         val fake = FakeVideoExporter()
@@ -571,8 +585,13 @@ class StreamCaptureArchiveExporterCutTest {
     private data class FakeCall(val kind: String, val startMs: Long, val endMs: Long)
 
     /** Records what the cut asked for and writes a small clip from 250 ms to 1600 ms; or fails with [failure]. */
-    private class FakeVideoExporter(private val failure: Exception? = null) : CaptureVideoExporter {
+    private class FakeVideoExporter(
+        private val failure: Exception? = null,
+        private val videoDurationMs: Long? = null,
+    ) : CaptureVideoExporter, CaptureVideoDurationProbe {
         val calls = mutableListOf<FakeCall>()
+
+        override fun durationMs(source: File): Long? = videoDurationMs
 
         override fun export(source: File, destination: File, requestedStartMs: Long, requestedEndMs: Long): CaptureVideoClip =
             respond("snapshot", destination, requestedStartMs, requestedEndMs)

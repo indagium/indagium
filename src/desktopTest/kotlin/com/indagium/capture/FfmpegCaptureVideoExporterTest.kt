@@ -20,6 +20,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val TEST_FRAME_RATE = 10.0
@@ -643,6 +644,16 @@ class FfmpegCaptureVideoExporterTest {
                 "no sound from before the requested start (covering=$covering, from $requestedStartInClipUs us): $audioStartsUs",
             )
         }
+    }
+
+    @Test
+    fun aFinishedVideosDurationIsReadFromItsContainer() {
+        // Video only: the container's duration is its longest stream's, and the synthetic sound track runs on past the picture.
+        val source = syntheticCapture(frameCount = 30, withAudio = false)
+        val durationMs = assertNotNull(FfmpegCaptureVideoExporter().durationMs(source))
+        // 30 frames at 10 fps.
+        assertTrue(durationMs in 2_800L..3_300L, "$durationMs ms")
+        assertNull(FfmpegCaptureVideoExporter().durationMs(File(source.parentFile, "missing.mkv")))
     }
 
     private fun syntheticCapture(

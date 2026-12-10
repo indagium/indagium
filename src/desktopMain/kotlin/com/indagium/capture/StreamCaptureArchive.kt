@@ -382,15 +382,28 @@ class StreamCaptureArchiveExporter(
 
     /**
      * Whether the archive may get the video, so its size counts toward the free space it needs: wanted, and for a cut ([span]) one the
-     * cut takes (see stageCut and cutVideo): never a live MP4 left for after Stop ([cutLeavesVideoForStop]), nor a video with no start
-     * or one that starts after the selection ends.
+     * cut takes (see stageCut and cutVideo): never a live MP4 left for after Stop ([cutLeavesVideoForStop]), nor a video with no start,
+     * one that starts after the selection ends, or a finished one that ended before it starts (its container's duration, with
+     * [VIDEO_END_MARGIN_MS] to spare; one whose duration is unknown counts).
      */
     private fun videoTakesRoom(request: StreamArchiveRequest, inputs: StreamExportInputs, span: StreamCutSpan?): Boolean {
         val video = inputs.video ?: return false
         if (!request.includeVideo) return false
         if (request.records == null || span == null) return true
         val videoStart = request.manifest.videoStartEpochMs ?: return false
-        return span.endEpochMs >= videoStart && !cutLeavesVideoForStop(video, request.videoLive)
+        if (span.endEpochMs < videoStart || cutLeavesVideoForStop(video, request.videoLive)) return false
+        return request.videoLive || !endedBefore(request, video, videoStart, span.startEpochMs)
+    }
+
+    /** Whether the finished [video] ended (as its container says, with [VIDEO_END_MARGIN_MS] to spare) before [epochMs]. */
+    private fun endedBefore(request: StreamArchiveRequest, video: File, videoStart: Long, epochMs: Long): Boolean {
+        val durationMs = (request.videoExporter as? CaptureVideoDurationProbe)?.let { probe -> runCatching { probe.durationMs(video) }.getOrNull() }
+        return durationMs != null && videoStart + durationMs + VIDEO_END_MARGIN_MS < epochMs
+    }
+
+    private companion object {
+        // How far past a finished video's duration a selection must start before the space check leaves the video out.
+        const val VIDEO_END_MARGIN_MS = 1_000L
     }
 
     private fun requireFreeSpace(parent: File, payloadBytes: Long, extraBytes: Long) {

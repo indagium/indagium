@@ -590,3 +590,8 @@ fun interface CaptureVideoExporter {
 fun interface CaptureVideoCoverageProbe {
     fun coverageEndMs(source: File, requestedStartMs: Long, requestedEndMs: Long): Long
 }
+
+/** How long a finished video lasts, as its container says (null when it says nothing usable); read without decoding it. */
+fun interface CaptureVideoDurationProbe {
+    fun durationMs(source: File): Long?
+}

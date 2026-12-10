@@ -4,6 +4,7 @@ import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.configureCaptureMkvOpusDecoder
 import com.indagium.video.guardedFormatOpenInput
 import com.indagium.video.guardedFrameGrabber
+import com.indagium.video.openNoAudio
 import com.indagium.video.seekToTimestampUs
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
@@ -124,7 +125,7 @@ class FfmpegCaptureVideoExporter(
     // prove seeking (not a full linear decode of a long recording) is what positions the decoder —
     // see FfmpegCaptureVideoExporterTest.
     private val reencodeDiagnosticsHook: ((ReencodeDiagnostics) -> Unit)? = null,
-) : CaptureVideoExporter, CaptureVideoCoverageProbe, CaptureAvailabilityVideoExporter {
+) : CaptureVideoExporter, CaptureVideoCoverageProbe, CaptureAvailabilityVideoExporter, CaptureVideoDurationProbe {
     override fun export(
         source: File,
         destination: File,
@@ -323,6 +324,22 @@ class FfmpegCaptureVideoExporter(
      * point — the same tolerance [withPrefixSnapshot]'s copy exists to make *simpler* to reason
      * about, not the only thing that makes a growing-file read safe.
      */
+    override fun durationMs(source: File): Long? {
+        if (!source.isFile || source.length() == 0L) return null
+        awaitFfmpegNatives()
+        val grabber = guardedFrameGrabber(source)
+        return try {
+            // Only the container's header is read: its duration, never a frame. No sound is opened (it may be one the guard refuses).
+            grabber.openNoAudio()
+            grabber.start(false)
+            (grabber.lengthInTime / MILLIS_PER_SECOND).takeIf { it > 0L }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { grabber.release() }
+        }
+    }
+
     override fun coverageEndMs(source: File, requestedStartMs: Long, requestedEndMs: Long): Long {
         require(requestedStartMs >= 0L) { "Video coverage probe start must be non-negative" }
         require(requestedEndMs > requestedStartMs) { "Video coverage probe end must be after its start" }

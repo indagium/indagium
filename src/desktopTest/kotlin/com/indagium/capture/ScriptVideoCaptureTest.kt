@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val WAIT_MS = 10_000L
@@ -491,7 +492,7 @@ class ScriptVideoCaptureTest {
     }
 
     @Test
-    fun aQuietVideoNoLookCouldCheckIsKeptButNeverReportedAsSaved() {
+    fun aQuietVideoNoLookCouldCheckIsLeftInTheFolderNeverAdded() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
         // The wrapper writes the video and exits; no look ever answers who still writes it (lsof times out every time).
@@ -505,10 +506,77 @@ class ScriptVideoCaptureTest {
         try {
             waitFor { recorder.exitCodeIfExited() != null }
             val result = recorder.finish()
-            assertNotNull(result.video, "the video is kept")
+            assertNull(result.video, "never added while a writer may still run")
             assertTrue("could not be checked" in result.message, "never \"Video saved\" while a writer may still run: ${result.message}")
+            assertTrue(recorder.file.isFile, "the file is left in the folder")
         } finally {
             recorder.finish()
+        }
+    }
+
+    /** An encoder no sampling of the script's processes sees (started apart from it), appending to [file] every 50 ms. */
+    private fun unseenEncoder(file: File, delaySeconds: Int = 0): Process = ProcessBuilder(
+        "/bin/sh", "-c", "sleep $delaySeconds; exec 3>>\"$0\"; i=0; while [ \$i -lt 600 ]; do printf x >&3; sleep 0.05; i=\$((i+1)); done",
+        file.path,
+    ).start()
+
+    @Test
+    fun aSlowLookupNeverLetsAGrowingVideoLookFinished() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        // Every look takes as long as a stalled lsof, and none answers.
+        recorder.writerLookup = { _, _ ->
+            Thread.sleep(3_000)
+            null
+        }
+        var encoder: Process? = null
+        try {
+            waitFor { recorder.exitCodeIfExited() != null }
+            encoder = unseenEncoder(recorder.file)
+            waitFor { recorder.file.length() > 4L }
+            val result = recorder.finish()
+            assertNull(result.video, "a video still growing is never added: ${result.message}")
+            assertTrue("did not finish after Stop" in result.message, result.message)
+        } finally {
+            encoder?.destroyForcibly()
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aStorageLimitStopNoLookCouldCheckAddsNoVideoAndStopsTheWriterOnceALookFindsIt() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // The script runs until it is stopped; an encoder it left (unseen) writes the video.
+        val script = File(directory, "video.sh").apply { writeText("sleep 30\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        val real = recorder.writerLookup
+        val answers = java.util.concurrent.atomic.AtomicBoolean(false)
+        recorder.writerLookup = { file, candidates -> if (answers.get()) real(file, candidates) else null }
+        val encoder = unseenEncoder(recorder.file)
+        try {
+            waitFor { recorder.file.length() > 4L }
+            val result = recorder.finish { true }
+            assertNull(result.video, "never added while a writer may still run: ${result.message}")
+            assertTrue("could not be checked" in result.message, result.message)
+            // A later look answers: the writer is stopped then, so it never fills the disk after the capture ended.
+            answers.set(true)
+            waitFor { !encoder.isAlive }
+            val size = recorder.file.length()
+            Thread.sleep(300)
+            assertEquals(size, recorder.file.length())
+        } finally {
+            encoder.destroyForcibly()
         }
     }
 
