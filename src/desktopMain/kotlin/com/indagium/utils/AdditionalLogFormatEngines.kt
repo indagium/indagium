@@ -20,8 +20,11 @@ private const val MAX_LOGFMT_VALUE_CHARS = 4096
 internal const val MAX_CRI_REORDERED_CHARS = 2 * 1024 * 1024
 internal const val MAX_CRI_REORDERED_RECORDS = 512
 
-/** The field of a CRI record the parser gave up on before its last fragment while the input went on (see `emitPending`). */
-internal const val CRI_ABANDONED_FIELD = "cri_abandoned"
+/**
+ * The field of a CRI record the parser gave up on before its last fragment while the input went on: the source line whose arrival made
+ * it give up (see `emitPending`).
+ */
+internal const val CRI_ABANDONED_FIELD = "cri_abandoned_at_line"
 private const val SIGNATURE_SAMPLE_LINES = 24
 private const val MINIMUM_SIGNATURE_MATCHES = 2
 private const val SIGNATURE_PERCENT = 70
@@ -300,7 +303,7 @@ internal class CriRecordAssembler(private val diagnostics: MutableList<String>) 
                 acceptParsed(parsed, raw, lineNumber)
             }
         }
-        return enforceReorderBound() + flushSafe()
+        return enforceReorderBound(lineNumber) + flushSafe()
     }
 
     /** Seeds one partial stream from the row already shown by the initial whole-file parse. */
@@ -355,7 +358,7 @@ internal class CriRecordAssembler(private val diagnostics: MutableList<String>) 
         if (existing == null) {
             startRecord(parsed, raw, lineNumber)
         } else if (existing.rawLines.length + NEWLINE_LENGTH + raw.length > MAX_ADDITIONAL_RECORD_CHARS) {
-            emitPending(parsed.stream, incomplete = true, abandoned = true)
+            emitPending(parsed.stream, incomplete = true, abandonedAtLine = lineNumber)
             startRecord(parsed, raw, lineNumber)
         } else {
             appendFragment(existing, parsed, raw, lineNumber)
@@ -387,23 +390,24 @@ internal class CriRecordAssembler(private val diagnostics: MutableList<String>) 
     }
 
     /**
-     * Emits [stream]'s pending record. [abandoned]: given up on while the input goes on (it grew too large, or the other stream wrote
-     * past the reorder limit): its stream's next fragment starts a new record, so this one never continues. It says so in its
-     * [CRI_ABANDONED_FIELD], which tells it from a record pending only because the input ended (which may still continue).
+     * Emits [stream]'s pending record. [abandonedAtLine]: the source line whose arrival made the parser give up on it while the input
+     * goes on (it grew too large, or the other stream wrote past the reorder limit): its stream's next fragment starts a new record,
+     * so this one never continues. Its [CRI_ABANDONED_FIELD] says where, which tells it from a record pending only because the input
+     * ended (which may still continue), and places its end where it was settled, not at its own last line.
      */
-    private fun emitPending(stream: String, incomplete: Boolean, abandoned: Boolean = false) {
+    private fun emitPending(stream: String, incomplete: Boolean, abandonedAtLine: Long? = null) {
         val value = pending.remove(stream) ?: return
         if (incomplete) {
             diagnostics.addLimited("An incomplete CRI record on $stream at source line ${value.startLine} was retained.")
         }
-        addReady(value.toRecord(abandoned))
+        addReady(value.toRecord(abandonedAtLine))
     }
 
-    private fun enforceReorderBound(): List<AdditionalProfileRecord> {
+    private fun enforceReorderBound(lineNumber: Long): List<AdditionalProfileRecord> {
         val released = mutableListOf<AdditionalProfileRecord>()
         while ((readyChars > MAX_CRI_REORDERED_CHARS || ready.size > MAX_CRI_REORDERED_RECORDS) && pending.isNotEmpty()) {
             val oldest = pending.values.minByOrNull(CriPending::startLine) ?: break
-            emitPending(oldest.stream, incomplete = true, abandoned = true)
+            emitPending(oldest.stream, incomplete = true, abandonedAtLine = lineNumber)
             released += flushSafe()
         }
         return released
@@ -445,7 +449,7 @@ private class CriPending(
         return this
     }
 
-    fun toRecord(abandoned: Boolean = false): AdditionalProfileRecord {
+    fun toRecord(abandonedAtLine: Long? = null): AdditionalProfileRecord {
         val fields = linkedMapOf(
             "time" to firstTimestamp,
             "stream" to stream,
@@ -456,7 +460,7 @@ private class CriPending(
             LogFieldRole.MESSAGE.name to payload.toString(),
             "fragment_count" to rawLines.count { it == '\n' }.plus(CRI_FRAGMENT_COUNT_BASE).toString(),
         )
-        if (abandoned) fields[CRI_ABANDONED_FIELD] = "true"
+        if (abandonedAtLine != null) fields[CRI_ABANDONED_FIELD] = abandonedAtLine.toString()
         return AdditionalProfileRecord(
             raw = rawLines.toString(),
             fields = fields,

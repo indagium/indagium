@@ -169,6 +169,9 @@ private class LineTimingEvents {
 /** What cutting the video produced: the clip when it was cut, and what to tell the user when the archive has no video. */
 internal class StreamVideoCut(val clip: CaptureVideoClip?, val note: String?)
 
+/** Whether a cut leaves [source] out until Stop: an MP4 still being written has no index, so it cannot be cut yet. */
+internal fun cutLeavesVideoForStop(source: File, live: Boolean): Boolean = live && source.extension.equals(MP4_EXTENSION, ignoreCase = true)
+
 /**
  * Cuts the part of [source] that covers [span] into [destination]. The video's own clock starts at [videoStartEpochMs]. A live
  * recording snapshots the growing file ([CaptureVideoExporter.export]); a stopped one is final ([CaptureVideoExporter.exportFinal]).
@@ -185,7 +188,7 @@ internal fun cutVideo(
 ): StreamVideoCut {
     val requestedEnd = span.endEpochMs - videoStartEpochMs
     if (requestedEnd < 0) return StreamVideoCut(null, null)
-    if (live && source.extension.equals(MP4_EXTENSION, ignoreCase = true)) return StreamVideoCut(null, LIVE_MP4_NOTE)
+    if (cutLeavesVideoForStop(source, live)) return StreamVideoCut(null, LIVE_MP4_NOTE)
     val requestedStart = (span.startEpochMs - videoStartEpochMs).coerceAtLeast(0L)
     // The exporter's end is exclusive: one millisecond past the last row keeps a frame that starts exactly at its time.
     val end = maxOf(requestedEnd, requestedStart) + 1

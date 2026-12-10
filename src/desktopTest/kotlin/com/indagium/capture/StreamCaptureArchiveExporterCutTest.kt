@@ -327,6 +327,18 @@ class StreamCaptureArchiveExporterCutTest {
     }
 
     @Test
+    fun aLiveMp4LargerThanTheFreeSpaceDoesNotBlockTheLogOnlyCut() {
+        val setup = videoSetup(videoStartOffsetMs = 0L, videoName = "script-capture-video.mp4")
+        // A sparse file as large as the disk's free space: counted, it would need twice that.
+        java.io.RandomAccessFile(setup.video, "rw").use { it.setLength(setup.root.usableSpace + (1L shl 30)) }
+
+        val result = exporter.export(setup.request(File(setup.root, "big.zip"), records = 0..3, live = true, videoExporter = FakeVideoExporter()))
+
+        assertEquals("Saved big.zip · 4 records · Video is included after Stop", result.message)
+        assertFalse(result.videoIncluded)
+    }
+
+    @Test
     fun aStoppedMp4IsCutLikeAnyOtherVideo() {
         val setup = videoSetup(videoStartOffsetMs = 0L, videoName = "script-capture-video.mp4")
         val fake = FakeVideoExporter()

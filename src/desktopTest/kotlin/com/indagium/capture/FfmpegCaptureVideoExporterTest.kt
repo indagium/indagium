@@ -615,6 +615,36 @@ class FfmpegCaptureVideoExporterTest {
         assertTrue(audioStartsUs.all { it >= 0L && it + 170_000L <= 700_000L }, "every packet lies inside the window: $audioStartsUs")
     }
 
+    @Test
+    fun audioFromBeforeTheRequestedStartStaysOutWhenTheVideoStartsAtAnEarlierKeyframe() {
+        // One keyframe every 4 s: a window from 2.5 s starts its video at the keyframe at 0.
+        val source = syntheticCapture(gopSize = 40, sparseKeyframes = true, frameCount = 60, sampleRate = COVERING_AUDIO_SAMPLE_RATE)
+        val destination = tempFile("early-keyframe-audio", ".mkv")
+
+        for (covering in listOf(true, false)) {
+            val clip = if (covering) {
+                FfmpegCaptureVideoExporter().exportCovering(source, destination, 2_500, 3_500, final = true)
+            } else {
+                FfmpegCaptureVideoExporter().export(source, destination, 2_500, 3_500)
+            }
+            assertTrue(clip.actualStartMs < 2_500, "the video starts at an earlier keyframe: ${clip.actualStartMs}")
+            val requestedStartInClipUs = (2_500L - clip.actualStartMs) * 1_000L
+            val audioStartsUs = mutableListOf<Long>()
+            FFmpegFrameGrabber(destination).use { grabber ->
+                grabber.start()
+                while (true) {
+                    val samples = grabber.grabSamples() ?: break
+                    audioStartsUs += samples.timestamp
+                }
+            }
+            assertTrue(audioStartsUs.isNotEmpty(), "the window's own audio is kept (covering=$covering)")
+            assertTrue(
+                audioStartsUs.all { it >= requestedStartInClipUs - 1_000L },
+                "no sound from before the requested start (covering=$covering, from $requestedStartInClipUs us): $audioStartsUs",
+            )
+        }
+    }
+
     private fun syntheticCapture(
         videoStartOffsetUs: Long = 0L,
         gopSize: Int = TEST_FRAME_RATE.toInt(),

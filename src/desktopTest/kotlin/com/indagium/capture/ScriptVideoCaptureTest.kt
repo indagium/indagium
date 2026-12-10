@@ -409,7 +409,7 @@ class ScriptVideoCaptureTest {
             ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
             File(directory, "log.txt"),
         )
-        // The first look finds the encoder; every later one times out and finds nothing.
+        // The first look finds the encoder; every later one finds nothing.
         var looks = 0
         val real = recorder.writerLookup
         recorder.writerLookup = { file, candidates -> if (looks++ == 0) real(file, candidates) else emptyList() }
@@ -421,6 +421,126 @@ class ScriptVideoCaptureTest {
             assertTrue(looks >= 2, "Stop looked again: $looks")
             assertEquals(size, recorder.file.length(), "the encoder the first look found was stopped")
         } finally {
+            recorder.finish()
+        }
+    }
+
+    /** A wrapper that detaches an encoder writing the video for [seconds] and exits at once; the encoder's pid goes to `encoder.pid`. */
+    private fun detachedEncoderScript(directory: File, seconds: Int = 15): File = File(directory, "video.sh").apply {
+        writeText(
+            "out=\"\${1#--output=}\"\n" +
+                "( sh -c 'i=0; while [ \$i -lt ${seconds * 20} ]; do printf x; sleep 0.05; i=\$((i+1)); done' > \"\$out\" & " +
+                "echo \$! > \"\$(dirname \"\$0\")/encoder.pid\" )\n" +
+                "exit 0\n",
+        )
+    }
+
+    private fun killEncoder(directory: File) {
+        File(directory, "encoder.pid").takeIf(File::isFile)?.readText()?.trim()?.toLongOrNull()
+            ?.let { pid -> ProcessHandle.of(pid).ifPresent { it.destroyForcibly() } }
+    }
+
+    @Test
+    fun aWriterLookupWithNoAnswerIsAskedAgainNeverTakenAsNoWriter() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(detachedEncoderScript(directory).path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        // The first looks get no answer (lsof timed out); a later one does.
+        var looks = 0
+        val real = recorder.writerLookup
+        recorder.writerLookup = { file, candidates -> if (looks++ < 2) null else real(file, candidates) }
+        try {
+            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
+            // Not known yet who writes it: it may still be written, and its growth is foreseen.
+            recorder.lookForWritersAfterExit()
+            assertTrue(recorder.stillWriting(), "no answer is not \"nothing writes it\"")
+            assertEquals(7L, recorder.pendingGrowth(10L, 17L, exitedAtLastLook = false))
+            recorder.finish()
+            val size = recorder.file.length()
+            Thread.sleep(400)
+            assertTrue(looks >= 3, "Stop asked again until a look answered: $looks")
+            assertEquals(size, recorder.file.length(), "the encoder a later look found was stopped")
+        } finally {
+            killEncoder(directory)
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aWriterNoLookCouldFindLeavesTheVideoUnfinishedNotSaved() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(detachedEncoderScript(directory).path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> null }
+        try {
+            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
+            val result = recorder.finish()
+            assertTrue("did not finish after Stop" in result.message, "a video still growing is not saved as finished: ${result.message}")
+        } finally {
+            killEncoder(directory)
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aHelperThatNeverWritesTheVideoDoesNotKeepItWritten() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        // The wrapper writes the whole video, leaves a helper running (seen as its child) that never touches it, and exits.
+        val script = File(directory, "video.sh").apply {
+            writeText("out=\"\${1#--output=}\"\nprintf 'whole video' > \"\$out\"\nsleep 30 &\nsleep 0.5\nexit 0\n")
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> emptyList() }
+        try {
+            waitFor { recorder.exitCodeIfExited() != null }
+            // The capture's monitor looks every half second: who writes the video, and whether it still grows.
+            repeat(3) {
+                recorder.lookForWritersAfterExit()
+                Thread.sleep(500)
+            }
+            assertFalse(recorder.stillWriting(), "the video is final though the helper still runs")
+            assertFalse(recorder.writingNow())
+            val started = System.nanoTime()
+            assertEquals("Video saved", recorder.finish().message)
+            val tookMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue(tookMs < 2_000, "Stop does not wait for a helper that writes nothing: $tookMs ms")
+        } finally {
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun anEncoderLeftUnseenKeepsItsHeadroomFromTheFirstLookAfterItsWrapperExited() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(detachedEncoderScript(directory).path), stopInput = "stop"),
+            File(directory, "log.txt"),
+        )
+        try {
+            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
+            // The monitor's first look after the exit: who writes the video is asked before its growth is judged.
+            recorder.lookForWritersAfterExit()
+            val before = recorder.file.length()
+            Thread.sleep(300)
+            val after = recorder.file.length()
+            assertTrue(after > before)
+            assertEquals(after - before, recorder.pendingGrowth(before, after, exitedAtLastLook = false), "its growth is still foreseen")
+        } finally {
+            killEncoder(directory)
             recorder.finish()
         }
     }

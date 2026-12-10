@@ -4,6 +4,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FileWritersTest {
@@ -24,7 +25,7 @@ class FileWritersTest {
         val writers = lsofWriters(target, listOf(stalled.absolutePath), timeoutMs = 300L)
         val tookMs = (System.nanoTime() - started) / 1_000_000
 
-        assertTrue(writers.isEmpty())
+        assertNull(writers, "no answer, never \"nobody writes it\"")
         assertTrue(tookMs < 5_000, "the lookup ended at its timeout, not when lsof did: $tookMs ms")
     }
 }

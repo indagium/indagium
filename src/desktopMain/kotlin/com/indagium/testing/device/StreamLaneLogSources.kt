@@ -512,7 +512,7 @@ internal class TextProfileLaneLogSource(
         val keep = if (holdFrom != null && (holdFrom > 0 || !cut)) holdFrom else entries.size
         // The rows a read without the held ones would not have returned: held (a read that includes them marks them).
         val heldFrom = if (release.released == release.releasedWithoutHeld) keep else holdFrom(release.releasedWithoutHeld) ?: keep
-        val rows = rowsOf(entries, spans, lines, keep, open, heldFrom, firstLineFragment)
+        val rows = rowsOf(entries, spans, lines, keep, open, heldFrom, firstLineFragment, header.size)
         val endOffset = if (keep < entries.size) lines[spans[keep].first].start else lines.last().end
         return LogChunk(rows, endOffset)
     }
@@ -527,17 +527,24 @@ internal class TextProfileLaneLogSource(
         open: BooleanArray?,
         heldFrom: Int,
         firstLineFragment: Boolean,
+        headerCount: Int,
     ): List<LogRow> {
         val ends = groupEnds(spans, keep)
         return List(keep) { index ->
             val recordStart = lines[spans[index].first].start
             val recordEnd = lines[spans[index].last].end
+            // A CRI record ends with its F, or where the parser gave up on it (a later line, maybe a later step's): it is the record of
+            // the step it was settled in, so a step's evidence never gains it after that step was judged.
+            val settledEnd = abandonedAtLine(entries[index])?.let { line ->
+                lines[(line - 1 - headerCount).toInt().coerceIn(spans[index].last, lines.size - 1)].end
+            }
             LogRow(
                 entries[index], lines[ends[index]].end, fragment = firstLineFragment && spans[index].first == 0,
                 // A CRI row whose record ended (an F, or a P its stream went on past) is whole, even when it is held behind another
                 // stream's open record.
                 settled = open != null && !open[index],
-                recordEndOffset = recordEnd, recordStartOffset = recordStart, stepOffset = if (open != null) recordEnd - 1 else recordStart,
+                recordEndOffset = recordEnd, recordStartOffset = recordStart,
+                stepOffset = if (open != null) (settledEnd ?: recordEnd) - 1 else recordStart,
                 held = index >= heldFrom,
             )
         }
@@ -627,8 +634,11 @@ internal class TextProfileLaneLogSource(
      * other stream wrote on) never continues, so it is whole as it stands and holds nothing back.
      */
     private fun criOpenRows(entries: List<LogEntry>): BooleanArray = BooleanArray(entries.size) { index ->
-        isOpenCriFragment(entries[index]) && entries[index].recordMetadata?.profileFields?.get(CRI_ABANDONED_FIELD) != "true"
+        isOpenCriFragment(entries[index]) && abandonedAtLine(entries[index]) == null
     }
+
+    /** The source line (as the entry's own lines are numbered) whose arrival made the parser give up on [entry]'s record, or null. */
+    private fun abandonedAtLine(entry: LogEntry): Long? = entry.recordMetadata?.profileFields?.get(CRI_ABANDONED_FIELD)?.toLongOrNull()
 
     private fun recordsMayContinue(profile: LogFormatProfile): Boolean =
         (profile.engine == LogFormatEngine.REGEX && profile.multilineStartPattern.isNotBlank()) ||

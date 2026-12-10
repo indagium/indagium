@@ -60,10 +60,12 @@ internal data class LiveStreamVideo(
     val problem: String? = null,
     val problemKind: LiveVideoProblemKind? = null,
     /**
-     * Whether the video script, or a process it started or left writing the video, still runs now ([ScriptVideoCapture.stillWriting]);
-     * the health poll sees an exit only at its next look.
+     * Whether the video is surely still written now ([ScriptVideoCapture.writingNow]): its picture is the screen. The health poll sees
+     * an exit only at its next look.
      */
     val writing: () -> Boolean = { true },
+    /** Whether the file may still be written ([ScriptVideoCapture.stillWriting]): what is not known to have stopped may not have. */
+    val mayStillWrite: () -> Boolean = writing,
 )
 
 /** Whether the video is still recorded live (its picture is the screen now): not finishing, not seen to exit, and still written now. */
@@ -75,7 +77,7 @@ internal val LiveStreamVideo.stillRecording: Boolean
  * a live one until it is final.
  */
 internal val LiveStreamVideo.fileMayStillChange: Boolean
-    get() = finishing || writing()
+    get() = finishing || mayStillWrite()
 
 internal const val STREAM_LIVE_AUDIO_TOOLTIP = "Play the video script's audio on this computer (about 1 s behind)"
 

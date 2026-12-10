@@ -42,8 +42,9 @@ internal data class LogRow(
     val recordStartOffset: Long = -1L,
     /**
      * An offset in the row's record that says which step it belongs to: the step whose range `[start, end)` holds it. A CRI record is the
-     * step's it ended in (its last byte), whatever the other stream still has open; a record of another profile is the step's it started
-     * in, so one released after a quiet spell and continued in a later step stays in the step that saw it. By default its last byte.
+     * step's it ended in (its last byte, or for one the parser gave up on, the last byte of the line that made it give up: the record was
+     * settled only then), whatever the other stream still has open; a record of another profile is the step's it started in, so one
+     * released after a quiet spell and continued in a later step stays in the step that saw it. By default its last byte.
      */
     val stepOffset: Long = recordEndOffset - 1,
     /** Returned only because the read includes held rows: the source still holds it back. Whole all the same when [settled]. */

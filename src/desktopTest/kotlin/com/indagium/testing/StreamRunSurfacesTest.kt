@@ -207,6 +207,10 @@ class StreamRunSurfacesTest {
         assertTrue(warnings.contains("Lane 1 has no control script: the agent can only read the log; AI steps that need input will fail."), warnings.toString())
         assertTrue(warnings.any { it.startsWith("Lane 1 has no screen") }, warnings.toString())
         assertTrue(warnings.none { it.startsWith("Lane 2 has no screen") }, "a video script is a screen: $warnings")
+        assertTrue(
+            warnings.contains("Lane 2 has no control script: the agent can read the screen and the log but give no input; AI steps that need input will fail."),
+            warnings.toString(),
+        )
         assertTrue(warnings.any { it.startsWith("Lane 1: the log of 'Dump rig' is a complete file") }, warnings.toString())
         assertTrue(STREAM_LANES_ONE_AT_A_TIME_WARNING in warnings, warnings.toString())
     }

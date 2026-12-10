@@ -1286,7 +1286,9 @@ private data class ExportWindow(
     val coveredEndUs: Long,
     val videoStreamIndex: Int,
     val hasAudio: Boolean,
-    // Audio stops at the requested end even when a covering video frame lasts past it.
+    // Audio is the requested window's alone: it starts at the requested start even when the video starts at an earlier keyframe (or at a
+    // covering frame that began before it), and stops at the requested end even when a covering video frame lasts past it.
+    val audioStartUs: Long = actualStartUs,
     val audioEndUs: Long = coveredEndUs,
     // The start of the frame on screen at the requested start (the last video frame starting at or before it).
     val visibleStartUs: Long = actualStartUs,
@@ -1406,6 +1408,7 @@ private fun scanWindow(
         selection.coveredEndUs,
         videoStreamIndex,
         hasAudio,
+        audioStartUs = maxOf(actualStart, requestedStartUs),
         audioEndUs = minOf(selection.coveredEndUs, requestedEndUs),
         visibleStartUs = visibleStartUs,
         videoStartOrdinal = startOrdinal,
@@ -1696,8 +1699,8 @@ private fun packetIsInWindow(
         // In read order from the start keyframe up to the last packet the window selected (its reference frames included, see ExportWindow).
         startUs >= window.actualStartUs && videoOrdinal in window.videoStartOrdinal..window.videoEndOrdinal
     } else {
-        // Only audio heard wholly inside the cut: a packet across either edge would carry sound from outside it.
-        startUs >= window.actualStartUs && endUs <= window.audioEndUs
+        // Only audio heard wholly inside the requested window: a packet across either edge would carry sound from outside it.
+        startUs >= window.audioStartUs && endUs <= window.audioEndUs
     }
 }
 

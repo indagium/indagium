@@ -6857,7 +6857,9 @@ class AppState(
             val message = try {
                 val recorder = ScriptVideoCapture.start(configuration, file)
                 video = recorder
-                showLiveStreamVideo(LiveStreamVideo(recorder.file, configuration.container, writing = recorder::stillWriting))
+                showLiveStreamVideo(
+                    LiveStreamVideo(recorder.file, configuration.container, writing = recorder::writingNow, mayStillWrite = recorder::stillWriting),
+                )
                 // Provisional until the script reports its first frame (and until Stop writes the final values): a live snapshot
                 // cuts the growing video from the manifest.
                 writeManifest(file, update = true) {
@@ -6873,6 +6875,9 @@ class AppState(
                         checkVideoHealth(recorder, health)
                         // The session limit is for all of the capture's files together: the log, its receipts and the video. What the
                         // video wrote since the last look is how much it may write before the next: the capture stops before, not after.
+                        // Once the script exited: which processes still write the video (a helper that never writes it is no writer;
+                        // one nobody has found yet writes as far as is known). Before the growth: an encoder it left keeps its headroom.
+                        recorder.lookForWritersAfterExit()
                         val videoBytes = recorder.file.length()
                         val growth = recorder.pendingGrowth(lastVideoBytes, videoBytes, exitedAtLastLook)
                         lastVideoBytes = videoBytes

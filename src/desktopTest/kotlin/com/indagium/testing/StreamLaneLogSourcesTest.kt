@@ -712,6 +712,23 @@ class StreamLaneLogSourcesTest {
     }
 
     @Test
+    fun aCriRecordTheParserGaveUpOnInALaterStepIsThatStepsEvidenceNeverTheEarlierOnes() = runBlocking<Unit> {
+        // Step 1: stdout opens a record and writes nothing more. Step 2: stderr writes more records than the parser waits through.
+        val file = file().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P given.up.in.step.two \n") }
+        val marker = file.length()
+        file.appendText(buildString { repeat(MAX_CRI_REORDERED_RECORDS + 8) { append("2024-01-01T00:00:01.000000000Z stderr F e$it\n") } })
+        val source = text(file, cri, recording = true)
+
+        // Step 1 was judged while the record was open: its evidence never gains it later, an issue excerpt or a comparison included.
+        val stepOne = assertNotNull(readStepLogSlice(source, 0L, marker, 0L, 50)).rows
+        assertTrue(stepOne.none { "given.up.in.step.two" in it }, stepOne.toString())
+        assertTrue(storedLogRangeTail(source, 0L, marker, 4_096)?.contains("given.up.in.step.two") != true)
+        // It was settled in step 2: that step's.
+        val stepTwo = assertNotNull(readStepLogSlice(source, marker, file.length(), 0L, 50)).rows
+        assertTrue(stepTwo.any { "given.up.in.step.two" in it }, stepTwo.take(3).toString())
+    }
+
+    @Test
     fun aCriRecordTheParserGaveUpOnHoldsNothingBackThoughItsStreamWroteNothingSince() = runBlocking<Unit> {
         // stdout opens a record and writes nothing more; stderr writes more whole records than the parser waits through.
         val text = buildString {

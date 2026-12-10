@@ -30,7 +30,7 @@ private val LANE_TARGET_SCHEMA = ObjectArrayItemSchema(
         "configurationId" to "Script only: the id of a saved script capture configuration (list_test_targets, scripts).",
         "videoConfigurationId" to "Optional: the id of a saved video script (list_test_targets, videos) that gives the lane a live screen. Omit for none.",
         "controlConfigurationId" to "Optional: the id of a saved control script (list_test_targets, controls) that gives the lane touch, keys and text. " +
-            "Omit for none: the lane can then only read the log.",
+            "Omit for none: the lane then cannot act on the target; it reads the log, and the screen when it has a video script.",
     ),
 )
 

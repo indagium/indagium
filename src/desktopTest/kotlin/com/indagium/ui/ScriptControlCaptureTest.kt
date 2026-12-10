@@ -303,7 +303,9 @@ class ScriptControlCaptureTest {
             val read = kotlin.test.assertFailsWith<IllegalStateException> { control.readRawScreen(tabId) }
             assertEquals(STREAM_VIDEO_ENDED_MESSAGE, read.message)
             control.liveFrameReader = null
-            assertFalse(state.streamVideoMayStillChange(recording), "the log goes on, the video ended: a snapshot cuts it as final")
+            // The log goes on, the video ended: once the capture's monitor has looked that nothing writes the file any more (until
+            // then it may still be written), a snapshot cuts it as final.
+            rule.waitUntil(5_000) { !state.streamVideoMayStillChange(recording) }
             // A touch on the Video tile's frozen frame aims at what is gone: refused, the control script never runs it.
             assertFalse(state.streamControlTap(tabId, 5, 5))
             assertEquals(STREAM_VIDEO_ENDED_MESSAGE, state.liveStreamControl(tabId)?.lastError)

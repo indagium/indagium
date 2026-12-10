@@ -319,7 +319,9 @@ private fun streamLaneChecks(
         }
         if (catalog != null) errors += missingConfigurationProblems(label, target, catalog)
         if (target.controlConfigurationId == null) {
-            warnings += "$label has no control script: the agent can only read the log; AI steps that need input will fail."
+            // A video script is a screen to read, never a way to act on the target.
+            val reads = if (target.videoConfigurationId == null) "can only read the log" else "can read the screen and the log but give no input"
+            warnings += "$label has no control script: the agent $reads; AI steps that need input will fail."
         }
         if (target.controlConfigurationId == null && target.videoConfigurationId == null) {
             warnings += "$label has no screen (no control script and no video script): screen checks and golden screenshots cannot be judged."

@@ -612,7 +612,8 @@ clip. The run file keeps the target's id and name only.
   manual steps: `use_script_then_wait` (default — run the step's automation script when it has one, otherwise wait for a
   tester; a failing script leaves the step to the tester), `wait_for_tester` or `skip` (report them as skipped and go on).
   `openLaneTabs` (default `true`) opens a live
-  capture tab per lane; `false` records the same way without a tab (and without an in-app mirror). With a `capture`
+  capture tab per lane; `false` records an Android lane the same way without a tab (and without an in-app mirror). A
+  DLT or script lane (`target`) records in its capture tab, so it opens one either way. With a `capture`
   the lane's log is the capture itself and is always kept (`evidence.logcat` has no effect; `evidence.video`, when
   given, decides `capture.recordVideo` unless `capture` sets it). The approval dialog of an external client lists each lane's model and effort, the judge and
   what is recorded.
