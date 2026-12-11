@@ -59,6 +59,32 @@ class DltTcpCaptureReconnectTest {
     }
 
     @Test
+    fun aReceivedFrameIsUnpublishedUntilItsRowWasHandedOver() {
+        val publishedInCallback = CopyOnWriteArrayList<Boolean>()
+        server().use { server ->
+            val result = pool.submit<String?> {
+                capture.record("127.0.0.1", server.localPort, directory, CaptureSettings(), onStarted = {}, onRows = {
+                    publishedInCallback += capture.hasPublishedRowsThrough(System.currentTimeMillis())
+                    rows += it
+                })
+            }
+            server.accept().use { peer ->
+                assertTrue(capture.hasPublishedRowsThrough(System.currentTimeMillis()), "nothing was received yet")
+                val before = System.currentTimeMillis() - 1L
+                peer.getOutputStream().apply { write(dltTestFrame("first")); flush() }
+                awaitRows(1)
+                assertEquals(listOf(false), publishedInCallback.toList())
+                assertTrue(capture.hasPublishedRowsThrough(before))
+                val deadline = System.currentTimeMillis() + WAIT_MS
+                while (!capture.hasPublishedRowsThrough(System.currentTimeMillis()) && System.currentTimeMillis() < deadline) Thread.sleep(POLL_MS)
+                assertTrue(capture.hasPublishedRowsThrough(System.currentTimeMillis()))
+                capture.close()
+            }
+            assertNull(result.get(WAIT_MS, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test
     fun aDroppedConnectionIsRetriedInsideTheWindowAndBothHalvesLandInOneRecording() {
         server().use { server ->
             capture.allowReconnectUntil(System.currentTimeMillis() + WAIT_MS)

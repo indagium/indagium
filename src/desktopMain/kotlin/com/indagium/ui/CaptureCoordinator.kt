@@ -864,7 +864,7 @@ internal class CaptureService(
             val updated = recorder.updateSuccessfulExportCheckpoints(
                 sessionId = current.id,
                 logCheckpointMs = result.logCoveredEndMs,
-                videoCheckpointMs = result.videoCoveredEndMs,
+                videoCheckpointMs = result.videoCheckpointMs,
                 logCheckpointByteOffset = result.logCoveredEndByteOffset,
                 logCheckpointRowOrdinal = result.logCoveredEndRowOrdinal,
             )
@@ -1128,7 +1128,7 @@ internal class TabCaptureController(
         recorder.updateSuccessfulExportCheckpoints(
             sessionId = boundary.session.id,
             logCheckpointMs = result.logCoveredEndMs,
-            videoCheckpointMs = result.videoCoveredEndMs,
+            videoCheckpointMs = result.videoCheckpointMs,
             logCheckpointByteOffset = result.logCoveredEndByteOffset,
             logCheckpointRowOrdinal = result.logCoveredEndRowOrdinal,
         )

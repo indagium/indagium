@@ -68,7 +68,7 @@ internal class ScriptVideoCapture private constructor(
     val launchedAtEpochMs: Long,
     /** The process group the script leads (macOS and Linux): Stop stops all of it, found by no look or not. */
     private val group: ScriptProcessGroup? = null,
-    /** The Windows launcher holds an owned job until every script process exits. */
+    /** The Windows launcher holds an owned job until every script process exits, or after Stop until none writes the video any more. */
     private val windowsJob: Boolean = false,
 ) {
     private val diagnostics = ByteArrayOutputStream()
@@ -545,7 +545,7 @@ internal class ScriptVideoCapture private constructor(
             val (argv, group) = groupFile?.let { ScriptProcessGroup.wrap(command.argv, it) }
                 ?: (command.argv to null)
             val windowsJob = WindowsCaptureJob.supported
-            val builder = (if (windowsJob) WindowsCaptureJob.processBuilder(argv) else ProcessBuilder(argv))
+            val builder = (if (windowsJob) WindowsCaptureJob.processBuilder(argv, file) else ProcessBuilder(argv))
                 .directory(command.workingDirectory)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             sanitizeAppImageRuntimeForChild(builder.environment())

@@ -9,6 +9,7 @@ import com.indagium.capture.CaptureArchiveReader
 import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.parseMarkerHeader
 import com.indagium.dltTestFrame
 import com.indagium.model.AnnBlock
@@ -172,6 +173,66 @@ class StreamMarkIssueTest {
     }
 
     @Test
+    fun aMarkerInABusyScriptCaptureHoldsEveryRowUpToTheEndOfItsWindow() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "busy.sh").apply { writeText("i=0\nwhile :; do i=$((i+1)); echo \"line ${'$'}i\"; sleep 0.02; done\n") }
+        val state = appFor(directory, preMs = 0L, postMs = BUSY_POST_MS)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("busy", "Busy text", CaptureScript(script.path), "plain-text"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("busy"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData.orEmpty().isNotEmpty() }
+            assertTheMarkerHoldsItsWholeWindow(state, tabId)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aMarkerInABusyDltCaptureHoldsEveryRowUpToTheEndOfItsWindow() {
+        val state = appFor(files.newFolder(), preMs = 0L, postMs = BUSY_POST_MS)
+        val address = InetAddress.getByName("127.0.0.1")
+        try {
+            ServerSocket(0, 1, address).use { server ->
+                server.soTimeout = ACCEPT_WAIT_MS
+                val tabId = requireNotNull(state.startDltCaptureTab(address.hostAddress, server.localPort))
+                server.accept().use { peer ->
+                    val sender = kotlin.concurrent.thread(isDaemon = true) {
+                        runCatching { generateSequence(1) { it + 1 }.forEach { send(peer, "frame $it"); Thread.sleep(BUSY_FRAME_MS) } }
+                    }
+                    rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.logData.orEmpty().isNotEmpty() }
+                    assertTheMarkerHoldsItsWholeWindow(state, tabId)
+                    sender.interrupt()
+                }
+            }
+        } finally {
+            state.close()
+        }
+    }
+
+    /** Presses Mark issue three times and compares each LogRef with the rows the recording says were received in its window. */
+    private fun assertTheMarkerHoldsItsWholeWindow(state: AppState, tabId: String) {
+        val recording = File(requireNotNull(requireNotNull(state.tab(tabId)).sourcePath))
+        val presses = (1..3).map { count ->
+            state.markStreamIssue(tabId)
+            rule.waitUntil(RECORD_WAIT_MS) { blocksOf(state, tabId).count { it is AnnBlock.LogRef } == count }
+            blocksOf(state, tabId).filterIsInstance<AnnBlock.LogRef>().last().logIds
+        }
+        state.stopStreamCaptureTab(tabId)
+        rule.waitUntil(STOP_WAIT_MS) { state.manualCaptureTabId == null }
+        val manifest = requireNotNull(StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording)))
+        val time = streamRowEpochMs(
+            requireNotNull(state.pinnedLogFormatProfile(tabId)), streamLineTiming(recording, manifest, allowPartialTail = false), System.currentTimeMillis(),
+        )
+        val markers = blocksOf(state, tabId).filterIsInstance<AnnBlock.Note>().map { requireNotNull(parseMarkerHeader(it.text)) }.sortedBy { it.elapsedMs }
+        markers.zip(presses).forEach { (marker, held) ->
+            val pressedAt = manifest.startedEpochMs + marker.elapsedMs
+            val expected = requireNotNull(state.tab(tabId)).logData.filter { row -> time(row)?.let { it in pressedAt..pressedAt + BUSY_POST_MS } == true }
+            assertEquals(expected.map { it.id }, held)
+        }
+    }
+
+    @Test
     fun theStripMarksAnIssueAndOffersUndoOnlyWhileItIsUndoable() {
         withMarkedDltCapture(stop = false, press = false) { state, tabId ->
             rule.setContent { state.tab(tabId)?.let { StreamCaptureStrip(state, it, {}) } }
@@ -296,6 +357,8 @@ class StreamMarkIssueTest {
 
     private companion object {
         const val SETTLE_MS = 200L
+        const val BUSY_POST_MS = 600L
+        const val BUSY_FRAME_MS = 10L
 
         /** The row id of the "inside" frame: the fourth row of the tab. */
         const val WINDOW_LAST_ROW = 4

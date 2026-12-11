@@ -18,11 +18,12 @@ internal data class StreamMarkerContext(
 
 /**
  * A "Mark issue" press in a DLT or script capture: the same Note, header, LogRef and Undo a Logcat press writes
- * ([CaptureMarkerWriter]), with no screenshot (it needs adb) and the window found by the rows' receive times instead of a Logcat
- * block index. The rows are the tab's own, so the LogRef needs no copy of them.
+ * ([CaptureMarkerWriter]), with no screenshot of its own (a test lane adds its step's, see [attachScreenshot]) and the window
+ * found by the rows' receive times instead of a Logcat block index. The rows are the tab's own, so the LogRef needs no copy of them.
  *
  * [rowTime] is asked again at each step, so it can re-read a receipt file that is still growing. [captureEnded] is null while the
- * capture still runs, else the host time it ended at. [clock] is the host time source (epoch ms).
+ * capture still runs, else the host time it ended at. [awaitRows] returns once [rowsNow] holds every row received by the given host time
+ * (rows reach the tab a little after they are received). [clock] is the host time source (epoch ms).
  */
 internal class StreamMarkerWriter(
     private val target: MarkerNotesTarget,
@@ -31,6 +32,7 @@ internal class StreamMarkerWriter(
     private val captureEnded: () -> Long?,
     private val status: MarkerStatusSink = MarkerStatusSink { },
     private val undo: MarkerUndoSink? = null,
+    private val awaitRows: suspend (Long) -> Unit = { },
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     /**
@@ -71,16 +73,18 @@ internal class StreamMarkerWriter(
     }
 
     /**
-     * Step 2: waits out `markerPostMs`, takes the rows of the full window [t - markerPreMs, t + markerPostMs] (clipped to when the
-     * capture ended, which the status line then reports) and appends their LogRef under the Note. The Note's header is re-stamped
-     * with the window that was actually collected: the durable record the archive import rebuilds from. Stops quietly when the
-     * notes are gone or the Note was deleted meanwhile, and adds nothing when no row falls in the window. The LogRef goes under [afterId]
-     * (the Note itself, or the screenshot [attachScreenshot] put under it).
+     * Step 2: waits out `markerPostMs` and for the rows received by then to arrive, takes the rows of the full window
+     * [t - markerPreMs, t + markerPostMs] (clipped to when the capture ended, which the status line then reports) and appends
+     * their LogRef under the Note. The Note's header is re-stamped with the window that was actually collected: the durable
+     * record the archive import rebuilds from. Stops quietly when the notes are gone or the Note was deleted meanwhile, and
+     * adds nothing when no row falls in the window. The LogRef goes under [afterId] (the Note itself, or the screenshot
+     * [attachScreenshot] put under it).
      */
     suspend fun finishWindow(context: StreamMarkerContext, afterId: String = context.noteId) {
         val settings = context.settings
         delay(settings.markerPostMs)
         val requestedEnd = context.pressEpochMs + settings.markerPostMs
+        awaitRows(requestedEnd)
         // While the capture still runs the whole requested window has elapsed, whatever the host clock says to the millisecond.
         val end = minOf(requestedEnd, captureEnded() ?: requestedEnd)
         if (end < requestedEnd) status.report(markerShortfallStatus(end - context.pressEpochMs, settings.markerPostMs))

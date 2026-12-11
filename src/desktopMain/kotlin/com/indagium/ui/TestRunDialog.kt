@@ -346,7 +346,7 @@ private fun LanesRow(
         ReorderRowCard(row, enabled = true, onRemove = if (lanes.size > 1) ({ onModel(model.removeLane(draft.id)) }) else null) {
             LaneRow(
                 draft, choices, profiles, catalog, targets, streamTargets,
-                { updated -> onModel(model.updateLane(draft.id) { updated }.copy(staleTargets = model.staleTargets - draft.id)) },
+                { updated -> onModel(model.updateLane(draft.id) { updated }) },
                 Modifier.weight(1f),
             )
         }

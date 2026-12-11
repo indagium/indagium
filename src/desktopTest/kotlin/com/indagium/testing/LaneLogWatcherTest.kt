@@ -2,16 +2,21 @@ package com.indagium.testing
 
 import com.indagium.dltStorageHeader
 import com.indagium.dltTestFrame
+import com.indagium.model.LogEntry
 import com.indagium.model.LogFieldRole
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
+import com.indagium.model.LogLevel
 import com.indagium.model.ProfileTimestampKind
 import com.indagium.testing.device.ANDROID_LANE_CAPABILITIES
 import com.indagium.testing.device.DltLaneLogSource
 import com.indagium.testing.device.LaneCapability
 import com.indagium.testing.device.LaneCapabilityMissing
+import com.indagium.testing.device.LaneLogSource
 import com.indagium.testing.device.LaneLogWatcher
 import com.indagium.testing.device.LogAbsentResult
+import com.indagium.testing.device.LogChunk
+import com.indagium.testing.device.LogRow
 import com.indagium.testing.device.LogWaitResult
 import com.indagium.testing.device.PendingDltLaneLogSource
 import com.indagium.testing.device.TextProfileLaneLogSource
@@ -25,6 +30,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import java.io.File
@@ -83,6 +89,56 @@ class LaneLogWatcherTest {
         assertEquals("crash in router", found.entry.msg)
         // The same text under another tag is not a match.
         assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("crash", "PLAY", 0L, 200))
+    }
+
+    /** A log that never goes quiet: 10-byte rows "row n", always with more to read than was ever asked for. Row [matchAt] / 10 says "boom". */
+    private class EndlessSource(private val saysWhereRecordsStart: Boolean) : LaneLogSource {
+        @Volatile var matchAt = -1L
+
+        @Volatile private var size = 1_000L
+        override val isAvailable = true
+
+        override fun length(): Long = size
+
+        override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk {
+            val rows = (0 until 100).map { index ->
+                val start = fromOffset + index * 10L
+                LogRow(
+                    LogEntry(firstEntryId + index, "", LogLevel.I, "T", if (start == matchAt) "boom" else "row ${start / 10}"), start + 10,
+                    recordStartOffset = if (saysWhereRecordsStart) start else -1L,
+                )
+            }
+            size = maxOf(size, fromOffset + 1_000L) + 500L
+            return LogChunk(rows, fromOffset + 1_000L)
+        }
+    }
+
+    @Test
+    fun aCheckOnALogThatNeverGoesQuietEndsAtItsDeadline() = runBlocking<Unit> {
+        for (starts in listOf(true, false)) {
+            val source = EndlessSource(starts)
+            var deadlineSize = 0L
+            val watcher = LaneLogWatcher(source, { true }) {
+                // The first row past the deadline matches: it decides nothing, and the next read still finds it.
+                source.length().also { size -> deadlineSize = size; source.matchAt = size }
+            }
+            val absent = assertIs<LogAbsentResult.Absent>(withTimeout(10_000) { watcher.ensureAbsent("boom", null, 0L, 100) })
+            assertEquals(deadlineSize, absent.endOffset)
+            val timedOut = assertIs<LogWaitResult.TimedOut>(withTimeout(10_000) { watcher.waitFor("boom", null, absent.endOffset + 10, 100) })
+            assertEquals(deadlineSize, timedOut.endOffset)
+            assertEquals("boom", watcher.readSince(timedOut.endOffset, 1, null, null).rows.single().msg)
+        }
+    }
+
+    @Test
+    fun theLastRowWrittenBeforeTheDeadlineOfABusyLogStillDecides() = runBlocking<Unit> {
+        for (starts in listOf(true, false)) {
+            val source = EndlessSource(starts)
+            val watcher = LaneLogWatcher(source, { true }) { source.length().also { source.matchAt = it - 10 } }
+            assertIs<LogAbsentResult.Found>(withTimeout(10_000) { watcher.ensureAbsent("boom", null, 0L, 100) })
+            val matched = assertIs<LogWaitResult.Matched>(withTimeout(10_000) { watcher.waitFor("boom", null, source.matchAt + 10, 100) })
+            assertEquals(source.matchAt + 10, matched.endOffset)
+        }
     }
 
     // A multi-line regex profile: its last record may still grow, so a read holds it back while the capture records.

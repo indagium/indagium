@@ -369,8 +369,13 @@ internal const val MARKER_DEFAULT_LABEL = "Issue detected here"
 private const val MARKER_LABEL_MAX_CHARS = 120
 private const val MARKER_NOTE_MAX_CHARS = 2_000
 
-// mark_device_issue's result for a DLT or script capture, which has no device to take a screenshot of.
-private const val STREAM_NO_SCREENSHOT_WARNING = "DLT and script captures have no device screenshot."
+// mark_device_issue's result for a DLT or script capture: its press takes no screenshot (a test lane's marker attaches its step's, and
+// capture_device_screenshot reads the screen through a control script).
+private const val STREAM_NO_SCREENSHOT_WARNING = "A marker in a DLT or script capture gets no screenshot."
+
+// How long "Mark issue" in a DLT or script capture waits for the rows its window received to reach the tab, and how often it looks.
+private const val STREAM_ROWS_WAIT_MS = 10_000L
+private const val STREAM_ROWS_POLL_MS = 50L
 
 // startCaptureForAi's recordVideo/includeEarlierDeviceLogs per-launch overrides (see
 // startCaptureTab's settingsOverride parameter): named only to keep that parameter's declaration
@@ -4117,7 +4122,7 @@ class AppState(
         action = {
             val boundedLabel = label?.trim()?.takeIf(String::isNotBlank)?.take(MARKER_LABEL_MAX_CHARS) ?: MARKER_DEFAULT_LABEL
             val boundedNote = note?.trim()?.takeIf(String::isNotBlank)?.take(MARKER_NOTE_MAX_CHARS)
-            // A DLT or script capture being recorded gets the same marker without a screenshot (it has no device).
+            // A DLT or script capture being recorded gets the same marker without a screenshot.
             if (isStreamCaptureActive(tabId)) return@launchDeviceAiOperation markStreamIssueForAi(tabId, boundedLabel, boundedNote)
             val controller = captureControllerFor(tabId) ?: error("The bound capture tab is no longer live")
             val writer = markerWriterFor(tabId, controller)
@@ -4399,7 +4404,7 @@ class AppState(
         val updated = persistImportedCaptureSnapshotCursors(
             refreshed,
             result.logCoveredEndMs,
-            result.videoCoveredEndMs,
+            result.videoCheckpointMs,
             result.logCoveredEndByteOffset,
             result.logCoveredEndRowOrdinal,
         )
@@ -5049,6 +5054,28 @@ class AppState(
 
     /** True while [tabId] is the DLT or script capture being recorded. */
     internal fun isStreamCaptureActive(tabId: String): Boolean = synchronized(stateLock) { activeStreamCapture?.tabId == tabId }
+
+    /**
+     * Waits until [tabId] shows every row its DLT or script capture received by [epochMs] (a time already past): rows reach the tab a poll
+     * or a batch after they were received. At most [STREAM_ROWS_WAIT_MS], for a log that arrives faster than it can be read. Returns at once
+     * for a capture that is over, and while one records whose rows load only at its end.
+     */
+    internal suspend fun awaitStreamRows(tabId: String, epochMs: Long) {
+        val capture = synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId } } ?: return
+        // Lines are on disk before their receipt time is taken, so all of them are within this length.
+        val receivedBytes = capture.recording?.length() ?: 0L
+        withTimeoutOrNull(STREAM_ROWS_WAIT_MS) {
+            while (!showsStreamRows(capture, epochMs, receivedBytes)) delay(STREAM_ROWS_POLL_MS)
+        }
+    }
+
+    private fun showsStreamRows(capture: ActiveStreamCapture, epochMs: Long, receivedBytes: Long): Boolean = when {
+        capture.ended.isCompleted || tab(capture.tabId) == null -> true
+        capture.plan.output == StreamCaptureOutput.DECODED -> capture.plan.rowsPublishedThrough(epochMs)
+        // Ready: its tail has been started.
+        capture.plan.output == StreamCaptureOutput.LIVE_TEXT -> capture.ready.isCompleted && tailCoordinator.hasDelivered(capture.tabId, receivedBytes)
+        else -> !capture.stoppedRecording.isCompleted
+    }
 
     /** The press writer for [tabId]'s Notes, bound to the live recorder boundary, the strip's status line and (when [undoable]) the Undo affordance. */
     internal fun markerWriterFor(tabId: String, controller: TabCaptureController, undoable: Boolean = true): CaptureMarkerWriter =
@@ -6466,7 +6493,7 @@ class AppState(
             sourceId = "dlt", title = title, kind = StreamCaptureKind.DLT_TCP, endpoint = "$host:$port",
             profile = builtinProfileFor(LogFormat.DLT), output = StreamCaptureOutput.DECODED,
             reset = dltResetAction(host, port, saved.dltResetScript), stop = receiver::close,
-            isStopping = { receiver.isStopping }, limits = limits, flush = receiver::flush,
+            isStopping = { receiver.isStopping }, limits = limits, flush = receiver::flush, rowsPublishedThrough = receiver::hasPublishedRowsThrough,
             // Only a test lane can ask for a reconnect (around its reset_target); a manual capture never opens the window.
             reconnect = if (laneReconnect) receiver::allowReconnectUntil else null,
             statusSink = statusSink, otherStorageBytes = otherBytes,
@@ -6615,6 +6642,8 @@ class AppState(
         val limits: CaptureSettings,
         /** Pushes what the receiver still buffers to the recording file (a test lane reads the file); a no-op where nothing is buffered. */
         val flush: () -> Unit = {},
+        /** Whether every row received by the given epoch ms has been handed to the tab (a receiver that batches them); true where nothing is batched. */
+        val rowsPublishedThrough: (Long) -> Boolean = { true },
         /** Opens (until the given epoch ms) or closes the window in which a dropped connection is retried; null: the transport never reconnects. */
         val reconnect: ((Long) -> Unit)? = null,
         /** Where the transport reports a status of its own (null: back to the resting one); [StreamCaptureRun] sets it before recording. */
@@ -16368,7 +16397,7 @@ class AppState(
         val link = streamArchiveVideoLink(streamTab, imported)
         val video = link?.let { streamArchiveVideoAttachment(file, imported, it) }
         streamTab = streamTab.copy(attachedVideo = video, scriptLogReceiptTiming = link?.receiptTiming)
-        // No marker re-anchoring yet (stream archives carry no markers); the call still detaches unverified citation sources.
+        // Re-anchors the archive's markers (its Mark issue presses) onto these rows and detaches unverified citation sources.
         val importedNotes = imported.notes?.let { notes ->
             com.indagium.capture.repointPortableVideoFrames(
                 com.indagium.capture.reanchorImportedCaptureNotes(notes, descriptor.markers, rows),

@@ -39,6 +39,7 @@ import com.indagium.ui.allowedToolLabel
 import com.indagium.ui.deviceChoices
 import com.indagium.ui.targetChoices
 import com.indagium.ui.toConfig
+import com.indagium.ui.withDefaultDevices
 import com.indagium.ui.withRunConfig
 import com.indagium.ui.withTarget
 import kotlin.test.Test
@@ -138,6 +139,27 @@ class StreamRunSurfacesTest {
         )
         val choseNone = partial.updateLane(partial.firstLaneId) { it.copy(stream = it.stream?.copy(videoConfigurationId = null)) }
         assertEquals(null, choseNone.toConfig(all).getOrThrow().lanes.first().target.let { it as LaneTarget.Stream }.videoConfigurationId)
+    }
+
+    @Test
+    fun aRerunsDeletedTargetIsNeverReplacedByAPhoneWhenOnlyTheLanesAiChanges() {
+        val script = catalog.scriptTarget("script-1", null, null)!!
+        val config = RunConfig("suite-1", null, listOf(LaneConfig(kind = LaneKind.AGENT_PROFILE, profileId = "p1", target = script)))
+        val gone = StreamTargetCatalog(null, emptyList(), emptyList(), emptyList())
+        val lost = RunDialogModel("suite-1", setOf("case-1"), agent, null).withRunConfig(config, listOf(agent), gone)
+        val phones = deviceChoices(listOf(CaptureDevice("SER-A", "device")), null)
+
+        // The lane row sends a changed profile, model or effort through the same call as a changed target.
+        val edited = lost.updateLane(lost.firstLaneId) { it.copy(reasoningEffort = "high") }
+            .updateLane(lost.firstLaneId) { it.copy(model = "another", choice = LaneChoice("p2", "Other")) }
+            .withDefaultDevices(phones)
+        assertNull(edited.deviceSerial)
+        assertEquals("The target 'Bench rig' no longer exists; choose another.", edited.toConfig(all).exceptionOrNull()?.message)
+
+        // Choosing a target settles it: clearing that one later is an ordinary empty lane.
+        val chosen = edited.updateLane(edited.firstLaneId) { it.withTarget(targetChoices(phones, gone).first()) }
+        assertEquals(LaneTarget.AndroidDevice("SER-A"), chosen.toConfig(all).getOrThrow().lanes.single().target)
+        assertTrue(chosen.staleTargets.isEmpty())
     }
 
     @Test

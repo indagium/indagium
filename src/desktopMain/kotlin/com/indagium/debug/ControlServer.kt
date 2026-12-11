@@ -694,7 +694,7 @@ ranges use startElapsedMs and endElapsedMs in capture-relative milliseconds. Sto
 ranges, with last_minutes and since_last_save ending at the current video playhead. get_device_capture_status reports the capture's markers, elapsed time,
 and last snapshot path without touching the device.
 stop_device_capture, mark_device_issue and export_capture_snapshot also work for a tab that is a DLT or script capture
-(a recording with no Android device behind it): there is no device screenshot, and tabId is that capture's tab.
+(a recording with no Android device behind it): its markers get no screenshot, and tabId is that capture's tab.
 While such a capture is live and was started with a control script, get_device_screen, device_tap, device_swipe,
 device_key, device_text and capture_device_screenshot work for it too: they go through that script, device_key accepts
 only the keys get_device_capture_status lists under control.keys, and a screen taken from the capture's live video is

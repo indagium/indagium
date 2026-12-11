@@ -137,6 +137,11 @@ class FileTailer(
     @Volatile
     private var knownLength: Long = 0L
 
+    /** Every complete line in the file's first [deliveredLength] bytes has gone through [onNewLines]: unlike [currentOffset], moved only after it returned. */
+    @Volatile
+    var deliveredLength: Long = 0L
+        private set
+
     // True while [offset] sits right after a `\r` whose line has been (or is being) ended: a `\n` that is the next byte then belongs
     // to that `\r\n` and is skipped, not read as an empty line. Set when a tail starts after a `\r` (a file cut between the two
     // bytes of a CRLF) and when a read ends at a CR.
@@ -205,6 +210,8 @@ class FileTailer(
                             offset = result.newOffset
                             onNewLines(result.lines)
                         }
+                        // Caught up: what is left, if anything, is a line without its end.
+                        deliveredLength = if (result.moreAvailable) offset else knownLength
                     } while (isActive && result.moreAvailable)
                 }
             } finally {

@@ -9,6 +9,7 @@ internal object WindowsCaptureJob {
     val supported: Boolean get() = File.separatorChar == '\\'
     private const val RESOURCE = "/native/windows/indagium_capture_job.exe"
     private const val COMMAND_VARIABLE = "INDAGIUM_CAPTURE_JOB_COMMAND"
+    private const val OUTPUT_VARIABLE = "INDAGIUM_CAPTURE_JOB_OUTPUT"
 
     private val launcher by lazy {
         val resource = WindowsCaptureJob::class.java.getResourceAsStream(RESOURCE)
@@ -29,10 +30,12 @@ internal object WindowsCaptureJob {
         }
     }
 
-    fun processBuilder(argv: List<String>): ProcessBuilder = ProcessBuilder(launcher.absolutePath).apply {
+    /** The launcher for the script [argv] that writes the video [output]: at Stop it waits only for processes that still write it. */
+    fun processBuilder(argv: List<String>, output: File): ProcessBuilder = ProcessBuilder(launcher.absolutePath).apply {
         // The environment preserves quotes and Unicode across Java's launch of the helper.
-        // The helper consumes and removes this entry before launching the actual script.
+        // The helper consumes and removes these entries before launching the actual script.
         environment()[COMMAND_VARIABLE] = argv.joinToString(" ", transform = ::quoteWindowsCaptureArgument)
+        environment()[OUTPUT_VARIABLE] = output.absolutePath
     }
 }
 

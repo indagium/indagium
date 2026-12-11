@@ -508,20 +508,83 @@ class FfmpegCaptureVideoExporterTest {
     fun aWindowAfterAStoppedVideoEndedGetsNoEarlierFootage() {
         // A stopped recording whose last frame starts at 1 900 and ends at 2 000; the window is from 5 000 to 6 000.
         val source = variableFrameRateCapture(lastBeforeGapMs = 1_900, nextAfterGapMs = Long.MIN_VALUE)
-        for (covering in listOf(true, false)) {
-            val destination = tempFile("after-end", ".mkv")
-            val exporter = FfmpegCaptureVideoExporter()
-            assertFailsWith<IOException>("covering=$covering") {
-                if (covering) {
-                    exporter.exportCovering(source, destination, 5_000, 6_000, final = true)
-                } else {
-                    exporter.exportFinal(source, destination, 5_000, 6_000)
-                }
-            }
+        assertFailsWith<IOException> {
+            FfmpegCaptureVideoExporter().exportCovering(source, tempFile("after-end", ".mkv"), 5_000, 6_000, final = true)
         }
         // While it still records, the frame written last is still on screen in that window.
         val live = FfmpegCaptureVideoExporter().exportCovering(source, tempFile("after-end-live", ".mkv"), 5_000, 6_000, final = false)
         assertTrue(live.coveredEndMs >= 6_000, live.toString())
+    }
+
+    @Test
+    fun anOrdinaryCutOfAScreenThatStoppedChangingBeforeItHoldsTheLastPicture() {
+        // Frames every 100 ms up to 1 900, whose nominal end is 2 000; then nothing, or the next change at 3 900.
+        for (nextChangeMs in listOf(Long.MIN_VALUE, 3_900L)) for (live in listOf(false, true)) {
+            val source = variableFrameRateCapture(lastBeforeGapMs = 1_900, nextAfterGapMs = nextChangeMs)
+            val destination = tempFile("held", ".mkv")
+            val exporter = FfmpegCaptureVideoExporter()
+            val case = "next=$nextChangeMs live=$live"
+
+            val clip = if (live) exporter.export(source, destination, 2_500, 3_500) else exporter.exportFinal(source, destination, 2_500, 3_500)
+
+            assertEquals(1_900L, clip.actualStartMs, "$case: starts with the picture on screen at 2 500")
+            assertEquals(3_500L, clip.coveredEndMs, "$case: holds it to the requested end, never past it")
+            // The video a live recording may still be writing is not claimed: the next Since-last-save goes on from its last frame.
+            assertEquals(if (live) 2_000L else 3_500L, clip.framesEndMs, case)
+            val (frames, lastMs) = decodedFrames(destination)
+            assertTrue(frames in 1..3, "$case: only the held picture, got $frames frames")
+            assertTrue(lastMs + 100 >= clip.durationMs, "$case: the clip shows it to its end, last frame at $lastMs ms")
+            assertEquals(2_000L, exporter.coverageEndMs(source, 2_500, 3_500), "$case: the coverage probe still says where the frames end")
+        }
+    }
+
+    @Test
+    fun anOrdinaryCutInsideTheFirstPictureOfAStaticRecordingHoldsIt() {
+        // Only the keyframe at 0, on screen for 5 s: the recording started on a screen that did not change.
+        val source = longLastFrameCapture(lastFrameMs = 0, lastFrameDurationMs = 5_000)
+        for (live in listOf(false, true)) {
+            val destination = tempFile("held-first", ".mkv")
+            val exporter = FfmpegCaptureVideoExporter()
+
+            val clip = if (live) exporter.export(source, destination, 1_000, 2_000) else exporter.exportFinal(source, destination, 1_000, 2_000)
+
+            assertEquals(0L, clip.actualStartMs, "live=$live: starts with the picture on screen at 1 000")
+            assertEquals(2_000L, clip.coveredEndMs, "live=$live: holds it to the requested end, never past it")
+            // The picture's own length reaches past the window, so even a live recording has proved it.
+            assertEquals(2_000L, clip.framesEndMs, "live=$live")
+            assertTrue(decodedFrames(destination).first >= 1, "live=$live: the held picture is in the clip")
+            // Its own packet lasts 5 s: the clip writes it with the length it reports, not past it.
+            val lengthMs = FFmpegFrameGrabber(destination).use { grabber ->
+                grabber.start()
+                grabber.lengthInTime / 1_000
+            }
+            assertTrue(lengthMs in clip.durationMs - 100..clip.durationMs + 100, "live=$live: clip lasts $lengthMs ms, reports $clip")
+        }
+    }
+
+    @Test
+    fun anOrdinaryCutOfAStaticScreenKeepsTheSoundOfItsWindow() {
+        // The picture stops changing at 1 900; the sound goes on to 4 000.
+        val source = syntheticCapture(
+            gopSize = TEST_FRAME_COUNT, sparseKeyframes = true, sampleRate = COVERING_AUDIO_SAMPLE_RATE, lastVideoFrameMs = 1_900,
+        )
+        val destination = tempFile("held-sound", ".mkv")
+
+        val clip = FfmpegCaptureVideoExporter().exportFinal(source, destination, 2_500, 3_500)
+
+        assertEquals(3_500L, clip.coveredEndMs)
+        FFmpegFrameGrabber(destination).use { grabber ->
+            grabber.start()
+            val heard = generateSequence { grabber.grabSamples() }.map { it.timestamp / 1_000 + clip.actualStartMs }.toList()
+            assertTrue(heard.isNotEmpty() && heard.first() >= 2_500 && heard.last() <= 3_500, "only the window's sound: $heard")
+        }
+    }
+
+    /** How many pictures [file] decodes to and the last one's time in ms. */
+    private fun decodedFrames(file: File): Pair<Int, Long> = FFmpegFrameGrabber(file).use { grabber ->
+        grabber.start()
+        val times = generateSequence { grabber.grabImage() }.map { it.timestamp / 1_000 }.toList()
+        times.size to (times.maxOrNull() ?: -1L)
     }
 
     /** [syntheticCapture]'s sparse-keyframe frames up to [lastBeforeGapMs] and the one at [nextAfterGapMs], with their nominal durations. */
@@ -694,6 +757,8 @@ class FfmpegCaptureVideoExporterTest {
         sampleRate: Int = TEST_SAMPLE_RATE,
         // B-frames between the reference frames: a frame shown before a reference frame decoded ahead of it.
         bFrames: Int = 0,
+        // No picture after this time while the sound goes on: a screen that stopped changing.
+        lastVideoFrameMs: Long = Long.MAX_VALUE,
     ): File {
         val output = tempFile("synthetic-capture", ".mkv")
         val width = 64
@@ -732,7 +797,7 @@ class FfmpegCaptureVideoExporterTest {
                     }
                 }
                 pixels.flip()
-                recorder.recordImage(width, height, 8, 3, width * 3, AV_PIX_FMT_BGR24, pixels)
+                if (frameIndex * 100L <= lastVideoFrameMs) recorder.recordImage(width, height, 8, 3, width * 3, AV_PIX_FMT_BGR24, pixels)
                 if (withAudio) {
                     val samplesPerFrame = sampleRate / TEST_FRAME_RATE.toInt()
                     val samples = ShortArray(samplesPerFrame) { sampleIndex ->

@@ -267,6 +267,18 @@ internal class TailCoordinator(private val appState: AppState, private val scope
         appState.autosaveNow()
     }
 
+    /**
+     * Whether [tabId] shows every complete line of its file's first [length] bytes, or never will: a tab that is not tailed (any more), or
+     * paused, gets no further rows. Takes the ownership lock, so never call it while holding stateLock.
+     */
+    fun hasDelivered(tabId: String, length: Long): Boolean = synchronized(ownership) {
+        val tail = activeTails[tabId]
+        when {
+            tail != null -> tail.job.isCompleted || tail.tailer.deliveredLength >= length
+            else -> !pausing.containsKey(tabId) && tabId !in stopping
+        }
+    }
+
     /** Whether [tabId]'s tailing is currently paused by [pauseTailing] (and can be resumed). */
     fun isPaused(tabId: String): Boolean = pausedTails.containsKey(tabId)
 

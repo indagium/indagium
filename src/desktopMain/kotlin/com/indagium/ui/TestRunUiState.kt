@@ -172,7 +172,15 @@ internal data class RunDialogModel(
 
     fun moveLane(id: String, toIndex: Int): RunDialogModel = withLanes(allLanes().moveById(id, toIndex) { it.id })
 
-    fun updateLane(id: String, transform: (LaneDraft) -> LaneDraft): RunDialogModel = withLanes(allLanes().map { if (it.id == id) transform(it) else it })
+    /**
+     * Changes one lane row. A row whose re-run target is gone ([staleTargets]) keeps that mark until it has a target again: changing only
+     * its profile, model or effort must not let [withDefaultDevices] put a phone in the target's place.
+     */
+    fun updateLane(id: String, transform: (LaneDraft) -> LaneDraft): RunDialogModel {
+        val lanes = allLanes().map { if (it.id == id) transform(it) else it }
+        val hasTarget = lanes.any { it.id == id && it.target() != null }
+        return withLanes(lanes).let { if (hasTarget) it.copy(staleTargets = staleTargets - id) else it }
+    }
 
     /**
      * Sentences about lanes sharing a device or target, more devices than run at once, and stream lanes running one at a time, for the

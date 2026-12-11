@@ -1410,6 +1410,27 @@ class CaptureArchiveTest {
         assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
     }
 
+    @Test
+    fun aHeldPictureIsInTheArchivesVideoButDoesNotMoveTheVideoCursorPastTheLastFrame() {
+        val root = createTempDirectory("capture-archive-held-picture").toFile()
+        // The clip holds the picture of 1 000 ms to the end; the recording is still being written.
+        val held = CaptureVideoExporter { _, destination, _, end ->
+            destination.writeText("video")
+            CaptureVideoClip(actualStartMs = 900, coveredEndMs = end, durationMs = end - 900, framesEndMs = 1_000)
+        }
+        val base = session(root, recordVideo = true).copy(videoStartElapsedMs = 0)
+        writeCaptureInput(base, listOf(RawRow("01-01 10:00:03.000  1  1 I Tag: a\n", 3_000, 1)))
+        base.videoFile.parentFile.mkdirs()
+        base.videoFile.writeBytes(byteArrayOf(1))
+        val destination = File(root, "held.zip")
+
+        val result = CaptureArchiveExporter(held).export(base, CaptureExportRequest(destination, CaptureRange.ALL, cutoffElapsedMs = 4_000))
+
+        assertEquals(1_000, result.videoCheckpointMs, "the next Since-last-save reads the video from its last known frame")
+        assertEquals(4_000, result.videoCoveredEndMs, "the strip reports the video the archive holds, held picture included")
+        assertEquals(4_000L, CaptureArchiveReader.open(destination, File(root, "cache")).descriptor.videoEndMs)
+    }
+
     // Regression test for the "video checkpoint split" fix: before it, Since-last-save always
     // started the video range from the same cursor as the log range. That either re-remuxed the
     // whole recording from its first keyframe on every save (when the cursor was never advanced

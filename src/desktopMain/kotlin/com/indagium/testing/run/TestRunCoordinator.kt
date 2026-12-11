@@ -245,7 +245,7 @@ internal class TestRunCoordinator(
         }
         val suite = validation.suite
         if (problems.isEmpty() && suite != null) {
-            // The device probe is Android-only (adb); stream lanes are not runnable yet and are refused by validation above.
+            // The device probe is Android-only (adb); a DLT or script lane's target was checked against the stream target catalogue above.
             for (serial in config.lanes.mapNotNull { (it.target as? LaneTarget.AndroidDevice)?.serial }.distinct()) {
                 deps.deviceProblem(serial)?.let { problems += it }
             }

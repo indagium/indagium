@@ -133,6 +133,25 @@ class StreamMarkerWriterTest {
     }
 
     @Test
+    fun rowsThatReachTheTabAfterTheWindowEndedStillBelongToIt() = runTest {
+        val target = Target()
+        val shown = rows(10).toMutableList()
+        val waitedFor = mutableListOf<Long>()
+        val writer = StreamMarkerWriter(
+            target = target, rowsNow = { shown.toList() }, rowTime = { ::timeOfRow }, captureEnded = { null }, clock = { PRESS_MS },
+            // Row 11 was received inside the window and is shown only now; row 12 came after it.
+            awaitRows = { through -> waitedFor += through; shown += rows(12).drop(10) },
+        )
+        val context = writer.begin("Issue detected here", null, manifest, CaptureSettings(markerPreMs = 0L, markerPostMs = 1_500L))
+
+        writer.finishWindow(context)
+
+        assertEquals(listOf(PRESS_MS + 1_500L), waitedFor)
+        assertEquals(listOf(10, 11), target.blocks().filterIsInstance<AnnBlock.LogRef>().single().logIds)
+        assertEquals(11, noteHeader(target, context.noteId).lastOrdinal)
+    }
+
+    @Test
     fun aWindowWithNoRowsLeavesTheNoteAloneWithoutARange() = runTest {
         val target = Target()
         val writer = writer(target, emptyList())

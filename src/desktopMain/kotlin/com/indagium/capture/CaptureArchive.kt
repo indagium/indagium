@@ -1245,13 +1245,16 @@ class CaptureArchiveExporter(
                 checkNotInterrupted()
                 if (request.overwriteExisting) publishReplacing(archiveTemp, destination) else publishWithoutOverwrite(archiveTemp, destination)
                 published = true
+                // The descriptor's video times sit on the archive's absolute time base (they include the
+                // source session's timelineBaseElapsedMs), but the result feeds the source session's
+                // local Since-last-save cursors, like logCoveredEndMs: report them session-local.
+                val videoCoveredEndMs = descriptor.videoEndMs?.let { Math.subtractExact(it, sourceMetadata.timelineBaseElapsedMs) }
+                // A held picture (see CaptureVideoClip.framesEndMs) is no proof of video: the cursor stays where the frames end.
+                val heldMs = effectiveClip?.let { clip -> clip.coveredEndMs - clip.framesEndMs } ?: 0L
                 return CaptureExportResult(
                     file = destination,
                     logCoveredEndMs = staged.lastElapsedMs ?: selectedEndMs,
-                    // The descriptor's video times sit on the archive's absolute time base (they include the
-                    // source session's timelineBaseElapsedMs), but the result feeds the source session's
-                    // local Since-last-save cursors, like logCoveredEndMs: report them session-local.
-                    videoCoveredEndMs = descriptor.videoEndMs?.let { Math.subtractExact(it, sourceMetadata.timelineBaseElapsedMs) },
+                    videoCoveredEndMs = videoCoveredEndMs,
                     videoActualStartMs = descriptor.videoStartMs?.let { Math.subtractExact(it, sourceMetadata.timelineBaseElapsedMs) },
                     message = buildString {
                         append(
@@ -1278,6 +1281,7 @@ class CaptureArchiveExporter(
                     },
                     logCoveredEndByteOffset = staged.sourceEndByteOffset,
                     logCoveredEndRowOrdinal = staged.sourceEndRowOrdinal,
+                    videoCheckpointMs = videoCoveredEndMs?.let { it - heldMs },
                 )
             } finally {
                 deleteTree(work)

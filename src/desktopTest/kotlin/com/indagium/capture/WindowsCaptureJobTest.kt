@@ -109,6 +109,80 @@ class WindowsCaptureJobTest {
         }
     }
 
+    @Test
+    fun aWindowsProcessTheScriptLeftThatNeverWritesTheVideoDoesNotHoldStop() {
+        assumeTrue(WindowsCaptureJob.supported)
+        // What a script that starts the adb server leaves behind.
+        val (recorder, left) = scriptThatLeaves("Start-Sleep -Seconds 60")
+        try {
+            val result = recorder.finish()
+
+            assertEquals(recorder.file, result.video, result.message)
+            assertEquals("finished video", recorder.file.readText())
+            waitFor { !left.isAlive }
+        } finally {
+            left.takeIf { it.isAlive }?.destroyForcibly()
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun aWindowsProcessTheScriptLeftThatHoldsTheVideoOpenIsNeverTakenAsDone() {
+        assumeTrue(WindowsCaptureJob.supported)
+        // An encoder that has written nothing for a while but has not closed its file.
+        val (recorder, left) = scriptThatLeaves(
+            """
+            ${'$'}held = [IO.File]::Open(${'$'}env:CAPTURE_TEST_OUTPUT, 'Append', 'Write', 'ReadWrite')
+            [IO.File]::WriteAllText((Join-Path ${'$'}PSScriptRoot 'left.ready'), 'x')
+            Start-Sleep -Seconds 60
+            """.trimIndent(),
+            waitForReady = true,
+        )
+        try {
+            val result = recorder.finish()
+
+            assertNull(result.video, result.message)
+            waitFor { !left.isAlive }
+        } finally {
+            left.takeIf { it.isAlive }?.destroyForcibly()
+            recorder.finish()
+        }
+    }
+
+    /** A script that writes a whole video, starts [leftScript] in the background and exits; returns once only that process is left. */
+    private fun scriptThatLeaves(leftScript: String, waitForReady: Boolean = false): Pair<ScriptVideoCapture, ProcessHandle> {
+        val directory = files.newFolder("left process")
+        val parentPid = File(directory, "script.pid")
+        val leftPid = File(directory, "left.pid")
+        File(directory, "left script.ps1").writeText("${'$'}ErrorActionPreference = 'Stop'\n$leftScript")
+        val script = File(directory, "launcher script.ps1").apply {
+            writeText(
+                """
+                ${'$'}ErrorActionPreference = 'Stop'
+                ${'$'}env:CAPTURE_TEST_OUTPUT = ${'$'}args[0].Substring('--output='.Length)
+                [IO.File]::WriteAllText(${'$'}env:CAPTURE_TEST_OUTPUT, 'finished video')
+                ${'$'}executable = Join-Path ${'$'}PSHOME 'powershell.exe'
+                ${'$'}arguments = '-NoLogo -NoProfile -NonInteractive -File "' + (Join-Path ${'$'}PSScriptRoot 'left script.ps1') + '"'
+                ${'$'}info = [Diagnostics.ProcessStartInfo]::new(${'$'}executable, ${'$'}arguments)
+                ${'$'}info.UseShellExecute = ${'$'}false
+                ${'$'}info.CreateNoWindow = ${'$'}true
+                ${'$'}left = [Diagnostics.Process]::Start(${'$'}info)
+                [IO.File]::WriteAllText((Join-Path ${'$'}PSScriptRoot 'script.pid'), [string]${'$'}PID)
+                [IO.File]::WriteAllText((Join-Path ${'$'}PSScriptRoot 'left.pid'), [string]${'$'}left.Id)
+                """.trimIndent(),
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path)),
+            File(directory, "capture log.txt"),
+        )
+        waitFor { parentPid.length() > 0L && leftPid.length() > 0L && (!waitForReady || File(directory, "left.ready").exists()) }
+        val left = ProcessHandle.of(leftPid.readText().trim().toLong()).orElseThrow()
+        val parent = parentPid.readText().trim().toLong()
+        waitFor { !ProcessHandle.of(parent).map { it.isAlive }.orElse(false) }
+        return recorder to left
+    }
+
     private fun waitFor(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WINDOWS_TEST_WAIT_SECONDS)
         while (!condition()) {

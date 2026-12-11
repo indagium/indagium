@@ -694,6 +694,9 @@ before the requested start, using whichever bundled H.264 encoder is available a
 (`libopenh264`, `libx264`, then `h264_videotoolbox`, probed in that order; falls back to the
 keyframe-aligned remux if none is available) so a since-save export starts at (or within one frame
 of) what was actually requested instead of always restarting from the recording's first keyframe.
+scrcpy writes a frame only when the screen changes, so a range can lie wholly after the last frame. Such a cut holds the last picture
+up to the requested end (`heldPictureWindow`) with the range's own sound. `CaptureVideoClip.framesEndMs` says where the recorded frames
+really end, and the video cursor of Since last save stops there: a frame the recorder had not written yet is never skipped.
 `CaptureArchiveExporter.export` also waits (bounded, `DEFAULT_VIDEO_COVERAGE_WAIT_MS` — 2s in
 production now that StreamingMkvWriter keeps the file close to real time, was 8s against host
 scrcpy's laggier muxer; 0/disabled by default so tests aren't affected) for a still-recording
@@ -897,7 +900,10 @@ Stop stopped what it knew stops that writer itself. When no video was confirmed,
 even when the file is empty so that a repair process can safely use it. Group signals happen in a single termination attempt.
 On Windows the bundled `indagium_capture_job.exe` launcher joins a Job Object before it starts the script. The kernel puts child
 processes in the same job even when the parent exits before the app could sample them. The launcher waits for the job to drain and
-returns the script's exit status. Terminating the launcher closes the sole job handle and kills remaining members. A forced
+returns the script's exit status. Once Stop has closed the script's input, it stops waiting as soon as the video exists, has not
+changed for a second and no process holds it open for writing (an open that shares no write access succeeds), so an adb server the
+script started does not hold Stop until its timeout; what is left in the job ends with the launcher. Terminating the launcher closes
+the sole job handle and kills remaining members. A forced
 storage-limit Stop leaves any partial video in the capture folder. On Unix, capture scripts should keep their writers in the
 script's process group so Stop can account for them even after reparenting.
 The log counts lines like the writer (LF, CRLF, lone CR) and so does
@@ -1012,8 +1018,10 @@ may have none yet while an earlier one does), so the video reaches the last copi
 - The saved notes and their markers come from the tab at click time, and only when `markerNotesInSnapshot` is on, as for Logcat.
 
 **Mark issue.** `StreamMarkIssue` and `StreamMarkerWriter` write the same marker Note a Logcat press writes
-(`indagium:marker` header, `markerPreMs` before and `markerPostMs` after, a LogRef under the Note, Undo), with no screenshot because
-there is no device. The window is found by row receive time (`streamRowEpochMs`: DLT storage time; a text row's receipt through its
+(`indagium:marker` header, `markerPreMs` before and `markerPostMs` after, a LogRef under the Note, Undo). A press takes no screenshot;
+a test lane attaches its step's. Rows reach the tab up to a tail poll (500 ms) or a DLT batch after they were received, so the writer
+first waits (`AppState.awaitStreamRows`, at most 10 s) until the tab shows all that was received by the window's end: for text, the
+recording's bytes at that time (`FileTailer.deliveredLength`); for DLT, the receiver's batch (`DltTcpCapture.hasPublishedRowsThrough`). The window is found by row receive time (`streamRowEpochMs`: DLT storage time; a text row's receipt through its
 `sourceStartLine`; else its parsed time). The steps both writers share are in `ui/MarkerNoteOps.kt`. A recording whose rows load only
 at Stop (script DLT, JSON metadata) gets the Note without a LogRef while recording. On save, `streamMarkerWindows`
 (`capture/StreamMarkerExport.kt`) maps each marker's rows to records and clips its window to the cut; a marker outside the cut keeps its Note
@@ -1026,7 +1034,7 @@ and loses its LogRef, as in a Logcat snapshot.
   name, then `uniqueSnapshotDestination`, so the AI never gets "Already saved". The result is `path`, `message`, `includedVideo` (the archive has
   a video asset, read from its descriptor) and `opened`.
 - `mark_device_issue` (`AppState.markStreamIssueForAi`) presses the strip's marker with the tool's `label` and `note`, bounded like Logcat. It
-  returns `tabId`, `markerId`, `noteId`, `screenshotAttached = false` and a `warning` that DLT and script captures have no device screenshot.
+  returns `tabId`, `markerId`, `noteId`, `screenshotAttached = false` and a `warning` that a marker in a DLT or script capture gets no screenshot.
 - `stop_device_capture` (`AppState.stopStreamCaptureForAi`) stops the capture and waits up to 60 seconds, off the UI thread, for the run to finish, then
   returns `tabId`, `status = "stopped"` and `retained` (the recording is kept with a STOPPED manifest).
 - An external MCP client's per-session approval for these tools names the capture (`AppState.streamCaptureApproval`: shown with the recording file and, for DLT, the endpoint, and remembered under the recording file path, so two recordings with one title are approved separately) instead of an Android
@@ -6398,8 +6406,9 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
 
 While it polls, a log wait or absence check that has caught up with what the source releases also looks at the rows it still holds
 back: a whole one (`LogRow.settled`, a CRI record held behind the other stream's open one) that matches decides then, not only at the
-deadline, which the step may not live to see. At its deadline a log wait or absence check also looks at a record still held back
-(`readRowsIncludingHeld`, complete lines only).
+deadline, which the step may not live to see. At its deadline a check flushes the recorder and takes the log's size: it judges the
+records that start before it and nothing later, so a log that never goes quiet cannot keep it running. It then also looks at a record
+still held back (`readRowsIncludingHeld`, complete lines only).
 A settled held row that matches decides at once, whichever held record group it is in. A match's resume point
 (`HeldVerdict.resumeAt`) is after it only when every held row before it, and every row that ends with it (rows of one CRI group share
 an end), is settled; otherwise it is the held start, so an unfinished record is read again. When any held row up to the last one that
@@ -6456,7 +6465,8 @@ captures and video and control scripts. The run dialog's picker, `validateRun` a
 lane `target` (`{kind, host, port | configurationId, videoConfigurationId?, controlConfigurationId?}`) instead of `deviceSerial`, exactly
 one of the two (`debug/TestRunTargets.kt`). The read-only `list_test_targets` returns the devices, the endpoint and the
 configurations by id and name only. On a re-run, a target or script that is gone is not replaced by a default: the lane stays
-without a target and the dialog says what is missing. An external client's run start (`RUN_STARTING_MCP_TOOLS`) is bound to what
+without a target, also when its AI profile, model or effort is changed, until the user picks one (`RunDialogModel.updateLane`), and the
+dialog says what is missing. An external client's run start (`RUN_STARTING_MCP_TOOLS`) is bound to what
 its approval card showed (`describeRunStartCall`, `debug/ExternalRunApproval.kt`): the card is built from one settings snapshot and
 the capture-script fingerprints are taken from that same snapshot (every field length-prefixed, the parameter count first, so two
 parameter lists whose text reads alike differ); a re-run's card also names the run it starts (`RunStartCard.config`). `ControlServer`

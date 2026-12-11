@@ -54,6 +54,12 @@ internal class DltTcpCapture : Closeable {
     /** The buffered stream onto the recording file, while it is open. */
     @Volatile private var sink: java.io.OutputStream? = null
 
+    /** When the oldest frame whose row has not reached `onRows` yet came (epoch ms, never later than its row's time); MAX_VALUE for none. */
+    @Volatile private var oldestUnpublishedEpochMs = Long.MAX_VALUE
+
+    /** Whether every row received by [epochMs] has gone through `onRows`, which gets them in batches a few hundred milliseconds apart. */
+    fun hasPublishedRowsThrough(epochMs: Long): Boolean = oldestUnpublishedEpochMs > epochMs
+
     /**
      * Pushes the frames still in the write buffer to the recording file, from any thread (a test lane reads the file while it grows). The
      * recording thread flushes on its own every few hundred milliseconds and when the connection is idle; this makes a reader's view
@@ -136,6 +142,8 @@ internal class DltTcpCapture : Closeable {
                 return null
             } finally {
                 publish()
+                // A frame that could not be stored has no row to wait for.
+                oldestUnpublishedEpochMs = Long.MAX_VALUE
             }
         }
 
@@ -183,6 +191,7 @@ internal class DltTcpCapture : Closeable {
 
         /** Writes one frame and queues its row; a message when the storage limit stops the capture. */
         private fun store(body: ByteArray): String? {
+            if (pending.isEmpty()) oldestUnpublishedEpochMs = System.currentTimeMillis()
             val receivedAt = Instant.now()
             val row = decodeDltTcpFrame(header, body, receivedAt, nextId)
             val storageHeader = dltTcpStorageHeader(receivedAt, row.dltEcuId)
@@ -206,6 +215,7 @@ internal class DltTcpCapture : Closeable {
             pending = ArrayList(DLT_BATCH_ROWS)
             lastPublish = System.nanoTime()
             onRows(batch)
+            oldestUnpublishedEpochMs = Long.MAX_VALUE
         }
 
         /** The next connection, or null when Stop came or the window ended first. Closes the dropped one. */

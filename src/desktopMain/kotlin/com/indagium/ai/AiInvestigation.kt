@@ -78,9 +78,9 @@ internal fun streamCapturePromptGuidance(isStreamCapture: Boolean, control: Stre
         "Requests for this capture are already authorized by the user's own message in this panel. " +
         "`export_capture_snapshot` saves the recording as a ZIP archive, while recording or after it stopped. It " +
         "takes an optional `range` (all/last_minutes/since_last_save/selection), `minutes`, `includeVideo`, " +
-        "`filename`, and `open` — pass `open=true` when the user asks to save AND open the result. Only a script " +
-        "capture can have video; while an MP4 video is still recording, a snapshot is saved without it. When the " +
-        "log format cannot be cut to a range, only `range=all` works. " +
+        "`filename`, and `open` — pass `open=true` when the user asks to save AND open the result. A DLT or script " +
+        "capture has video only when it was started with a video script; while an MP4 video is still recording, a " +
+        "snapshot is saved without it. When the log format cannot be cut to a range, only `range=all` works. " +
         "`mark_device_issue` works only while recording: it adds a marker with a log window and no screenshot — " +
         "use its optional `label`/`note` when the user gives one. `stop_device_capture` works only while recording " +
         "and stops it. Poll `get_capture_operation_status` until each of these operations finishes."

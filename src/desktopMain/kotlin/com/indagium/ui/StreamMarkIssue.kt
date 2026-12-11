@@ -51,6 +51,7 @@ internal class StreamMarkIssue(
                 if (appState.isStreamCaptureActive(tabId)) null else StreamCaptureManifest.read(manifestFile)?.endedEpochMs ?: System.currentTimeMillis()
             },
             status = status,
+            awaitRows = { appState.awaitStreamRows(tabId, it) },
             undo = if (undoable) appState.tabMarkerUndo(tabId) else null,
         )
         return Begun(writer, writer.begin(label, noteText, manifest, appState.settings.captureSettings))

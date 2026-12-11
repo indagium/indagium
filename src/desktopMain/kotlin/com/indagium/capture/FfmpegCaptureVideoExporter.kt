@@ -281,9 +281,33 @@ class FfmpegCaptureVideoExporter(
         // A snapshot of a recording still being written.
         live: Boolean = false,
     ): CaptureVideoClip {
-        val window = scanWindow(input, requestedStartMs, requestedEndMs, covering, live = covering && live)
-        // A covering cut starts at the frame on screen at the requested start, which may have begun before it.
-        val startMs = if (covering) window.visibleStartUs / MILLIS_PER_SECOND else requestedStartMs
+        // Where the source's own frames are known to reach when the cut holds a picture (null: past the window's end).
+        var framesEndUs: Long? = null
+        val scanned = try {
+            scanWindow(input, requestedStartMs, requestedEndMs, covering, live = covering && live)
+        } catch (empty: NoFramesInWindow) {
+            // An ordinary cut with no whole frame of its own (the frame on screen at its start stays past its end, or has no length)
+            // still shows that picture: see heldPictureWindow.
+            if (covering) throw empty
+            framesEndUs = empty.framesEndUs
+            null
+        }
+        if (scanned != null) {
+            if (covering || scanned.coveredEndUs > requestedStartMs * MILLIS_PER_SECOND) {
+                // A covering cut starts at the frame on screen at the requested start, which may have begun before it.
+                val startMs = if (covering) scanned.visibleStartUs / MILLIS_PER_SECOND else requestedStartMs
+                return writeWindow(input, staging, scanned, startMs, mp4)
+            }
+            framesEndUs = scanned.coveredEndUs
+        }
+        val held = heldPictureWindow(input, requestedStartMs, requestedEndMs)
+        val clip = writeWindow(input, staging, held, held.visibleStartUs / MILLIS_PER_SECOND, mp4)
+        val knownEndUs = framesEndUs
+        return if (live && knownEndUs != null) clip.copy(framesEndMs = minOf(clip.coveredEndMs, knownEndUs / MILLIS_PER_SECOND)) else clip
+    }
+
+    /** Writes [window] to [staging], from [startMs] when the start keyframe lies far before it and the video can be re-encoded. */
+    private fun writeWindow(input: File, staging: File, window: ExportWindow, startMs: Long, mp4: Boolean): CaptureVideoClip {
         val keyframeGapMs = startMs - window.actualStartUs / MILLIS_PER_SECOND
         // The exact-start path decodes/re-encodes video only. Keep audio-bearing captures
         // on the stream-copy path so their Opus track remains in snapshot exports.
@@ -1321,6 +1345,8 @@ private data class ExportWindow(
     // capture writes a frame only when the screen changes, so its nominal packet duration can be far shorter). -1: leave as recorded.
     val lastFrameOrdinal: Long = -1L,
     val lastFrameDurationUs: Long = 0L,
+    // A covering cut's frame shown last, whether or not [lastFrameOrdinal] changes how long it stays (-1: an ordinary cut).
+    val shownLastOrdinal: Long = -1L,
 )
 
 /** File.length() is sampled once: bytes appended after this point are deliberately invisible. */
@@ -1359,6 +1385,24 @@ private fun scanWindow(
     covering: Boolean = false,
     live: Boolean = false,
 ): ExportWindow = withInput(snapshot) { input -> scanWindow(input, snapshot.length(), requestedStartMs, requestedEndMs, covering, live) }
+
+/**
+ * The window of an ordinary cut the video wrote no whole frame for: the screen had stopped changing before it began, or the picture on
+ * screen at its start stays past its end (scrcpy sends a packet only for a change), so that picture is what was on screen. The cut
+ * starts at it and holds it, never past [requestedEndMs].
+ */
+private fun heldPictureWindow(snapshot: File, requestedStartMs: Long, requestedEndMs: Long): ExportWindow {
+    val shown = scanWindow(snapshot, requestedStartMs, requestedEndMs, covering = true, live = true)
+    val excessUs = shown.coveredEndUs - requestedEndMs * MILLIS_PER_SECOND
+    // The picture stayed until a change after the window. A B-frame cut that must show a frame from after the end is left as it is.
+    if (excessUs <= 0L || shown.lastFrameDurationUs <= excessUs) return shown
+    // The shortened picture is written with the new length even where its own packet already reached the next change.
+    return shown.copy(
+        coveredEndUs = shown.coveredEndUs - excessUs,
+        lastFrameOrdinal = shown.shownLastOrdinal,
+        lastFrameDurationUs = shown.lastFrameDurationUs - excessUs,
+    )
+}
 
 /**
  * Core scan, parameterized by an explicit [inputLength] rather than re-reading `File.length()`
@@ -1416,12 +1460,13 @@ private fun scanWindow(
     if (readableVideoPackets == 0L) throw IOException("Capture snapshot contains no readable video packets")
     val actualStart = actualStartUs
         ?: throw IOException("Capture snapshot has no readable keyframe in the requested interval")
-    val selection = frames.selection()
-        ?: throw IOException("Capture snapshot contains no complete video in the requested interval")
+    // An ordinary scan selects nothing when the frame at its start keyframe stays on screen past the requested end.
+    val selection = frames.selection() ?: throw NoFramesInWindow(framesEndUs = null)
     val visibleStartUs = maxOf(actualStart, frames.visibleStartUs)
-    // Nothing on screen inside the window (it starts after the video's last frame ended): earlier footage is no clip of it.
-    if (selection.coveredEndUs <= actualStart || selection.coveredEndUs <= requestedStartUs) {
-        throw IOException("Capture snapshot contains no complete video in the requested interval")
+    // A covering cut with nothing on screen inside the window (it starts after a finished video's last frame ended): earlier footage is
+    // no clip of it. An ordinary scan reports where the frames end and leaves the rest to the caller (see heldPictureWindow).
+    if (selection.coveredEndUs <= actualStart || (covering && selection.coveredEndUs <= requestedStartUs)) {
+        throw NoFramesInWindow(selection.coveredEndUs)
     }
     return ExportWindow(
         actualStart,
@@ -1435,10 +1480,23 @@ private fun scanWindow(
         videoEndOrdinal = selection.endOrdinal,
         lastFrameOrdinal = selection.lastFrameOrdinal,
         lastFrameDurationUs = selection.lastFrameDurationUs,
+        shownLastOrdinal = selection.shownLastOrdinal,
     )
 }
 
-private class FrameSelection(val endOrdinal: Long, val coveredEndUs: Long, val lastFrameOrdinal: Long, val lastFrameDurationUs: Long)
+private class FrameSelection(
+    val endOrdinal: Long,
+    val coveredEndUs: Long,
+    val lastFrameOrdinal: Long,
+    val lastFrameDurationUs: Long,
+    val shownLastOrdinal: Long = -1L,
+)
+
+/**
+ * A scan with no whole frame inside the window. [framesEndUs] is where the frames it selected end (null: it selected none, as the frame
+ * at its start lasts past the window). The message is the one CaptureArchive reads as "no usable video for this range".
+ */
+private class NoFramesInWindow(val framesEndUs: Long?) : IOException("Capture snapshot contains no complete video in the requested interval")
 
 /**
  * Chooses, frame by frame in read order, what a cut ending at [requestedEndUs] keeps: every packet in read order up to the last one it
@@ -1557,6 +1615,7 @@ private class FrameSelector(
             coveredEndUs = replacedAtUs,
             lastFrameOrdinal = if (replacedAtUs > lastEndUs) lastOrdinal else -1L,
             lastFrameDurationUs = replacedAtUs - lastStartUs,
+            shownLastOrdinal = lastOrdinal,
         )
     }
 }

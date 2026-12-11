@@ -467,6 +467,12 @@ data class CaptureExportResult(
      * Logcat archive says so through [videoCoveredEndMs].
      */
     val videoIncluded: Boolean = false,
+    /**
+     * Appended last. Where the next Since-last-save starts reading video (session-local ms): [videoCoveredEndMs], or earlier when the
+     * archive's clip holds its last picture past the frames written so far (see [CaptureVideoClip.framesEndMs]). [videoCoveredEndMs]
+     * stays what the archive shows.
+     */
+    val videoCheckpointMs: Long? = videoCoveredEndMs,
 )
 
 /** Read-only coverage and overwrite information shown before a live snapshot is saved. */
@@ -553,7 +559,16 @@ data class CaptureTimeline(
     }
 }
 
-data class CaptureVideoClip(val actualStartMs: Long, val coveredEndMs: Long, val durationMs: Long)
+data class CaptureVideoClip(
+    val actualStartMs: Long,
+    val coveredEndMs: Long,
+    val durationMs: Long,
+    /**
+     * How far the source's own frames are known to reach: earlier than [coveredEndMs] when a clip of a recording still being written
+     * holds its last picture to the end. A frame not written yet may belong there, so the next Since-last-save starts here.
+     */
+    val framesEndMs: Long = coveredEndMs,
+)
 
 fun interface CaptureVideoExporter {
     /** Snapshot a growing MKV and remux without modifying the source. Times are source video PTS. */

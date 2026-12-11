@@ -195,7 +195,7 @@ class StreamCaptureAiToolsTest {
                     val markResult = requireNotNull(marked["result"] as? Map<*, *>)
                     assertEquals(tabId, markResult["tabId"])
                     assertEquals(false, markResult["screenshotAttached"])
-                    assertEquals("DLT and script captures have no device screenshot.", markResult["warning"])
+                    assertEquals("A marker in a DLT or script capture gets no screenshot.", markResult["warning"])
                     val liveNote = requireNotNull(state.tab(tabId)).annotations.blocks.filterIsInstance<AnnBlock.Note>().single()
                     assertEquals(liveNote.id, markResult["noteId"])
                     assertEquals(parseMarkerHeader(liveNote.text)?.id, markResult["markerId"])

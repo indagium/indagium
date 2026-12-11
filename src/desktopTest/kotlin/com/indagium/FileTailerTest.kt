@@ -46,6 +46,29 @@ class FileTailerTest {
         }
     }
 
+    @Test
+    fun theDeliveredLengthMovesOnlyAfterTheLinesWereHandedOver() {
+        val dir = createTempDirectory("openlog-tail-delivered").toFile()
+        val file = File(dir, "out.log").apply { writeText("one\ntwo\nunfinished") }
+        val handed = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        val tailer = FileTailer(
+            file, onNewLines = { handed.countDown(); goOn.await(AWAIT_SECONDS, TimeUnit.SECONDS) }, pollIntervalMs = 20, startOffset = 0L,
+        )
+        val scope = newScope()
+        try {
+            tailer.start(scope)
+            assertTrue(handed.await(AWAIT_SECONDS, TimeUnit.SECONDS))
+            assertEquals(0L, tailer.deliveredLength, "the consumer has not taken the lines yet")
+            goOn.countDown()
+            // A line without its end is no line yet: everything there is to deliver has been.
+            waitUntil { tailer.deliveredLength == file.length() }
+        } finally {
+            goOn.countDown()
+            scope.cancel()
+        }
+    }
+
     // resume() is what makes a pause lossless: start() would re-derive the offset (replaying a
     // startOffset = 0 tailer from the top), resume() must continue from where the tailer stopped.
     @Test
