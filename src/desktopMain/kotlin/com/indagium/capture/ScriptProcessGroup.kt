@@ -14,7 +14,7 @@ private const val GROUP_COMMAND_TIMEOUT_SECONDS = 2L
 // The outer wrapper returns the script result while the group leader stays alive to guard the group ID.
 private val GROUP_WRAPPER = """
     file=${'$'}1; shift
-    mkfifo "${'$'}file.status" || exit 1
+    mkfifo -m 600 "${'$'}file.status" || exit 1
     set -m
     "${'$'}@" &
     echo ${'$'}! > "${'$'}file"
@@ -26,10 +26,22 @@ private val GROUP_WRAPPER = """
 // A Bash builtin sends each group signal from inside the group. Its PID anchors the group until the final signal.
 private val GROUP_ANCHOR = """
     file=${'$'}1; owner=${'$'}2; shift 2
+    has_live_members() {
+        ps -ax -o pid= -o pgid= -o stat= > "${'$'}file.members" || return 0
+        while read -r pid pgid state; do
+            if [[ "${'$'}pgid" == "${'$'}${'$'}" && "${'$'}pid" != "${'$'}${'$'}" && "${'$'}state" != Z* ]] && kill -0 "${'$'}pid" 2>/dev/null; then
+                return 0
+            fi
+        done < "${'$'}file.members"
+        return 1
+    }
     stop_group() {
         trap '' TERM
         kill -TERM -- "-${'$'}${'$'}"
-        sleep 0.75
+        for check in {1..15}; do
+            has_live_members || break
+            sleep 0.05
+        done
         kill -KILL -- "-${'$'}${'$'}"
     }
     trap stop_group TERM
@@ -37,6 +49,7 @@ private val GROUP_ANCHOR = """
     exec 3<&0
     "${'$'}@" <&3 3<&- 4>&- &
     child=${'$'}!
+    printf '%s\n' "${'$'}child" > "${'$'}file.child"
     exec 3<&-
     wait "${'$'}child"
     status=${'$'}?
@@ -84,6 +97,15 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
 
     fun isControlProcess(process: ProcessHandle, scriptExited: Boolean): Boolean =
         leader?.let { anchor -> process == anchor || (scriptExited && process.parent().orElse(null) == anchor) } == true
+
+    /** The script can finish its final write before the outer wrapper has relayed its exit status. */
+    fun scriptHasExited(): Boolean {
+        id()
+        val anchor = leader?.takeIf { it.isAlive } ?: return false
+        val pid = runCatching { sidecar("child").readText().trim().toLongOrNull() }.getOrNull() ?: return false
+        val script = ProcessHandle.of(pid).orElse(null)
+        return script == null || !script.isAlive || script.parent().orElse(null) != anchor
+    }
 
     /** Asks the verified leader to terminate its own group. */
     fun terminate() {
@@ -135,9 +157,13 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
     }
 
     fun close() {
-        File("${groupFile.path}.status").delete()
+        sidecar("status").delete()
+        sidecar("child").delete()
+        sidecar("members").delete()
         groupFile.delete()
     }
+
+    private fun sidecar(suffix: String): File = groupFile.resolveSibling("${groupFile.name}.$suffix")
 
     companion object {
         val supported: Boolean by lazy { File.separatorChar == '/' && File(BASH).canExecute() }

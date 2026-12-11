@@ -268,15 +268,20 @@ class ScriptVideoCaptureTest {
         )
         val limits = CaptureSettings(sessionLimitBytes = 1_200L)
         val headrooms = mutableListOf<Long>()
+        val observedSizes = mutableListOf<Long>()
         try {
             waitFor { recorder.file.length() > 0L }
             val result = recorder.finish { headroom ->
                 headrooms += headroom
+                observedSizes += recorder.file.length()
                 recorder.storageLimitMessage(0L, limits, headroomBytes = headroom) != null
             }
             assertEquals(STORAGE_LIMIT_VIDEO_MESSAGE, result.message)
             assertTrue(headrooms.max() > 0L, "each look is told how much the video grew between looks: $headrooms")
-            assertTrue(recorder.file.length() <= limits.sessionLimitBytes, "the flush never passed the limit: ${recorder.file.length()} bytes")
+            assertTrue(
+                recorder.file.length() <= limits.sessionLimitBytes,
+                "The flush reached ${recorder.file.length()} bytes after checking sizes and headroom ${observedSizes.zip(headrooms)}",
+            )
         } finally {
             recorder.finish()
         }

@@ -883,7 +883,7 @@ look could check is not added either ("could not be checked, so it was not added
 folder. Stop's own looks run apart from the storage monitor's, so a look the monitor started earlier (which does not count) never
 holds Stop's back. On macOS and Linux a private Bash leader launches the video script in its group (`ScriptProcessGroup`). The
 wrapper returns the script's status over a private FIFO, and the leader remains in the group. Stop sends a signal to that verified
-process handle. The leader signals its own group (SIGTERM, then SIGKILL after 750 ms), including background encoders reparented
+process handle. The leader signals its own group, giving its surviving members a short grace period before SIGKILL, including background encoders reparented
 after the script exited. An old numeric group ID alone cannot authorize a group signal. A process that leaves the group by calling
 `setsid`, is tracked if it was sampled as a descendant. Unrelated processes cannot prevent confirmation through an inaccessible descriptor
 directory or be selected for termination. A Stop at a storage limit stops the group and what it knows at once,

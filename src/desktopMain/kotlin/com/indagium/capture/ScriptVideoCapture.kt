@@ -20,7 +20,6 @@ private const val STDERR_TAIL_COMPACT_BYTES = 16_384
 
 private const val DEFAULT_DIAGNOSTICS_TAIL_CHARS = 600
 private const val FINISH_SIZE_POLL_MS = 100L
-private const val SCRIPT_STATUS_RELAY_GRACE_MS = 25L
 
 // A video file that grew this recently is still being written: a process the script left behind has not finished it.
 private const val FINISH_QUIET_MS = 1_000L
@@ -506,8 +505,8 @@ internal class ScriptVideoCapture private constructor(
         lastGrowthNanos: Long,
     ): Boolean {
         if (overLimit == null || !mayStillGrow(scriptAlive, quiet, lastGrowthNanos) || !overLimit(headroom)) return false
-        // Give a final write time to reach the wrapper's exit-status relay before forcing the group down.
-        return group == null || !scriptAlive || !process.waitFor(SCRIPT_STATUS_RELAY_GRACE_MS, TimeUnit.MILLISECONDS)
+        // The wrapper may still be relaying the status of a script that finished its final write.
+        return !scriptAlive || group?.scriptHasExited() != true
     }
 
     private fun checkWritersAtStop(output: OutputState?, lastGrowthNanos: Long): Boolean {
