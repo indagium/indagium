@@ -326,6 +326,21 @@ val compileWindowsMirrorNative by tasks.registering(Exec::class) {
     }
 }
 
+val compileWindowsCaptureJob by tasks.registering(Exec::class) {
+    onlyIf { isWindowsHost }
+    val script = file("scripts/compile-windows-capture-job.cmd")
+    val source = file("native/windows/indagium_capture_job.cpp")
+    val output = generatedNativeResourcesDir.get().file("native/windows/indagium_capture_job.exe").asFile
+    inputs.files(script, source)
+    outputs.file(output)
+    doFirst {
+        commandLine(
+            "cmd.exe", "/d", "/c",
+            "call \"${script.absolutePath}\" \"${source.absolutePath}\" \"${output.absolutePath}\"",
+        )
+    }
+}
+
 // Focused host-native checks for the custom Annex-B parser and VideoToolbox session lifecycle.
 // These exercise the exact implementation compiled into the packaged dylib, including parameter
 // set reconfiguration and teardown, rather than a Kotlin model of that code.
@@ -928,7 +943,10 @@ tasks.matching { it.name.contains("ProcessResources", ignoreCase = true) }.confi
         dependsOn(compileMacMirrorNative)
     }
     if (isLinuxHost) dependsOn(compileLinuxMirrorNative)
-    if (isWindowsHost) dependsOn(compileWindowsMirrorNative)
+    if (isWindowsHost) {
+        dependsOn(compileWindowsMirrorNative)
+        dependsOn(compileWindowsCaptureJob)
+    }
 }
 
 // jpackage/jlink bundle whatever JVM is running Gradle ITSELF into the native distribution's

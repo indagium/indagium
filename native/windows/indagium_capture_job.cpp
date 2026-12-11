@@ -1,0 +1,106 @@
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#include <windows.h>
+
+#include <cstdio>
+#include <vector>
+
+namespace {
+constexpr wchar_t commandVariable[] = L"INDAGIUM_CAPTURE_JOB_COMMAND";
+constexpr int setupFailure = 125;
+constexpr DWORD jobPollMs = 50;
+
+[[noreturn]] void fail(const char* operation) {
+    const DWORD error = GetLastError();
+    std::fprintf(stderr, "Windows capture launcher: %s failed (error %lu).\n", operation, error);
+    std::fflush(stderr);
+    ExitProcess(setupFailure);
+}
+
+// The launcher already belongs to the job when the child is created. Windows assigns
+// descendants to the same job at creation, including a child whose parent immediately exits.
+HANDLE createCaptureJob() {
+    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (!job) fail("CreateJobObjectW");
+
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+        fail("SetInformationJobObject");
+    }
+    if (!AssignProcessToJobObject(job, GetCurrentProcess())) fail("AssignProcessToJobObject");
+    return job;
+}
+
+std::vector<wchar_t> readCommandLine() {
+    const DWORD size = GetEnvironmentVariableW(commandVariable, nullptr, 0);
+    if (size <= 1) fail("GetEnvironmentVariableW");
+    std::vector<wchar_t> command(size);
+    if (GetEnvironmentVariableW(commandVariable, command.data(), size) != size - 1) fail("GetEnvironmentVariableW");
+    if (!SetEnvironmentVariableW(commandVariable, nullptr)) fail("SetEnvironmentVariableW");
+    return command;
+}
+
+HANDLE launch(std::vector<wchar_t>& command) {
+    HANDLE handles[3]{};
+    const DWORD streams[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    for (int i = 0; i < 3; ++i) {
+        const HANDLE self = GetCurrentProcess();
+        if (!DuplicateHandle(self, GetStdHandle(streams[i]), self, &handles[i], 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+            fail("DuplicateHandle");
+        }
+    }
+
+    SIZE_T attributeSize = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeSize);
+    std::vector<unsigned char> attributes(attributeSize);
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = handles[0];
+    startup.StartupInfo.hStdOutput = handles[1];
+    startup.StartupInfo.hStdError = handles[2];
+    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+    if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributeSize)) {
+        fail("InitializeProcThreadAttributeList");
+    }
+    if (!UpdateProcThreadAttribute(
+            startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof(handles), nullptr, nullptr)) {
+        fail("UpdateProcThreadAttribute");
+    }
+    PROCESS_INFORMATION child{};
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+                        nullptr, nullptr, &startup.StartupInfo, &child)) {
+        fail("CreateProcessW");
+    }
+    DeleteProcThreadAttributeList(startup.lpAttributeList);
+    for (const HANDLE handle : handles) CloseHandle(handle);
+    CloseHandle(child.hThread);
+    return child.hProcess;
+}
+} // namespace
+
+int main() {
+    auto command = readCommandLine();
+    const HANDLE job = createCaptureJob();
+    const HANDLE child = launch(command);
+
+    if (WaitForSingleObject(child, INFINITE) != WAIT_OBJECT_0) fail("WaitForSingleObject");
+    DWORD exitCode = 0;
+    if (!GetExitCodeProcess(child, &exitCode)) fail("GetExitCodeProcess");
+    CloseHandle(child);
+
+    // Keep the launcher, and its sole non-inheritable job handle, alive while an
+    // encoder finishes in the background. Killing the launcher closes that handle.
+    for (;;) {
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+        if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), nullptr)) {
+            fail("QueryInformationJobObject");
+        }
+        if (accounting.ActiveProcesses == 1) break;
+        Sleep(jobPollMs);
+    }
+    // CloseHandle here would kill this process too. ExitProcess preserves the script's status.
+    ExitProcess(exitCode);
+}

@@ -761,11 +761,12 @@ class StreamLaneLogSourcesTest {
     }
 
     @Test
-    fun aRecordOpenAcrossABlankLineLongerThanTheLargestReadIsNeverReadAsWhole() = runBlocking<Unit> {
+    fun aRecordOpenAcrossABlankLineLongerThanTheLargestReadKeepsBothFragments() = runBlocking<Unit> {
         // The parser skips a blank line however long: the stdout record goes on after it.
         val file = file().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P needle- \n") }
         val marker = file.length()
         file.appendText(" ".repeat(9 shl 20) + "\n")
+        val afterBlank = file.length()
         file.appendText("2024-01-01T00:00:01.000000000Z stdout F rest\n")
         val source = text(file, cri, recording = false)
 
@@ -779,11 +780,73 @@ class StreamLaneLogSourcesTest {
             cursor = chunk.endOffset
         }
         val whole = rows.filter { it.settled && !it.fragment && it.entry.msg.startsWith("needle") }.map { it.entry.msg.trim() }
-        assertTrue(whole.none { it == "needle-" }, "never a part read as the whole record: $whole")
-        assertTrue(rows.none { LogRowMatcher("needle-\\s*$", null).matchesWhole(it) })
-        // The step that starts at the blank line gets no part of it as a whole record either.
+        assertEquals(listOf("needle- rest"), whole)
+        assertTrue(rows.none { LogRowMatcher("^rest$", null).matchesWhole(it) })
         val step = assertNotNull(readStepLogSlice(source, marker, file.length(), 0L, 50)).rows
-        assertTrue(step.none { it.trimEnd().endsWith("needle-") }, step.map { it.take(80) }.toString())
+        assertTrue(step.single().endsWith("needle- rest"), step.toString())
+        for (offset in listOf(afterBlank, marker + (8 shl 20))) {
+            val resumed = text(file, cri, recording = false).readRows(offset).rows
+            assertEquals(listOf("needle- rest"), resumed.map { it.entry.msg }, "resume at $offset")
+        }
+    }
+
+    @Test
+    fun aCriStepsEvidenceIsTheSameWhateverIsWrittenAfterItsEnd() = runBlocking<Unit> {
+        val pending = "2024-01-01T00:00:00.000000000Z stdout P pending\n"
+        val cases = listOf(
+            // The step ends inside a line: blank so far and longer than the largest read, or cut in the middle of a word.
+            Triple("a long line blank so far", pending + " ".repeat(9 shl 20), "x\n"),
+            Triple("a line cut in the middle", pending + "2024-01-01T00:00:01.000000000Z stdout F login fai", "led\n"),
+            Triple("a long line starts right after it", pending, "x".repeat(9 shl 20) + "\n"),
+            Triple("the other stream writes past the reorder limit", pending, "2024-01-01T00:00:01.000000000Z stderr F e\n".repeat(600)),
+        )
+        for ((name, before, after) in cases) {
+            val file = file().also { it.writeText(before) }
+            val end = file.length()
+            val judged = readStepLogSlice(text(file, cri, recording = true), 0L, end, 0L, 50)?.rows.orEmpty()
+            file.appendText(after)
+            for (recording in listOf(true, false)) {
+                val later = readStepLogSlice(text(file, cri, recording = recording), 0L, end, 0L, 50)?.rows.orEmpty()
+                assertEquals(judged, later, "$name, recording=$recording")
+            }
+        }
+    }
+
+    @Test
+    fun aLookBackThatSeesOnlyARecordsSecondPartNeverHidesItsStart() {
+        fun line(stream: String, message: String) = "2024-01-01T00:00:00.000000000Z $stream $message\n"
+
+        // A blank line nearly as long as the largest read: a look back from after it stops inside the record's first part, while a read
+        // of the whole record still holds it.
+        val long = "a".repeat(300)
+        val file = file().also { it.writeText(line("stderr P", long) + line("stderr P", "b") + " ".repeat((8 shl 20) - 101) + "\n") }
+        val marker = file.length()
+        val source = text(file, cri, recording = true)
+        file.appendText(line("stderr F", "c"))
+        source.readRows(marker)
+
+        for (reader in listOf(text(file, cri, recording = true), source)) {
+            val rows = assertNotNull(readStepLogSlice(reader, 0L, file.length(), 0L, 50)).rows
+            assertEquals(1, rows.count { it.endsWith(" ${long}bc") }, rows.map { it.takeLast(20) }.toString())
+        }
+    }
+
+    @Test
+    fun settlingOneCriStreamReturnsTheWholeRowsItPassesBehindAnOpenStream() {
+        val file = file().also { f ->
+            f.writeText(buildString {
+                append("2024-01-01T00:00:00.000000000Z stdout P abandoned\n")
+                repeat(MAX_CRI_REORDERED_RECORDS - 1) { append("2024-01-01T00:00:01.000000000Z stderr F e$it\n") }
+                append("2024-01-01T00:00:02.000000000Z stderr P pending-\n")
+                append("raw one\nraw two\n")
+            })
+        }
+        val first = text(file, cri, recording = true).readRows(0L)
+        assertEquals(listOf("raw one", "raw two"), first.rows.takeLast(2).map { it.entry.msg })
+        assertEquals(file.length(), first.endOffset)
+        file.appendText("2024-01-01T00:00:03.000000000Z stderr F rest\n")
+        val next = text(file, cri, recording = true).readRows(first.endOffset).rows
+        assertEquals(listOf("pending-rest"), next.map { it.entry.msg })
     }
 
     @Test

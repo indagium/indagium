@@ -1,12 +1,14 @@
 package com.indagium.ui
 
 import com.indagium.capture.CaptureExportResult
+import com.indagium.capture.STREAM_RECORDING_LEASE_HELD_MESSAGE
 import com.indagium.capture.StreamArchiveRequest
 import com.indagium.capture.StreamCaptureArchiveExporter
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureManifestStore
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.spanOf
+import com.indagium.capture.streamRecordingLeaseHeld
 import com.indagium.debug.AppLogger
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -85,6 +87,7 @@ internal class StreamSnapshotSave(
         saves.withSnapshotLock(request.recording) { saveLocked(onStatus) }
 
     private fun saveLocked(onStatus: (String) -> Unit): CaptureExportResult {
+        if (!request.live && streamRecordingLeaseHeld(request.recording)) refuse(STREAM_RECORDING_LEASE_HELD_MESSAGE)
         val manifestFile = StreamCaptureManifest.fileFor(request.recording)
         // A live recording's video start is the launch time until the script reports its first frame: take the reported one before planning.
         if (request.live) appState.refreshLiveVideoStart(request.recording)

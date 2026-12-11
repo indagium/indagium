@@ -6,6 +6,7 @@ import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.CaptureExportResult
 import com.indagium.capture.CaptureRange
 import com.indagium.capture.DltRecordScanner
+import com.indagium.capture.STREAM_RECORDING_LEASE_HELD_MESSAGE
 import com.indagium.capture.ScriptLogReceiptTiming
 import com.indagium.capture.StreamArchiveRequest
 import com.indagium.capture.StreamCaptureArchiveExporter
@@ -24,6 +25,7 @@ import com.indagium.capture.streamCutSupport
 import com.indagium.capture.streamHasHeader
 import com.indagium.capture.streamHeaderLines
 import com.indagium.capture.streamMarkerWindows
+import com.indagium.capture.streamRecordingLeaseHeld
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
@@ -105,7 +107,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         val notes = notesForSave(tabId)
         val rows = tab.logData
         val pinned = appState.pinnedLogFormatProfile(tabId)
-        launchWholeSave(owner, recording, { manifest }, format, notes, pinned) { rows }
+        launchWholeSave(owner, recording, format, notes, pinned) { rows }
     }
 
     /** The id a save of [recording] reports its status under, whether or not a tab shows it; the same as [ownerFor] of such a tab. */
@@ -125,26 +127,28 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         if (!canSaveRecording(entry) || appState.captureExportBusy) return
         val recording = entry.recording
         launchWholeSave(
-            ownerForRecording(recording), recording, { StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording)) },
-            format, notes = null, pinned = null,
+            ownerForRecording(recording), recording, format, notes = null, pinned = null,
         ) { profile ->
             // A recording over the archive's log limit is refused by the exporter anyway: don't parse all of it first.
             if (recording.length() > MAX_ARCHIVE_ENTRY_BYTES) emptyList() else appState.parseStreamRecordingRows(recording, profile)
         }
     }
 
-    /** The shared body of both whole saves. [manifest] and [rows] run inside the job, so their disk work is off the UI thread. */
+    /** The shared body of both whole saves. Reads the lease, manifest, and [rows] off the UI thread. */
     private fun launchWholeSave(
         owner: String,
         recording: File,
-        manifest: () -> StreamCaptureManifest?,
         format: CaptureExportFormat,
         notes: Annotations?,
         pinned: LogFormatProfile?,
         rows: (LogFormatProfile) -> List<LogEntry>,
     ) {
         appState.launchCaptureExportJob(owner, busyMessageFor(format), "stream capture export", "Stream capture export failed") { report ->
-            val current = manifest()
+            if (streamRecordingLeaseHeld(recording)) {
+                report.error(STREAM_RECORDING_LEASE_HELD_MESSAGE)
+                return@launchCaptureExportJob
+            }
+            val current = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))
             val profile = pinned ?: current?.let { logFormatProfileFromJson(it.profileJson) }
             if (current == null || profile == null) {
                 report.error("The recording's log format profile could not be read")
@@ -262,6 +266,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         pinned: LogFormatProfile? = null,
         onStatus: ((String) -> Unit)? = null,
     ): CaptureExportResult {
+        check(live || !streamRecordingLeaseHeld(recording)) { STREAM_RECORDING_LEASE_HELD_MESSAGE }
         // A live recording's video start is the launch time until the script reports its first frame: take the reported one before reading.
         if (live) appState.refreshLiveVideoStart(recording)
         val manifest = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))?.takeIf { recording.isFile }

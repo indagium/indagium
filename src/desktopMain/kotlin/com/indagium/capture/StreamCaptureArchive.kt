@@ -110,9 +110,9 @@ class StreamCaptureArchiveExporter(
         val logBytes = span?.byteCount ?: request.recording.length()
         // A finished video whose container states no duration counts until its frames are read, which is done only when counting it
         // would refuse a save that fits without it.
-        val videoStaged = videoTakesRoom(request, inputs, span, CaptureVideoDurationProbe::durationMs) &&
+        val videoStaged = videoTakesRoom(request, inputs, span, CaptureVideoEndProbe::containerEndMs) &&
             (hasRoom(parent, request, inputs, logBytes, videoStaged = true) || !hasRoom(parent, request, inputs, logBytes, videoStaged = false) ||
-                videoTakesRoom(request, inputs, span, CaptureVideoDurationProbe::framesDurationMs))
+                videoTakesRoom(request, inputs, span, CaptureVideoEndProbe::framesEndMs))
         requireFreeSpace(parent, inputs.payloadBytes(logBytes, videoStaged), transcodeBytes(request, inputs, videoStaged))
         val staging = File(parent, "$STAGING_PREFIX${UUID.randomUUID()}")
         Files.createDirectory(staging.toPath())
@@ -147,6 +147,7 @@ class StreamCaptureArchiveExporter(
     }
 
     private fun requireExportable(request: StreamArchiveRequest, destination: File) {
+        check(request.live || !streamRecordingLeaseHeld(request.recording)) { STREAM_RECORDING_LEASE_HELD_MESSAGE }
         val records = request.records
         if (records == null) {
             require(request.range == CaptureRange.ALL && !request.live) { "A range or a live recording is saved as a cut of its records" }
@@ -393,26 +394,26 @@ class StreamCaptureArchiveExporter(
         request: StreamArchiveRequest,
         inputs: StreamExportInputs,
         span: StreamCutSpan?,
-        duration: (CaptureVideoDurationProbe, File) -> Long?,
+        probeEnd: (CaptureVideoEndProbe, File) -> Long?,
     ): Boolean {
         val video = inputs.video ?: return false
         if (!request.includeVideo) return false
         if (request.records == null || span == null) return true
         val videoStart = request.manifest.videoStartEpochMs ?: return false
         if (span.endEpochMs < videoStart || cutLeavesVideoForStop(video, request.videoLive)) return false
-        return request.videoLive || !endedBefore(request, video, videoStart, span.startEpochMs, duration)
+        return request.videoLive || !endedBefore(request, video, videoStart, span.startEpochMs, probeEnd)
     }
 
-    /** Whether the finished [video] ended (as [duration] says, with [VIDEO_END_MARGIN_MS] to spare) before [epochMs]. */
+    /** Whether the finished [video] ended with [VIDEO_END_MARGIN_MS] to spare before [epochMs]. */
     private fun endedBefore(
         request: StreamArchiveRequest,
         video: File,
         videoStart: Long,
         epochMs: Long,
-        duration: (CaptureVideoDurationProbe, File) -> Long?,
+        probeEnd: (CaptureVideoEndProbe, File) -> Long?,
     ): Boolean {
-        val durationMs = (request.videoExporter as? CaptureVideoDurationProbe)?.let { probe -> runCatching { duration(probe, video) }.getOrNull() }
-        return durationMs != null && videoStart + durationMs + VIDEO_END_MARGIN_MS < epochMs
+        val endMs = (request.videoExporter as? CaptureVideoEndProbe)?.let { probe -> runCatching { probeEnd(probe, video) }.getOrNull() }
+        return endMs != null && endMs < epochMs - videoStart - VIDEO_END_MARGIN_MS
     }
 
     /** Compact transcodes the video into a second file before the original is dropped, so it needs the video's size once more. */

@@ -2,10 +2,9 @@ package com.indagium.capture
 
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.configureCaptureMkvOpusDecoder
-import com.indagium.video.guardedFormatOpenInput
 import com.indagium.video.guardedFrameGrabber
-import com.indagium.video.openNoAudio
 import com.indagium.video.seekToTimestampUs
+import com.indagium.video.withGuardedFormatInput
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
 import org.bytedeco.ffmpeg.avformat.AVIOContext
@@ -23,7 +22,6 @@ import org.bytedeco.ffmpeg.global.avformat.av_interleaved_write_frame
 import org.bytedeco.ffmpeg.global.avformat.av_read_frame
 import org.bytedeco.ffmpeg.global.avformat.av_write_trailer
 import org.bytedeco.ffmpeg.global.avformat.avformat_alloc_output_context2
-import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_find_stream_info
 import org.bytedeco.ffmpeg.global.avformat.avformat_free_context
 import org.bytedeco.ffmpeg.global.avformat.avformat_new_stream
@@ -125,7 +123,7 @@ class FfmpegCaptureVideoExporter(
     // prove seeking (not a full linear decode of a long recording) is what positions the decoder —
     // see FfmpegCaptureVideoExporterTest.
     private val reencodeDiagnosticsHook: ((ReencodeDiagnostics) -> Unit)? = null,
-) : CaptureVideoExporter, CaptureVideoCoverageProbe, CaptureAvailabilityVideoExporter, CaptureVideoDurationProbe {
+) : CaptureVideoExporter, CaptureVideoCoverageProbe, CaptureAvailabilityVideoExporter, CaptureVideoEndProbe {
     override fun export(
         source: File,
         destination: File,
@@ -311,36 +309,21 @@ class FfmpegCaptureVideoExporter(
         )
     }
 
-    /**
-     * See [CaptureVideoCoverageProbe]: a read-only scan of the *live* [source] — deliberately not
-     * [withPrefixSnapshot]'s copy-then-scan. [export]/[reencodeFromRequestedStart] need a frozen,
-     * byte-identical copy because [remux] does a second pass that must see exactly what [scanWindow]
-     * saw; this probe only ever reads, once, so there is nothing a second pass could disagree with.
-     * Copying was previously done here too, out of caution, but for a multi-GB growing recording
-     * that meant copying the whole file on every ~200ms poll while a snapshot popover is open — for
-     * an hour-long capture, gigabytes of I/O per Save, repeated on every preview tick. [inputLength]
-     * is sampled exactly once and passed straight to [readPackets], whose existing
-     * INVALIDDATA-at-physical-EOF tolerance already handles a cluster still being flushed past that
-     * point — the same tolerance [withPrefixSnapshot]'s copy exists to make *simpler* to reason
-     * about, not the only thing that makes a growing-file read safe.
-     */
-    override fun durationMs(source: File): Long? {
+    override fun containerEndMs(source: File): Long? {
         if (!source.isFile || source.length() == 0L) return null
         awaitFfmpegNatives()
-        val grabber = guardedFrameGrabber(source)
-        return try {
-            // Only the container's header is read: its duration, never a frame. No sound is opened (it may be one the guard refuses).
-            grabber.openNoAudio()
-            grabber.start(false)
-            (grabber.lengthInTime / MILLIS_PER_SECOND).takeIf { it > 0L }
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { grabber.release() }
-        }
+        return runCatching {
+            withInput(source) { input ->
+                val durationUs = input.duration()
+                val startUs = input.start_time()
+                if (durationUs <= 0L || startUs == AV_NOPTS_VALUE) return@withInput null
+                // Some containers report an end timestamp as their duration. Adding a positive origin is conservative in either case.
+                Math.addExact(durationUs, startUs.coerceAtLeast(0L)) / MILLIS_PER_SECOND
+            }
+        }.getOrNull()
     }
 
-    override fun framesDurationMs(source: File): Long? {
+    override fun framesEndMs(source: File): Long? {
         if (!source.isFile || source.length() == 0L) return null
         awaitFfmpegNatives()
         val inputLength = source.length()
@@ -348,21 +331,18 @@ class FfmpegCaptureVideoExporter(
             withInput(source) { input ->
                 val videoStreamIndex = firstVideoStream(input)
                 val stream = input.streams(videoStreamIndex)
-                var firstUs: Long? = null
                 var endUs: Long? = null
                 readPackets(input, inputLength) { packet ->
                     if (packet.stream_index() != videoStreamIndex) return@readPackets
                     val startUs = packetTimestampUs(packet, stream) ?: return@readPackets
-                    firstUs = minOf(firstUs ?: startUs, startUs)
                     endUs = maxOf(endUs ?: startUs, packetEndUs(packet, stream, startUs))
                 }
-                val first = firstUs
-                val end = endUs
-                if (first == null || end == null) null else (end - first) / MILLIS_PER_SECOND
+                endUs?.div(MILLIS_PER_SECOND)
             }
         }.getOrNull()
     }
 
+    /** Read the live prefix once. Export needs a frozen copy because its remux pass reads the same packets again. */
     override fun coverageEndMs(source: File, requestedStartMs: Long, requestedEndMs: Long): Long {
         require(requestedStartMs >= 0L) { "Video coverage probe start must be non-negative" }
         require(requestedEndMs > requestedStartMs) { "Video coverage probe end must be after its start" }
@@ -1758,24 +1738,12 @@ private fun firstVideoStream(input: AVFormatContext): Int {
     throw IOException("Capture snapshot contains no video stream")
 }
 
-private inline fun <T> withInput(file: File, block: (AVFormatContext) -> T): T {
+private fun <T> withInput(file: File, block: (AVFormatContext) -> T): T {
     checkInterrupted()
-    val inputPointer = PointerPointer<Pointer>(1)
-    inputPointer.put(null as Pointer?)
-    var opened = false
-    try {
-        BytePointer(file.absolutePath).use { filename ->
-            ffmpegCheck(guardedFormatOpenInput(inputPointer, filename), "open capture snapshot")
-        }
-        opened = true
-        val input = AVFormatContext(inputPointer.get())
-        if (input.isNull) throw IOException("FFmpeg did not allocate an input context")
+    return withGuardedFormatInput(file) { input ->
         val infoResult = avformat_find_stream_info(input, NO_FORMAT_OPTIONS)
         if (infoResult < 0 && input.nb_streams() == 0) ffmpegCheck(infoResult, "read capture stream information")
-        return block(input)
-    } finally {
-        if (opened) avformat_close_input(inputPointer)
-        inputPointer.close()
+        block(input)
     }
 }
 

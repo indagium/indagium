@@ -13,15 +13,17 @@ import org.bytedeco.javacpp.PointerPointer
 import org.bytedeco.javacv.FFmpegFrameGrabber
 import org.bytedeco.javacv.FFmpegFrameRecorder
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ShortBuffer
 import java.nio.file.Files
 import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -106,6 +108,173 @@ class FfmpegDecoderGuardTest {
     }
 
     @Test
+    fun aRenamedMp4IsSeekableThroughBothGuardedReaders() {
+        awaitFfmpegNatives()
+        val movie = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
+        val renamed = Files.createTempFile("indagium-mov-", ".video").toFile().apply { deleteOnExit() }
+        movie.copyTo(renamed, overwrite = true)
+        guardedFrameGrabber(renamed).use { grabber ->
+            grabber.start()
+            grabber.seekToTimestampUs(0)
+            assertEquals(WIDTH, assertNotNull(grabber.grabImage()).imageWidth)
+        }
+        withGuardedFormatInput(renamed) { context ->
+            assertTrue(hasDecoderGuard(context))
+            assertTrue(context.iformat().name().string.startsWith("mov,"))
+        }
+    }
+
+    @Test
+    fun bothReadersAcceptIncidentalMarkersInPadding() {
+        awaitFfmpegNatives()
+        val movie = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
+        val fixture = Files.createTempFile("indagium-guard-check-", ".mp4").toFile().apply { deleteOnExit() }
+        movie.copyTo(fixture, overwrite = true)
+        val words = "pssh and dcomzlib are incidental".repeat(200).toByteArray()
+        fixture.appendBytes(movBox("free", words))
+        guardedFrameGrabber(fixture).use { grabber ->
+            grabber.start()
+            assertEquals(WIDTH, assertNotNull(grabber.grabImage()).imageWidth)
+        }
+        withGuardedFormatInput(fixture) { assertTrue(hasDecoderGuard(it)) }
+    }
+
+    @Test
+    fun mediaPayloadBytesAreOpaqueAcrossReadsAndSeeks() {
+        val file = Files.createTempFile("indagium-mov-markers-", ".mp4").toFile().apply { deleteOnExit() }
+        val words = "pssh and dcomzlib".repeat(200)
+        file.writeBytes(movBox("mdat", words.toByteArray()))
+        GuardedMovInput(file).use { input ->
+            repeat(3) {
+                input.seek(8L)
+                assertEquals(words, input.readBytes().decodeToString())
+            }
+        }
+    }
+
+    @Test
+    fun aProtectionBoxInNestedMetadataIsRefusedBeforeDemuxing() {
+        val file = Files.createTempFile("indagium-mov-protection-", ".mp4").toFile().apply { deleteOnExit() }
+        file.writeBytes(movBox("moov", movBox("trak", movBox("pssh", byteArrayOf()))))
+        GuardedMovInput(file).use { input ->
+            assertContains(assertFailsWith<IOException> { input.validate() }.message.orEmpty(), "protection metadata")
+        }
+    }
+
+    @Test
+    fun recognizedCodecConfigurationBoxesKeepTheirOpaquePayload() {
+        val file = Files.createTempFile("indagium-mov-configuration-", ".mp4").toFile().apply { deleteOnExit() }
+        val bytes = "pssh and dcomzlib are incidental".repeat(200).toByteArray()
+        val entry = movBox("avc1", ByteArray(78) + movBox("avcC", bytes))
+        val entries = ByteBuffer.allocate(8).putInt(0).putInt(1).array()
+        file.writeBytes(movBox("moov", movBox("stsd", entries + entry)))
+        GuardedMovInput(file).use { input -> input.validate() }
+    }
+
+    @Test
+    fun onlyACompressedQuickTimeHeaderTriggersTheCompressionCheck() {
+        val file = Files.createTempFile("indagium-mov-compression-", ".mov").toFile().apply { deleteOnExit() }
+        val padding = "padding contains cmov and dcomzlib"
+        file.writeBytes(movBox("free", padding.toByteArray()))
+        GuardedMovInput(file).use { input ->
+            input.seek(8L)
+            assertEquals(padding, input.readBytes().decodeToString())
+        }
+        for (extendedSize in listOf(false, true)) {
+            val header = ByteBuffer.allocate(if (extendedSize) 28 else 20)
+            header.putInt(if (extendedSize) 1 else 20).put("cmov".toByteArray())
+            if (extendedSize) header.putLong(28L)
+            header.putInt(12).put("dcomzlib".toByteArray())
+            file.writeBytes(header.array())
+            GuardedMovInput(file).use { input ->
+                assertFailsWith<IOException> { input.validate() }
+            }
+        }
+    }
+
+    @Test
+    fun failedMovOpensReleaseTheirJavaCvRegistration() {
+        awaitFfmpegNatives()
+        val file = Files.createTempFile("indagium-unreadable-mov-", ".mov").toFile().apply { deleteOnExit() }
+        file.writeBytes(movBox("ftyp", "isom\u0000\u0000\u0000\u0000isom".toByteArray()))
+        val registry = FFmpegFrameGrabber::class.java.getDeclaredField("inputStreams").apply { isAccessible = true }.get(null) as Map<*, *>
+        val before = synchronized(registry) { registry.values.filterIsInstance<GuardedMovInput>().toSet() }
+        repeat(3) { assertFails { guardedFrameGrabber(file).use { it.start() } } }
+        val after = synchronized(registry) { registry.values.filterIsInstance<GuardedMovInput>().toSet() }
+        assertEquals(before, after)
+    }
+
+    @Test
+    fun aFragmentedRecordingIsNeverRefusedForItsLength() {
+        val fragment = movFragment()
+        val indexed = movBox("sidx", segmentIndex(0, fragment.size)) + fragment
+        for (part in listOf(fragment, indexed)) {
+            val file = movFile(movBox("ftyp", ByteArray(8)), part, count = 45_000)
+            GuardedMovInput(file).use { input -> input.validate() }
+        }
+    }
+
+    @Test
+    fun boxesThatAreNoCompleteFragmentStillShareOneLimit() {
+        val noTrack = movBox("moof", movBox("mfhd", ByteArray(8)))
+        val noSequence = movBox("moof", movBox("traf", movBox("tfhd", ByteArray(8))))
+        val emptyHeaders = movBox("moof", movBox("mfhd", ByteArray(0)) + movBox("traf", movBox("tfhd", ByteArray(0))))
+        // Each fragment pays for a few boxes around it, not for a file full of them.
+        val padded = movFragment() + (1..40).map { movBox("free", ByteArray(0)) }.reduce(ByteArray::plus)
+        for (part in listOf(movBox("free", ByteArray(0)), movBox("moof", ByteArray(0)), noTrack, noSequence, emptyHeaders, padded)) {
+            val file = movFile(ByteArray(0), part, count = 250_001)
+            GuardedMovInput(file).use { input -> assertFailsWith<IOException> { input.validate() } }
+        }
+    }
+
+    @Test
+    fun aSegmentIndexMustPointAtTheStartOfATopLevelBox() {
+        val fragment = movFragment()
+        val media = fragment + fragment
+
+        fun accepted(first: Int, vararg lengths: Int): Boolean {
+            val file = movFile(movBox("sidx", segmentIndex(first, *lengths)), media, count = 1)
+            return GuardedMovInput(file).use { input -> runCatching { input.validate() }.isSuccess }
+        }
+
+        assertTrue(accepted(0, fragment.size, fragment.size))
+        assertTrue(accepted(fragment.size, fragment.size))
+        assertFalse(accepted(4, fragment.size), "inside a box")
+        assertFalse(accepted(0, fragment.size - 4, fragment.size), "the second one is inside a box")
+        assertFalse(accepted(media.size, 1), "past the last box")
+    }
+
+    private fun movFragment(): ByteArray = movBox(
+        "moof",
+        movBox("mfhd", ByteArray(8)) + movBox("traf", movBox("tfhd", ByteArray(8)) + movBox("tfdt", ByteArray(8)) + movBox("trun", ByteArray(16))),
+    ) + movBox("mdat", ByteArray(16))
+
+    /** A version 0 index whose first target starts [first] bytes after it, one entry for each of [lengths]. */
+    private fun segmentIndex(first: Int, vararg lengths: Int): ByteArray = ByteBuffer.allocate(24 + 12 * lengths.size).apply {
+        putInt(0).putInt(1).putInt(1).putInt(0).putInt(first).putShort(0).putShort(lengths.size.toShort())
+        lengths.forEach { putInt(it).putInt(1).putInt(0) }
+    }.array()
+
+    private fun movFile(head: ByteArray, part: ByteArray, count: Int): File =
+        Files.createTempFile("indagium-mov-boxes-", ".mp4").toFile().apply {
+            deleteOnExit()
+            outputStream().buffered().use { out ->
+                out.write(head)
+                repeat(count) { out.write(part) }
+            }
+        }
+
+    private fun movBox(type: String, payload: ByteArray): ByteArray =
+        ByteBuffer.allocate(8 + payload.size).putInt(8 + payload.size).put(type.toByteArray()).put(payload).array()
+
+    @Test
+    fun theUnseekableCaptureReaderDoesNotEnableTheMovDemuxer() {
+        awaitFfmpegNatives()
+        val movie = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
+        assertFails { movie.inputStream().use { input -> guardedFrameGrabber(input, 0).use { it.start() } } }
+    }
+
+    @Test
     fun aGuardedGrabberPlaysEveryContainerIndagiumOpens() {
         awaitFfmpegNatives()
         for (container in listOf("mp4", "mov", "matroska", "avi")) {
@@ -145,13 +314,6 @@ class FfmpegDecoderGuardTest {
             assertNotNull(grabber.grabImage(), "the data: URL plays without the guard")
         }
         assertFails("a guarded grabber must not open a data: URL") { guardedFrameGrabber(url).use { it.start() } }
-        val context = PointerPointer<Pointer>(1L)
-        context.put(0L, null as Pointer?)
-        try {
-            BytePointer(url).use { name -> assertNotEquals(0, guardedFormatOpenInput(context, name)) }
-        } finally {
-            context.close()
-        }
     }
 
     @Test
@@ -173,15 +335,7 @@ class FfmpegDecoderGuardTest {
     fun aGuardedLibavformatOpenCarriesTheGuardOnTheContext() {
         awaitFfmpegNatives()
         val file = encode("mpeg4", "avi", AV_PIX_FMT_YUV420P)
-        val context = PointerPointer<Pointer>(1L)
-        context.put(0L, null as Pointer?)
-        try {
-            BytePointer(file.absolutePath).use { name -> assertEquals(0, guardedFormatOpenInput(context, name)) }
-            assertTrue(hasDecoderGuard(AVFormatContext(context.get())))
-        } finally {
-            avformat_close_input(context)
-            context.close()
-        }
+        withGuardedFormatInput(file) { input -> assertTrue(hasDecoderGuard(input)) }
     }
 
     @Test
@@ -198,7 +352,7 @@ class FfmpegDecoderGuardTest {
             }
             .toList()
         if (problems.isNotEmpty()) {
-            fail("Open FFmpeg inputs with guardedFrameGrabber / guardedFormatOpenInput (FfmpegDecoderGuard.kt):\n" + problems.joinToString("\n"))
+            fail("Open FFmpeg inputs with guardedFrameGrabber / withGuardedFormatInput (FfmpegDecoderGuard.kt):\n" + problems.joinToString("\n"))
         }
     }
 
@@ -217,13 +371,7 @@ class FfmpegDecoderGuardTest {
 
     private fun assertGuardedOpenFails(file: File) {
         assertFails("a guarded grabber must not open ${file.name}") { guardedFrameGrabber(file).use { it.start() } }
-        val context = PointerPointer<Pointer>(1L)
-        context.put(0L, null as Pointer?)
-        try {
-            BytePointer(file.absolutePath).use { name -> assertNotEquals(0, guardedFormatOpenInput(context, name)) }
-        } finally {
-            context.close()
-        }
+        assertFails { withGuardedFormatInput(file) {} }
     }
 
     /** One small AVI per blocked decoder whose FFmpeg encoder the bundled library has. */

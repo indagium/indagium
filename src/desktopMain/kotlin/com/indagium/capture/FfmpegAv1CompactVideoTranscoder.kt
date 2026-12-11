@@ -2,8 +2,8 @@ package com.indagium.capture
 
 import com.indagium.utils.moveReplacingAtomically
 import com.indagium.video.awaitFfmpegNatives
-import com.indagium.video.guardedFormatOpenInput
 import com.indagium.video.guardedFrameGrabber
+import com.indagium.video.withGuardedFormatInput
 import org.bytedeco.ffmpeg.avcodec.AVCodec
 import org.bytedeco.ffmpeg.avcodec.AVCodecContext
 import org.bytedeco.ffmpeg.avcodec.AVPacket
@@ -36,7 +36,6 @@ import org.bytedeco.ffmpeg.global.avformat.av_interleaved_write_frame
 import org.bytedeco.ffmpeg.global.avformat.av_read_frame
 import org.bytedeco.ffmpeg.global.avformat.av_write_trailer
 import org.bytedeco.ffmpeg.global.avformat.avformat_alloc_output_context2
-import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_find_stream_info
 import org.bytedeco.ffmpeg.global.avformat.avformat_free_context
 import org.bytedeco.ffmpeg.global.avformat.avformat_new_stream
@@ -680,27 +679,12 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
         }
     }
 
-    private inline fun <T> withCompactInput(file: File, block: (AVFormatContext) -> T): T {
+    private fun <T> withCompactInput(file: File, block: (AVFormatContext) -> T): T {
         checkCompactInterrupted()
-        val inputPointer = PointerPointer<Pointer>(1)
-        inputPointer.put(null as Pointer?)
-        var opened = false
-        try {
-            BytePointer(file.absolutePath).use { filename ->
-                compactFfmpegCheck(
-                    guardedFormatOpenInput(inputPointer, filename),
-                    "open staged capture video",
-                )
-            }
-            opened = true
-            val input = AVFormatContext(inputPointer.get())
-            if (input.isNull) throw IOException("FFmpeg could not open staged capture video")
+        return withGuardedFormatInput(file) { input ->
             val info = avformat_find_stream_info(input, null as AVDictionary?)
             if (info < 0 && input.nb_streams() == 0) compactFfmpegCheck(info, "read staged capture stream information")
-            return block(input)
-        } finally {
-            if (opened) avformat_close_input(inputPointer)
-            inputPointer.close()
+            block(input)
         }
     }
 

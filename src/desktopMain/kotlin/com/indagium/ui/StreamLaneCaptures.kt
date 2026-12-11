@@ -142,8 +142,12 @@ internal class StreamLaneCapture(
     private val markerProblems = CopyOnWriteArrayList<String>()
     private val tabNotes = LaneTabNotes(app, handle.tabId)
 
-    /** What the lane reads rows with: frames, live text or nothing (a complete file). Always over this capture's recording. */
-    val logSource: LaneLogSource = streamLaneLogSource(logKind, logFile) { isRecording }
+    /**
+     * What the lane reads rows with: frames, live text or nothing (a complete file). Always over this capture's recording, which is
+     * final only once the capture stopped recording: after Stop is asked ([isRecording] is false) its last bytes may still come, and a
+     * step must not end in the middle of one of its lines.
+     */
+    val logSource: LaneLogSource = streamLaneLogSource(logKind, logFile) { !handle.hasStoppedRecording }
 
     override val readLogFile: File get() = logFile
     override val sessionDirectory: File = logFile.absoluteFile.parentFile ?: logFile.absoluteFile

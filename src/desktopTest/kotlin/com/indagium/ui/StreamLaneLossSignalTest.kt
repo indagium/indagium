@@ -43,6 +43,27 @@ internal class FakeStreamLaneHandle(
 class StreamLaneLossSignalTest {
     @get:Rule val files = TemporaryFolder()
 
+    @Test
+    fun aStepEndTakenWhileTheCaptureStopsIsTheEndOfAWholeLine() {
+        val app = AppState(autosaveFile = File(files.newFolder(), "workspace.cache"), autoExportNotes = false)
+        try {
+            val profile = LogFormatProfile(id = "lane-cri", name = "CRI", engine = LogFormatEngine.CRI)
+            val handle = FakeStreamLaneHandle(StreamCaptureKind.SCRIPT, profile)
+            val whole = "2024-01-01T00:00:00.000000000Z stdout F ready\n"
+            val log = files.newFile("lane.log").also { it.writeText(whole + "2024-01-01T00:00:01.000000000Z stdout F login fai") }
+            val capture = StreamLaneCapture(app, handle, log, StreamLaneLogKind.Text(profile), files.newFolder())
+
+            handle.stopRequested = true
+            assertFalse(capture.isRecording)
+            assertEquals(whole.length.toLong(), capture.flushedLogLength(), "the script may still finish the last line")
+
+            handle.stoppedRecording.complete(Unit)
+            assertEquals(log.length(), capture.flushedLogLength(), "nothing more is written")
+        } finally {
+            app.close()
+        }
+    }
+
     private fun laneCapture(app: AppState, handle: FakeStreamLaneHandle) =
         StreamLaneCapture(app, handle, files.newFile("lane.dlt"), StreamLaneLogKind.Dlt, files.newFolder())
 

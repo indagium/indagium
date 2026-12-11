@@ -867,7 +867,7 @@ The log and video scripts' descendants are followed while they run (`ProcessDesc
 second, when a wrapper starts its real process, then every 250 ms, `capture/CaptureProcess.kt`) and stopped with them
 (`stopScriptProcess(process, knownDescendants)`), so an encoder the script started and left behind never writes after Stop. A video
 encoder a wrapper left before it was ever sampled (it exited at once, so its child was re-parented) is found at Stop by what it writes
-(`ScriptVideoCapture.writersOfFile`: a process of this user, started since the launch, that holds the video file open for writing,
+(`ScriptVideoCapture.writersOfFile`: a member of the script's process group or a sampled descendant holding the video file open for writing,
 `capture/FileWriters.kt`: `lsof` access modes on macOS, `/proc/<pid>/fd` and `fdinfo` flags on Linux; one that writes through a
 redirected stdout counts, a player or `tail -f` that only reads it never does) and is waited for and stopped the same way. `lsof`
 writes to a temporary file, never a pipe the caller reads, and is killed at its 3 s timeout, so a stalled `lsof` never holds Stop. Each
@@ -881,25 +881,26 @@ anything once the file grew after the script was gone); a quiet, finished file w
 the deadline, a writer no look could find that still writes makes the video unfinished ("did not finish after Stop"); a quiet file no
 look could check is not added either ("could not be checked, so it was not added", `videoWritersUncheckedMessage`): it stays in the
 folder. Stop's own looks run apart from the storage monitor's, so a look the monitor started earlier (which does not count) never
-holds Stop's back. On macOS and Linux the script leads a process group of its own (`ScriptProcessGroup`: `/bin/bash` runs it as a
-job with job control on, writes its pid, the group's id, to a temporary file, and exits with its status; stdin, stdout and stderr are
-the script's, and the wrapper prints nothing). Everything the script starts stays in that group, also an encoder it leaves running
-with `&` or `nohup` that no look finds, so every stop signals the whole group (SIGTERM, SIGKILL after 750 ms) as well as every
-process known: ending Stop never depends on a look. A group's id is its leader's pid, which the system never hands out again while
-the group has a member; once all of it exited another process may take the pid, so a group whose leader runs but is not the script
-(another start time, or one far from the launch) is never signalled. Only a process that starts a session of its own (`setsid`, a
-daemon) leaves the group: that one is still found by looks. A Stop at a storage limit stops the group and what it knows at once,
-then looks for writers the script left until a look answers (at most 5 s) and stops those too; when none answers, the video is not
-added (`storageLimitWritersUncheckedMessage`). A Stop that times out looks again before it stops everything. A look that finds a
-writer after Stop stopped what it knew stops that writer itself. Whenever Stop ends without an answer since the script was gone, it
-goes on looking for 60 s (`WRITER_SWEEP_AFTER_STOP_SECONDS`, once a second) and stops the writers a look finds, so one outside the
-group never fills the disk after the capture ended; an empty video is kept until that ends, as a look finds its writer by its path.
-On Windows there is no group and only the sampled descendants are known. Known limit: a detached encoder (re-parented before it was sampled) that has not
-opened the video file yet when Stop looks is not found; naming the file in its arguments would not tell it from a player started on
-the same file, so it is not used. While the script has exited and such a child still runs, Stop polls every 100 ms (never a
-busy loop); at the 5 s deadline the video counts as unfinished ("did not finish after Stop") when the script or a writer it left still
-runs, or the file grew within the last second; a child that only lingers without writing (a daemon) does not hold the result back,
-and once a look answered who writes the file, it ends the wait after a quiet second rather than at the deadline. It counts lines like the writer (LF, CRLF, lone CR) and so does
+holds Stop's back. On macOS and Linux a private Bash leader launches the video script in its group (`ScriptProcessGroup`). The
+wrapper returns the script's status over a private FIFO, and the leader remains in the group. Stop sends a signal to that verified
+process handle. The leader signals its own group, giving its surviving members a short grace period before SIGKILL, including background encoders reparented
+after the script exited. An old numeric group ID alone cannot authorize a group signal. The leader leaves a
+note (`<group file>.ended`) right before that last signal: a leader that is gone without it was killed from outside and left its group
+running, so the group's members are then unknown (no answer), never none. A process that leaves the group by calling
+`setsid`, is tracked if it was sampled as a descendant. Unrelated processes cannot prevent confirmation through an inaccessible descriptor
+directory or be selected for termination. A Stop at a storage limit stops the group and what it knows at once,
+then has up to 5 s for asynchronous writer checks and a quiet output. A Stop that times out also stops everything it knows before
+retrying writer checks. A video is attached only if the output stayed quiet for a second and still matches the file Stop checked
+after cleanup. A writer lookup started before changes to the file cannot confirm the new state. A look that finds a writer after
+Stop stopped what it knew stops that writer itself. When no video was confirmed, the app keeps looking for owned writers for up to
+60 s while the capture folder exists, including before a delayed output file appears. Deferred cleanup preserves the output path
+even when the file is empty so that a repair process can safely use it. Group signals happen in a single termination attempt.
+On Windows the bundled `indagium_capture_job.exe` launcher joins a Job Object before it starts the script. The kernel puts child
+processes in the same job even when the parent exits before the app could sample them. The launcher waits for the job to drain and
+returns the script's exit status. Terminating the launcher closes the sole job handle and kills remaining members. A forced
+storage-limit Stop leaves any partial video in the capture folder. On Unix, capture scripts should keep their writers in the
+script's process group so Stop can account for them even after reparenting.
+The log counts lines like the writer (LF, CRLF, lone CR) and so does
 not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
 `sourceStartLine`, they anchor the video to the rows (`AppState.streamVideoLink`: the first row with a receipt, else
 parsed times inside the capture window, else the first timed row at its own line's receipt (a Logcat-profile row's line is found by
@@ -946,7 +947,8 @@ export runs at a time across both kinds.
 
 - *Whole recording* (`saveWhole`, Save ZIP and Save Compact after Stop): `StreamCaptureArchiveExporter` copies the recording, its
   `.line-timing` file and its video verbatim into a v6 archive. Compact stores the log with zstd and ships AV1 only when it is
-  smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`).
+  smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`). Whole saves and offline snapshots
+  check the recording lease on IO before indexing or copying, including when the recording is open in a different window.
 - *Snapshots* (`saveSnapshot`, the popover's ranges: All, Last N minutes, Since last save, Current selection, Around playhead, Start to
   playhead + offset, Start and end): `StreamSnapshotSave.saveStreamSnapshot` reads the manifest as it is on disk, indexes the
   recording, resolves the choice to a contiguous range of records (`resolveStreamSnapshot`, pure), and the exporter writes the
@@ -986,9 +988,9 @@ may have none yet while an earlier one does), so the video reaches the last copi
   the script finishes the MP4). A live MP4 a cut leaves for after Stop (`cutLeavesVideoForStop`) takes no room in the archive's free-space
   check either, so a large one never blocks a log-only snapshot, and neither does a video a cut takes no clip from: one with no start,
   or one that starts after the selection ends, or a finished one whose container says it ended (with 1 s to spare) before the
-  selection starts (`videoTakesRoom`, `CaptureVideoDurationProbe`). A container that states no duration (a recording that was killed
-or written to a pipe) counts until its video packets are read to the end of the last one (`framesDurationMs`), which is done only
-when counting it would refuse a save that fits without it. A cut whose window starts after the frame shown last ended (a stopped video that ended before the
+  selection starts (`videoTakesRoom`, `CaptureVideoEndProbe`). When metadata cannot establish that end, the video packets are read
+  to their latest end timestamp (`framesEndMs`) only when counting the video would refuse a save that fits without it. Both checks
+  use the source timestamps that the cut uses. A cut whose window starts after the frame shown last ended (a stopped video that ended before the
   selection) is no clip: earlier footage is never shipped as the selection's video (a live one still shows that frame). The scan keeps a few
   numbers per cut, never the frames (`FrameSelector`), so a long window costs no more memory than a short one. An ordinary cut (`export`, the coverage probe)
   never shows anything after its requested end: it stops before the first packet in read order that is shown, or lasts, past it, so a
@@ -4145,9 +4147,17 @@ crafted file (an AVI is enough) can ask for any of them; several have known memo
   `VIDEO_FILE_EXTENSIONS` and every recording Indagium makes, plus `h264` and `hevc` for the raw streams Android tooling
   sometimes writes). The embedded mirror's scrcpy stream asks for `MIRROR_FFMPEG_FORMATS` (`h264`, `hevc`, `obu`) instead.
 - **Protocols:** `protocol_whitelist` is `file`, so no playlist-style demuxer can open a URL.
+- **MOV input:** Before opening FFmpeg, the seekable reader validates box bounds and fragment index targets on the same file handle
+  it gives the demuxer. It checks box types in the metadata hierarchy for protection and compressed QuickTime headers
+  (CVE-2026-107678). Media payloads and padding stay opaque. A bounded scan covers the few metadata box types whose child layout
+  the native demuxer selects dynamically. Repeated reads do not consume a budget. The number of boxes is limited, but each complete
+  fragment (a top-level `moof` with a sequence header and a track's header) raises the limit by its own boxes, so a fragmented
+  recording is never refused for its length; index targets are matched as the walk reaches them, with a bounded number waiting. The demuxer uses strict box interpretation with
+  the alternate fragment locator disabled. Other readers exclude the MOV demuxer. Failed JavaCV opens remove the stream registration
+  by identity because the failed native open can invalidate the map key.
 
 Every production `FFmpegFrameGrabber` comes from `guardedFrameGrabber`, and every direct `avformat_open_input` goes through
-`guardedFormatOpenInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open, and checks each list against plain FFmpeg
+`withGuardedFormatInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open, and checks each list against plain FFmpeg
 with synthetic files: MagicYUV, CineForm HD and FFV1 video, a VobSub index named `.mp4`, a raw MPEG-4 stream and a `data:`
 URL all open without the guard and are refused with it; AC-3 sound is dropped while its picture plays; mp4, mov, Matroska
 and AVI still play. Widen a list only for a format a real recording uses.
@@ -6355,15 +6365,17 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
   record's last byte; a record of another profile is the step's it started in, so one released after a quiet spell stays in its step
   when a later step's continuation line joins it on a later read); a read from an offset inside a
   group starts at the group's first line (`criResumeOffset`: each stream's last line before the offset says whether its record is
-  open; it looks back to the nearest offset a read found no record open at, at most 8 MiB) and returns the records that end after the
+  open; it looks back to the nearest offset a read found no record open at, at most 8 MiB, and where it stopped short of one it
+  remembers no offset unless what it saw shows that nothing older can be open, `criNothingOpenBefore`) and returns the records that end after the
   offset, whole. A record still open whose lines all lie before the offset is not returned: it is no record of the step that starts
   there until it ends in it, so its earlier text never decides that step's check. The stored excerpt (`storedLogRangeTail`) and the judge's and a comparison's slice (`readStepLogSlice`) keep the rows
   whose record belongs to the step (`isStepEvidence`): a record begun before the step's marker is the step's, one of the other stream
   that opened inside it and runs on into the next step is not, and it never takes the first one out. Both read with the held rows,
   so a whole record a live source still holds back behind another stream's open one is evidence (the inline judge and an issue draft
-  run while the lane records); a record still being written is not. They read through `readStepRows(from, stepEnd)`: a log of any
-  profile but CRI is read as if it ended at the step's end, so a record keeps only the lines written in its step, and a continuation a
-  later step wrote is never the earlier step's evidence. A `P` record the parser gave up on while the input went on (too large, or
+  run while the lane records); a record still being written is not. They read through `readStepRows(from, stepEnd)`: the log is read as
+  if it ended at the step's end, so nothing written later changes a step's evidence, a record keeps only the lines written in its
+  step, and a continuation a later step wrote is never the earlier step's evidence. A lane's log counts as final only once the capture
+  stopped recording, not when Stop is asked: until then a marker stays at the end of a whole line. A `P` record the parser gave up on while the input went on (too large, or
   the other stream wrote past `MAX_CRI_REORDERED_RECORDS`) carries `cri_abandoned_at_line` (`CRI_ABANDONED_FIELD`, the line whose
   arrival made the parser give up): its stream's next fragment starts a new record, so it is whole and holds nothing back
   (`criOpenRows` asks the parser, not where the stream's lines are). It is the record of the step it was settled in, that line's

@@ -1,7 +1,11 @@
 package com.indagium.capture
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 private const val LSOF = "/usr/sbin/lsof"
@@ -14,6 +18,8 @@ private const val O_ACCMODE = 3
 private const val O_RDONLY = 0
 private const val OCTAL = 8
 
+internal data class FileWriterScan(val writers: List<ProcessHandle>, val complete: Boolean)
+
 /** Whether this system can tell which processes write a file ([processesWritingFile]): macOS with `lsof`, Linux. */
 internal fun canFindFileWriters(): Boolean {
     val os = System.getProperty("os.name").orEmpty().lowercase()
@@ -23,20 +29,18 @@ internal fun canFindFileWriters(): Boolean {
 /**
  * Which of [candidates] hold [file] open for writing now (a write-only or read-write descriptor, a redirected stdout included). A
  * process that only reads it (a player, `tail -f`) is not one. macOS asks `lsof`, Linux reads `/proc/<pid>/fd` and its `fdinfo`.
- * Null when the answer cannot be had (the lookup failed or timed out, or the system cannot tell, see [canFindFileWriters]): never
- * taken as "none", which would let a writer nobody found run on.
+ * An incomplete scan can still identify writers. Only a complete scan can confirm an absence of writers.
  */
-internal fun processesWritingFile(file: File, candidates: List<ProcessHandle>): List<ProcessHandle>? {
-    if (candidates.isEmpty()) return emptyList()
+internal fun processesWritingFile(file: File, candidates: List<ProcessHandle>): FileWriterScan {
+    if (candidates.isEmpty()) return FileWriterScan(emptyList(), complete = true)
     val os = System.getProperty("os.name").orEmpty().lowercase()
-    val writers = runCatching {
+    return runCatching {
         when {
-            os.startsWith("mac") -> lsofWriters(file)
-            os.startsWith("linux") -> procWriters(file, candidates.map { it.pid() })
+            os.startsWith("mac") -> lsofWriters(file)?.let { pids -> FileWriterScan(candidates.filter { it.pid() in pids }, complete = true) }
+            os.startsWith("linux") -> procWriters(file, candidates)
             else -> null
         }
-    }.getOrNull() ?: return null
-    return candidates.filter { it.pid() in writers }
+    }.getOrNull() ?: FileWriterScan(emptyList(), complete = false)
 }
 
 /**
@@ -79,19 +83,50 @@ internal fun lsofWriters(
     }
 }
 
-private fun procWriters(file: File, pids: List<Long>): Set<Long> {
+internal fun procWriters(file: File, candidates: List<ProcessHandle>, proc: Path = Path.of(PROC)): FileWriterScan {
     val target = file.toPath().toRealPath()
-    return pids.filterTo(HashSet()) { pid ->
-        val descriptors = File("$PROC/$pid/fd").listFiles().orEmpty()
-        descriptors.any { descriptor ->
-            val opened = runCatching { Files.readSymbolicLink(descriptor.toPath()) }.getOrNull()
-            opened == target && writable(File("$PROC/$pid/fdinfo/${descriptor.name}"))
+    val writers = ArrayList<ProcessHandle>()
+    var complete = true
+    for (candidate in candidates) {
+        val processDirectory = proc.resolve(candidate.pid().toString())
+        val writes = try {
+            procWriter(processDirectory, target)
+        } catch (_: NoSuchFileException) {
+            false.takeUnless { candidate.isAlive }
+        } catch (_: IOException) {
+            null
+        } catch (_: DirectoryIteratorException) {
+            null
+        }
+        when (writes) {
+            true -> writers += candidate
+            null -> complete = false
+            false -> Unit
         }
     }
+    return FileWriterScan(writers, complete)
 }
 
-private fun writable(fdinfo: File): Boolean {
-    val flags = runCatching { fdinfo.readLines() }.getOrDefault(emptyList())
-        .firstOrNull { it.startsWith("flags:") }?.substringAfter(':')?.trim()?.toIntOrNull(OCTAL) ?: return false
+private fun procWriter(processDirectory: Path, target: Path): Boolean? {
+    val fdInfo = processDirectory.resolve("fdinfo")
+    var complete = true
+    Files.newDirectoryStream(processDirectory.resolve("fd")).use { descriptors ->
+        for (descriptor in descriptors) {
+            try {
+                if (Files.readSymbolicLink(descriptor) == target && writable(fdInfo.resolve(descriptor.fileName))) return true
+            } catch (_: NoSuchFileException) {
+                // The descriptor closed during the scan.
+            } catch (_: IOException) {
+                complete = false
+            }
+        }
+    }
+    return false.takeIf { complete }
+}
+
+private fun writable(fdinfo: Path): Boolean {
+    val flags = Files.newBufferedReader(fdinfo).useLines { lines ->
+        lines.firstOrNull { it.startsWith("flags:") }?.substringAfter(':')?.trim()?.toIntOrNull(OCTAL)
+    } ?: throw IOException("Missing access flags for $fdinfo")
     return (flags and O_ACCMODE) != O_RDONLY
 }

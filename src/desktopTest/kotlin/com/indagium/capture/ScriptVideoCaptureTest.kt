@@ -268,15 +268,20 @@ class ScriptVideoCaptureTest {
         )
         val limits = CaptureSettings(sessionLimitBytes = 1_200L)
         val headrooms = mutableListOf<Long>()
+        val observedSizes = mutableListOf<Long>()
         try {
             waitFor { recorder.file.length() > 0L }
             val result = recorder.finish { headroom ->
                 headrooms += headroom
+                observedSizes += recorder.file.length()
                 recorder.storageLimitMessage(0L, limits, headroomBytes = headroom) != null
             }
             assertEquals(STORAGE_LIMIT_VIDEO_MESSAGE, result.message)
             assertTrue(headrooms.max() > 0L, "each look is told how much the video grew between looks: $headrooms")
-            assertTrue(recorder.file.length() <= limits.sessionLimitBytes, "the flush never passed the limit: ${recorder.file.length()} bytes")
+            assertTrue(
+                recorder.file.length() <= limits.sessionLimitBytes,
+                "The flush reached ${recorder.file.length()} bytes after checking sizes and headroom ${observedSizes.zip(headrooms)}",
+            )
         } finally {
             recorder.finish()
         }
@@ -514,6 +519,31 @@ class ScriptVideoCaptureTest {
         }
     }
 
+    @Test
+    fun aRecentUninspectedProcessOutsideTheCaptureDoesNotBlockSaving() {
+        assumeTrue(ScriptProcessGroup.supported)
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply {
+            writeText("out=\"\${1#--output=}\"\nprintf 'whole video' > \"\$out\"\nexit 0\n")
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path)),
+            File(directory, "log.txt"),
+        )
+        val unrelated = ProcessBuilder("sleep", "30").start()
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, candidates ->
+            // An inaccessible descriptor directory makes a lookup incomplete on Linux.
+            emptyList<ProcessHandle>().takeUnless { candidates.any { it.pid() == unrelated.pid() } }
+        }
+        try {
+            assertEquals(recorder.file, recorder.finish().video)
+            assertTrue(unrelated.isAlive)
+        } finally {
+            unrelated.destroyForcibly()
+        }
+    }
+
     /** An encoder no sampling of the script's processes sees (started apart from it), appending to [file] every 50 ms. */
     private fun unseenEncoder(file: File, delaySeconds: Int = 0): Process = ProcessBuilder(
         "/bin/sh", "-c", "sleep $delaySeconds; exec 3>>\"$0\"; i=0; while [ \$i -lt 600 ]; do printf x >&3; sleep 0.05; i=\$((i+1)); done",
@@ -550,10 +580,10 @@ class ScriptVideoCaptureTest {
     }
 
     @Test
-    fun aStorageLimitStopNoLookCouldCheckAddsNoVideoAndStopsTheWriterOnceALookFindsIt() {
-        assumeTrue(File("/bin/sh").canExecute())
+    fun aStorageLimitStopsTheCaptureWithoutKillingAnUnrelatedWriter() {
+        assumeTrue(ScriptProcessGroup.supported)
         val directory = files.newFolder()
-        // The script runs until it is stopped; an encoder it left (unseen) writes the video.
+        // The script runs until it is stopped. An independent process is writing to the same path.
         val script = File(directory, "video.sh").apply { writeText("sleep 30\n") }
         val recorder = ScriptVideoCapture.start(
             ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
@@ -562,21 +592,62 @@ class ScriptVideoCaptureTest {
         recorder.writersFindable = true
         val real = recorder.writerLookup
         val answers = java.util.concurrent.atomic.AtomicBoolean(false)
-        recorder.writerLookup = { file, candidates -> if (answers.get()) real(file, candidates) else null }
+        val checked = java.util.concurrent.CountDownLatch(1)
+        recorder.writerLookup = { file, candidates ->
+            if (answers.get()) real(file, candidates).also { checked.countDown() } else null
+        }
         val encoder = unseenEncoder(recorder.file)
         try {
             waitFor { recorder.file.length() > 4L }
             val result = recorder.finish { true }
             assertNull(result.video, "never added while a writer may still run: ${result.message}")
             assertTrue("could not be checked" in result.message, result.message)
-            // A later look answers: the writer is stopped then, so it never fills the disk after the capture ended.
+            // A later look answers, but the independent writer is outside the capture's ownership.
             answers.set(true)
-            waitFor { !encoder.isAlive }
+            assertTrue(checked.await(5, java.util.concurrent.TimeUnit.SECONDS))
             val size = recorder.file.length()
-            Thread.sleep(300)
-            assertEquals(size, recorder.file.length())
+            waitFor { recorder.file.length() > size }
+            assertTrue(encoder.isAlive)
         } finally {
             encoder.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun aVideoIsNotSavedWhenTheGroupsLeaderWasKilledAndAQuietWriterWasNeverSeen() {
+        assumeTrue(ScriptProcessGroup.supported && canFindFileWriters())
+        val directory = files.newFolder()
+        // The writer is left through a subshell that exits at once, so it is never a sampled descendant; it keeps the video open quietly.
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "( ( exec 5>\"\$out\"; printf first >&5; sleep 30 ) & echo \$! > \"\$(dirname \"\$0\")/encoder.pid\" )\nexit 0\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        try {
+            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L && File(directory, "encoder.pid").length() > 0L }
+            val writer = ProcessHandle.of(File(directory, "encoder.pid").readText().trim().toLong()).orElseThrow()
+            // The writer's parent died with the script's subshell, so its process group is the only thing that names its leader.
+            val groupId = ProcessBuilder("ps", "-o", "pgid=", "-p", writer.pid().toString()).start().inputStream.readBytes().decodeToString().trim()
+            val leader = ProcessHandle.of(groupId.toLong()).orElseThrow()
+            // The capture knows its leader once a look at the group answers (here one that finds no writer, as if it ran too early).
+            val lookup = recorder.writerLookup
+            recorder.writerLookup = { _, _ -> emptyList() }
+            waitFor { recorder.lookForWritersAfterExit(); !recorder.stillWriting() }
+            recorder.writerLookup = lookup
+            leader.destroyForcibly()
+            leader.onExit().get(5, java.util.concurrent.TimeUnit.SECONDS)
+
+            val result = recorder.finish()
+            assertTrue(writer.isAlive, "the writer was still there when Stop answered")
+            assertNull(result.video, result.message)
+            assertTrue(recorder.file.isFile, "the file is left in the folder")
+        } finally {
+            killEncoder(directory)
         }
     }
 
@@ -650,7 +721,7 @@ class ScriptVideoCaptureTest {
     }
 
     @Test
-    fun anEmptyVideoIsKeptUntilALookCanFindItsWriterByItsPath() {
+    fun anEmptyVideoIsKeptEvenAfterTheOwnedWriterIsStopped() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
         val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
@@ -671,9 +742,101 @@ class ScriptVideoCaptureTest {
             assertTrue(recorder.file.isFile, "kept while its writer is still looked for")
             answers.set(true)
             waitFor { !writer.isAlive }
-            waitFor { !recorder.file.exists() }
+            assertTrue(recorder.file.isFile, "deferred cleanup leaves the path available for repair")
         } finally {
             writer.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun stopKeepsLookingForTheWriterOfAnOutputThatAppearsAfterCleanup() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        val writer = ProcessBuilder("sleep", "30").start()
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> listOf(writer.toHandle()).filter { it.isAlive } }
+        try {
+            val result = recorder.finish()
+            assertNull(result.video)
+            assertFalse(recorder.file.exists())
+            recorder.file.writeText("late output")
+            waitFor { !writer.isAlive }
+        } finally {
+            writer.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun aNegativeLookupDoesNotPublishAVideoThatKeepsGrowing() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> emptyList() }
+        val writer = unseenEncoder(recorder.file)
+        try {
+            waitFor { recorder.file.length() > 4L }
+            val result = recorder.finish()
+            assertNull(result.video, result.message)
+            assertTrue("did not finish after Stop" in result.message, result.message)
+        } finally {
+            writer.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun stopKeepsAVideoOutOfTheCaptureIfItsContentsChangeDuringCleanup() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val script = File(directory, "video.sh").apply { writeText("printf 'initial' > \"\${1#--output=}\"\n") }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = true
+        recorder.writerLookup = { _, _ -> emptyList() }
+        recorder.afterStopStoppedKnownProcesses = { recorder.file.appendText(" changed") }
+
+        val result = recorder.finish()
+        assertEquals("initial changed", recorder.file.readText())
+        assertNull(result.video, result.message)
+        assertTrue("could not be checked" in result.message, result.message)
+    }
+
+    @Test
+    fun aQuietSampledChildStillPreventsPublicationWhenWriterLookupIsUnavailable() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val pidFile = File(directory, "encoder.pid")
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\nprintf x > \"\$out\"\n" +
+                    "sleep 30 &\necho \$! > \"\$(dirname \"\$0\")/encoder.pid\"\nsleep 0.5\n",
+            )
+        }
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = ""),
+            File(directory, "log.txt"),
+        )
+        recorder.writersFindable = false
+        try {
+            waitFor { recorder.exitCodeIfExited() != null }
+            val child = ProcessHandle.of(pidFile.readText().trim().toLong()).orElseThrow()
+            val result = recorder.finish()
+            assertNull(result.video, result.message)
+            assertTrue("did not finish after Stop" in result.message, result.message)
+            assertFalse(child.isAlive)
+        } finally {
+            killEncoder(directory)
         }
     }
 
@@ -704,22 +867,24 @@ class ScriptVideoCaptureTest {
 
     @Test
     fun aWriterThatOpensTheVideoAfterAnEarlierLookIsStillFoundAtStop() {
-        assumeTrue(File("/bin/sh").canExecute())
+        assumeTrue(ScriptProcessGroup.supported)
         val directory = files.newFolder()
-        // The script exits at once and writes nothing itself.
-        val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
+        // The script exits before its background encoder opens the output.
+        val script = File(directory, "video.sh").apply {
+            writeText(
+                "out=\"\${1#--output=}\"\n" +
+                    "( sh -c 'sleep 1; exec 3>\"\$1\"; i=0; while [ \$i -lt 300 ]; do printf x >&3; " +
+                    "sleep 0.05; i=\$((i+1)); done' encoder \"\$out\" & " +
+                    "echo \$! > \"\$(dirname \"\$0\")/encoder.pid\" )\n" +
+                    "exit 0\n",
+            )
+        }
         val recorder = ScriptVideoCapture.start(
             ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path), stopInput = "stop"),
             File(directory, "log.txt"),
         )
-        var encoder: Process? = null
         try {
             waitFor { recorder.exitCodeIfExited() != null }
-            // An encoder no sampling of the script's processes ever saw (started apart from it here) opens the video a second later.
-            encoder = ProcessBuilder(
-                "/bin/sh", "-c", "sleep 1; exec 3>\"$0\"; i=0; while [ \$i -lt 300 ]; do printf x >&3; sleep 0.05; i=\$((i+1)); done",
-                recorder.file.path,
-            ).start()
             // The capture's monitor looked before the file existed: nobody wrote it then.
             recorder.lookForWritersAfterExit()
             waitFor { recorder.file.length() > 4L }
@@ -728,7 +893,7 @@ class ScriptVideoCaptureTest {
             Thread.sleep(400)
             assertEquals(size, recorder.file.length(), "Stop looked again and stopped the encoder: ${result.message}")
         } finally {
-            encoder?.destroyForcibly()
+            killEncoder(directory)
             recorder.finish()
         }
     }

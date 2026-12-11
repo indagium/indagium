@@ -2,17 +2,31 @@ package com.indagium.video
 
 import com.indagium.debug.AppLogger
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
+import org.bytedeco.ffmpeg.avformat.AVFormatContext.AVFMT_FLAG_CUSTOM_IO
+import org.bytedeco.ffmpeg.avformat.AVIOContext
+import org.bytedeco.ffmpeg.avformat.Read_packet_Pointer_BytePointer_int
+import org.bytedeco.ffmpeg.avformat.Seek_Pointer_long_int
 import org.bytedeco.ffmpeg.avutil.AVDictionary
 import org.bytedeco.ffmpeg.global.avcodec.av_codec_is_decoder
 import org.bytedeco.ffmpeg.global.avcodec.av_codec_iterate
+import org.bytedeco.ffmpeg.global.avformat.AVSEEK_FORCE
+import org.bytedeco.ffmpeg.global.avformat.AVSEEK_SIZE
+import org.bytedeco.ffmpeg.global.avformat.avformat_alloc_context
+import org.bytedeco.ffmpeg.global.avformat.avformat_close_input
 import org.bytedeco.ffmpeg.global.avformat.avformat_open_input
+import org.bytedeco.ffmpeg.global.avformat.avio_alloc_context
+import org.bytedeco.ffmpeg.global.avformat.avio_context_free
+import org.bytedeco.ffmpeg.global.avutil.AVERROR_EOF
 import org.bytedeco.ffmpeg.global.avutil.av_dict_free
 import org.bytedeco.ffmpeg.global.avutil.av_dict_set
+import org.bytedeco.ffmpeg.global.avutil.av_free
+import org.bytedeco.ffmpeg.global.avutil.av_malloc
 import org.bytedeco.javacpp.BytePointer
 import org.bytedeco.javacpp.Pointer
 import org.bytedeco.javacpp.PointerPointer
 import org.bytedeco.javacv.FFmpegFrameGrabber
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 
 // The decoders FFmpeg may open on a file or stream Indagium reads. The bundled FFmpeg has hundreds, many for rare formats, and a
@@ -47,6 +61,9 @@ private const val PROTOCOL_WHITELIST_OPTION = "protocol_whitelist"
 // them). A name matches a demuxer whose comma-separated name list contains it: "mov" is FFmpeg's "mov,mp4,m4a,3gp,3g2,mj2"
 // demuxer (mp4, m4v, mov) and "matroska" its "matroska,webm" one (mkv, webm).
 internal val VIDEO_FILE_FFMPEG_FORMATS: Set<String> = setOf("mov", "matroska", "avi", "h264", "hevc")
+private val FORMATS_WITHOUT_MOV = VIDEO_FILE_FFMPEG_FORMATS - "mov"
+private const val GUARDED_AVIO_BUFFER_BYTES = 32 * 1024
+private const val AVERROR_IO = -5
 
 // The raw streams the embedded mirror reads from scrcpy, which it names itself (JavaCvH264Decoder): H.264, H.265 and AV1 OBUs.
 internal val MIRROR_FFMPEG_FORMATS: Set<String> = setOf("h264", "hevc", "obu")
@@ -86,11 +103,12 @@ internal fun allowedFfmpegDecoders(): String = allowedDecoders
  * (`avcodec_open2`). Also lets libavformat use only the demuxers in [formats] and only the `file` protocol. A file that needs
  * another decoder, demuxer or protocol then fails to open with FFmpeg's own error instead of being read.
  */
-internal fun FFmpegFrameGrabber.withDecoderGuard(formats: Set<String> = VIDEO_FILE_FFMPEG_FORMATS): FFmpegFrameGrabber = apply {
+private fun FFmpegFrameGrabber.withDecoderGuard(formats: Set<String>): FFmpegFrameGrabber = apply {
     val allowed = allowedFfmpegDecoders()
     setOption(CODEC_WHITELIST_OPTION, allowed)
     setOption(FORMAT_WHITELIST_OPTION, formats.joinToString(","))
     setOption(PROTOCOL_WHITELIST_OPTION, ALLOWED_FFMPEG_PROTOCOLS)
+    if ("mov" in formats) MOV_INPUT_OPTIONS.forEach { (key, value) -> setOption(key, value) }
     setVideoOption(CODEC_WHITELIST_OPTION, allowed)
     setAudioOption(CODEC_WHITELIST_OPTION, allowed)
 }
@@ -98,10 +116,42 @@ internal fun FFmpegFrameGrabber.withDecoderGuard(formats: Set<String> = VIDEO_FI
 // The only way production code makes an FFmpegFrameGrabber (FfmpegDecoderGuardTest checks that): every one is guarded.
 
 /** A guarded grabber on the video file at [path]. Call [awaitFfmpegNatives] first, off the UI thread. */
-internal fun guardedFrameGrabber(path: String): FFmpegFrameGrabber = FFmpegFrameGrabber(path).withDecoderGuard()
+internal fun guardedFrameGrabber(path: String): FFmpegFrameGrabber =
+    if (needsGuardedMovInput(File(path))) GuardedMovGrabber(GuardedMovInput(File(path))).withDecoderGuard(VIDEO_FILE_FFMPEG_FORMATS)
+    else FFmpegFrameGrabber(path).withDecoderGuard(FORMATS_WITHOUT_MOV)
 
 /** A guarded grabber on [file]. Call [awaitFfmpegNatives] first, off the UI thread. */
-internal fun guardedFrameGrabber(file: File): FFmpegFrameGrabber = FFmpegFrameGrabber(file).withDecoderGuard()
+internal fun guardedFrameGrabber(file: File): FFmpegFrameGrabber = guardedFrameGrabber(file.absolutePath)
+
+// JavaCV's seek callback uses reset()/skip(). Our file-backed stream can seek past 2 GiB without caching the stream.
+private class GuardedMovGrabber(private val source: GuardedMovInput) : FFmpegFrameGrabber(source, 1) {
+    override fun start(findStreamInfo: Boolean) {
+        source.validate()
+        super.start(findStreamInfo)
+    }
+
+    @Synchronized
+    override fun releaseUnsafe() {
+        try {
+            super.releaseUnsafe()
+        } finally {
+            forgetReleasedFrameGrabberInput(source)
+            source.close()
+        }
+    }
+}
+
+// Keep the native parser on the validated box layout and segment indexes.
+private val MOV_INPUT_OPTIONS = mapOf("enable_drefs" to "0", "strict" to "strict", "use_mfra_for" to "0")
+
+/** JavaCV can lose the map key when a failed native open clears the format context's address. */
+internal fun forgetReleasedFrameGrabberInput(input: InputStream) {
+    runCatching {
+        val field = FFmpegFrameGrabber::class.java.getDeclaredField("inputStreams").apply { isAccessible = true }
+        val streams = field.get(null) as MutableMap<*, *>
+        synchronized(streams) { streams.values.removeIf { it === input } }
+    }
+}
 
 /**
  * A guarded grabber on [input] (see JavaCV's `FFmpegFrameGrabber(InputStream, Int)`) that may use only the demuxers in
@@ -111,25 +161,97 @@ internal fun guardedFrameGrabber(
     input: InputStream,
     maximumSize: Int,
     formats: Set<String> = VIDEO_FILE_FFMPEG_FORMATS,
-): FFmpegFrameGrabber = FFmpegFrameGrabber(input, maximumSize).withDecoderGuard(formats)
+): FFmpegFrameGrabber = FFmpegFrameGrabber(input, maximumSize).withDecoderGuard(formats - "mov")
 
 /**
- * `avformat_open_input(context, filename, null, options)` with the guard in its options, for code that opens a video file with
- * libavformat directly. libavformat keeps the decoder list on the context and applies it to every decoder
- * `avformat_find_stream_info` opens; the demuxer and protocol lists apply to the open itself.
+ * Opens a video through libavformat and keeps the guard active through probing, seeks and packet reads.
  */
-internal fun guardedFormatOpenInput(context: PointerPointer<*>, filename: BytePointer): Int {
-    val options = PointerPointer<AVDictionary>(1L)
-    try {
-        options.put(0L, null as Pointer?)
-        setDictionaryOption(options, CODEC_WHITELIST_OPTION, allowedFfmpegDecoders())
-        setDictionaryOption(options, FORMAT_WHITELIST_OPTION, VIDEO_FILE_FFMPEG_FORMATS.joinToString(","))
-        setDictionaryOption(options, PROTOCOL_WHITELIST_OPTION, ALLOWED_FFMPEG_PROTOCOLS)
-        return avformat_open_input(context, filename, null, options)
-    } finally {
-        av_dict_free(options)
-        options.close()
+internal fun <T> withGuardedFormatInput(file: File, block: (AVFormatContext) -> T): T {
+    awaitFfmpegNatives()
+    return if (needsGuardedMovInput(file)) {
+        withGuardedMovIo(file) { io -> openFormat("indagium-guarded-input:", io, VIDEO_FILE_FFMPEG_FORMATS, block) }
+    } else {
+        openFormat(file.absolutePath, null, FORMATS_WITHOUT_MOV, block)
     }
+}
+
+private fun <T> openFormat(path: String, io: AVIOContext?, formats: Set<String>, block: (AVFormatContext) -> T): T {
+    PointerPointer<Pointer>(1L).use { context ->
+        val input = io?.let {
+            avformat_alloc_context()?.takeUnless { it.isNull }?.apply { pb(it).flags(flags() or AVFMT_FLAG_CUSTOM_IO) }
+                ?: throw IOException("FFmpeg could not allocate a video input context.")
+        }
+        context.put(0L, input)
+        PointerPointer<AVDictionary>(1L).use { options ->
+            options.put(0L, null as Pointer?)
+            try {
+                setDictionaryOption(options, CODEC_WHITELIST_OPTION, allowedFfmpegDecoders())
+                setDictionaryOption(options, FORMAT_WHITELIST_OPTION, formats.joinToString(","))
+                setDictionaryOption(options, PROTOCOL_WHITELIST_OPTION, ALLOWED_FFMPEG_PROTOCOLS)
+                if (io != null) MOV_INPUT_OPTIONS.forEach { (key, value) -> setDictionaryOption(options, key, value) }
+                val result = BytePointer(path).use { avformat_open_input(context, it, null, options) }
+                if (result < 0) throw IOException("FFmpeg could not open the video (error $result).")
+                try {
+                    return block(AVFormatContext(context.get()))
+                } finally {
+                    avformat_close_input(context)
+                }
+            } finally {
+                av_dict_free(options)
+            }
+        }
+    }
+}
+
+private fun <T> withGuardedMovIo(file: File, block: (AVIOContext) -> T): T = GuardedMovInput(file).use { input ->
+    input.validate()
+    MovReadCallback(input).use { read ->
+        MovSeekCallback(input).use { seek ->
+            val buffer = BytePointer(av_malloc(GUARDED_AVIO_BUFFER_BYTES.toLong()))
+            if (buffer.isNull) throw IOException("FFmpeg could not allocate a video input buffer.")
+            val io = avio_alloc_context(buffer, GUARDED_AVIO_BUFFER_BYTES, 0, null, read, null, seek)
+            if (io == null || io.isNull) {
+                av_free(buffer)
+                throw IOException("FFmpeg could not allocate a video reader.")
+            }
+            try {
+                block(io)
+            } finally {
+                av_free(io.buffer())
+                io.buffer(null)
+                avio_context_free(io)
+                input.throwIfBlocked()
+            }
+        }
+    }
+}
+
+private class MovReadCallback(private val input: GuardedMovInput) : Read_packet_Pointer_BytePointer_int() {
+    private val buffer = ByteArray(GUARDED_AVIO_BUFFER_BYTES)
+
+    override fun call(opaque: Pointer?, destination: BytePointer, size: Int): Int = try {
+        val count = input.read(buffer, 0, minOf(size, buffer.size))
+        if (count < 0) {
+            AVERROR_EOF()
+        } else {
+            destination.put(buffer, 0, count)
+            count
+        }
+    } catch (_: IOException) {
+        AVERROR_IO
+    }
+}
+
+private class MovSeekCallback(private val input: GuardedMovInput) : Seek_Pointer_long_int() {
+    override fun call(opaque: Pointer?, offset: Long, whence: Int): Long = runCatching {
+        when (whence and AVSEEK_FORCE.inv()) {
+            AVSEEK_SIZE -> input.size
+            0 -> input.seek(offset)
+            1 -> input.seek(Math.addExact(input.offset, offset))
+            2 -> input.seek(Math.addExact(input.size, offset))
+            else -> -1L
+        }
+    }.getOrDefault(-1L)
 }
 
 private fun setDictionaryOption(options: PointerPointer<AVDictionary>, key: String, value: String) {
@@ -165,8 +287,8 @@ internal fun FFmpegFrameGrabber.openNoAudio() {
     audioStream = Int.MAX_VALUE
 }
 
-/** Whether the whole guard (decoders, demuxers, protocols) is on [context] (an input opened by [guardedFormatOpenInput]). */
+/** Whether the decoder, demuxer and protocol restrictions are on [context]. */
 internal fun hasDecoderGuard(context: AVFormatContext): Boolean =
     context.codec_whitelist()?.string == allowedFfmpegDecoders() &&
-        context.format_whitelist()?.string == VIDEO_FILE_FFMPEG_FORMATS.joinToString(",") &&
+        context.format_whitelist()?.string in setOf(VIDEO_FILE_FFMPEG_FORMATS.joinToString(","), FORMATS_WITHOUT_MOV.joinToString(",")) &&
         context.protocol_whitelist()?.string == ALLOWED_FFMPEG_PROTOCOLS
