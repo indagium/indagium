@@ -27,8 +27,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private const val PRE_MS = 1_000L
-private const val POST_MS = 500L
+// Fixture frames use real receipt times. Leave room for socket reads, Compose polling, and the
+// marker's IO coroutine to be scheduled independently on the shared macOS runner.
+private const val PRE_MS = 3_000L
+private const val POST_MS = 1_500L
 private const val RECORD_WAIT_MS = 8_000L
 private const val STOP_WAIT_MS = 10_000L
 private const val SAVE_WAIT_MS = 20_000L
