@@ -8,8 +8,6 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
-import java.time.Duration
-import java.time.Instant
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,6 +20,7 @@ private const val STDERR_TAIL_COMPACT_BYTES = 16_384
 
 private const val DEFAULT_DIAGNOSTICS_TAIL_CHARS = 600
 private const val FINISH_SIZE_POLL_MS = 100L
+private const val SCRIPT_STATUS_RELAY_GRACE_MS = 25L
 
 // A video file that grew this recently is still being written: a process the script left behind has not finished it.
 private const val FINISH_QUIET_MS = 1_000L
@@ -46,9 +45,6 @@ internal fun videoWritersUncheckedMessage(fileName: String): String =
 internal fun storageLimitWritersUncheckedMessage(fileName: String): String =
     "The video script was stopped at the storage limit, but whether a process it started still writes the video could not be " +
         "checked, so it was not added. Check $fileName in the capture folder."
-
-// How long the processes of the script's group get to end after Stop asks them to, before they are killed.
-private const val GROUP_EXIT_GRACE_MS = 750L
 
 // How long a background thread waits for the group's id once the script started (the wrapper writes it at once).
 private const val GROUP_ID_WAIT_MS = 2_000L
@@ -90,7 +86,14 @@ internal class ScriptVideoCapture private constructor(
     // Writers of the video the script left behind that were never seen as its descendants (see [writersOfFile]); found at Stop.
     @Volatile private var strays: List<ProcessHandle> = emptyList()
 
-    private fun knownProcesses(): List<ProcessHandle> = (descendants.handles() + strays).filter { it.isAlive }.distinct()
+    private fun captureDescendants(): List<ProcessHandle> {
+        // A short script can exit before the background group watcher has identified the anchor.
+        group?.id()
+        val scriptExited = !process.isAlive
+        return descendants.handles().filter { it.isAlive && group?.isControlProcess(it, scriptExited) != true }
+    }
+
+    private fun knownProcesses(): List<ProcessHandle> = (captureDescendants() + strays.filter { it.isAlive }).distinct()
 
     /** How [writersOfFile] asks which candidates write the file (null: no answer); tests replace it. */
     @Volatile internal var writerLookup: (File, List<ProcessHandle>) -> List<ProcessHandle>? = { file, candidates ->
@@ -139,7 +142,7 @@ internal class ScriptVideoCapture private constructor(
     private fun stopEverything() {
         // Terminating the Windows launcher closes the job even when none of its children were sampled.
         if (windowsJob && process.isAlive) process.destroyForcibly()
-        group?.terminate(Duration.ofMillis(GROUP_EXIT_GRACE_MS))
+        group?.terminate()
         stopScriptProcess(process, knownProcesses())
     }
 
@@ -169,7 +172,7 @@ internal class ScriptVideoCapture private constructor(
         null
     }
 
-    private fun knownWriterAlive(): Boolean = strays.any { it.isAlive } || (!writersFindable && descendants.anyAlive())
+    private fun knownWriterAlive(): Boolean = strays.any { it.isAlive } || (!writersFindable && captureDescendants().isNotEmpty())
 
     /** One look ([lookForStrays]) on a lookup thread, unless one guarded by [running] runs already; it may take the lookup's whole timeout. */
     private fun lookInBackground(running: AtomicBoolean = lookupRunning) {
@@ -229,14 +232,14 @@ internal class ScriptVideoCapture private constructor(
     fun stillWriting(): Boolean = when {
         process.isAlive || strays.any { it.isAlive } -> true
         writersFindable && !writersAfterExitKnown -> true
-        else -> descendants.anyAlive() && (!writersFindable || grewRecently())
+        else -> captureDescendants().isNotEmpty() && (!writersFindable || grewRecently())
     }
 
     /**
      * Whether the video is surely still written now (its picture is the screen): the script runs, a writer it left runs, or a process it
      * started runs while the file grows. Unlike [stillWriting], what is not known is not taken as still running.
      */
-    fun writingNow(): Boolean = process.isAlive || strays.any { it.isAlive } || (descendants.anyAlive() && grewRecently())
+    fun writingNow(): Boolean = process.isAlive || strays.any { it.isAlive } || (captureDescendants().isNotEmpty() && grewRecently())
 
     /** Queries confirmed capture processes, including reparented members of the script's group. */
     private fun writersOfFile(): List<ProcessHandle>? {
@@ -389,10 +392,6 @@ internal class ScriptVideoCapture private constructor(
         return FinishAttempt(Result(file, message, currentStartEpochMs()), wait.output)
     }
 
-    private fun deleteIfEmpty() {
-        if (file.isFile && file.length() == 0L) file.delete()
-    }
-
     /** Retries while the output is absent or the lookup cannot answer, with backoff when there is no new activity. */
     private fun keepStoppingWritersAfterStop() {
         if (!sweepRunning.compareAndSet(false, true)) return
@@ -409,9 +408,7 @@ internal class ScriptVideoCapture private constructor(
                     val answered = before != null && lookForStrays()
                     if (answered) stopScriptProcess(process, knownProcesses())
                     val changed = before != outputState()
-                    if (answered && !changed && !grewRecently() && !knownWriterAlive()) {
-                        deleteIfEmpty()
-                    } else {
+                    if (!answered || changed || grewRecently() || knownWriterAlive()) {
                         retryDelay = if (changed) WRITER_SWEEP_INITIAL_INTERVAL_MS
                         else (delayMs * 2L).coerceIn(WRITER_SWEEP_INITIAL_INTERVAL_MS, WRITER_SWEEP_MAX_INTERVAL_MS)
                     }
@@ -471,7 +468,8 @@ internal class ScriptVideoCapture private constructor(
         var headroom = 0L
         while (true) {
             val current = outputState()
-            if (current != output) {
+            val changed = current != output
+            if (changed) {
                 headroom = maxOf(headroom, (current?.bytes ?: 0L) - (output?.bytes ?: 0L))
                 output = current
                 lastGrowthNanos = System.nanoTime()
@@ -490,7 +488,7 @@ internal class ScriptVideoCapture private constructor(
             // Growth is foreseen while something may still write: the script, a writer found, a process it started while the file
             // grows, or anything once the file grew after the script was gone. A quiet file after the script exited waits for a look's
             // answer instead, and is then judged as it is ([finish]), as a finished one is.
-            if (overLimit != null && mayStillGrow(scriptAlive, quiet, lastGrowthNanos) && overLimit(headroom)) {
+            if (shouldForceStop(overLimit, headroom, scriptAlive, quiet, lastGrowthNanos)) {
                 return StopWait(ScriptExit.OVER_LIMIT)
             }
             val leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
@@ -498,6 +496,18 @@ internal class ScriptVideoCapture private constructor(
             // The script's exit ends the wait at once; after it, what it left is looked at again a poll later (never a busy loop).
             if (scriptAlive) process.waitFor(minOf(leftMs, FINISH_SIZE_POLL_MS), TimeUnit.MILLISECONDS) else Thread.sleep(minOf(leftMs, FINISH_SIZE_POLL_MS))
         }
+    }
+
+    private fun shouldForceStop(
+        overLimit: ((Long) -> Boolean)?,
+        headroom: Long,
+        scriptAlive: Boolean,
+        quiet: Boolean,
+        lastGrowthNanos: Long,
+    ): Boolean {
+        if (overLimit == null || !mayStillGrow(scriptAlive, quiet, lastGrowthNanos) || !overLimit(headroom)) return false
+        // Give a final write time to reach the wrapper's exit-status relay before forcing the group down.
+        return group == null || !scriptAlive || !process.waitFor(SCRIPT_STATUS_RELAY_GRACE_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun checkWritersAtStop(output: OutputState?, lastGrowthNanos: Long): Boolean {
@@ -512,7 +522,7 @@ internal class ScriptVideoCapture private constructor(
     /** Whether something may still write the video while Stop waits (see [awaitExit]); the file last grew at [lastGrowthNanos]. */
     private fun mayStillGrow(scriptAlive: Boolean, quiet: Boolean, lastGrowthNanos: Long): Boolean {
         val grewSinceGone = scriptGoneNanos?.let { lastGrowthNanos - it > 0 } == true
-        return scriptAlive || strays.any { it.isAlive } || (descendants.anyAlive() && !quiet) || grewSinceGone
+        return scriptAlive || strays.any { it.isAlive } || (captureDescendants().isNotEmpty() && !quiet) || grewSinceGone
     }
 
     private fun readFirstFrameEpochMs(): Long? = try {
@@ -528,9 +538,9 @@ internal class ScriptVideoCapture private constructor(
             val firstFrameTimeFile = file.resolveSibling("${file.name}.start-time")
             val command = configuration.script.command(configuration.parameters + CaptureScriptParameter("output", file.path))
             val launchedAtEpochMs = System.currentTimeMillis()
-            // The script leads a process group of its own (macOS and Linux), so Stop stops everything it started, also what no look finds.
+            // The launcher anchors a private process group through Stop, even when the script has already returned.
             val groupFile = if (ScriptProcessGroup.supported) Files.createTempFile("indagium-video-", ".group").toFile() else null
-            val (argv, group) = groupFile?.let { ScriptProcessGroup.wrap(command.argv, it, Instant.ofEpochMilli(launchedAtEpochMs)) }
+            val (argv, group) = groupFile?.let { ScriptProcessGroup.wrap(command.argv, it) }
                 ?: (command.argv to null)
             val windowsJob = WindowsCaptureJob.supported
             val builder = (if (windowsJob) WindowsCaptureJob.processBuilder(argv) else ProcessBuilder(argv))

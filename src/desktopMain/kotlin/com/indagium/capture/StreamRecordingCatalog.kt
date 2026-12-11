@@ -66,6 +66,8 @@ internal fun streamRecordingLeaseHeld(recording: File): Boolean =
         CaptureRecordingLease.Attempt.Absent, CaptureRecordingLease.Attempt.Unavailable -> false
     }
 
+internal const val STREAM_RECORDING_LEASE_HELD_MESSAGE = "This recording is still being written. Save it after the capture stops."
+
 private const val LEASE_POLL_MS = 100L
 
 /**

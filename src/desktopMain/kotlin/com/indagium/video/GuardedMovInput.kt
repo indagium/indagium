@@ -5,84 +5,106 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 
-// File extension is a hint. These leading box names also recognize media opened from a renamed file.
 private val MOV_EXTENSIONS = setOf("mp4", "mov", "m4v", "3gp", "3g2", "m4a", "m4b", "mj2", "ismv", "isma", "f4v")
 private val MOV_LEADING_BOXES = setOf("ftyp", "moov", "mdat", "wide", "free", "skip", "uuid", "pnot", "styp", "sidx", "moof")
 private const val BOX_HEADER_BYTES = 8
-private const val PSSH_TAG = 0x70737368
-private const val CMOV_TAG = 0x636d6f76
-private const val QUICKTIME_ZLIB_HEADER = 0x64636f6d7a6c6962L // dcomzlib
-private const val LOOKBEHIND_BYTES = 3 * Long.SIZE_BYTES - 1
 private const val BYTE_MASK = 0xff
-internal const val MOV_PROTECTION_HEADER_BUDGET = 64
 
 internal fun needsGuardedMovInput(file: File): Boolean {
     if (!file.isFile) return false
-    if (file.extension.lowercase() in MOV_EXTENSIONS) return true
     val header = file.inputStream().use { it.readNBytes(BOX_HEADER_BYTES) }
-    return header.size == BOX_HEADER_BYTES && String(header, Int.SIZE_BYTES, Int.SIZE_BYTES, StandardCharsets.US_ASCII) in MOV_LEADING_BOXES
+    if (header.size != BOX_HEADER_BYTES) return false
+    val type = String(header, Int.SIZE_BYTES, Int.SIZE_BYTES, StandardCharsets.US_ASCII)
+    if (type in MOV_LEADING_BOXES) return true
+    // Android tools also write raw Annex B streams with an .mp4 extension.
+    val annexB = header[0] == 0.toByte() && header[1] == 0.toByte() &&
+        (header[2] == 1.toByte() || (header[2] == 0.toByte() && header[3] == 1.toByte()))
+    return !annexB && file.extension.lowercase() in MOV_EXTENSIONS
 }
 
 /**
- * A seekable file view with a small per-open budget for potential protection headers. The bundled
- * demuxer handles them even without a key. Counting every candidate keeps the bound across parser
- * retries and fragments while allowing incidental matches in ordinary media and padding.
- * Compressed QuickTime metadata is unsupported because it can hide headers from the budget.
- * The stream has no native file URL, so an FFmpeg retry cannot reopen it directly.
+ * A seekable view of one validated MOV file. The demuxer receives the same open handle that was
+ * checked, bounded by its checked length. The stream name is not a native file URL.
  */
 internal class GuardedMovInput(private val file: File) : InputStream() {
     private var handle: RandomAccessFile? = null
+    private var checked: BasicFileAttributes? = null
     private var markedAt = 0L
     private var position = 0L
-    private var tail = 0L
-    private var preceding = 0L
-    private var earlier = 0L
-    private var protectionHeaders = 0
     private var blocked: IOException? = null
     private val single = ByteArray(1)
-    private val lookbehind = ByteArray(LOOKBEHIND_BYTES)
 
-    val size: Long get() = open().length()
+    val size: Long get() {
+        open()
+        return requireNotNull(checked).size()
+    }
+
     val offset: Long get() = position
+
+    fun validate() {
+        open()
+    }
 
     fun throwIfBlocked() {
         blocked?.let { throw it }
     }
 
+    private fun attributes(): BasicFileAttributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+
+    private fun verifyUnchanged(input: RandomAccessFile, expected: BasicFileAttributes) {
+        val current = attributes()
+        if (input.length() != expected.size() || current.fileKey() != expected.fileKey() ||
+            current.size() != expected.size() || current.lastModifiedTime() != expected.lastModifiedTime()
+        ) {
+            throw IOException("The MP4/MOV file changed while it was being read.")
+        }
+    }
+
     private fun open(): RandomAccessFile {
         throwIfBlocked()
-        return handle ?: RandomAccessFile(file, "r").also { handle = it }
+        handle?.let { return it }
+        val expected = attributes()
+        val input = RandomAccessFile(file, "r")
+        try {
+            verifyUnchanged(input, expected)
+            validateMovMetadata(input, expected.size())
+            verifyUnchanged(input, expected)
+            input.seek(0L)
+            checked = expected
+            handle = input
+            return input
+        } catch (failure: IOException) {
+            blocked = failure
+            input.close()
+            throw failure
+        }
     }
 
     override fun read(): Int = if (read(single, 0, 1) < 0) -1 else single[0].toInt() and BYTE_MASK
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val count = open().read(buffer, offset, length)
-        if (count <= 0) return count
-        for (index in offset until offset + count) {
-            rememberByte(buffer[index])
-            if (tail.toInt() == PSSH_TAG && ++protectionHeaders > MOV_PROTECTION_HEADER_BUDGET) {
-                block("MP4/MOV protection metadata exceeds the supported limit.")
-            }
-            if (tail == QUICKTIME_ZLIB_HEADER && isCompressedQuickTimeBox()) {
-                block("Compressed QuickTime metadata is unsupported.")
-            }
+        val input = open()
+        if (length == 0) return 0
+        val expected = requireNotNull(checked)
+        val available = expected.size() - position
+        if (available <= 0) return -1
+        try {
+            val count = input.read(buffer, offset, minOf(length.toLong(), available).toInt())
+            verifyUnchanged(input, expected)
+            if (count > 0) position += count
+            return count
+        } catch (failure: IOException) {
+            blocked = failure
+            throw failure
         }
-        position += count
-        return count
     }
 
     fun seek(target: Long): Long {
         require(target >= 0L) { "Negative video input offset" }
-        val input = open()
-        if (target == position) return position
-        val prefix = minOf(target, LOOKBEHIND_BYTES.toLong()).toInt()
-        input.seek(target - prefix)
-        val read = input.read(lookbehind, 0, prefix)
-        resetLookbehind()
-        for (index in 0 until read) rememberByte(lookbehind[index])
-        input.seek(target)
+        open().seek(target)
         position = target
         return position
     }
@@ -107,34 +129,11 @@ internal class GuardedMovInput(private val file: File) : InputStream() {
     override fun close() {
         val input = handle
         handle = null
+        checked = null
         position = 0L
         markedAt = 0L
-        protectionHeaders = 0
-        resetLookbehind()
         input?.close()
     }
 
     override fun toString(): String = "indagium-guarded-input:"
-
-    private fun rememberByte(byte: Byte) {
-        earlier = (earlier shl Byte.SIZE_BITS) or (preceding ushr (Long.SIZE_BITS - Byte.SIZE_BITS))
-        preceding = (preceding shl Byte.SIZE_BITS) or (tail ushr (Long.SIZE_BITS - Byte.SIZE_BITS))
-        tail = (tail shl Byte.SIZE_BITS) or (byte.toLong() and BYTE_MASK.toLong())
-    }
-
-    // The compression descriptor begins at a fixed offset after cmov, with one extra word for an extended size.
-    private fun isCompressedQuickTimeBox(): Boolean =
-        (preceding ushr Int.SIZE_BITS).toInt() == CMOV_TAG || (earlier ushr Int.SIZE_BITS).toInt() == CMOV_TAG
-
-    private fun resetLookbehind() {
-        tail = 0L
-        preceding = 0L
-        earlier = 0L
-    }
-
-    private fun block(message: String): Nothing {
-        val failure = IOException(message)
-        blocked = failure
-        throw failure
-    }
 }

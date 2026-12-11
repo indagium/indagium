@@ -19,6 +19,7 @@ import java.nio.ShortBuffer
 import java.nio.file.Files
 import java.util.Base64
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
@@ -129,8 +130,8 @@ class FfmpegDecoderGuardTest {
         val movie = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
         val fixture = Files.createTempFile("indagium-guard-check-", ".mp4").toFile().apply { deleteOnExit() }
         movie.copyTo(fixture, overwrite = true)
-        val words = "freepssh and dcomzlib are incidental".toByteArray()
-        fixture.appendBytes(ByteBuffer.allocate(Int.SIZE_BYTES + words.size).putInt(Int.SIZE_BYTES + words.size).put(words).array())
+        val words = "pssh and dcomzlib are incidental".repeat(200).toByteArray()
+        fixture.appendBytes(movBox("free", words))
         guardedFrameGrabber(fixture).use { grabber ->
             grabber.start()
             assertEquals(WIDTH, assertNotNull(grabber.grabImage()).imageWidth)
@@ -139,22 +140,46 @@ class FfmpegDecoderGuardTest {
     }
 
     @Test
-    fun protectionHeaderBudgetPersistsAcrossReadsAndSeeks() {
+    fun mediaPayloadBytesAreOpaqueAcrossReadsAndSeeks() {
         val file = Files.createTempFile("indagium-mov-markers-", ".mp4").toFile().apply { deleteOnExit() }
-        val prefix = "pssh".repeat(MOV_PROTECTION_HEADER_BUDGET)
-        file.writeText(prefix + "pssh")
+        val words = "pssh and dcomzlib".repeat(200)
+        file.writeBytes(movBox("mdat", words.toByteArray()))
         GuardedMovInput(file).use { input ->
-            assertEquals(prefix, input.readNBytes(prefix.length).decodeToString())
-            assertEquals(prefix.length + 2L, input.seek(prefix.length + 2L))
-            assertFailsWith<IOException> { input.readBytes() }
+            repeat(3) {
+                input.seek(8L)
+                assertEquals(words, input.readBytes().decodeToString())
+            }
         }
+    }
+
+    @Test
+    fun aProtectionBoxInNestedMetadataIsRefusedBeforeDemuxing() {
+        val file = Files.createTempFile("indagium-mov-protection-", ".mp4").toFile().apply { deleteOnExit() }
+        file.writeBytes(movBox("moov", movBox("trak", movBox("pssh", byteArrayOf()))))
+        GuardedMovInput(file).use { input ->
+            assertContains(assertFailsWith<IOException> { input.validate() }.message.orEmpty(), "protection metadata")
+        }
+    }
+
+    @Test
+    fun recognizedCodecConfigurationBoxesKeepTheirOpaquePayload() {
+        val file = Files.createTempFile("indagium-mov-configuration-", ".mp4").toFile().apply { deleteOnExit() }
+        val bytes = "pssh and dcomzlib are incidental".repeat(200).toByteArray()
+        val entry = movBox("avc1", ByteArray(78) + movBox("avcC", bytes))
+        val entries = ByteBuffer.allocate(8).putInt(0).putInt(1).array()
+        file.writeBytes(movBox("moov", movBox("stsd", entries + entry)))
+        GuardedMovInput(file).use { input -> input.validate() }
     }
 
     @Test
     fun onlyACompressedQuickTimeHeaderTriggersTheCompressionCheck() {
         val file = Files.createTempFile("indagium-mov-compression-", ".mov").toFile().apply { deleteOnExit() }
-        file.writeText("padding contains dcomzlib")
-        GuardedMovInput(file).use { assertEquals(file.readText(), it.readBytes().decodeToString()) }
+        val padding = "padding contains cmov and dcomzlib"
+        file.writeBytes(movBox("free", padding.toByteArray()))
+        GuardedMovInput(file).use { input ->
+            input.seek(8L)
+            assertEquals(padding, input.readBytes().decodeToString())
+        }
         for (extendedSize in listOf(false, true)) {
             val header = ByteBuffer.allocate(if (extendedSize) 28 else 20)
             header.putInt(if (extendedSize) 1 else 20).put("cmov".toByteArray())
@@ -162,8 +187,7 @@ class FfmpegDecoderGuardTest {
             header.putInt(12).put("dcomzlib".toByteArray())
             file.writeBytes(header.array())
             GuardedMovInput(file).use { input ->
-                input.seek(file.length() - 2L)
-                assertFailsWith<IOException> { input.readBytes() }
+                assertFailsWith<IOException> { input.validate() }
             }
         }
     }
@@ -172,13 +196,16 @@ class FfmpegDecoderGuardTest {
     fun failedMovOpensReleaseTheirJavaCvRegistration() {
         awaitFfmpegNatives()
         val file = Files.createTempFile("indagium-unreadable-mov-", ".mov").toFile().apply { deleteOnExit() }
-        file.writeText("No media streams")
+        file.writeBytes(movBox("ftyp", "isom\u0000\u0000\u0000\u0000isom".toByteArray()))
         val registry = FFmpegFrameGrabber::class.java.getDeclaredField("inputStreams").apply { isAccessible = true }.get(null) as Map<*, *>
         val before = synchronized(registry) { registry.values.filterIsInstance<GuardedMovInput>().toSet() }
         repeat(3) { assertFails { guardedFrameGrabber(file).use { it.start() } } }
         val after = synchronized(registry) { registry.values.filterIsInstance<GuardedMovInput>().toSet() }
         assertEquals(before, after)
     }
+
+    private fun movBox(type: String, payload: ByteArray): ByteArray =
+        ByteBuffer.allocate(8 + payload.size).putInt(8 + payload.size).put(type.toByteArray()).put(payload).array()
 
     @Test
     fun theUnseekableCaptureReaderDoesNotEnableTheMovDemuxer() {

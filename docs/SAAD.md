@@ -881,21 +881,18 @@ anything once the file grew after the script was gone); a quiet, finished file w
 the deadline, a writer no look could find that still writes makes the video unfinished ("did not finish after Stop"); a quiet file no
 look could check is not added either ("could not be checked, so it was not added", `videoWritersUncheckedMessage`): it stays in the
 folder. Stop's own looks run apart from the storage monitor's, so a look the monitor started earlier (which does not count) never
-holds Stop's back. On macOS and Linux the script leads a process group of its own (`ScriptProcessGroup`: `/bin/bash` runs it as a
-job with job control on, writes its pid, the group's id, to a temporary file, and exits with its status; stdin, stdout and stderr are
-the script's, and the wrapper prints nothing). Everything the script starts stays in that group, also an encoder it leaves running
-with `&` or `nohup` that no look finds, so every stop signals the whole group (SIGTERM, SIGKILL after 750 ms) as well as every
-process known: ending Stop never depends on a look. A group's id is its leader's pid, which the system never hands out again while
-the group has a member; once all of it exited another process may take the pid, so a group whose leader runs but is not the script
-(another start time, or one far from the launch) is never signalled. A process that leaves the group, for example by calling
+holds Stop's back. On macOS and Linux a private Bash leader launches the video script in its group (`ScriptProcessGroup`). The
+wrapper returns the script's status over a private FIFO, and the leader remains in the group. Stop sends a signal to that verified
+process handle. The leader signals its own group (SIGTERM, then SIGKILL after 750 ms), including background encoders reparented
+after the script exited. An old numeric group ID alone cannot authorize a group signal. A process that leaves the group by calling
 `setsid`, is tracked if it was sampled as a descendant. Unrelated processes cannot prevent confirmation through an inaccessible descriptor
 directory or be selected for termination. A Stop at a storage limit stops the group and what it knows at once,
 then has up to 5 s for asynchronous writer checks and a quiet output. A Stop that times out also stops everything it knows before
 retrying writer checks. A video is attached only if the output stayed quiet for a second and still matches the file Stop checked
 after cleanup. A writer lookup started before changes to the file cannot confirm the new state. A look that finds a writer after
 Stop stopped what it knew stops that writer itself. When no video was confirmed, the app keeps looking for owned writers for up to
-60 s while the capture folder exists, including before a delayed output file appears. An empty video is kept until a successful check
-confirms it has no writers. Group signals happen in a single termination attempt.
+60 s while the capture folder exists, including before a delayed output file appears. Deferred cleanup preserves the output path
+even when the file is empty so that a repair process can safely use it. Group signals happen in a single termination attempt.
 On Windows the bundled `indagium_capture_job.exe` launcher joins a Job Object before it starts the script. The kernel puts child
 processes in the same job even when the parent exits before the app could sample them. The launcher waits for the job to drain and
 returns the script's exit status. Terminating the launcher closes the sole job handle and kills remaining members. A forced
@@ -948,7 +945,8 @@ export runs at a time across both kinds.
 
 - *Whole recording* (`saveWhole`, Save ZIP and Save Compact after Stop): `StreamCaptureArchiveExporter` copies the recording, its
   `.line-timing` file and its video verbatim into a v6 archive. Compact stores the log with zstd and ships AV1 only when it is
-  smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`).
+  smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`). Whole saves and offline snapshots
+  check the recording lease on IO before indexing or copying, including when the recording is open in a different window.
 - *Snapshots* (`saveSnapshot`, the popover's ranges: All, Last N minutes, Since last save, Current selection, Around playhead, Start to
   playhead + offset, Start and end): `StreamSnapshotSave.saveStreamSnapshot` reads the manifest as it is on disk, indexes the
   recording, resolves the choice to a contiguous range of records (`resolveStreamSnapshot`, pure), and the exporter writes the
@@ -4147,10 +4145,12 @@ crafted file (an AVI is enough) can ask for any of them; several have known memo
   `VIDEO_FILE_EXTENSIONS` and every recording Indagium makes, plus `h264` and `hevc` for the raw streams Android tooling
   sometimes writes). The embedded mirror's scrcpy stream asks for `MIRROR_FFMPEG_FORMATS` (`h264`, `hevc`, `obu`) instead.
 - **Protocols:** `protocol_whitelist` is `file`, so no playlist-style demuxer can open a URL.
-- **MOV input:** The seekable file reader limits potential protection headers per open and rejects compressed QuickTime metadata
-  (CVE-2026-107678). The budget covers initial metadata, later fragments and reads across seek boundaries, with room for incidental
-  matches in ordinary MP4 media. Other readers exclude the MOV demuxer. Failed JavaCV opens remove the stream registration by
-  identity because the failed native open can invalidate the map key.
+- **MOV input:** Before opening FFmpeg, the seekable reader validates box bounds and fragment index targets on the same file handle
+  it gives the demuxer. It checks box types in the metadata hierarchy for protection and compressed QuickTime headers
+  (CVE-2026-107678). Media payloads and padding stay opaque. A bounded scan covers the few metadata box types whose child layout
+  the native demuxer selects dynamically. Repeated reads do not consume a budget. The demuxer uses strict box interpretation with
+  the alternate fragment locator disabled. Other readers exclude the MOV demuxer. Failed JavaCV opens remove the stream registration
+  by identity because the failed native open can invalidate the map key.
 
 Every production `FFmpegFrameGrabber` comes from `guardedFrameGrabber`, and every direct `avformat_open_input` goes through
 `withGuardedFormatInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open, and checks each list against plain FFmpeg

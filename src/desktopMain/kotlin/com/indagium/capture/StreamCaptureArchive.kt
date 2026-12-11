@@ -147,6 +147,7 @@ class StreamCaptureArchiveExporter(
     }
 
     private fun requireExportable(request: StreamArchiveRequest, destination: File) {
+        check(request.live || !streamRecordingLeaseHeld(request.recording)) { STREAM_RECORDING_LEASE_HELD_MESSAGE }
         val records = request.records
         if (records == null) {
             require(request.range == CaptureRange.ALL && !request.live) { "A range or a live recording is saved as a cut of its records" }

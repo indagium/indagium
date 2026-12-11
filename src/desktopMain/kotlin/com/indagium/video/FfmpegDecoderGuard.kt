@@ -108,7 +108,7 @@ private fun FFmpegFrameGrabber.withDecoderGuard(formats: Set<String>): FFmpegFra
     setOption(CODEC_WHITELIST_OPTION, allowed)
     setOption(FORMAT_WHITELIST_OPTION, formats.joinToString(","))
     setOption(PROTOCOL_WHITELIST_OPTION, ALLOWED_FFMPEG_PROTOCOLS)
-    if ("mov" in formats) setOption("enable_drefs", "0")
+    if ("mov" in formats) MOV_INPUT_OPTIONS.forEach { (key, value) -> setOption(key, value) }
     setVideoOption(CODEC_WHITELIST_OPTION, allowed)
     setAudioOption(CODEC_WHITELIST_OPTION, allowed)
 }
@@ -125,6 +125,11 @@ internal fun guardedFrameGrabber(file: File): FFmpegFrameGrabber = guardedFrameG
 
 // JavaCV's seek callback uses reset()/skip(). Our file-backed stream can seek past 2 GiB without caching the stream.
 private class GuardedMovGrabber(private val source: GuardedMovInput) : FFmpegFrameGrabber(source, 1) {
+    override fun start(findStreamInfo: Boolean) {
+        source.validate()
+        super.start(findStreamInfo)
+    }
+
     @Synchronized
     override fun releaseUnsafe() {
         try {
@@ -135,6 +140,9 @@ private class GuardedMovGrabber(private val source: GuardedMovInput) : FFmpegFra
         }
     }
 }
+
+// Keep the native parser on the validated box layout and segment indexes.
+private val MOV_INPUT_OPTIONS = mapOf("enable_drefs" to "0", "strict" to "strict", "use_mfra_for" to "0")
 
 /** JavaCV can lose the map key when a failed native open clears the format context's address. */
 internal fun forgetReleasedFrameGrabberInput(input: InputStream) {
@@ -180,7 +188,7 @@ private fun <T> openFormat(path: String, io: AVIOContext?, formats: Set<String>,
                 setDictionaryOption(options, CODEC_WHITELIST_OPTION, allowedFfmpegDecoders())
                 setDictionaryOption(options, FORMAT_WHITELIST_OPTION, formats.joinToString(","))
                 setDictionaryOption(options, PROTOCOL_WHITELIST_OPTION, ALLOWED_FFMPEG_PROTOCOLS)
-                if (io != null) setDictionaryOption(options, "enable_drefs", "0")
+                if (io != null) MOV_INPUT_OPTIONS.forEach { (key, value) -> setDictionaryOption(options, key, value) }
                 val result = BytePointer(path).use { avformat_open_input(context, it, null, options) }
                 if (result < 0) throw IOException("FFmpeg could not open the video (error $result).")
                 try {
@@ -196,6 +204,7 @@ private fun <T> openFormat(path: String, io: AVIOContext?, formats: Set<String>,
 }
 
 private fun <T> withGuardedMovIo(file: File, block: (AVIOContext) -> T): T = GuardedMovInput(file).use { input ->
+    input.validate()
     MovReadCallback(input).use { read ->
         MovSeekCallback(input).use { seek ->
             val buffer = BytePointer(av_malloc(GUARDED_AVIO_BUFFER_BYTES.toLong()))

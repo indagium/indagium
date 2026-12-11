@@ -678,7 +678,7 @@ class ScriptVideoCaptureTest {
     }
 
     @Test
-    fun anEmptyVideoIsKeptUntilALookCanFindItsWriterByItsPath() {
+    fun anEmptyVideoIsKeptEvenAfterTheOwnedWriterIsStopped() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
         val script = File(directory, "video.sh").apply { writeText("exit 0\n") }
@@ -699,7 +699,7 @@ class ScriptVideoCaptureTest {
             assertTrue(recorder.file.isFile, "kept while its writer is still looked for")
             answers.set(true)
             waitFor { !writer.isAlive }
-            waitFor { !recorder.file.exists() }
+            assertTrue(recorder.file.isFile, "deferred cleanup leaves the path available for repair")
         } finally {
             writer.destroyForcibly()
         }

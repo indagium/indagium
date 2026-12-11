@@ -45,6 +45,23 @@ class StreamCaptureArchiveExporterTest {
     private val exporter = StreamCaptureArchiveExporter { EXPORTED_AT_MS }
 
     @Test
+    fun wholeExportWaitsForTheRecordingLeaseToBeReleased() {
+        val root = files.newFolder()
+        val recording = File(root, "active.dlt").apply {
+            writeBytes(streamDltBytes(Instant.ofEpochMilli(BASE_EPOCH_MS), 0L to "one"))
+        }
+        val manifest = manifest(StreamCaptureKind.DLT_TCP, recording, dltProfile).copy(state = StreamCaptureState.RECORDING)
+        val destination = File(root, "archive.zip")
+        val request = request(recording, manifest, dltProfile, DltRecordScanner.scan(recording), destination)
+        assertNotNull(CaptureRecordingLease.createForFile(streamRecordingLeaseFile(recording))).use {
+            val failure = assertFailsWith<IllegalStateException> { exporter.export(request) }
+            assertEquals(STREAM_RECORDING_LEASE_HELD_MESSAGE, failure.message)
+            assertFalse(destination.exists())
+        }
+        assertEquals(destination, exporter.export(request).file)
+    }
+
+    @Test
     fun aDltRecordingIsSavedWholeWithItsCoverageAndNoTimingOrVideo() {
         val root = files.newFolder()
         val bytes = streamDltBytes(Instant.ofEpochMilli(BASE_EPOCH_MS), 0L to "one", SECOND_OFFSET_MS to "two", THIRD_OFFSET_MS to "three")
