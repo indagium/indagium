@@ -38,8 +38,8 @@ internal data class LogRow(
      * this one.
      */
     val recordEndOffset: Long = endOffset,
-    /** Where the row's own record starts: it names the record across reads (a held record keeps its start while it grows). -1: unknown. */
-    val recordStartOffset: Long = -1L,
+    /** The record's first byte, including across reads of a held record as it grows. */
+    val recordStartOffset: Long,
     /**
      * An offset in the row's record that says which step it belongs to: the step whose range `[start, end)` holds it. A CRI record is the
      * step's it ended in (its last byte, or for one the parser gave up on, the last byte of the line that made it give up: the record was
@@ -165,6 +165,7 @@ internal class CaptureLogReader(private val file: File) {
         val usable = if (lastNewline >= 0) lastNewline + 1 else if (toRead >= maxBytes) toRead else 0
         if (usable == 0) return LogChunk(emptyList(), fromOffset)
         val lines = ArrayList<String>()
+        val starts = ArrayList<Long>()
         val ends = ArrayList<Long>()
         var lineStart = 0
         for (index in 0 until usable) {
@@ -176,12 +177,13 @@ internal class CaptureLogReader(private val file: File) {
             // The parser skips blank rows and the "--------- beginning of" separators; skipping them here keeps rows and entries 1:1.
             if (text.isNotBlank() && !text.trim().startsWith("-----")) {
                 lines += text
+                starts += fromOffset + lineStart
                 ends += fromOffset + index + 1
             }
             lineStart = index + 1
         }
         val entries = parseLogcatLines(lines.asSequence(), firstEntryId)
-        return LogChunk(entries.mapIndexed { i, entry -> LogRow(entry, ends[i]) }, fromOffset + usable)
+        return LogChunk(entries.mapIndexed { i, entry -> LogRow(entry, ends[i], recordStartOffset = starts[i]) }, fromOffset + usable)
     }
 }
 

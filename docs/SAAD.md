@@ -901,10 +901,9 @@ even when the file is empty so that a repair process can safely use it. Group si
 On Windows the bundled `indagium_capture_job.exe` launcher joins a Job Object before it starts the script. The kernel puts child
 processes in the same job even when the parent exits before the app could sample them. The launcher waits for the job to drain and
 returns the script's exit status. Once Stop has closed the script's input, it stops waiting as soon as the video exists, has not
-changed for a second and no process holds it open for writing (an open that shares no write access succeeds), so an adb server the
-script started does not hold Stop until its timeout; what is left in the job ends with the launcher. Terminating the launcher closes
-the sole job handle and kills remaining members. A forced
-storage-limit Stop leaves any partial video in the capture folder. On Unix, capture scripts should keep their writers in the
+changed for a second and the job has drained. A writer can close the file and reopen it later, so a quiet file with a live job
+is still unconfirmed. A Stop timeout or forced storage-limit Stop terminates the launcher, which closes the sole job handle
+and kills remaining members, and leaves any partial video in the capture folder. On Unix, capture scripts should keep their writers in the
 script's process group so Stop can account for them even after reparenting.
 The log counts lines like the writer (LF, CRLF, lone CR) and so does
 not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
@@ -6407,7 +6406,8 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
 While it polls, a log wait or absence check that has caught up with what the source releases also looks at the rows it still holds
 back: a whole one (`LogRow.settled`, a CRI record held behind the other stream's open one) that matches decides then, not only at the
 deadline, which the step may not live to see. At its deadline a check flushes the recorder and takes the log's size: it judges the
-records that start before it and nothing later, so a log that never goes quiet cannot keep it running. It then also looks at a record
+records whose actual start offsets are before it and nothing later, including when a reader skipped separators or bytes between frames.
+A log that never goes quiet cannot keep it running. It then also looks at a record
 still held back (`readRowsIncludingHeld`, complete lines only).
 A settled held row that matches decides at once, whichever held record group it is in. A match's resume point
 (`HeldVerdict.resumeAt`) is after it only when every held row before it, and every row that ends with it (rows of one CRI group share

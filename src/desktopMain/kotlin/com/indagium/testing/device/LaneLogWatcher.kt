@@ -157,7 +157,7 @@ internal class LaneLogWatcher(
      * at or after [limit], the log's size at the deadline, are past it.
      */
     private suspend fun judgeHeldRecord(matcher: LogRowMatcher, cursor: Long, limit: Long): HeldVerdict? {
-        val held = withContext(Dispatchers.IO) { source.readRowsIncludingHeld(cursor).rows.startingBefore(limit, cursor) }
+        val held = withContext(Dispatchers.IO) { source.readRowsIncludingHeld(cursor).rows.startingBefore(limit) }
         held.firstOrNull { it.settled && matcher.matchesWhole(it) }?.let { return HeldVerdict(it, resumeAfter(held, it, cursor)) }
         // The held rows up to the last one that matches as it stands are the ones written by the deadline that can decide.
         val judged = held.indexOfLast(matcher::matchesWhole) + 1
@@ -186,19 +186,15 @@ internal class LaneLogWatcher(
     }
 
     /**
-     * The records a check saw at its deadline, found again in a later read by where each starts ([LogRow.recordStartOffset]). A row
-     * without a known start (a source that does not say) is found by its place among the first rows instead, as the rows come in the
-     * order their records start. A [LogRow.fragment] (a piece of an over-long line) never decides and is read again from another start,
-     * so it is not one of them.
+     * The records a check saw at its deadline, found again in a later read by where each starts ([LogRow.recordStartOffset]). A
+     * [LogRow.fragment] never decides and is read again from another start, so it is not one of them.
      */
     private class DeadlineRecords(rows: List<LogRow>) {
-        private val byStart = rows.all { it.recordStartOffset >= 0 }
-        private val starts = if (byStart) rows.filterNot { it.fragment }.map { it.recordStartOffset } else emptyList()
-        private val count = rows.size
-        val size = if (byStart) starts.size else count
+        private val starts = rows.filterNot { it.fragment }.map { it.recordStartOffset }
+        val size = starts.size
 
         fun among(rows: List<LogRow>): List<LogRow> =
-            if (byStart) starts.mapNotNull { start -> rows.firstOrNull { it.recordStartOffset == start && !it.fragment } } else rows.take(count)
+            starts.mapNotNull { start -> rows.firstOrNull { it.recordStartOffset == start && !it.fragment } }
     }
 
     /** Where a read after [match], one of the [held] rows read from [cursor], goes on: see [HeldVerdict.resumeAt]. */
@@ -208,19 +204,8 @@ internal class LaneLogWatcher(
         return if (skipped.all { it.settled }) match.endOffset else cursor
     }
 
-    /**
-     * These rows, read from [cursor], without those whose record starts at or after [limit]. A row of a source that does not say where its
-     * records start begins where the one before it ended.
-     */
-    private fun List<LogRow>.startingBefore(limit: Long, cursor: Long): List<LogRow> {
-        if (limit == Long.MAX_VALUE) return this
-        var previousEnd = cursor
-        return filter { row ->
-            val start = row.recordStartOffset.takeIf { it >= 0 } ?: previousEnd
-            previousEnd = row.endOffset
-            start < limit
-        }
-    }
+    private fun List<LogRow>.startingBefore(limit: Long): List<LogRow> =
+        if (limit == Long.MAX_VALUE) this else filter { it.recordStartOffset < limit }
 
     /** [matchResumeAt]: where a read after [match] goes on (its end, or for a held match see [resumeAfter]). */
     private class MatchScan(val match: LogRow?, val cursor: Long, val sawRows: Boolean, val matchResumeAt: Long = match?.endOffset ?: cursor)
@@ -233,7 +218,7 @@ internal class LaneLogWatcher(
      */
     private suspend fun scanForMatch(matcher: LogRowMatcher, cursor: Long, limit: Long): MatchScan = withContext(Dispatchers.IO) {
         val chunk = source.readRows(cursor)
-        val rows = chunk.rows.startingBefore(limit, cursor)
+        val rows = chunk.rows.startingBefore(limit)
         val hit = rows.firstOrNull(matcher::matchesWhole)
         if (hit == null && rows.size < chunk.rows.size) {
             // A read from here on starts with the first row left out, and takes its whole group (rows that share its end).
@@ -241,11 +226,17 @@ internal class LaneLogWatcher(
             val resumeAt = rows.lastOrNull { it.endOffset < firstOut.endOffset }?.endOffset ?: cursor
             return@withContext MatchScan(null, resumeAt, sawRows = false)
         }
-        val sawRows = chunk.rows.isNotEmpty() || chunk.endOffset > cursor
-        if (hit != null || sawRows) return@withContext MatchScan(hit, hit?.endOffset ?: chunk.endOffset, sawRows)
-        val held = source.readRowsIncludingHeld(cursor).rows.startingBefore(limit, cursor)
+        // Skipped separators or frame gaps do not move the verdict past its deadline. A record that started in time may end later.
+        val scanEnd = if (chunk.endOffset <= limit) {
+            chunk.endOffset
+        } else {
+            minOf(chunk.endOffset, maxOf(cursor, limit, rows.maxOfOrNull { it.endOffset } ?: cursor))
+        }
+        val sawRows = rows.isNotEmpty() || scanEnd > cursor
+        if (hit != null || sawRows) return@withContext MatchScan(hit, hit?.endOffset ?: scanEnd, sawRows)
+        val held = source.readRowsIncludingHeld(cursor).rows.startingBefore(limit)
         val settled = held.firstOrNull { it.held && it.settled && matcher.matchesWhole(it) }
-            ?: return@withContext MatchScan(null, chunk.endOffset, sawRows = false)
+            ?: return@withContext MatchScan(null, scanEnd, sawRows = false)
         MatchScan(settled, cursor, sawRows = false, matchResumeAt = resumeAfter(held, settled, cursor))
     }
 

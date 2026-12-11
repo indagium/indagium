@@ -1125,7 +1125,7 @@ class StreamLaneLogSourcesTest {
 
         override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk = when {
             fromOffset < gapEnd -> LogChunk(emptyList(), gapEnd)
-            fromOffset < length() -> LogChunk(listOf(LogRow(row, length())), length())
+            fromOffset < length() -> LogChunk(listOf(LogRow(row, length(), recordStartOffset = gapEnd)), length())
             else -> LogChunk(emptyList(), fromOffset)
         }
     }
@@ -1162,6 +1162,33 @@ class StreamLaneLogSourcesTest {
         // A later read never gets the raw row again: it was read once, before the header.
         val later = source.readRows((raw + header + first).length.toLong())
         assertEquals(listOf("second"), later.rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun aCsvHeaderAppendedAfterTheStepCannotReclassifyEarlierRows() {
+        val raw = "x\"y\n"
+        val file = file().also { it.writeText(raw) }
+        val source = text(file, csv, recording = true)
+        val end = file.length()
+        val before = source.readStepRows(0L, end).rows
+        assertEquals(listOf("x\"y"), before.map { it.entry.msg })
+
+        file.appendText("time,level,message\n2024-01-01T00:00:00Z,INFO,first\n")
+        // Warm the live header cache before reading the earlier step again.
+        assertEquals(listOf("x\"y", "first"), source.readRowsIncludingHeld(0L).rows.map { it.entry.msg })
+        val after = source.readStepRows(0L, end).rows
+        assertEquals(before, after)
+        assertTrue(after.all { it.stepOffset < end })
+    }
+
+    @Test
+    fun aCsvHeaderSeenOnlyAtAHistoricalCutoffDoesNotEnterTheLiveCache() {
+        val file = file().also { it.writeText("time,level") }
+        val source = text(file, csv, recording = true)
+        source.readStepRows(0L, file.length())
+
+        file.appendText(",message\n2024-01-01T00:00:00Z,INFO,first\n")
+        assertEquals(listOf("first"), source.readRowsIncludingHeld(0L).rows.map { it.entry.msg })
     }
 
     @Test

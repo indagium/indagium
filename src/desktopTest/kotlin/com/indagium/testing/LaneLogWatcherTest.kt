@@ -18,6 +18,7 @@ import com.indagium.testing.device.LogAbsentResult
 import com.indagium.testing.device.LogChunk
 import com.indagium.testing.device.LogRow
 import com.indagium.testing.device.LogWaitResult
+import com.indagium.testing.device.LogcatLaneLogSource
 import com.indagium.testing.device.PendingDltLaneLogSource
 import com.indagium.testing.device.TextProfileLaneLogSource
 import com.indagium.testing.device.UNCLASSIFIED_LOG_ABSENCE_REASON
@@ -92,7 +93,7 @@ class LaneLogWatcherTest {
     }
 
     /** A log that never goes quiet: 10-byte rows "row n", always with more to read than was ever asked for. Row [matchAt] / 10 says "boom". */
-    private class EndlessSource(private val saysWhereRecordsStart: Boolean) : LaneLogSource {
+    private class EndlessSource : LaneLogSource {
         @Volatile var matchAt = -1L
 
         @Volatile private var size = 1_000L
@@ -105,7 +106,7 @@ class LaneLogWatcherTest {
                 val start = fromOffset + index * 10L
                 LogRow(
                     LogEntry(firstEntryId + index, "", LogLevel.I, "T", if (start == matchAt) "boom" else "row ${start / 10}"), start + 10,
-                    recordStartOffset = if (saysWhereRecordsStart) start else -1L,
+                    recordStartOffset = start,
                 )
             }
             size = maxOf(size, fromOffset + 1_000L) + 500L
@@ -115,29 +116,51 @@ class LaneLogWatcherTest {
 
     @Test
     fun aCheckOnALogThatNeverGoesQuietEndsAtItsDeadline() = runBlocking<Unit> {
-        for (starts in listOf(true, false)) {
-            val source = EndlessSource(starts)
-            var deadlineSize = 0L
-            val watcher = LaneLogWatcher(source, { true }) {
-                // The first row past the deadline matches: it decides nothing, and the next read still finds it.
-                source.length().also { size -> deadlineSize = size; source.matchAt = size }
-            }
-            val absent = assertIs<LogAbsentResult.Absent>(withTimeout(10_000) { watcher.ensureAbsent("boom", null, 0L, 100) })
-            assertEquals(deadlineSize, absent.endOffset)
-            val timedOut = assertIs<LogWaitResult.TimedOut>(withTimeout(10_000) { watcher.waitFor("boom", null, absent.endOffset + 10, 100) })
-            assertEquals(deadlineSize, timedOut.endOffset)
-            assertEquals("boom", watcher.readSince(timedOut.endOffset, 1, null, null).rows.single().msg)
+        val source = EndlessSource()
+        var deadlineSize = 0L
+        val watcher = LaneLogWatcher(source, { true }) {
+            // The first row past the deadline matches: it decides nothing, and the next read still finds it.
+            source.length().also { size -> deadlineSize = size; source.matchAt = size }
         }
+        val absent = assertIs<LogAbsentResult.Absent>(withTimeout(10_000) { watcher.ensureAbsent("boom", null, 0L, 100) })
+        assertEquals(deadlineSize, absent.endOffset)
+        val timedOut = assertIs<LogWaitResult.TimedOut>(withTimeout(10_000) { watcher.waitFor("boom", null, absent.endOffset + 10, 100) })
+        assertEquals(deadlineSize, timedOut.endOffset)
+        assertEquals("boom", watcher.readSince(timedOut.endOffset, 1, null, null).rows.single().msg)
     }
 
     @Test
     fun theLastRowWrittenBeforeTheDeadlineOfABusyLogStillDecides() = runBlocking<Unit> {
-        for (starts in listOf(true, false)) {
-            val source = EndlessSource(starts)
-            val watcher = LaneLogWatcher(source, { true }) { source.length().also { source.matchAt = it - 10 } }
-            assertIs<LogAbsentResult.Found>(withTimeout(10_000) { watcher.ensureAbsent("boom", null, 0L, 100) })
-            val matched = assertIs<LogWaitResult.Matched>(withTimeout(10_000) { watcher.waitFor("boom", null, source.matchAt + 10, 100) })
-            assertEquals(source.matchAt + 10, matched.endOffset)
+        val source = EndlessSource()
+        val watcher = LaneLogWatcher(source, { true }) { source.length().also { source.matchAt = it - 10 } }
+        assertIs<LogAbsentResult.Found>(withTimeout(10_000) { watcher.ensureAbsent("boom", null, 0L, 100) })
+        val matched = assertIs<LogWaitResult.Matched>(withTimeout(10_000) { watcher.waitFor("boom", null, source.matchAt + 10, 100) })
+        assertEquals(source.matchAt + 10, matched.endOffset)
+    }
+
+    @Test
+    fun aDeadlineInSkippedBytesDoesNotIncludeTheNextRecord() = runBlocking<Unit> {
+        for (dlt in listOf(false, true)) {
+            val file = files.newFile()
+            val gap = if (dlt) "bytes between frames" else "--------- beginning of main\n\n"
+            val late = if (dlt) frame("boom") else "01-02 03:04:09.006  100  101 I App: boom\n".toByteArray()
+            val reader = if (dlt) DltLaneLogSource(file) else LogcatLaneLogSource(file)
+            var appendAfterDeadline = false
+            val source = object : LaneLogSource by reader {
+                override fun length(): Long = reader.length().also {
+                    if (appendAfterDeadline) {
+                        appendAfterDeadline = false
+                        file.appendBytes(late)
+                    }
+                }
+            }
+            val watcher = LaneLogWatcher(source, { true }) {
+                file.appendText(gap)
+                appendAfterDeadline = true
+                file.length()
+            }
+            val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, 0L, 0L))
+            assertEquals("boom", watcher.readSince(absent.endOffset, 1, null, null).rows.single().msg)
         }
     }
 

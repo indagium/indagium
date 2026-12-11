@@ -8,11 +8,8 @@
 
 namespace {
 constexpr wchar_t commandVariable[] = L"INDAGIUM_CAPTURE_JOB_COMMAND";
-constexpr wchar_t outputVariable[] = L"INDAGIUM_CAPTURE_JOB_OUTPUT";
 constexpr int setupFailure = 125;
 constexpr DWORD jobPollMs = 50;
-// The same quiet time Indagium itself asks of a finished video (FINISH_QUIET_MS in ScriptVideoCapture.kt).
-constexpr ULONGLONG outputQuietMs = 1000;
 
 [[noreturn]] void fail(const char* operation) {
     const DWORD error = GetLastError();
@@ -45,67 +42,6 @@ std::vector<wchar_t> takeVariable(const wchar_t* name) {
     if (!SetEnvironmentVariableW(name, nullptr)) fail("SetEnvironmentVariableW");
     return value;
 }
-
-// Indagium writes to or closes the script's input only at Stop: bytes nobody read, or a closed pipe, mean Stop was asked.
-bool stopRequested() {
-    DWORD available = 0;
-    if (!PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), nullptr, 0, nullptr, &available, nullptr)) {
-        return GetLastError() == ERROR_BROKEN_PIPE;
-    }
-    return available > 0;
-}
-
-// Tells a process that still writes the video from one that never does (an adb server the script started), which would otherwise
-// keep the job, and so Indagium's Stop, waiting.
-class OutputWatch {
-public:
-    explicit OutputWatch(const wchar_t* path) : path_(path) {}
-
-    // Whether the video exists, has not changed for outputQuietMs, and no process holds it open for writing.
-    bool finished() {
-        LARGE_INTEGER size{};
-        FILETIME written{};
-        const ULONGLONG now = GetTickCount64();
-        if (!readState(size, written)) {
-            known_ = false;
-            return false;
-        }
-        if (!known_ || size.QuadPart != size_.QuadPart || CompareFileTime(&written, &written_) != 0) {
-            known_ = true;
-            size_ = size;
-            written_ = written;
-            unchangedSince_ = now;
-            return false;
-        }
-        if (size.QuadPart == 0 || now - unchangedSince_ < outputQuietMs) return false;
-        // Without FILE_SHARE_WRITE this open fails while any handle can write the file. It is tried only on a quiet file and once per
-        // quiet period, as it would in turn refuse a writer that opens the file in that instant.
-        const HANDLE unwritten = CreateFileW(path_, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (unwritten == INVALID_HANDLE_VALUE) {
-            unchangedSince_ = now;
-            return false;
-        }
-        CloseHandle(unwritten);
-        return true;
-    }
-
-private:
-    bool readState(LARGE_INTEGER& size, FILETIME& written) const {
-        // Asks the file itself: the size in its folder's listing can lag behind while a handle is open.
-        const HANDLE file = CreateFileW(
-            path_, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (file == INVALID_HANDLE_VALUE) return false;
-        const bool read = GetFileSizeEx(file, &size) && GetFileTime(file, nullptr, nullptr, &written);
-        CloseHandle(file);
-        return read;
-    }
-
-    const wchar_t* path_;
-    bool known_ = false;
-    LARGE_INTEGER size_{};
-    FILETIME written_{};
-    ULONGLONG unchangedSince_ = 0;
-};
 
 HANDLE launch(std::vector<wchar_t>& command) {
     HANDLE handles[3]{};
@@ -148,7 +84,6 @@ HANDLE launch(std::vector<wchar_t>& command) {
 
 int main() {
     auto command = takeVariable(commandVariable);
-    const auto output = takeVariable(outputVariable);
     const HANDLE job = createCaptureJob();
     const HANDLE child = launch(command);
 
@@ -158,19 +93,16 @@ int main() {
     CloseHandle(child);
 
     // Keep the launcher, and its sole non-inheritable job handle, alive while an
-    // encoder finishes in the background. Killing the launcher closes that handle.
-    // After Stop, a process that does not write the video no longer holds it open.
-    OutputWatch video(output.data());
+    // background writer finishes. A closed output file does not prove a writer's done.
+    // If Stop times out, killing the launcher closes the job and leaves the video unconfirmed.
     for (;;) {
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
         if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), nullptr)) {
             fail("QueryInformationJobObject");
         }
         if (accounting.ActiveProcesses == 1) break;
-        if (stopRequested() && video.finished()) break;
         Sleep(jobPollMs);
     }
-    // CloseHandle here would kill this process too. ExitProcess preserves the script's status; closing the job with it
-    // stops what is left, as Stop does on macOS and Linux.
+    // CloseHandle here would kill the launcher too. ExitProcess preserves the script's status.
     ExitProcess(exitCode);
 }

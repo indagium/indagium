@@ -117,7 +117,10 @@ internal class DltLaneLogSource(private val file: File) : LaneLogSource {
         val joined = ByteArrayOutputStream(frames.sumOf { it.size })
         frames.forEach { joined.write(window, it.start, it.size) }
         val entries = parseDltContent(ByteArrayInputStream(joined.toByteArray()), firstEntryId).entries
-        val rows = entries.zip(frames) { entry, frame -> LogRow(entry, fromOffset + frame.start + frame.size) }
+        val rows = entries.zip(frames) { entry, frame ->
+            val start = fromOffset + frame.start
+            LogRow(entry, start + frame.size, recordStartOffset = start)
+        }
         return LogChunk(rows, fromOffset + consumed)
     }
 }
@@ -399,16 +402,17 @@ internal class TextProfileLaneLogSource(
         // Read before the length: a capture that has ended wrote all it ever will, so the length read next is final.
         val finished = !recording()
         val length = length()
+        // Header lookup and record parsing see the same bytes of a historical step.
+        val end = if (stepEnd != null) minOf(length, stepEnd) else length
+        val atEnd = finished || stepEnd != null
         // Never an empty read of rows nobody could tell apart: an absence check would pass on them.
-        val header = if (hasHeader) readHeader(finished, length) else emptyList()
+        val header = if (hasHeader) readHeader(atEnd, end, remember = stepEnd == null) else emptyList()
         if (header == null) throw UnreadableLaneLogException(UNREADABLE_CSV_HEADER_REASON)
         val preamble = preambleRows(header, fromOffset, firstEntryId)
         val requested = maxOf(fromOffset, header.lastOrNull()?.end ?: 0L)
-        // Read as if the log ended at the step's end: its last record is as whole as it was then.
-        val end = if (stepEnd != null) minOf(length, stepEnd) else length
         if (requested >= end) return LogChunk(preamble, requested)
         val window = readWindowAt(requested, end)
-        val read = readFrom(window, finished || stepEnd != null, header, maxBytes, firstEntryId + preamble.size, includeHeld)
+        val read = readFrom(window, atEnd, header, maxBytes, firstEntryId + preamble.size, includeHeld)
         // The records still open before such a line settle at it (see recordsSettledByLongLineAt): this step's, and first.
         val chunk = if (window.longLine) withRecordsSettledByLongLineAt(requested, header, firstEntryId + preamble.size, read) else read
         // An end with no record open there (every row returned is whole: a group still open is held, and resumes at its first line).
@@ -436,8 +440,16 @@ internal class TextProfileLaneLogSource(
     private fun preambleRows(header: List<TextLine>, fromOffset: Long, firstEntryId: Int): List<LogRow> {
         if (header.isEmpty() || fromOffset >= header.last().end) return emptyList()
         val entries = parseProfileLines(header.map { it.text }, profile, firstEntryId).entries
-        return entries.filter { entry -> entry.sourceStartLine?.let { header.getOrNull((it - 1).toInt())?.start }?.let { it >= fromOffset } == true }
-            .mapIndexed { index, entry -> LogRow(entry.copy(id = firstEntryId + index), header.last().end) }
+        return buildList {
+            for (entry in entries) {
+                val first = entry.sourceStartLine ?: continue
+                val line = header.getOrNull((first - 1).toInt())
+                if (line != null && line.start >= fromOffset) {
+                    val last = header.getOrNull(((entry.sourceEndLine ?: first) - 1).toInt()) ?: line
+                    add(LogRow(entry.copy(id = firstEntryId + size), header.last().end, recordEndOffset = last.end, recordStartOffset = line.start))
+                }
+            }
+        }
     }
 
     /** Whether [chunk], read from [start], ends where no record is open: past its start, every row whole, none held open there. */
@@ -630,14 +642,17 @@ internal class TextProfileLaneLogSource(
      * one); null when the first [STREAM_HEADER_SCAN_BYTES] of a longer file hold none, so where it ends cannot be told (the same limit the
      * save and the live tab use).
      */
-    private fun readHeader(finished: Boolean, length: Long): List<TextLine>? {
+    private fun readHeader(finished: Boolean, length: Long, remember: Boolean): List<TextLine>? {
         // A found header never changes while the file only grows: it is read once, not on every poll.
         foundHeader?.let { if (length >= it.last().end) return it }
         val count = minOf(length, STREAM_HEADER_SCAN_BYTES).toInt()
         val lines = splitLines(readBytes(file, 0L, count), 0L, includeUnterminated = finished && length <= STREAM_HEADER_SCAN_BYTES)
         val end = csvHeaderEndLine(lines.asSequence().map { it.text }, profile, maxLines = Int.MAX_VALUE)?.toInt()
             ?: return if (length <= STREAM_HEADER_SCAN_BYTES) emptyList() else null
-        return lines.take(end).also { header -> foundHeader = header.takeIf { it.isNotEmpty() } }
+        return lines.take(end).also { header ->
+            // A historical cutoff can make a partial line look like a header at EOF. Only cache live reads.
+            if (remember && header.isNotEmpty()) foundHeader = header
+        }
     }
 
     @Volatile private var foundHeader: List<TextLine>? = null
@@ -650,7 +665,7 @@ internal class TextProfileLaneLogSource(
         val kept = lines.filter { it.text.isNotBlank() && !it.text.trim().startsWith(LOGCAT_SEPARATOR_PREFIX) }
         val entries = parseProfileLines(kept.map { it.text }, profile, firstEntryId).entries
         val rows = entries.mapIndexedNotNull { index, entry ->
-            kept.getOrNull(index)?.let { LogRow(entry, it.end, fragment = firstLineFragment && it === lines[0]) }
+            kept.getOrNull(index)?.let { LogRow(entry, it.end, fragment = firstLineFragment && it === lines[0], recordStartOffset = it.start) }
         }
         return LogChunk(rows, lines.last().end)
     }
