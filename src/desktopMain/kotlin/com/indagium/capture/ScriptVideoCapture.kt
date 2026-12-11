@@ -26,9 +26,6 @@ private const val FINISH_SIZE_POLL_MS = 100L
 // A video file that grew this recently is still being written: a process the script left behind has not finished it.
 private const val FINISH_QUIET_MS = 1_000L
 
-// A process started this long before the launch can still be the script's (clocks round its start time).
-private const val STRAY_START_SLACK_MS = 1_000L
-
 /** What a video stopped at the session storage limit while it finished says. */
 internal const val STORAGE_LIMIT_VIDEO_MESSAGE =
     "The video script was stopped at the storage limit while it finished: the video may be incomplete."
@@ -58,6 +55,7 @@ private const val GROUP_ID_WAIT_MS = 2_000L
 
 private const val WRITER_SWEEP_INITIAL_INTERVAL_MS = 1_000L
 private const val WRITER_SWEEP_MAX_INTERVAL_MS = 30_000L
+private const val WRITER_SWEEP_WINDOW_SECONDS = 60L
 private val writerSweeps by lazy {
     ScheduledThreadPoolExecutor(2) { task -> Thread(task, "capture-video-writers-after-stop").apply { isDaemon = true } }
 }
@@ -92,7 +90,7 @@ internal class ScriptVideoCapture private constructor(
     // Writers of the video the script left behind that were never seen as its descendants (see [writersOfFile]); found at Stop.
     @Volatile private var strays: List<ProcessHandle> = emptyList()
 
-    private fun knownProcesses(): List<ProcessHandle> = (descendants.handles() + strays).distinctBy { it.pid() }
+    private fun knownProcesses(): List<ProcessHandle> = (descendants.handles() + strays).filter { it.isAlive }.distinct()
 
     /** How [writersOfFile] asks which candidates write the file (null: no answer); tests replace it. */
     @Volatile internal var writerLookup: (File, List<ProcessHandle>) -> List<ProcessHandle>? = { file, candidates ->
@@ -121,8 +119,8 @@ internal class ScriptVideoCapture private constructor(
     private fun rememberStrays(found: List<ProcessHandle>, started: Long? = null) {
         // A look may run on the lookup thread while Stop looks too: neither loses what the other found.
         val stopNow = synchronized(strayLock) {
-            val fresh = found.filter { writer -> strays.none { it.pid() == writer.pid() } }
-            strays = (strays + found).distinctBy { it.pid() }
+            val fresh = found - strays.toSet()
+            strays = (strays + fresh).filter { it.isAlive }
             val previous = answeredLookStartedNanos
             if (started != null && (previous == null || started - previous > 0)) answeredLookStartedNanos = started
             fresh.takeIf { cleanedUp }
@@ -240,29 +238,12 @@ internal class ScriptVideoCapture private constructor(
      */
     fun writingNow(): Boolean = process.isAlive || strays.any { it.isAlive } || (descendants.anyAlive() && grewRecently())
 
-    /**
-     * Processes of this user, started since the launch, that hold the video file open for writing ([processesWritingFile]): an encoder a
-     * wrapper script started in the background and then exited before it was ever sampled as a descendant (an exited process's children
-     * are re-parented, so they cannot be found from it any more), also one that writes through a redirected stdout and never names the
-     * file. A process that only reads the file (a player, `tail -f`) is never one, nor the script itself or this app. macOS and Linux;
-     * elsewhere only the sampled descendants are known.
-     */
+    /** Queries confirmed capture processes, including reparented members of the script's group. */
     private fun writersOfFile(): List<ProcessHandle>? {
-        val launched = Instant.ofEpochMilli(launchedAtEpochMs - STRAY_START_SLACK_MS)
-        val self = ProcessHandle.current()
-        val user = self.info().user().orElse(null) ?: return null
-        val candidates = runCatching {
-            ProcessHandle.allProcesses().use { all ->
-                all.filter { handle ->
-                    val info = handle.info()
-                    handle.pid() != self.pid() && handle.pid() != process.pid() && handle.isAlive &&
-                        info.user().orElse(null) == user &&
-                        info.startInstant().map { !it.isBefore(launched) }.orElse(false)
-                }.toList()
-            }
-        }.getOrNull() ?: return null
-        // No file yet: nobody writes it now, but a writer may still create it, so that is no answer (a later look, Stop's own, asks again).
-        return if (file.isFile) writerLookup(file, candidates) else null
+        if (!file.isFile) return null
+        val members = if (group != null) group.members() ?: return null else emptyList()
+        val candidates = (knownProcesses() + members).distinct()
+        return writerLookup(file, candidates)
     }
 
     // The newest stderr bytes; [diagnostics] keeps the first ones. A banner such as FFmpeg's can fill the first kilobytes, and the
@@ -415,14 +396,15 @@ internal class ScriptVideoCapture private constructor(
     /** Retries while the output is absent or the lookup cannot answer, with backoff when there is no new activity. */
     private fun keepStoppingWritersAfterStop() {
         if (!sweepRunning.compareAndSet(false, true)) return
-        scheduleWriterSweep(0L)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WRITER_SWEEP_WINDOW_SECONDS)
+        scheduleWriterSweep(0L, deadline)
     }
 
-    private fun scheduleWriterSweep(delayMs: Long) {
+    private fun scheduleWriterSweep(delayMs: Long, deadline: Long) {
         writerSweeps.schedule({
             var retryDelay: Long? = null
             try {
-                if (file.parentFile.isDirectory) {
+                if (System.nanoTime() - deadline < 0L && file.parentFile.isDirectory) {
                     val before = outputState()
                     val answered = before != null && lookForStrays()
                     if (answered) stopScriptProcess(process, knownProcesses())
@@ -435,7 +417,9 @@ internal class ScriptVideoCapture private constructor(
                     }
                 }
             } finally {
-                if (retryDelay == null) sweepRunning.set(false) else scheduleWriterSweep(retryDelay)
+                val timeLeft = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+                if (retryDelay == null || retryDelay >= timeLeft) sweepRunning.set(false)
+                else scheduleWriterSweep(retryDelay, deadline)
             }
         }, delayMs, TimeUnit.MILLISECONDS)
     }

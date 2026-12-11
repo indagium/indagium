@@ -11,9 +11,11 @@ private val MOV_EXTENSIONS = setOf("mp4", "mov", "m4v", "3gp", "3g2", "m4a", "m4
 private val MOV_LEADING_BOXES = setOf("ftyp", "moov", "mdat", "wide", "free", "skip", "uuid", "pnot", "styp", "sidx", "moof")
 private const val BOX_HEADER_BYTES = 8
 private const val PSSH_TAG = 0x70737368
+private const val CMOV_TAG = 0x636d6f76
 private const val QUICKTIME_ZLIB_HEADER = 0x64636f6d7a6c6962L // dcomzlib
-private const val LOOKBEHIND_BYTES = Long.SIZE_BYTES - 1
+private const val LOOKBEHIND_BYTES = 3 * Long.SIZE_BYTES - 1
 private const val BYTE_MASK = 0xff
+internal const val MOV_PROTECTION_HEADER_BUDGET = 64
 
 internal fun needsGuardedMovInput(file: File): Boolean {
     if (!file.isFile) return false
@@ -23,19 +25,20 @@ internal fun needsGuardedMovInput(file: File): Boolean {
 }
 
 /**
- * A seekable file view checked as its bytes are delivered to the MOV demuxer. The bundled demuxer
- * handles protection headers even without a key. Compressed QuickTime headers could hide the
- * same metadata from this check. Indagium doesn't need either feature for ordinary video.
- *
- * Check the byte stream conservatively instead of guessing which offsets the demuxer will parse
- * as boxes. This also covers fragments read after the file has opened. The stream has no native
- * file URL, so an FFmpeg retry cannot reopen it directly.
+ * A seekable file view with a small per-open budget for potential protection headers. The bundled
+ * demuxer handles them even without a key. Counting every candidate keeps the bound across parser
+ * retries and fragments while allowing incidental matches in ordinary media and padding.
+ * Compressed QuickTime metadata is unsupported because it can hide headers from the budget.
+ * The stream has no native file URL, so an FFmpeg retry cannot reopen it directly.
  */
 internal class GuardedMovInput(private val file: File) : InputStream() {
     private var handle: RandomAccessFile? = null
     private var markedAt = 0L
     private var position = 0L
     private var tail = 0L
+    private var preceding = 0L
+    private var earlier = 0L
+    private var protectionHeaders = 0
     private var blocked: IOException? = null
     private val single = ByteArray(1)
     private val lookbehind = ByteArray(LOOKBEHIND_BYTES)
@@ -57,16 +60,15 @@ internal class GuardedMovInput(private val file: File) : InputStream() {
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         val count = open().read(buffer, offset, length)
         if (count <= 0) return count
-        var bytes = tail
         for (index in offset until offset + count) {
-            bytes = nextByte(bytes, buffer[index])
-            if (bytes.toInt() == PSSH_TAG || bytes == QUICKTIME_ZLIB_HEADER) {
-                val failure = IOException("MP4/MOV protection metadata or compressed QuickTime metadata is unsupported.")
-                blocked = failure
-                throw failure
+            rememberByte(buffer[index])
+            if (tail.toInt() == PSSH_TAG && ++protectionHeaders > MOV_PROTECTION_HEADER_BUDGET) {
+                block("MP4/MOV protection metadata exceeds the supported limit.")
+            }
+            if (tail == QUICKTIME_ZLIB_HEADER && isCompressedQuickTimeBox()) {
+                block("Compressed QuickTime metadata is unsupported.")
             }
         }
-        tail = bytes
         position += count
         return count
     }
@@ -78,8 +80,8 @@ internal class GuardedMovInput(private val file: File) : InputStream() {
         val prefix = minOf(target, LOOKBEHIND_BYTES.toLong()).toInt()
         input.seek(target - prefix)
         val read = input.read(lookbehind, 0, prefix)
-        tail = 0L
-        for (index in 0 until read) tail = nextByte(tail, lookbehind[index])
+        resetLookbehind()
+        for (index in 0 until read) rememberByte(lookbehind[index])
         input.seek(target)
         position = target
         return position
@@ -106,12 +108,33 @@ internal class GuardedMovInput(private val file: File) : InputStream() {
         val input = handle
         handle = null
         position = 0L
-        tail = 0L
         markedAt = 0L
+        protectionHeaders = 0
+        resetLookbehind()
         input?.close()
     }
 
     override fun toString(): String = "indagium-guarded-input:"
 
-    private fun nextByte(previous: Long, byte: Byte): Long = (previous shl Byte.SIZE_BITS) or (byte.toLong() and BYTE_MASK.toLong())
+    private fun rememberByte(byte: Byte) {
+        earlier = (earlier shl Byte.SIZE_BITS) or (preceding ushr (Long.SIZE_BITS - Byte.SIZE_BITS))
+        preceding = (preceding shl Byte.SIZE_BITS) or (tail ushr (Long.SIZE_BITS - Byte.SIZE_BITS))
+        tail = (tail shl Byte.SIZE_BITS) or (byte.toLong() and BYTE_MASK.toLong())
+    }
+
+    // The compression descriptor begins at a fixed offset after cmov, with one extra word for an extended size.
+    private fun isCompressedQuickTimeBox(): Boolean =
+        (preceding ushr Int.SIZE_BITS).toInt() == CMOV_TAG || (earlier ushr Int.SIZE_BITS).toInt() == CMOV_TAG
+
+    private fun resetLookbehind() {
+        tail = 0L
+        preceding = 0L
+        earlier = 0L
+    }
+
+    private fun block(message: String): Nothing {
+        val failure = IOException(message)
+        blocked = failure
+        throw failure
+    }
 }

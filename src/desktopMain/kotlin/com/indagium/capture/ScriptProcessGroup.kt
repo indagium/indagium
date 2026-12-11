@@ -10,6 +10,7 @@ private const val BASH = "/bin/bash"
 private const val GROUP_POLL_MS = 50L
 private const val GROUP_FILE_WAIT_MS = 500L
 private const val KILL_COMMAND_TIMEOUT_SECONDS = 2L
+private const val GROUP_LIST_TIMEOUT_SECONDS = 2L
 
 // A leader that started this long after the launch is not the script: its pid was taken again by another process.
 private const val LEADER_START_WINDOW_MS = 10_000L
@@ -25,8 +26,7 @@ private const val GROUP_WRAPPER = "f=\$1; shift; set -m; \"\$@\" & echo \$! > \"
  * The process group a video script runs in, so Stop can stop everything it started without asking who writes the video: on macOS and
  * Linux the script starts as the leader of a group of its own ([wrap]), and every process it starts stays in that group, also one it
  * leaves running in the background (`&`, `nohup`) after it exits, found by no look (`lsof`). Only a process that starts a session of
- * its own (`setsid`, a daemon) leaves it: such a writer is still looked for (ScriptVideoCapture.writersOfFile). Windows has none: only
- * the sampled descendants are known there.
+ * its own (`setsid`, a daemon) leaves it. Those descendants are also tracked when observed before detaching.
  *
  * A group's id is its leader's pid. A pid is never given again while a group with that id has a member, so the id names this group
  * as long as anything it started runs; once all of it has exited, another process may get the pid and lead a group of the same id: a
@@ -90,6 +90,44 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
 
     /** Whether any process in the group still runs. */
     fun anyAlive(): Boolean = !terminationStarted.get() && id()?.let { belongsToScript(it) && signal(it, "0") } == true
+
+    /** Live members of this capture's group. Null means the snapshot could not be taken. */
+    fun members(): List<ProcessHandle>? {
+        val id = id() ?: return null
+        if (!belongsToScript(id)) return emptyList()
+        val ps = listOf("/bin/ps", "/usr/bin/ps").firstOrNull { File(it).canExecute() } ?: return null
+        val snapshot = File.createTempFile("indagium-capture-group", ".txt")
+        val observedAt = Instant.now()
+        try {
+            val listing = ProcessBuilder(ps, "-ax", "-o", "pid=", "-o", "pgid=")
+                .redirectOutput(snapshot)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            if (!listing.waitFor(GROUP_LIST_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                listing.destroyForcibly()
+                return null
+            }
+            if (listing.exitValue() != 0) return null
+            return if (belongsToScript(id)) {
+                snapshot.useLines { lines -> lines.mapNotNull { line -> member(line, id, observedAt) }.toList() }
+            } else {
+                emptyList()
+            }
+        } finally {
+            snapshot.delete()
+        }
+    }
+
+    private fun member(line: String, id: Long, observedAt: Instant): ProcessHandle? {
+        val fields = line.trim()
+        val separator = fields.indexOfFirst(Char::isWhitespace)
+        if (separator < 0 || fields.substring(separator).trim().toLongOrNull() != id) return null
+        val pid = fields.substring(0, separator).toLongOrNull() ?: return null
+        return ProcessHandle.of(pid).orElse(null)?.takeIf { handle ->
+            // The listed process may have exited and its PID been reused before we obtained a handle.
+            handle.isAlive && startOf(handle)?.let { !it.isAfter(observedAt) } == true
+        }
+    }
 
     /** Deletes the file the wrapper wrote the id to; the id is kept. */
     fun close() {

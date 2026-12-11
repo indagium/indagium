@@ -125,12 +125,23 @@ internal fun guardedFrameGrabber(file: File): FFmpegFrameGrabber = guardedFrameG
 
 // JavaCV's seek callback uses reset()/skip(). Our file-backed stream can seek past 2 GiB without caching the stream.
 private class GuardedMovGrabber(private val source: GuardedMovInput) : FFmpegFrameGrabber(source, 1) {
+    @Synchronized
     override fun releaseUnsafe() {
         try {
             super.releaseUnsafe()
         } finally {
+            forgetReleasedFrameGrabberInput(source)
             source.close()
         }
+    }
+}
+
+/** JavaCV can lose the map key when a failed native open clears the format context's address. */
+internal fun forgetReleasedFrameGrabberInput(input: InputStream) {
+    runCatching {
+        val field = FFmpegFrameGrabber::class.java.getDeclaredField("inputStreams").apply { isAccessible = true }
+        val streams = field.get(null) as MutableMap<*, *>
+        synchronized(streams) { streams.values.removeIf { it === input } }
     }
 }
 

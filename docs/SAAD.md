@@ -867,7 +867,7 @@ The log and video scripts' descendants are followed while they run (`ProcessDesc
 second, when a wrapper starts its real process, then every 250 ms, `capture/CaptureProcess.kt`) and stopped with them
 (`stopScriptProcess(process, knownDescendants)`), so an encoder the script started and left behind never writes after Stop. A video
 encoder a wrapper left before it was ever sampled (it exited at once, so its child was re-parented) is found at Stop by what it writes
-(`ScriptVideoCapture.writersOfFile`: a process of this user, started since the launch, that holds the video file open for writing,
+(`ScriptVideoCapture.writersOfFile`: a member of the script's process group or a sampled descendant holding the video file open for writing,
 `capture/FileWriters.kt`: `lsof` access modes on macOS, `/proc/<pid>/fd` and `fdinfo` flags on Linux; one that writes through a
 redirected stdout counts, a player or `tail -f` that only reads it never does) and is waited for and stopped the same way. `lsof`
 writes to a temporary file, never a pipe the caller reads, and is killed at its 3 s timeout, so a stalled `lsof` never holds Stop. Each
@@ -888,18 +888,19 @@ with `&` or `nohup` that no look finds, so every stop signals the whole group (S
 process known: ending Stop never depends on a look. A group's id is its leader's pid, which the system never hands out again while
 the group has a member; once all of it exited another process may take the pid, so a group whose leader runs but is not the script
 (another start time, or one far from the launch) is never signalled. A process that leaves the group, for example by calling
-`setsid`, is tracked as a sampled descendant or found by writer checks. A Stop at a storage limit stops the group and what it knows at once,
+`setsid`, is tracked if it was sampled as a descendant. Unrelated processes cannot prevent confirmation through an inaccessible descriptor
+directory or be selected for termination. A Stop at a storage limit stops the group and what it knows at once,
 then has up to 5 s for asynchronous writer checks and a quiet output. A Stop that times out also stops everything it knows before
 retrying writer checks. A video is attached only if the output stayed quiet for a second and still matches the file Stop checked
 after cleanup. A writer lookup started before changes to the file cannot confirm the new state. A look that finds a writer after
-Stop stopped what it knew stops that writer itself. When no video was confirmed, the app keeps looking while the capture folder
-exists, including before a delayed output file appears, with backoff up to 30 s. An empty video is kept until a successful check
+Stop stopped what it knew stops that writer itself. When no video was confirmed, the app keeps looking for owned writers for up to
+60 s while the capture folder exists, including before a delayed output file appears. An empty video is kept until a successful check
 confirms it has no writers. Group signals happen in a single termination attempt.
 On Windows the bundled `indagium_capture_job.exe` launcher joins a Job Object before it starts the script. The kernel puts child
 processes in the same job even when the parent exits before the app could sample them. The launcher waits for the job to drain and
 returns the script's exit status. Terminating the launcher closes the sole job handle and kills remaining members. A forced
-storage-limit Stop leaves any partial video in the capture folder. On Unix, a writer beyond the script's group and sampled
-descendants can be found only while it has the output open and the app is still running.
+storage-limit Stop leaves any partial video in the capture folder. On Unix, capture scripts should keep their writers in the
+script's process group so Stop can account for them even after reparenting.
 The log counts lines like the writer (LF, CRLF, lone CR) and so does
 not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
 `sourceStartLine`, they anchor the video to the rows (`AppState.streamVideoLink`: the first row with a receipt, else
@@ -4146,10 +4147,10 @@ crafted file (an AVI is enough) can ask for any of them; several have known memo
   `VIDEO_FILE_EXTENSIONS` and every recording Indagium makes, plus `h264` and `hevc` for the raw streams Android tooling
   sometimes writes). The embedded mirror's scrcpy stream asks for `MIRROR_FFMPEG_FORMATS` (`h264`, `hevc`, `obu`) instead.
 - **Protocols:** `protocol_whitelist` is `file`, so no playlist-style demuxer can open a URL.
-- **MOV input:** The seekable file reader checks bytes as FFmpeg reads them for protection headers and compressed QuickTime headers
-  (CVE-2026-107678). The check covers initial metadata, later fragments and reads across seek boundaries. It uses bounded buffers
-  and keeps ordinary MP4 playback seekable. A literal marker in media data is also rejected by this conservative check. Other
-  readers exclude the MOV demuxer.
+- **MOV input:** The seekable file reader limits potential protection headers per open and rejects compressed QuickTime metadata
+  (CVE-2026-107678). The budget covers initial metadata, later fragments and reads across seek boundaries, with room for incidental
+  matches in ordinary MP4 media. Other readers exclude the MOV demuxer. Failed JavaCV opens remove the stream registration by
+  identity because the failed native open can invalidate the map key.
 
 Every production `FFmpegFrameGrabber` comes from `guardedFrameGrabber`, and every direct `avformat_open_input` goes through
 `withGuardedFormatInput`. `FfmpegDecoderGuardTest` fails on a new unguarded open, and checks each list against plain FFmpeg

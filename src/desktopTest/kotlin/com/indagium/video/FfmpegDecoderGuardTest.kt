@@ -124,35 +124,60 @@ class FfmpegDecoderGuardTest {
     }
 
     @Test
-    fun bothReadersRefuseTheProtectionMarkerBeforeDemuxing() {
+    fun bothReadersAcceptIncidentalMarkersInPadding() {
         awaitFfmpegNatives()
         val movie = encode("mpeg4", "mp4", AV_PIX_FMT_YUV420P)
         val fixture = Files.createTempFile("indagium-guard-check-", ".mp4").toFile().apply { deleteOnExit() }
-        // The marker is merely text in an inert padding box. There is no protection box or payload.
-        val padding = ByteBuffer.allocate(12).putInt(12).put("freepssh".toByteArray()).array()
-        fixture.outputStream().use { output ->
-            output.write(padding)
-            movie.inputStream().use { it.copyTo(output) }
+        movie.copyTo(fixture, overwrite = true)
+        val words = "freepssh and dcomzlib are incidental".toByteArray()
+        fixture.appendBytes(ByteBuffer.allocate(Int.SIZE_BYTES + words.size).putInt(Int.SIZE_BYTES + words.size).put(words).array())
+        guardedFrameGrabber(fixture).use { grabber ->
+            grabber.start()
+            assertEquals(WIDTH, assertNotNull(grabber.grabImage()).imageWidth)
         }
-        assertFails { guardedFrameGrabber(fixture).use { it.start() } }
-        val failure = assertFailsWith<IOException> { withGuardedFormatInput(fixture) { fail("native input opened") } }
-        assertTrue(failure.message.orEmpty().contains("protection metadata"))
+        withGuardedFormatInput(fixture) { assertTrue(hasDecoderGuard(it)) }
     }
 
     @Test
-    fun movChecksCrossReadAndSeekBoundaries() {
+    fun protectionHeaderBudgetPersistsAcrossReadsAndSeeks() {
         val file = Files.createTempFile("indagium-mov-markers-", ".mp4").toFile().apply { deleteOnExit() }
-        for (marker in listOf("pssh", "dcomzlib")) {
-            file.writeText("safe-$marker")
+        val prefix = "pssh".repeat(MOV_PROTECTION_HEADER_BUDGET)
+        file.writeText(prefix + "pssh")
+        GuardedMovInput(file).use { input ->
+            assertEquals(prefix, input.readNBytes(prefix.length).decodeToString())
+            assertEquals(prefix.length + 2L, input.seek(prefix.length + 2L))
+            assertFailsWith<IOException> { input.readBytes() }
+        }
+    }
+
+    @Test
+    fun onlyACompressedQuickTimeHeaderTriggersTheCompressionCheck() {
+        val file = Files.createTempFile("indagium-mov-compression-", ".mov").toFile().apply { deleteOnExit() }
+        file.writeText("padding contains dcomzlib")
+        GuardedMovInput(file).use { assertEquals(file.readText(), it.readBytes().decodeToString()) }
+        for (extendedSize in listOf(false, true)) {
+            val header = ByteBuffer.allocate(if (extendedSize) 28 else 20)
+            header.putInt(if (extendedSize) 1 else 20).put("cmov".toByteArray())
+            if (extendedSize) header.putLong(28L)
+            header.putInt(12).put("dcomzlib".toByteArray())
+            file.writeBytes(header.array())
             GuardedMovInput(file).use { input ->
-                assertEquals(6, input.read(ByteArray(6)))
-                assertFailsWith<IOException> { input.readBytes() }
-            }
-            GuardedMovInput(file).use { input ->
-                assertEquals(6L, input.seek(6L))
+                input.seek(file.length() - 2L)
                 assertFailsWith<IOException> { input.readBytes() }
             }
         }
+    }
+
+    @Test
+    fun failedMovOpensReleaseTheirJavaCvRegistration() {
+        awaitFfmpegNatives()
+        val file = Files.createTempFile("indagium-unreadable-mov-", ".mov").toFile().apply { deleteOnExit() }
+        file.writeText("No media streams")
+        val registry = FFmpegFrameGrabber::class.java.getDeclaredField("inputStreams").apply { isAccessible = true }.get(null) as Map<*, *>
+        val before = synchronized(registry) { registry.values.filterIsInstance<GuardedMovInput>().toSet() }
+        repeat(3) { assertFails { guardedFrameGrabber(file).use { it.start() } } }
+        val after = synchronized(registry) { registry.values.filterIsInstance<GuardedMovInput>().toSet() }
+        assertEquals(before, after)
     }
 
     @Test

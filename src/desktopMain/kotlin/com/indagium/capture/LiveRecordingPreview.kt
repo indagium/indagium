@@ -10,6 +10,7 @@ import com.indagium.capture.mirror.OpenedAudioLine
 import com.indagium.capture.mirror.openDefaultAudioLine
 import com.indagium.debug.AppLogger
 import com.indagium.video.awaitFfmpegNatives
+import com.indagium.video.forgetReleasedFrameGrabberInput
 import com.indagium.video.guardedFrameGrabber
 import com.indagium.video.isAudioDecoderFailure
 import com.indagium.video.openNoAudio
@@ -649,8 +650,8 @@ internal class LiveRecordingPreview(
             } finally {
                 runCatching { grabber.stop() }
                 runCatching { grabber.release() }
+                forgetReleasedFrameGrabberInput(input)
                 input.close()
-                forgetFailedInput(input)
             }
         }
     }
@@ -658,18 +659,6 @@ internal class LiveRecordingPreview(
     /** Waits until the file is longer than [length], the recording finished, or the preview closed. */
     private fun awaitGrowthPast(length: Long) {
         while (!closed && !finished && file.length() <= length) synchronized(pause) { if (!closed) pause.wait(FILE_POLL_MS) }
-    }
-
-    /**
-     * JavaCV keeps every stream it opens in a static map, keyed by the format context. A failed open frees that context, so release
-     * no longer finds the entry, and the stream would stay there for good: it is taken out here (nothing when release already did).
-     */
-    private fun forgetFailedInput(input: InputStream) {
-        runCatching {
-            val field = FFmpegFrameGrabber::class.java.getDeclaredField("inputStreams").apply { isAccessible = true }
-            val streams = field.get(null) as MutableMap<*, *>
-            synchronized(streams) { streams.values.removeIf { it === input } }
-        }
     }
 
     private fun configure(grabber: FFmpegFrameGrabber, withoutAudio: Boolean) {
