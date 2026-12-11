@@ -222,6 +222,24 @@ class StreamLaneLogSourcesTest {
     ) = TextProfileLaneLogSource(file, profile, { recording }, quietReleaseMs) { file.lastModified() + sinceWriteMs }
 
     @Test
+    fun packedJsonRowsUseTheirOwnByteStartsWithinThePhysicalLine() {
+        val profile = LogFormatProfile(
+            id = "lane-json", name = "JSON", engine = LogFormatEngine.JSON_LINES,
+            fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+        )
+        val prefix = "\uFEFF [ ".toByteArray()
+        val first = "{\"message\":\"é日本🚀".toByteArray() + byteArrayOf(0xE2.toByte(), 0x82.toByte()) + "\"}, ".toByteArray()
+        val second = "\"raw\", ".toByteArray()
+        val third = "{\r\n  \"message\":\"last\"\r\n}]  ".toByteArray()
+        val file = file().also { it.writeBytes(prefix + first + second + third + "raw suffix\r\n".toByteArray()) }
+        val rows = text(file, profile, recording = false).readRows(0L).rows
+
+        val starts = listOf(prefix, prefix + first, prefix + first + second, prefix + first + second + third)
+        assertEquals(starts.map { it.size.toLong() }, rows.map { it.recordStartOffset })
+        assertEquals(List(starts.size) { file.length() }, rows.map { it.endOffset })
+    }
+
+    @Test
     fun aTextLaneRowEqualsTheRowTheLiveTabShowsAndAPartialLastLineWaits() {
         val file = file().also { it.writeText(line(1, "one") + "\n" + line(2, "two") + "\n" + line(3, "thr")) }
         val source = text(file, singleLine)

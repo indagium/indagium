@@ -164,6 +164,58 @@ class LaneLogWatcherTest {
         }
     }
 
+    private val json = LogFormatProfile(
+        id = "watch-json", name = "JSON", engine = LogFormatEngine.JSON_LINES,
+        fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+    )
+
+    @Test
+    fun aPackedJsonRecordStartingAtTheDeadlineCannotDecide() = runBlocking<Unit> {
+        val file = files.newFile()
+        val reader = TextProfileLaneLogSource(file, json, { true }, quietReleaseMs = 0L)
+        var appendAfterDeadline = false
+        val source = object : LaneLogSource by reader {
+            override fun length(): Long = reader.length().also {
+                if (appendAfterDeadline) {
+                    appendAfterDeadline = false
+                    file.appendText("{\"message\":\"boom\"}\n")
+                }
+            }
+        }
+        val watcher = LaneLogWatcher(source, { true }) {
+            file.writeText("{\"message\":\"déjà lancé 🚀\"} ")
+            appendAfterDeadline = true
+            file.length()
+        }
+
+        val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, 0L, 0L))
+        assertEquals(listOf("déjà lancé 🚀", "boom"), watcher.readSince(absent.endOffset, 2, null, null).rows.map { it.msg })
+    }
+
+    @Test
+    fun theSecondPackedJsonRecordStillMatchesWhenItsGroupIsReleasedDuringGrace() = runBlocking<Unit> {
+        val file = files.newFile()
+        var quiet = false
+        val reader = TextProfileLaneLogSource(file, json, { true }, quietReleaseMs = 1_000L) {
+            file.lastModified() + if (quiet) 1_000L else 0L
+        }
+        var heldReads = 0
+        val source = object : LaneLogSource by reader {
+            override fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
+                reader.readRowsIncludingHeld(fromOffset, maxBytes, firstEntryId).also {
+                    if (it.rows.any { row -> row.held } && ++heldReads == 2) quiet = true
+                }
+        }
+        val watcher = LaneLogWatcher(source, { true }) {
+            file.writeText("{\"message\":\"boot\"} {\n  \"message\":\"boom\"\n}\n")
+            file.length()
+        }
+
+        val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("boom", null, 0L, 0L))
+        assertEquals("boom", found.entry.msg)
+        assertEquals(2, heldReads)
+    }
+
     // A multi-line regex profile: its last record may still grow, so a read holds it back while the capture records.
     private val multiLine = LogFormatProfile(
         id = "watch-multi", name = "Multi line", engine = LogFormatEngine.REGEX,

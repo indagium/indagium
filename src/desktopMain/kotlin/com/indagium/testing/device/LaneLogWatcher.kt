@@ -193,8 +193,14 @@ internal class LaneLogWatcher(
         private val starts = rows.filterNot { it.fragment }.map { it.recordStartOffset }
         val size = starts.size
 
-        fun among(rows: List<LogRow>): List<LogRow> =
-            starts.mapNotNull { start -> rows.firstOrNull { it.recordStartOffset == start && !it.fragment } }
+        fun among(rows: List<LogRow>): List<LogRow> {
+            val byStart = buildMap {
+                for (row in rows) {
+                    if (!row.fragment) putIfAbsent(row.recordStartOffset, row)
+                }
+            }
+            return starts.mapNotNull(byStart::get)
+        }
     }
 
     /** Where a read after [match], one of the [held] rows read from [cursor], goes on: see [HeldVerdict.resumeAt]. */
@@ -222,7 +228,7 @@ internal class LaneLogWatcher(
         val hit = rows.firstOrNull(matcher::matchesWhole)
         if (hit == null && rows.size < chunk.rows.size) {
             // A read from here on starts with the first row left out, and takes its whole group (rows that share its end).
-            val firstOut = chunk.rows.first { row -> rows.none { it === row } }
+            val firstOut = chunk.rows.first { it.recordStartOffset >= limit }
             val resumeAt = rows.lastOrNull { it.endOffset < firstOut.endOffset }?.endOffset ?: cursor
             return@withContext MatchScan(null, resumeAt, sawRows = false)
         }

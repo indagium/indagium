@@ -138,7 +138,8 @@ internal fun parseProfileLines(
     startId: Int = 1,
     sourceClockId: String? = null,
     sourceLineOffset: Long = 0,
-): ParsedLog = parseProfileSequence(lines.asSequence(), profile, startId, sourceClockId, sourceLineOffset)
+    onRecordStart: ((line: Long, column: Int) -> Unit)? = null,
+): ParsedLog = parseProfileSequence(lines.asSequence(), profile, startId, sourceClockId, sourceLineOffset, onRecordStart = onRecordStart)
 
 /** Parses a bounded, complete-record sample for editor preview without materializing the source. */
 fun parseLogFormatPreview(
@@ -206,6 +207,7 @@ internal data class ProfileRecord(
     val dayOfYear: Short = NO_DATE,
     val fieldAliases: Map<String, String> = emptyMap(),
     val csvSource: CsvSourceRow? = null,
+    val sourceStartColumn: Int = 0,
 )
 
 internal data class AdditionalProfileRecord(
@@ -248,6 +250,7 @@ internal fun AdditionalProfileRecord.toProfileRecord(): ProfileRecord = ProfileR
     fieldAliases = fieldAliases,
 )
 
+@Suppress("LongParameterList")
 private fun parseProfileSequence(
     lines: Sequence<String>,
     profile: LogFormatProfile,
@@ -255,6 +258,7 @@ private fun parseProfileSequence(
     sourceClockId: String?,
     sourceLineOffset: Long = 0,
     includeIncompleteJsonTail: Boolean = true,
+    onRecordStart: ((line: Long, column: Int) -> Unit)? = null,
 ): ParsedLog {
     validateLogFormatProfile(profile)
     require(sourceLineOffset >= 0) { "Source line offset cannot be negative." }
@@ -300,6 +304,7 @@ private fun parseProfileSequence(
     val timeParser = ProfileTimeParser(profile, sourceClockId)
     val compactor = ProfileRowCompactor()
     val entries = records.mapIndexed { index, record ->
+        onRecordStart?.invoke(record.sourceStartLine, record.sourceStartColumn)
         recordToEntry(startId + index, record, profile, timeParser, compactor)
     }.toList()
     if (diagnostics.size > 30) diagnostics.subList(30, diagnostics.size).clear()
@@ -614,6 +619,7 @@ internal class JsonRecordMachine(
     private val current = StringBuilder()
     private val recordLimitChars = if (splitMode) MAX_SPLIT_RECORD_CHARS else MAX_PROFILE_RECORD_CHARS
     private var rawLine: StringBuilder? = null
+    private var rawLineStartColumn = 0
     private val stack = ArrayList<Char>(16)
     private var arrayMode = false
     private var recordRoot: Char? = null
@@ -709,7 +715,7 @@ internal class JsonRecordMachine(
                 if (!arrayMode && first != '{') {
                     // Keep the unparsed fragment without repeating records already emitted on this line.
                     val raw = fragment.substring(fragmentStart)
-                    if (endsLine) addRawLine(raw, out) else rawLine = StringBuilder(raw)
+                    keepRawLine(raw, fragmentColumn + index, endsLine, out)
                     diagnostics.addLimited("An invalid JSON record was kept as raw text.")
                     return
                 }
@@ -728,7 +734,13 @@ internal class JsonRecordMachine(
                 if (endsLine || splitMode) emitMalformed(out, lineNumber) else resetRecord()
                 // A malformed closer invalidates this candidate. Do not interpret its suffix as a
                 // second event; the next physical root boundary is the bounded recovery point.
-                if (splitMode) keepRestOfLineRaw(fragment, index, endsLine, out) else discardLine = true
+                if (splitMode) {
+                    // Splitting copies text, including a suffix a normal parse would discard.
+                    val rest = fragment.substring(index)
+                    if (!endsLine || rest.isNotBlank()) keepRawLine(rest, fragmentColumn + index, endsLine, out)
+                } else {
+                    discardLine = true
+                }
                 return
             }
             if (elementComplete && !arrayMode) {
@@ -741,13 +753,12 @@ internal class JsonRecordMachine(
         }
     }
 
-    // Splitting copies text, so the suffix a parse would discard must still reach the output (as one raw row up to the line's end).
-    private fun keepRestOfLineRaw(fragment: String, from: Int, endsLine: Boolean, out: MutableList<ProfileRecord>) {
-        val rest = fragment.substring(from)
+    private fun keepRawLine(raw: String, column: Int, endsLine: Boolean, out: MutableList<ProfileRecord>) {
         if (endsLine) {
-            if (rest.isNotBlank()) addRawLine(rest, out)
+            addRawLine(raw, column, out)
         } else {
-            rawLine = StringBuilder(rest)
+            rawLine = StringBuilder(raw)
+            rawLineStartColumn = column
         }
     }
 
@@ -772,12 +783,12 @@ internal class JsonRecordMachine(
     }
 
     private fun flushRawLine(out: MutableList<ProfileRecord>) {
-        rawLine?.let { addRawLine(it.toString(), out) }
+        rawLine?.let { addRawLine(it.toString(), rawLineStartColumn, out) }
         rawLine = null
     }
 
-    private fun addRawLine(raw: String, out: MutableList<ProfileRecord>) {
-        out += ProfileRecord(raw, parseFields = false, sourceStartLine = lineNumber, sourceEndLine = lineNumber)
+    private fun addRawLine(raw: String, column: Int, out: MutableList<ProfileRecord>) {
+        out += ProfileRecord(raw, parseFields = false, sourceStartLine = lineNumber, sourceEndLine = lineNumber, sourceStartColumn = column)
     }
 
     private fun startRecord(first: Char, atLine: Long, indentation: Int) {
@@ -860,16 +871,19 @@ internal class JsonRecordMachine(
                 else if (scalarArrayItem || (arrayMode && recordRoot != '{')) "A non-object JSON array element was kept as raw text."
                 else "An invalid JSON record was kept as raw text.",
             )
-            out += ProfileRecord(raw, parseFields = false, sourceStartLine = startLine, sourceEndLine = endLine)
-        } else {
-            out += ProfileRecord(raw, fields, sourceStartLine = startLine, sourceEndLine = endLine)
         }
+        out += ProfileRecord(
+            raw, fields.orEmpty(), parseFields = fields != null,
+            sourceStartLine = startLine, sourceEndLine = endLine, sourceStartColumn = rootIndent,
+        )
         resetRecord()
     }
 
     private fun emitMalformed(out: MutableList<ProfileRecord>, endLine: Long) {
         if (current.isNotEmpty()) {
-            out += ProfileRecord(current.toString(), parseFields = false, sourceStartLine = startLine, sourceEndLine = endLine)
+            out += ProfileRecord(
+                current.toString(), parseFields = false, sourceStartLine = startLine, sourceEndLine = endLine, sourceStartColumn = rootIndent,
+            )
         }
         resetRecord()
     }
