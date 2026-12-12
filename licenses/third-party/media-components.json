@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "inventoryDate": "2026-12-08",
+  "inventoryDate": "2026-12-12",
   "purpose": "Licences and notices for the media/compression libraries distributed by Indagium. Other application dependencies retain the notices supplied in their own JARs and runtime images.",
   "platforms": {
     "macos-arm64": {
