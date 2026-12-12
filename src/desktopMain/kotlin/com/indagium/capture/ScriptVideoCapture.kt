@@ -24,6 +24,9 @@ private const val FINISH_SIZE_POLL_MS = 100L
 // A video file that grew this recently is still being written: a process the script left behind has not finished it.
 private const val FINISH_QUIET_MS = 1_000L
 
+// How long a Windows video nobody wrote after its script exited is quiet before the Video tile says the script ended.
+internal const val VIDEO_ENDED_QUIET_MS = 5_000L
+
 // The Windows launcher's status line: a decimal DWORD and a newline.
 private const val LAUNCHER_STATUS_MAX_BYTES = 32
 
@@ -235,14 +238,14 @@ internal class ScriptVideoCapture private constructor(
     }
 
     /** Whether the file changed size within the last [FINISH_QUIET_MS], as far as this and earlier calls saw (the monitor calls often). */
-    private fun grewRecently(): Boolean = synchronized(growthLock) {
+    private fun grewRecently(quietMs: Long = FINISH_QUIET_MS): Boolean = synchronized(growthLock) {
         val bytes = file.length()
         val now = System.nanoTime()
         if (bytes != seenBytes) {
             seenBytes = bytes
             seenGrowthNanos = now
         }
-        now - seenGrowthNanos < TimeUnit.MILLISECONDS.toNanos(FINISH_QUIET_MS)
+        now - seenGrowthNanos < TimeUnit.MILLISECONDS.toNanos(quietMs)
     }
 
     /**
@@ -305,15 +308,16 @@ internal class ScriptVideoCapture private constructor(
     fun exitCodeIfExited(): Int? = if (process.isAlive) null else process.exitValue()
 
     /**
-     * The script's exit status once it has ended and nothing still writes the video, for the Video tile's health; null while it runs.
-     * Unlike [exitCodeIfExited], on Windows it does not wait for the launcher: a helper the script left (an adb server) keeps the job,
-     * and so the launcher, running until Stop. A writer the script left that still writes ([writingNow]) keeps the video live.
+     * The script's exit status once it has ended and nothing has written the video for a while, for the Video tile's health; null while
+     * it runs. Unlike [exitCodeIfExited], on Windows it does not wait for the launcher: a helper the script left (an adb server) keeps
+     * the job, and so the launcher, running until Stop. A writer the script left that wrote in the last [VIDEO_ENDED_QUIET_MS] keeps the
+     * video live, and one that writes again after that makes this null again: only [exitCodeIfExited] is final.
      */
     fun scriptEndedCode(): Int? {
         if (!windowsJob) return exitCodeIfExited()
         exitCodeIfExited()?.let { return it }
         val code = windowsScriptExitCode ?: return null
-        return code.takeUnless { writingNow() }
+        return code.takeUnless { grewRecently(VIDEO_ENDED_QUIET_MS) }
     }
 
     /**

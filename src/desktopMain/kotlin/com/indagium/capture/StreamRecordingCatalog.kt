@@ -7,6 +7,7 @@ private const val SCRIPTS_FOLDER = "scripts"
 private const val MANIFEST_SUFFIX = ".capture.json"
 private const val START_TIME_SUFFIX = ".start-time"
 private const val LEASE_SUFFIX = ".lock"
+private const val USE_LEASE_SUFFIX = ".in-use"
 private val VIDEO_CONTAINER_EXTENSIONS = CaptureVideoContainer.entries.map { it.extension }
 
 /**
@@ -68,6 +69,39 @@ internal fun streamRecordingLeaseHeld(recording: File): Boolean =
 
 internal const val STREAM_RECORDING_LEASE_HELD_MESSAGE = "This recording is still being written. Save it after the capture stops."
 
+internal const val STREAM_RECORDING_IN_USE_MESSAGE = "Another Indagium window is saving or discarding this recording. Try again after it ends."
+
+/**
+ * The file a save or a discard of a stopped DLT or script [recording] locks while it uses the recording's files: `.<name>.in-use` beside
+ * it, there only while one runs. Apart from the recording lease ([streamRecordingLeaseFile]), which says the recording is being written
+ * and which the exporter refuses while anyone holds it.
+ */
+internal fun streamRecordingUseLeaseFile(recording: File): File {
+    val absolute = recording.absoluteFile
+    return File(absolute.parentFile, ".${absolute.name}$USE_LEASE_SUFFIX")
+}
+
+/**
+ * Runs [block] while this process alone uses [recording]'s files for a save or a discard, across app processes sharing the capture
+ * folder: [busy] when another process does (its OS lock on [streamRecordingUseLeaseFile] is held). Never waits. Without file locks
+ * (or when the lock file cannot be made) [block] runs unprotected, as a recording without a lease is discarded. Within one process
+ * saves and discards of one recording are already one at a time (`StreamCaptureSaves`), so a lock this process holds is never asked
+ * for again here.
+ */
+internal fun <T> useStreamRecording(recording: File, busy: () -> T, block: () -> T): T {
+    val file = streamRecordingUseLeaseFile(recording)
+    val lease = CaptureRecordingLease.createForFile(file) ?: when (val attempt = CaptureRecordingLease.tryTakeOverFile(file)) {
+        CaptureRecordingLease.Attempt.Held -> return busy()
+        is CaptureRecordingLease.Attempt.Acquired -> attempt.lease
+        CaptureRecordingLease.Attempt.Absent, CaptureRecordingLease.Attempt.Unavailable -> return block()
+    }
+    return try {
+        block()
+    } finally {
+        lease.closeDeletingFile()
+    }
+}
+
 private const val LEASE_POLL_MS = 100L
 
 /**
@@ -107,16 +141,22 @@ internal fun streamRecordingSidecars(entry: StreamRecordingEntry): List<File> {
  * Deletes the recording, its manifest and its sidecars ([streamRecordingSidecars]). The sidecars go first and the manifest last,
  * so a recording whose files could not all be deleted (a sidecar included) stays listed and can be discarded again. True when
  * the recording and the manifest are both gone; false, with nothing deleted, when another capture (another app process) holds
- * the recording's lease: it is being recorded. The lease is held while deleting, so no capture can take the recording back
- * meanwhile. Blocking: run it on IO.
+ * the recording's lease (it is being recorded) or is saving it ([useStreamRecording]). The lease is held while deleting, so no
+ * capture can take the recording back meanwhile. Blocking: run it on IO.
  */
 fun discardStreamRecording(entry: StreamRecordingEntry): Boolean = discardUnlessLive(entry) == StreamRecordingDiscard.DELETED
 
 /** What [discardUnlessLive] did. */
-internal enum class StreamRecordingDiscard { DELETED, LIVE, NOT_DELETED }
+internal enum class StreamRecordingDiscard { DELETED, LIVE, IN_USE, NOT_DELETED }
 
-/** [discardStreamRecording], telling a recording that is live elsewhere (left untouched) from one whose files could not all go. */
-internal fun discardUnlessLive(entry: StreamRecordingEntry): StreamRecordingDiscard {
+/**
+ * [discardStreamRecording], telling a recording that is live elsewhere or that another app process is saving (both left untouched)
+ * from one whose files could not all go.
+ */
+internal fun discardUnlessLive(entry: StreamRecordingEntry): StreamRecordingDiscard =
+    useStreamRecording(entry.recording, busy = { StreamRecordingDiscard.IN_USE }) { discardUnlessRecorded(entry) }
+
+private fun discardUnlessRecorded(entry: StreamRecordingEntry): StreamRecordingDiscard {
     val leaseFile = streamRecordingLeaseFile(entry.recording)
     return when (val attempt = CaptureRecordingLease.tryTakeOverFile(leaseFile)) {
         CaptureRecordingLease.Attempt.Held -> StreamRecordingDiscard.LIVE

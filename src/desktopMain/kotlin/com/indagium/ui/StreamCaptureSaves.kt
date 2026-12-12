@@ -6,6 +6,7 @@ import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.CaptureExportResult
 import com.indagium.capture.CaptureRange
 import com.indagium.capture.DltRecordScanner
+import com.indagium.capture.STREAM_RECORDING_IN_USE_MESSAGE
 import com.indagium.capture.STREAM_RECORDING_LEASE_HELD_MESSAGE
 import com.indagium.capture.ScriptLogReceiptTiming
 import com.indagium.capture.StreamArchiveRequest
@@ -26,6 +27,7 @@ import com.indagium.capture.streamHasHeader
 import com.indagium.capture.streamHeaderLines
 import com.indagium.capture.streamMarkerWindows
 import com.indagium.capture.streamRecordingLeaseHeld
+import com.indagium.capture.useStreamRecording
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
@@ -163,7 +165,14 @@ internal class StreamCaptureSaves(private val appState: AppState) {
     ) {
         appState.launchCaptureExportJob(owner, busyMessageFor(format), "stream capture export", "Stream capture export failed") { report ->
             // The index scan and the copy both block on disk: interruptible so Cancel stops them and the exporter cleans up.
-            val result = runInterruptible { withSnapshotLock(recording) { saveWholeLocked(recording, format, notes, pinned, rows, report) } }
+            val result = runInterruptible {
+                withSnapshotLock(recording) {
+                    // Another app process sharing the capture folder may be saving or discarding it: one at a time across them too.
+                    useStreamRecording(recording, busy = { null.also { report.error(STREAM_RECORDING_IN_USE_MESSAGE) } }) {
+                        saveWholeLocked(recording, format, notes, pinned, rows, report)
+                    }
+                }
+            }
             result?.let(report::result)
         }
     }

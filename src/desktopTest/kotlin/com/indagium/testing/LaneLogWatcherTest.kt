@@ -532,11 +532,13 @@ class LaneLogWatcherTest {
                 source.length().also { file.appendText("2024-01-01T00:00:00.500000000Z stdout F  done\n") }
             }
 
-            if (absence) {
-                assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, marker, 100))
+            val next = if (absence) {
+                assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, marker, 100)).endOffset
             } else {
-                assertIs<LogWaitResult.TimedOut>(watcher.waitFor("boom", null, marker, 100))
+                assertIs<LogWaitResult.TimedOut>(watcher.waitFor("boom", null, marker, 100)).endOffset
             }
+            // The record is the next step's: a read from the offset the check returned still gets it.
+            assertEquals(listOf("boom  done"), watcher.readSince(next, 10, null, null).rows.map { it.msg })
         }
     }
 

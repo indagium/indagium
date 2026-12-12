@@ -50,6 +50,21 @@ class StreamLiveVideoCardTest {
     }
 
     @Test
+    fun aScriptThatEndedWhileAWriterItLeftMayResumeIsNotEndedForGood() {
+        val file = File(files.root, "video.mkv")
+        val paused = LiveStreamVideo(
+            file, CaptureVideoContainer.MKV, problem = "Video script ended before Stop.", problemKind = LiveVideoProblemKind.EXITED,
+            writing = { false }, mayStillWrite = { true }, writersMayResume = true,
+        )
+        assertFalse(paused.stillRecording, "its picture is not the screen while nothing writes it")
+        assertFalse(paused.endedForGood, "a writer the script left (its Windows job still runs) may write again: the picture keeps following")
+        assertTrue(paused.copy(writersMayResume = false).endedForGood, "once nothing can write it, no more is coming")
+        assertTrue(paused.copy(problem = null, problemKind = null, writersMayResume = false, writing = { true }).stillRecording)
+        assertTrue(paused.copy(mayStillWrite = { false }).endedForGood)
+        assertTrue(paused.copy(finishing = true).endedForGood)
+    }
+
+    @Test
     fun theStatusWordFollowsThePreviewStateAndFinalizing() {
         assertEquals("Waiting for video…", streamLiveVideoStatus(LiveRecordingPreviewState.Waiting, finishing = false))
         assertEquals("Catching up…", streamLiveVideoStatus(LiveRecordingPreviewState.CatchingUp, finishing = false))

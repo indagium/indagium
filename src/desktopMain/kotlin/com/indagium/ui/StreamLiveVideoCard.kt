@@ -66,6 +66,11 @@ internal data class LiveStreamVideo(
     val writing: () -> Boolean = { true },
     /** Whether the file may still be written ([ScriptVideoCapture.stillWriting]): what is not known to have stopped may not have. */
     val mayStillWrite: () -> Boolean = writing,
+    /**
+     * With [problemKind] EXITED: a writer the script left may still write again (Windows, while its job runs), so the picture keeps
+     * following the file and the problem clears when it grows again. False once nothing can write any more.
+     */
+    val writersMayResume: Boolean = false,
 )
 
 /** Whether the video is still recorded live (its picture is the screen now): not finishing, not seen to exit, and still written now. */
@@ -78,6 +83,10 @@ internal val LiveStreamVideo.stillRecording: Boolean
  */
 internal val LiveStreamVideo.fileMayStillChange: Boolean
     get() = finishing || mayStillWrite()
+
+/** Whether no more video is coming: Stop is finishing it, its script ended and nothing can write it again, or nothing may write it. */
+internal val LiveStreamVideo.endedForGood: Boolean
+    get() = finishing || (problemKind == LiveVideoProblemKind.EXITED && !writersMayResume) || !mayStillWrite()
 
 internal const val STREAM_LIVE_AUDIO_TOOLTIP = "Play the video script's audio on this computer (about 1 s behind)"
 

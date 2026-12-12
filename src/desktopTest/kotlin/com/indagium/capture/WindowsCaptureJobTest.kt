@@ -98,6 +98,8 @@ class WindowsCaptureJobTest {
             assertNull(recorder.exitCodeIfExited(), "the launcher owns the job after the script exits")
             waitFor { recorder.writingNow() }
             assertNull(recorder.scriptEndedCode(), "an encoder the script left still writes the video")
+            Thread.sleep(VIDEO_ENDED_QUIET_MS / 2)
+            assertNull(recorder.scriptEndedCode(), "an encoder that keeps writing keeps the video live")
 
             val result = recorder.finish { true }
 
@@ -122,7 +124,9 @@ class WindowsCaptureJobTest {
             assertTrue(recorder.stillWriting(), "the job is still live for Stop")
             assertTrue(left.isAlive)
             assertNull(recorder.exitCodeIfExited())
-            // The Video tile learns the script ended (and with what) although the helper keeps the launcher running.
+            // The Video tile learns the script ended (and with what) once the video is quiet a while, although the helper keeps the
+            // launcher running.
+            waitFor { recorder.scriptEndedCode() != null }
             assertEquals(0, recorder.scriptEndedCode())
 
             val result = recorder.finish()

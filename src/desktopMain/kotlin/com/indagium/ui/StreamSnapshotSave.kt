@@ -1,6 +1,7 @@
 package com.indagium.ui
 
 import com.indagium.capture.CaptureExportResult
+import com.indagium.capture.STREAM_RECORDING_IN_USE_MESSAGE
 import com.indagium.capture.STREAM_RECORDING_LEASE_HELD_MESSAGE
 import com.indagium.capture.StreamArchiveRequest
 import com.indagium.capture.StreamCaptureArchiveExporter
@@ -9,6 +10,7 @@ import com.indagium.capture.StreamCaptureManifestStore
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.spanOf
 import com.indagium.capture.streamRecordingLeaseHeld
+import com.indagium.capture.useStreamRecording
 import com.indagium.debug.AppLogger
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -84,7 +86,15 @@ internal class StreamSnapshotSave(
      */
     fun saveStreamSnapshot(onStatus: (String) -> Unit): CaptureExportResult =
         // From reading the manifest to advancing its cursor and counter, one snapshot of a recording at a time.
-        saves.withSnapshotLock(request.recording) { saveLocked(onStatus) }
+        saves.withSnapshotLock(request.recording) {
+            // A stopped recording's files may be saved or discarded by another app process sharing the capture folder: never at once.
+            // A live one is this process's own recording, which nobody else may save or discard while its lease is held.
+            if (request.live) {
+                saveLocked(onStatus)
+            } else {
+                useStreamRecording(request.recording, busy = { refuse(STREAM_RECORDING_IN_USE_MESSAGE) }) { saveLocked(onStatus) }
+            }
+        }
 
     private fun saveLocked(onStatus: (String) -> Unit): CaptureExportResult {
         if (!request.live && streamRecordingLeaseHeld(request.recording)) refuse(STREAM_RECORDING_LEASE_HELD_MESSAGE)

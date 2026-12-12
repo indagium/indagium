@@ -171,6 +171,44 @@ class StreamRecordingCatalogTest {
         assertFalse(live.exists())
     }
 
+    // Another app process sharing the folder is saving a stopped recording (its save holds the use lock). That owner is simulated through
+    // the lease's in-process registry, as above.
+    @Test
+    fun aRecordingAnotherProcessIsSavingIsNotDiscardedUntilItsSaveEnds() {
+        val root = files.newFolder()
+        val stopped = script(root, "stopped.log")
+        val entry = scanStreamRecordings(root, null).single()
+        val saving = requireNotNull(CaptureRecordingLease.createForFile(streamRecordingUseLeaseFile(stopped)))
+        try {
+            assertEquals(StreamRecordingDiscard.IN_USE, discardUnlessLive(entry))
+            assertTrue(stopped.exists() && StreamCaptureManifest.fileFor(stopped).exists(), "nothing a save reads is deleted")
+        } finally {
+            saving.closeDeletingFile()
+        }
+
+        assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(entry))
+        assertFalse(stopped.exists())
+        assertFalse(streamRecordingUseLeaseFile(stopped).exists(), "a discard leaves no lock file behind")
+    }
+
+    @Test
+    fun aSaveHoldsTheUseLockAgainstOtherProcessesOnlyWhileItRuns() {
+        val root = files.newFolder()
+        val stopped = script(root, "stopped.log")
+        val useFile = streamRecordingUseLeaseFile(stopped)
+
+        val heldWhileSaving = useStreamRecording(stopped, busy = { error("nobody else uses it") }) { lockIsHeldByAnotherProcess(useFile) }
+
+        assertTrue(heldWhileSaving, "another process cannot take the lock while the save runs")
+        assertFalse(useFile.exists(), "the save removes its lock file")
+        val other = requireNotNull(CaptureRecordingLease.createForFile(useFile))
+        try {
+            assertEquals("busy", useStreamRecording(stopped, busy = { "busy" }) { "ran" })
+        } finally {
+            other.closeDeletingFile()
+        }
+    }
+
     @Test
     fun anExportWaitsForTheCaptureToFinishItsFilesAndGivesUpWhileItStillHoldsTheLease() {
         val root = files.newFolder()

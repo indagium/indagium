@@ -3783,7 +3783,7 @@ class AppState(
     internal fun acquireLivePreview(tabId: String, file: File): LivePreviewLease {
         val lease = streamLivePreviews.acquire(tabId, file)
         val live = liveStreamVideo(tabId)
-        if (live == null || !live.stillRecording) lease.preview.finish()
+        if (live == null || live.endedForGood) lease.preview.finish()
         return lease
     }
 
@@ -3794,7 +3794,8 @@ class AppState(
         when {
             next == null -> streamLivePreviews.discard(tabId)
             // A video script that exited before Stop writes no more: the shared picture (the card's and the AI's) reads the rest and ends.
-            next.finishing || next.problemKind == LiveVideoProblemKind.EXITED -> streamLivePreviews.finish(tabId)
+            // One a writer it left may still write again (Windows) keeps following the file.
+            next.finishing || (next.problemKind == LiveVideoProblemKind.EXITED && !next.writersMayResume) -> streamLivePreviews.finish(tabId)
         }
     }
 
@@ -6935,16 +6936,18 @@ class AppState(
             // The script's own end, not the Windows launcher's: a helper the script left can keep the launcher running until Stop.
             val exitCode = recorder.scriptEndedCode()
             if (exitCode != null) {
-                if (health.exitReported) return
-                health.exitReported = true
-                // Whatever its exit code: the preview shows a still picture from here on, so it must not read Live or keep playing sound.
-                val text = when {
-                    exitCode != 0 -> "Video script exited with code $exitCode. ${recorder.diagnosticsTail()}".trimEnd()
-                    !hasOutput -> "Video script ended before Stop."
-                    else -> "Video script ended before Stop. The video so far is kept."
+                reportVideoScriptEnded(recorder, health, exitCode, hasOutput)
+            } else if (health.exitReported && !health.exitFinal) {
+                // A writer the script left (Windows) wrote again after a pause: the video is live again.
+                health.exitReported = false
+                AppLogger.info("capture", "The video is written again after its script ended.")
+                setLiveStreamVideo(capture.tabId) { live ->
+                    if (live != null && live.problemKind == LiveVideoProblemKind.EXITED) {
+                        live.copy(problem = null, problemKind = null, writersMayResume = false)
+                    } else {
+                        live
+                    }
                 }
-                AppLogger.warn("capture", text)
-                setLiveVideoProblem(text, LiveVideoProblemKind.EXITED)
             } else if (hasOutput) {
                 if (health.noOutputReported) {
                     health.noOutputReported = false
@@ -6962,9 +6965,35 @@ class AppState(
             }
         }
 
-        private fun setLiveVideoProblem(text: String, kind: LiveVideoProblemKind) {
+        /**
+         * The video script ended with [exitCode]: tells the Video tile and the log once, and the tile again once nothing can write the
+         * video any more (on Windows the launcher exits only when the job has drained; until then a writer the script left may resume).
+         */
+        private fun reportVideoScriptEnded(recorder: ScriptVideoCapture, health: VideoHealth, exitCode: Int, hasOutput: Boolean) {
+            // The launcher's own exit (on Unix the script's): nothing can write the video any more.
+            val final = recorder.exitCodeIfExited() != null
+            if (health.exitReported) {
+                if (final && !health.exitFinal) {
+                    health.exitFinal = true
+                    setLiveStreamVideo(capture.tabId) { live -> if (live == null || live.finishing) live else live.copy(writersMayResume = false) }
+                }
+                return
+            }
+            health.exitReported = true
+            health.exitFinal = final
+            // Whatever its exit code: the preview shows a still picture from here on, so it must not read Live or keep playing sound.
+            val text = when {
+                exitCode != 0 -> "Video script exited with code $exitCode. ${recorder.diagnosticsTail()}".trimEnd()
+                !hasOutput -> "Video script ended before Stop."
+                else -> "Video script ended before Stop. The video so far is kept."
+            }
+            AppLogger.warn("capture", text)
+            setLiveVideoProblem(text, LiveVideoProblemKind.EXITED, writersMayResume = !final)
+        }
+
+        private fun setLiveVideoProblem(text: String, kind: LiveVideoProblemKind, writersMayResume: Boolean = false) {
             setLiveStreamVideo(capture.tabId) { live ->
-                if (live == null || live.finishing) live else live.copy(problem = text, problemKind = kind)
+                if (live == null || live.finishing) live else live.copy(problem = text, problemKind = kind, writersMayResume = writersMayResume)
             }
         }
 
@@ -21418,5 +21447,8 @@ class AppState(
 /** What a stream capture's monitor has already told the Video tile and the log about its video script, so each is said once. */
 private class VideoHealth {
     var exitReported = false
+
+    // The exit reported is the launcher's own (or on Unix the script's): no writer can make the video live again.
+    var exitFinal = false
     var noOutputReported = false
 }

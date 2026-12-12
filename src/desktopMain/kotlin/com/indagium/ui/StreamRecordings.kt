@@ -48,7 +48,7 @@ internal class StreamRecordings(
     /**
      * Deletes [targets] and their sidecars on [scope], refreshes the list and then reports each one that was not deleted with why
      * ([onDone]; empty when all went). A recording a tab shows, one being saved, or one being recorded (here, or by another app process
-     * sharing the capture folder, which holds its lease), is never deleted.
+     * sharing the capture folder: it holds the recording's lease, or its save holds `streamRecordingUseLeaseFile`), is never deleted.
      */
     fun discard(targets: List<StreamRecordingEntry>, onDone: (Map<StreamRecordingEntry, String>) -> Unit) {
         val open = openRecordingPaths()
@@ -60,7 +60,7 @@ internal class StreamRecordings(
                     target.recording.absolutePath in open -> STREAM_RECORDING_CLOSE_TAB_FIRST
                     target.recording.absoluteFile == active -> STREAM_RECORDING_BEING_RECORDED
                     else -> when (unlessSaving(target.recording) { discardUnlessLive(target) }) {
-                        null -> STREAM_RECORDING_BEING_SAVED
+                        null, StreamRecordingDiscard.IN_USE -> STREAM_RECORDING_BEING_SAVED
                         StreamRecordingDiscard.DELETED -> null
                         StreamRecordingDiscard.LIVE -> STREAM_RECORDING_BEING_RECORDED
                         StreamRecordingDiscard.NOT_DELETED -> STREAM_RECORDING_NOT_DELETED

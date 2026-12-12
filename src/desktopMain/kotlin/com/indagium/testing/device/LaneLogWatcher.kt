@@ -136,6 +136,8 @@ internal class LaneLogWatcher(
     ): WatchEnd {
         var cursor = sinceOffset
         var limit: Long? = null
+        // A read from here still gets every later step's record a scan left out ([MatchScan.keepFrom]): no verdict's offset passes it.
+        var keepFrom = Long.MAX_VALUE
         while (true) {
             val scan = withContext(Dispatchers.IO) {
                 if (limit == null && elapsedMs(startedNanos) >= windowMs) limit = deadlineSize.await()
@@ -146,12 +148,13 @@ internal class LaneLogWatcher(
             if (frozen == null && elapsedMs(startedNanos) >= windowMs) continue
             cursor = scan.cursor
             scan.match?.let { return WatchEnd(it, scan.matchResumeAt) }
+            scan.keepFrom?.let { keepFrom = minOf(keepFrom, it) }
             // An empty scan of a log that is no longer live proves nothing: never "absent" on rows nobody could read.
             ensureLive()
             if (frozen != null) {
                 if (scan.sawRows) continue
                 val held = judgeHeldRecord(matcher, cursor, sinceOffset, frozen)?.takeIf { it.match != null }
-                return WatchEnd(held?.match, held?.resumeAt ?: cursor)
+                return WatchEnd(held?.match, held?.resumeAt ?: minOf(cursor, keepFrom))
             }
             if (!scan.sawRows) delay(minOf(LOG_POLL_INTERVAL_MS, windowMs - elapsedMs(startedNanos)))
         }
@@ -245,8 +248,18 @@ internal class LaneLogWatcher(
     private fun LogRow.ofTheStep(since: Long, limit: Long): Boolean =
         recordStartOffset >= since || ((!held || settled) && stepOffset < limit)
 
-    /** [matchResumeAt]: where a read after [match] goes on (its end, or for a held match see [resumeAfter]). */
-    private class MatchScan(val match: LogRow?, val cursor: Long, val sawRows: Boolean, val matchResumeAt: Long = match?.endOffset ?: cursor)
+    /**
+     * [matchResumeAt]: where a read after [match] goes on (its end, or for a held match see [resumeAfter]). [keepFrom]: where the scan
+     * started when it left out a later step's record (one from before the step that ends after the deadline, see [ofTheStep]) and
+     * read on past it: a read from there gets that record again. Null when it left none out.
+     */
+    private class MatchScan(
+        val match: LogRow?,
+        val cursor: Long,
+        val sawRows: Boolean,
+        val matchResumeAt: Long = match?.endOffset ?: cursor,
+        val keepFrom: Long? = null,
+    )
 
     /**
      * Reads one chunk from [cursor]; [MatchScan.sawRows] says there may be more to read right away (it had rows, or it moved on). Records
@@ -259,11 +272,12 @@ internal class LaneLogWatcher(
         val chunk = source.readRows(cursor)
         val rows = chunk.rows.startingBefore(limit)
         val hit = rows.firstOrNull { it.ofTheStep(since, limit) && matcher.matchesWhole(it) }
+        val keepFrom = cursor.takeIf { rows.any { !it.ofTheStep(since, limit) } }
         if (hit == null && rows.size < chunk.rows.size) {
             // A read from here on starts with the first row left out, and takes its whole group (rows that share its end).
             val firstOut = chunk.rows.first { it.recordStartOffset >= limit }
             val resumeAt = rows.lastOrNull { it.endOffset < firstOut.endOffset }?.endOffset ?: cursor
-            return MatchScan(null, resumeAt, sawRows = false)
+            return MatchScan(null, resumeAt, sawRows = false, keepFrom = keepFrom)
         }
         // Skipped separators or frame gaps do not move the verdict past its deadline. A record that started in time may end later.
         // Past the deadline the read stops after the last row it took, never at the deadline itself: the log's size then can fall
@@ -274,7 +288,7 @@ internal class LaneLogWatcher(
             minOf(chunk.endOffset, maxOf(cursor, rows.maxOfOrNull { it.endOffset } ?: cursor))
         }
         val sawRows = rows.isNotEmpty() || scanEnd > cursor
-        if (hit != null || sawRows) return MatchScan(hit, hit?.endOffset ?: scanEnd, sawRows)
+        if (hit != null || sawRows) return MatchScan(hit, hit?.endOffset ?: scanEnd, sawRows, keepFrom = keepFrom)
         val held = source.readRowsIncludingHeld(cursor).rows.startingBefore(limit)
         val settled = held.firstOrNull { it.held && it.settled && it.ofTheStep(since, limit) && matcher.matchesWhole(it) }
             ?: return MatchScan(null, scanEnd, sawRows = false)
