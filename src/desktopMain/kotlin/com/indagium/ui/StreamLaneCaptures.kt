@@ -196,6 +196,12 @@ internal class StreamLaneCapture(
         return logSource.completeLength()
     }
 
+    /** The byte boundary for a log check, including any record that is still being written. */
+    fun flushedRawLogLength(): Long {
+        handle.flush()
+        return logSource.length()
+    }
+
     override fun readScreen(): ByteArray = app.streamTabControl.readRawScreen(handle.tabId).bytes
 
     /**

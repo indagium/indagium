@@ -43,15 +43,21 @@ std::vector<wchar_t> takeVariable(const wchar_t* name) {
     return value;
 }
 
-HANDLE launch(std::vector<wchar_t>& command) {
-    HANDLE handles[3]{};
-    const DWORD streams[] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
-    for (int i = 0; i < 3; ++i) {
-        const HANDLE self = GetCurrentProcess();
-        if (!DuplicateHandle(self, GetStdHandle(streams[i]), self, &handles[i], 0, TRUE, DUPLICATE_SAME_ACCESS)) {
-            fail("DuplicateHandle");
-        }
+HANDLE inheritStandardHandle(DWORD stream) {
+    const HANDLE self = GetCurrentProcess();
+    HANDLE inherited = nullptr;
+    if (!DuplicateHandle(self, GetStdHandle(stream), self, &inherited, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+        fail("DuplicateHandle");
     }
+    return inherited;
+}
+
+HANDLE launch(std::vector<wchar_t>& command) {
+    // The launcher holds stdout open until the script exits. The script's own output is discarded.
+    SECURITY_ATTRIBUTES inheritance{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    const HANDLE discard = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritance, OPEN_EXISTING, 0, nullptr);
+    if (discard == INVALID_HANDLE_VALUE) fail("CreateFileW");
+    HANDLE handles[] = {inheritStandardHandle(STD_INPUT_HANDLE), discard, inheritStandardHandle(STD_ERROR_HANDLE)};
 
     SIZE_T attributeSize = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeSize);
@@ -91,6 +97,7 @@ int main() {
     DWORD exitCode = 0;
     if (!GetExitCodeProcess(child, &exitCode)) fail("GetExitCodeProcess");
     CloseHandle(child);
+    CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE));
 
     // Keep the launcher, and its sole non-inheritable job handle, alive while an
     // background writer finishes. A closed output file does not prove a writer's done.

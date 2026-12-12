@@ -1,7 +1,10 @@
 package com.indagium.testing.device
 
 import com.indagium.model.LogEntry
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -30,7 +33,7 @@ internal const val UNCLASSIFIED_LOG_ABSENCE_REASON =
  * The read, wait and watch loops over a lane's recorded log, shared by every [LaneDevice] that has [LaneCapability.LIVE_LOG]. They
  * read complete rows from [source] by byte offset and match them with the source's [LaneLogSource.tagStyle].
  *
- * [flush] flushes the recorder's buffers and returns the log's size then (the device's `logMarker`): it runs once at the end of a wait,
+ * [flushAtDeadline] flushes the recorder's buffers and returns the raw byte length. It runs once if the check reaches its deadline,
  * so rows still in the recorder's buffer count. [isRecording] is read when a wait times out, to tell the agent whether more rows can
  * still arrive. [ensureLive] throws (a [LaneCapabilityMissing]) once the log cannot be read live any more (a DLT script's file that turned
  * out to be complete only at the end): it runs after every scan, so no read, wait or watch ends on rows it could not see.
@@ -41,7 +44,7 @@ internal class LaneLogWatcher(
     private val isRecording: () -> Boolean,
     private val ensureLive: () -> Unit = {},
     private val heldRecordGraceMs: Long = HELD_RECORD_GRACE_MS,
-    private val flush: suspend () -> Long,
+    private val flushAtDeadline: () -> Long,
 ) {
     /** Complete rows written at or after [offset], at most [limit] (1..500), optionally only those matching [tag] and [regex]. */
     suspend fun readSince(offset: Long, limit: Int, tag: String?, regex: String?): LogRead =
@@ -111,28 +114,46 @@ internal class LaneLogWatcher(
      * buffer count) and takes the log's size: the records that start before it are read and judged, one still held back included (see
      * [judgeHeldRecord]), and nothing after it, so a log that never goes quiet cannot keep the check past its deadline.
      */
-    private suspend fun watch(matcher: LogRowMatcher, sinceOffset: Long, windowMs: Long, startedNanos: Long): WatchEnd {
+    private suspend fun watch(matcher: LogRowMatcher, sinceOffset: Long, windowMs: Long, startedNanos: Long): WatchEnd = coroutineScope {
+        // A slow scan must not delay the snapshot or determine the result after the deadline.
+        val deadlineSize = async(Dispatchers.IO) {
+            delay(windowMs - elapsedMs(startedNanos))
+            flushAtDeadline()
+        }
+        try {
+            watchUntilMatch(matcher, sinceOffset, windowMs, startedNanos, deadlineSize)
+        } finally {
+            deadlineSize.cancel()
+        }
+    }
+
+    private suspend fun watchUntilMatch(
+        matcher: LogRowMatcher,
+        sinceOffset: Long,
+        windowMs: Long,
+        startedNanos: Long,
+        deadlineSize: Deferred<Long>,
+    ): WatchEnd {
         var cursor = sinceOffset
-        var deadlineSize: Long? = null
+        var limit: Long? = null
         while (true) {
-            val limit = deadlineSize
-            val scan = scanForMatch(matcher, cursor, limit ?: Long.MAX_VALUE)
+            val scan = withContext(Dispatchers.IO) {
+                if (limit == null && elapsedMs(startedNanos) >= windowMs) limit = deadlineSize.await()
+                scanForMatch(matcher, cursor, limit ?: Long.MAX_VALUE)
+            }
+            val frozen = limit
+            // If a live scan crossed the deadline, reread from the same cursor against the frozen boundary.
+            if (frozen == null && elapsedMs(startedNanos) >= windowMs) continue
             cursor = scan.cursor
             scan.match?.let { return WatchEnd(it, scan.matchResumeAt) }
             // An empty scan of a log that is no longer live proves nothing: never "absent" on rows nobody could read.
             ensureLive()
-            if (limit != null) {
+            if (frozen != null) {
                 if (scan.sawRows) continue
-                val held = judgeHeldRecord(matcher, cursor, limit)?.takeIf { it.match != null }
+                val held = judgeHeldRecord(matcher, cursor, frozen)?.takeIf { it.match != null }
                 return WatchEnd(held?.match, held?.resumeAt ?: cursor)
             }
-            val remaining = windowMs - elapsedMs(startedNanos)
-            if (remaining <= 0) {
-                flush()
-                deadlineSize = withContext(Dispatchers.IO) { source.length() }
-            } else if (!scan.sawRows) {
-                delay(minOf(LOG_POLL_INTERVAL_MS, remaining))
-            }
+            if (!scan.sawRows) delay(minOf(LOG_POLL_INTERVAL_MS, windowMs - elapsedMs(startedNanos)))
         }
     }
 
@@ -222,7 +243,7 @@ internal class LaneLogWatcher(
      * with what the source releases, it also looks at the rows it still holds back: a whole one ([LogRow.settled], a CRI record held
      * behind the other stream's open one) that matches decides now, not only at the deadline, which a step may not live to see.
      */
-    private suspend fun scanForMatch(matcher: LogRowMatcher, cursor: Long, limit: Long): MatchScan = withContext(Dispatchers.IO) {
+    private fun scanForMatch(matcher: LogRowMatcher, cursor: Long, limit: Long): MatchScan {
         val chunk = source.readRows(cursor)
         val rows = chunk.rows.startingBefore(limit)
         val hit = rows.firstOrNull(matcher::matchesWhole)
@@ -230,7 +251,7 @@ internal class LaneLogWatcher(
             // A read from here on starts with the first row left out, and takes its whole group (rows that share its end).
             val firstOut = chunk.rows.first { it.recordStartOffset >= limit }
             val resumeAt = rows.lastOrNull { it.endOffset < firstOut.endOffset }?.endOffset ?: cursor
-            return@withContext MatchScan(null, resumeAt, sawRows = false)
+            return MatchScan(null, resumeAt, sawRows = false)
         }
         // Skipped separators or frame gaps do not move the verdict past its deadline. A record that started in time may end later.
         // Past the deadline the read stops after the last row it took, never at the deadline itself: the log's size then can fall
@@ -241,11 +262,11 @@ internal class LaneLogWatcher(
             minOf(chunk.endOffset, maxOf(cursor, rows.maxOfOrNull { it.endOffset } ?: cursor))
         }
         val sawRows = rows.isNotEmpty() || scanEnd > cursor
-        if (hit != null || sawRows) return@withContext MatchScan(hit, hit?.endOffset ?: scanEnd, sawRows)
+        if (hit != null || sawRows) return MatchScan(hit, hit?.endOffset ?: scanEnd, sawRows)
         val held = source.readRowsIncludingHeld(cursor).rows.startingBefore(limit)
         val settled = held.firstOrNull { it.held && it.settled && matcher.matchesWhole(it) }
-            ?: return@withContext MatchScan(null, scanEnd, sawRows = false)
-        MatchScan(settled, cursor, sawRows = false, matchResumeAt = resumeAfter(held, settled, cursor))
+            ?: return MatchScan(null, scanEnd, sawRows = false)
+        return MatchScan(settled, cursor, sawRows = false, matchResumeAt = resumeAfter(held, settled, cursor))
     }
 
     private companion object {

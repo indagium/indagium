@@ -68,7 +68,7 @@ internal class ScriptVideoCapture private constructor(
     val launchedAtEpochMs: Long,
     /** The process group the script leads (macOS and Linux): Stop stops all of it, found by no look or not. */
     private val group: ScriptProcessGroup? = null,
-    /** The Windows launcher holds an owned job until every script process exits, or after Stop until none writes the video any more. */
+    /** The Windows launcher holds an owned job until every script process exits. */
     private val windowsJob: Boolean = false,
 ) {
     private val diagnostics = ByteArrayOutputStream()
@@ -211,6 +211,21 @@ internal class ScriptVideoCapture private constructor(
     private var seenBytes = -1L
     private var seenGrowthNanos = System.nanoTime()
 
+    @Volatile private var windowsScriptExited = false
+
+    init {
+        if (windowsJob) thread(name = "capture-video-script-exit", isDaemon = true) {
+            // The launcher closes its stdout pipe when the script exits, even while the job is still running.
+            runCatching { process.inputStream.use { it.read() } }
+            synchronized(growthLock) {
+                // Subsequent growth can come from a background encoder. The script's last write is already on disk.
+                seenBytes = file.length()
+                seenGrowthNanos = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(FINISH_QUIET_MS)
+                windowsScriptExited = true
+            }
+        }
+    }
+
     /** Whether the file changed size within the last [FINISH_QUIET_MS], as far as this and earlier calls saw (the monitor calls often). */
     private fun grewRecently(): Boolean = synchronized(growthLock) {
         val bytes = file.length()
@@ -238,7 +253,10 @@ internal class ScriptVideoCapture private constructor(
      * Whether the video is surely still written now (its picture is the screen): the script runs, a writer it left runs, or a process it
      * started runs while the file grows. Unlike [stillWriting], what is not known is not taken as still running.
      */
-    fun writingNow(): Boolean = process.isAlive || strays.any { it.isAlive } || (captureDescendants().isNotEmpty() && grewRecently())
+    fun writingNow(): Boolean {
+        if (windowsJob) return process.isAlive && (!windowsScriptExited || grewRecently())
+        return process.isAlive || strays.any { it.isAlive } || (captureDescendants().isNotEmpty() && grewRecently())
+    }
 
     /**
      * Queries confirmed capture processes, including reparented members of the script's group. Null (no answer) when the group's
@@ -547,7 +565,7 @@ internal class ScriptVideoCapture private constructor(
             val windowsJob = WindowsCaptureJob.supported
             val builder = (if (windowsJob) WindowsCaptureJob.processBuilder(argv) else ProcessBuilder(argv))
                 .directory(command.workingDirectory)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectOutput(if (windowsJob) ProcessBuilder.Redirect.PIPE else ProcessBuilder.Redirect.DISCARD)
             sanitizeAppImageRuntimeForChild(builder.environment())
             builder.environment()["INDAGIUM_VIDEO_START_TIME_FILE"] = firstFrameTimeFile.path
             val process = try {

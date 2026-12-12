@@ -96,6 +96,7 @@ class WindowsCaptureJobTest {
             waitFor { !ProcessHandle.of(parent).map { it.isAlive }.orElse(false) }
             assertTrue(encoder.isAlive)
             assertNull(recorder.exitCodeIfExited(), "the launcher owns the job after the script exits")
+            waitFor { recorder.writingNow() }
 
             val result = recorder.finish { true }
 
@@ -116,6 +117,11 @@ class WindowsCaptureJobTest {
         // What a script that starts the adb server leaves behind.
         val (recorder, left) = scriptThatLeaves("Start-Sleep -Seconds 60")
         try {
+            waitFor { !recorder.writingNow() }
+            assertTrue(recorder.stillWriting(), "the job is still live for Stop")
+            assertTrue(left.isAlive)
+            assertNull(recorder.exitCodeIfExited())
+
             val result = recorder.finish()
 
             assertNull(result.video, result.message)
