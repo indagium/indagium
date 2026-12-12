@@ -222,6 +222,24 @@ class StreamLaneLogSourcesTest {
     ) = TextProfileLaneLogSource(file, profile, { recording }, quietReleaseMs) { file.lastModified() + sinceWriteMs }
 
     @Test
+    fun packedJsonRowsUseTheirOwnByteStartsWithinThePhysicalLine() {
+        val profile = LogFormatProfile(
+            id = "lane-json", name = "JSON", engine = LogFormatEngine.JSON_LINES,
+            fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),
+        )
+        val prefix = "\uFEFF [ ".toByteArray()
+        val first = "{\"message\":\"é日本🚀".toByteArray() + byteArrayOf(0xE2.toByte(), 0x82.toByte()) + "\"}, ".toByteArray()
+        val second = "\"raw\", ".toByteArray()
+        val third = "{\r\n  \"message\":\"last\"\r\n}]  ".toByteArray()
+        val file = file().also { it.writeBytes(prefix + first + second + third + "raw suffix\r\n".toByteArray()) }
+        val rows = text(file, profile, recording = false).readRows(0L).rows
+
+        val starts = listOf(prefix, prefix + first, prefix + first + second, prefix + first + second + third)
+        assertEquals(starts.map { it.size.toLong() }, rows.map { it.recordStartOffset })
+        assertEquals(List(starts.size) { file.length() }, rows.map { it.endOffset })
+    }
+
+    @Test
     fun aTextLaneRowEqualsTheRowTheLiveTabShowsAndAPartialLastLineWaits() {
         val file = file().also { it.writeText(line(1, "one") + "\n" + line(2, "two") + "\n" + line(3, "thr")) }
         val source = text(file, singleLine)
@@ -1125,7 +1143,7 @@ class StreamLaneLogSourcesTest {
 
         override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk = when {
             fromOffset < gapEnd -> LogChunk(emptyList(), gapEnd)
-            fromOffset < length() -> LogChunk(listOf(LogRow(row, length())), length())
+            fromOffset < length() -> LogChunk(listOf(LogRow(row, length(), recordStartOffset = gapEnd)), length())
             else -> LogChunk(emptyList(), fromOffset)
         }
     }
@@ -1162,6 +1180,33 @@ class StreamLaneLogSourcesTest {
         // A later read never gets the raw row again: it was read once, before the header.
         val later = source.readRows((raw + header + first).length.toLong())
         assertEquals(listOf("second"), later.rows.map { it.entry.msg })
+    }
+
+    @Test
+    fun aCsvHeaderAppendedAfterTheStepCannotReclassifyEarlierRows() {
+        val raw = "x\"y\n"
+        val file = file().also { it.writeText(raw) }
+        val source = text(file, csv, recording = true)
+        val end = file.length()
+        val before = source.readStepRows(0L, end).rows
+        assertEquals(listOf("x\"y"), before.map { it.entry.msg })
+
+        file.appendText("time,level,message\n2024-01-01T00:00:00Z,INFO,first\n")
+        // Warm the live header cache before reading the earlier step again.
+        assertEquals(listOf("x\"y", "first"), source.readRowsIncludingHeld(0L).rows.map { it.entry.msg })
+        val after = source.readStepRows(0L, end).rows
+        assertEquals(before, after)
+        assertTrue(after.all { it.stepOffset < end })
+    }
+
+    @Test
+    fun aCsvHeaderSeenOnlyAtAHistoricalCutoffDoesNotEnterTheLiveCache() {
+        val file = file().also { it.writeText("time,level") }
+        val source = text(file, csv, recording = true)
+        source.readStepRows(0L, file.length())
+
+        file.appendText(",message\n2024-01-01T00:00:00Z,INFO,first\n")
+        assertEquals(listOf("first"), source.readRowsIncludingHeld(0L).rows.map { it.entry.msg })
     }
 
     @Test

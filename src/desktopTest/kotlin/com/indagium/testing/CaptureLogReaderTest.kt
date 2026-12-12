@@ -60,6 +60,7 @@ class CaptureLogReaderTest {
         var offset = 0L
         val expectedEnds = rows.map { offset += it.toByteArray().size; offset }
         assertEquals(listOf(expectedEnds[2], expectedEnds[3], expectedEnds[4]), chunk.rows.map { it.endOffset })
+        assertEquals(listOf(expectedEnds[1], expectedEnds[2], expectedEnds[3]), chunk.rows.map { it.recordStartOffset })
         assertEquals(file.length(), chunk.endOffset)
     }
 

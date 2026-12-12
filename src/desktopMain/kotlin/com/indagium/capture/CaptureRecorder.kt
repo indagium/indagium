@@ -951,6 +951,19 @@ class CaptureRecorder internal constructor(
     }
 
     /**
+     * Moves [sessionId]'s Since-last-save cursors past what [result] saved. The video cursor is [CaptureExportResult.videoCheckpointMs],
+     * never [CaptureExportResult.videoCoveredEndMs]: a held picture (see CaptureVideoClip.framesEndMs) is shown in the archive but is no
+     * proof that no frame came before its end.
+     */
+    fun recordSuccessfulExport(sessionId: String, result: CaptureExportResult): CaptureSession = updateSuccessfulExportCheckpoints(
+        sessionId = sessionId,
+        logCheckpointMs = result.logCoveredEndMs,
+        videoCheckpointMs = result.videoCheckpointMs,
+        logCheckpointByteOffset = result.logCoveredEndByteOffset,
+        logCheckpointRowOrdinal = result.logCoveredEndRowOrdinal,
+    )
+
+    /**
      * Advances the Since-last-save cursors after one successful export. The log cursor always
      * advances to the export's log-covered end, whether or not that export included video — a
      * failed/skipped video must never hold the log cursor back. The video cursor only advances when

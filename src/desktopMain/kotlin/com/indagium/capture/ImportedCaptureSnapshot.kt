@@ -192,6 +192,16 @@ internal fun refreshImportedCaptureSnapshotCursors(source: ImportedCaptureSnapsh
         )
     }
 
+/** [persistImportedCaptureSnapshotCursors] past what [result] saved; the video cursor is [CaptureExportResult.videoCheckpointMs]. */
+internal fun persistImportedCaptureSnapshotCursors(source: ImportedCaptureSnapshot, result: CaptureExportResult): ImportedCaptureSnapshot =
+    persistImportedCaptureSnapshotCursors(
+        source,
+        result.logCoveredEndMs,
+        result.videoCheckpointMs,
+        result.logCoveredEndByteOffset,
+        result.logCoveredEndRowOrdinal,
+    )
+
 internal fun persistImportedCaptureSnapshotCursors(
     source: ImportedCaptureSnapshot,
     logCheckpointMs: Long,

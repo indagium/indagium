@@ -1498,6 +1498,36 @@ class CaptureRecorderTest {
         }
     }
 
+    @Test
+    fun aSuccessfulExportMovesTheVideoCursorToWhereTheFramesEndNotToTheHeldPicture() {
+        val root = Files.createTempDirectory("capture-held-checkpoint-test").toFile()
+        val runner = FakeCaptureRunner()
+        runner.enqueue(StreamingFakeProcess())
+        val recorder = CaptureRecorder(root, runner)
+        try {
+            val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
+            recorder.stop()
+            // The archive holds the last picture to 4 000; the recorder's frames are known only to 1 000 (a live, still screen).
+            val result = CaptureExportResult(
+                file = File(root, "held.zip"),
+                logCoveredEndMs = 4_000,
+                videoCoveredEndMs = 4_000,
+                videoActualStartMs = 900,
+                message = "Capture exported with video",
+                videoCheckpointMs = 1_000,
+            )
+
+            val updated = recorder.recordSuccessfulExport(session.id, result)
+
+            assertEquals(1_000, updated.videoCheckpointMs, "a frame written later before 4 000 must still be in the next Since-last-save")
+            assertEquals(4_000, updated.logCheckpointMs)
+            assertEquals(1_000, recorder.listSessions().single { it.id == session.id }.videoCheckpointMs, "and so on disk")
+        } finally {
+            recorder.close()
+            root.deleteRecursively()
+        }
+    }
+
     // Regression test for the video checkpoint persistence bug: sessionJson() never wrote
     // videoCheckpointMs (only the log-cursor-derived snapshotCheckpointMs), so
     // updateSuccessfulExportCheckpoints' in-memory video cursor was silently forgotten on the next

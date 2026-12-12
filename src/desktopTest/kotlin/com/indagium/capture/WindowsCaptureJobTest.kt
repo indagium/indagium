@@ -6,6 +6,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -110,17 +111,47 @@ class WindowsCaptureJobTest {
     }
 
     @Test
-    fun aWindowsProcessTheScriptLeftThatNeverWritesTheVideoDoesNotHoldStop() {
+    fun aWindowsProcessTheScriptLeftRunningMakesTheVideoUnconfirmedAtTimeout() {
         assumeTrue(WindowsCaptureJob.supported)
         // What a script that starts the adb server leaves behind.
         val (recorder, left) = scriptThatLeaves("Start-Sleep -Seconds 60")
         try {
             val result = recorder.finish()
 
-            assertEquals(recorder.file, result.video, result.message)
+            assertNull(result.video, result.message)
+            assertTrue(result.message.contains("did not finish after Stop"), result.message)
             assertEquals("finished video", recorder.file.readText())
             waitFor { !left.isAlive }
         } finally {
+            left.takeIf { it.isAlive }?.destroyForcibly()
+            recorder.finish()
+        }
+    }
+
+    @Test
+    fun windowsStopWaitsForAnEncoderThatTemporarilyClosesItsOutput() {
+        assumeTrue(WindowsCaptureJob.supported)
+        val (recorder, left) = scriptThatLeaves(
+            """
+            [IO.File]::AppendAllText(${'$'}env:CAPTURE_TEST_OUTPUT, ' first batch')
+            [IO.File]::WriteAllText((Join-Path ${'$'}PSScriptRoot 'left.ready'), 'x')
+            while (!(Test-Path (Join-Path ${'$'}PSScriptRoot 'left.resume'))) { Start-Sleep -Milliseconds 50 }
+            [IO.File]::AppendAllText(${'$'}env:CAPTURE_TEST_OUTPUT, ' final batch')
+            """.trimIndent(),
+            waitForReady = true,
+        )
+        val resume = thread {
+            Thread.sleep(2_000L)
+            File(recorder.file.parentFile, "left.resume").writeText("x")
+        }
+        try {
+            val result = recorder.finish()
+
+            assertEquals(recorder.file, result.video, result.message)
+            assertEquals("finished video first batch final batch", recorder.file.readText())
+            assertTrue(!left.isAlive, "the encoder finished before Stop returned")
+        } finally {
+            resume.join()
             left.takeIf { it.isAlive }?.destroyForcibly()
             recorder.finish()
         }

@@ -20,6 +20,9 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
 
 // The log sources of the stream targets (DLT and script captures). Like the logcat source they read a recording another thread is
 // appending to, by byte offset, and return complete records only; the offset after the last returned record is where the next read must
@@ -40,6 +43,8 @@ internal class UnreadableLaneLogException(message: String) : IllegalStateExcepti
 /** How long a text recording must be quiet before the record being held back is released. */
 internal const val DEFAULT_QUIET_RELEASE_MS = 1_000L
 private const val UTF8_BOM = '﻿'
+private const val UTF8_BOM_BYTES = 3
+private const val JSON_OFFSET_DECODE_CHARS = 256
 private const val LF = '\n'.code.toByte()
 private const val CR = '\r'.code.toByte()
 private const val DLT_MAGIC_BYTES = 4
@@ -117,7 +122,10 @@ internal class DltLaneLogSource(private val file: File) : LaneLogSource {
         val joined = ByteArrayOutputStream(frames.sumOf { it.size })
         frames.forEach { joined.write(window, it.start, it.size) }
         val entries = parseDltContent(ByteArrayInputStream(joined.toByteArray()), firstEntryId).entries
-        val rows = entries.zip(frames) { entry, frame -> LogRow(entry, fromOffset + frame.start + frame.size) }
+        val rows = entries.zip(frames) { entry, frame ->
+            val start = fromOffset + frame.start
+            LogRow(entry, start + frame.size, recordStartOffset = start)
+        }
         return LogChunk(rows, fromOffset + consumed)
     }
 }
@@ -204,6 +212,40 @@ internal class PendingDltLaneLogSource(private val file: File) : LaneLogSource {
 
 /** One physical line of a text recording: its text without the terminator, and the offsets of its first byte and of the byte after its terminator. */
 private class TextLine(val text: String, val start: Long, val end: Long)
+
+/** Maps the parser's UTF-16 columns back to the bytes it read, even on a line with malformed UTF-8. */
+private class JsonRecordByteOffsets(buffer: ByteArray, private val base: Long) {
+    private val bytes = ByteBuffer.wrap(buffer)
+    private val chars = CharBuffer.allocate(JSON_OFFSET_DECODE_CHARS)
+    private val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPLACE)
+    private val bomBytes = if (base == 0L && buffer.size >= UTF8_BOM_BYTES &&
+        String(buffer, 0, UTF8_BOM_BYTES, Charsets.UTF_8) == UTF8_BOM.toString()
+    ) {
+        UTF8_BOM_BYTES
+    } else {
+        0
+    }
+    private var lineStart = -1L
+    private var column = 0
+    val starts = ArrayList<Long>()
+
+    fun add(line: TextLine, startColumn: Int) {
+        if (line.start != lineStart) {
+            lineStart = line.start
+            column = 0
+            bytes.position((lineStart - base).toInt() + if (lineStart == 0L) bomBytes else 0)
+            decoder.reset()
+        }
+        // Records on a line arrive in order. Decode each intervening byte at most once, including on a packed line.
+        while (column < startColumn) {
+            chars.clear().limit(minOf(chars.capacity(), startColumn - column))
+            decoder.decode(bytes, chars, true)
+            check(chars.position() > 0) { "JSON record column is outside its line." }
+            column += chars.position()
+        }
+        starts += base + bytes.position()
+    }
+}
 
 /**
  * The live text recording of a script capture, read with the capture's pinned [profile] by [parseProfileLines], the parser the live tab
@@ -399,16 +441,17 @@ internal class TextProfileLaneLogSource(
         // Read before the length: a capture that has ended wrote all it ever will, so the length read next is final.
         val finished = !recording()
         val length = length()
+        // Header lookup and record parsing see the same bytes of a historical step.
+        val end = if (stepEnd != null) minOf(length, stepEnd) else length
+        val atEnd = finished || stepEnd != null
         // Never an empty read of rows nobody could tell apart: an absence check would pass on them.
-        val header = if (hasHeader) readHeader(finished, length) else emptyList()
+        val header = if (hasHeader) readHeader(atEnd, end, remember = stepEnd == null) else emptyList()
         if (header == null) throw UnreadableLaneLogException(UNREADABLE_CSV_HEADER_REASON)
         val preamble = preambleRows(header, fromOffset, firstEntryId)
         val requested = maxOf(fromOffset, header.lastOrNull()?.end ?: 0L)
-        // Read as if the log ended at the step's end: its last record is as whole as it was then.
-        val end = if (stepEnd != null) minOf(length, stepEnd) else length
         if (requested >= end) return LogChunk(preamble, requested)
         val window = readWindowAt(requested, end)
-        val read = readFrom(window, finished || stepEnd != null, header, maxBytes, firstEntryId + preamble.size, includeHeld)
+        val read = readFrom(window, atEnd, header, maxBytes, firstEntryId + preamble.size, includeHeld)
         // The records still open before such a line settle at it (see recordsSettledByLongLineAt): this step's, and first.
         val chunk = if (window.longLine) withRecordsSettledByLongLineAt(requested, header, firstEntryId + preamble.size, read) else read
         // An end with no record open there (every row returned is whole: a group still open is held, and resumes at its first line).
@@ -436,8 +479,16 @@ internal class TextProfileLaneLogSource(
     private fun preambleRows(header: List<TextLine>, fromOffset: Long, firstEntryId: Int): List<LogRow> {
         if (header.isEmpty() || fromOffset >= header.last().end) return emptyList()
         val entries = parseProfileLines(header.map { it.text }, profile, firstEntryId).entries
-        return entries.filter { entry -> entry.sourceStartLine?.let { header.getOrNull((it - 1).toInt())?.start }?.let { it >= fromOffset } == true }
-            .mapIndexed { index, entry -> LogRow(entry.copy(id = firstEntryId + index), header.last().end) }
+        return buildList {
+            for (entry in entries) {
+                val first = entry.sourceStartLine ?: continue
+                val line = header.getOrNull((first - 1).toInt())
+                if (line != null && line.start >= fromOffset) {
+                    val last = header.getOrNull(((entry.sourceEndLine ?: first) - 1).toInt()) ?: line
+                    add(LogRow(entry.copy(id = firstEntryId + size), header.last().end, recordEndOffset = last.end, recordStartOffset = line.start))
+                }
+            }
+        }
     }
 
     /** Whether [chunk], read from [start], ends where no record is open: past its start, every row whole, none held open there. */
@@ -609,7 +660,8 @@ internal class TextProfileLaneLogSource(
             var lines = if (range.prefix.isEmpty()) window.lines else range.prefix + window.lines
             val fragment = lines.isEmpty() && cut
             if (fragment) {
-                lines = listOf(TextLine(String(window.firstBuffer, Charsets.UTF_8), start, window.end))
+                val text = String(window.firstBuffer, Charsets.UTF_8)
+                lines = listOf(TextLine(if (start == 0L) text.removePrefix(UTF8_BOM.toString()) else text, start, window.end))
             }
             if (lines.isEmpty()) return LogChunk(emptyList(), start)
             if (profile.engine == LogFormatEngine.LOGCAT) return logcatRows(lines, firstEntryId, range.fragment).fragments(fragment)
@@ -617,7 +669,8 @@ internal class TextProfileLaneLogSource(
             val liveRelease = finished || (!cri && now() - file.lastModified() >= quietReleaseMs)
             val lastTry = !cut || windowBytes >= largestWindow
             val release = RecordRelease(released = liveRelease || includeHeld, releasedWithoutHeld = liveRelease)
-            recordRows(header, lines, firstEntryId, release, windowEnd(cut, lastTry, lines.last().end, length), range.fragment)
+            val jsonOffsets = if (profile.engine == LogFormatEngine.JSON_LINES) JsonRecordByteOffsets(window.firstBuffer, start) else null
+            recordRows(header, lines, firstEntryId, release, windowEnd(cut, lastTry, lines.last().end, length), range.fragment, jsonOffsets)
                 ?.let { return it.fragments(fragment) }
             // The window held only part of one record: read it again with room for the rest.
             windowBytes = minOf(windowBytes * 2, largestWindow)
@@ -630,14 +683,17 @@ internal class TextProfileLaneLogSource(
      * one); null when the first [STREAM_HEADER_SCAN_BYTES] of a longer file hold none, so where it ends cannot be told (the same limit the
      * save and the live tab use).
      */
-    private fun readHeader(finished: Boolean, length: Long): List<TextLine>? {
+    private fun readHeader(finished: Boolean, length: Long, remember: Boolean): List<TextLine>? {
         // A found header never changes while the file only grows: it is read once, not on every poll.
         foundHeader?.let { if (length >= it.last().end) return it }
         val count = minOf(length, STREAM_HEADER_SCAN_BYTES).toInt()
         val lines = splitLines(readBytes(file, 0L, count), 0L, includeUnterminated = finished && length <= STREAM_HEADER_SCAN_BYTES)
         val end = csvHeaderEndLine(lines.asSequence().map { it.text }, profile, maxLines = Int.MAX_VALUE)?.toInt()
             ?: return if (length <= STREAM_HEADER_SCAN_BYTES) emptyList() else null
-        return lines.take(end).also { header -> foundHeader = header.takeIf { it.isNotEmpty() } }
+        return lines.take(end).also { header ->
+            // A historical cutoff can make a partial line look like a header at EOF. Only cache live reads.
+            if (remember && header.isNotEmpty()) foundHeader = header
+        }
     }
 
     @Volatile private var foundHeader: List<TextLine>? = null
@@ -650,7 +706,7 @@ internal class TextProfileLaneLogSource(
         val kept = lines.filter { it.text.isNotBlank() && !it.text.trim().startsWith(LOGCAT_SEPARATOR_PREFIX) }
         val entries = parseProfileLines(kept.map { it.text }, profile, firstEntryId).entries
         val rows = entries.mapIndexedNotNull { index, entry ->
-            kept.getOrNull(index)?.let { LogRow(entry, it.end, fragment = firstLineFragment && it === lines[0]) }
+            kept.getOrNull(index)?.let { LogRow(entry, it.end, fragment = firstLineFragment && it === lines[0], recordStartOffset = it.start) }
         }
         return LogChunk(rows, lines.last().end)
     }
@@ -670,10 +726,14 @@ internal class TextProfileLaneLogSource(
         release: RecordRelease,
         windowEnd: WindowEnd,
         firstLineFragment: Boolean,
+        jsonOffsets: JsonRecordByteOffsets?,
     ): LogChunk? {
         val cut = windowEnd.cut
         val lastTry = windowEnd.lastTry
-        val entries = parseProfileLines((header + lines).map { it.text }, profile, firstEntryId).entries
+        val onRecordStart = jsonOffsets?.let { offsets ->
+            { line: Long, column: Int -> offsets.add(lines[(line - 1).toInt() - header.size], column) }
+        }
+        val entries = parseProfileLines((header + lines).map { it.text }, profile, firstEntryId, onRecordStart = onRecordStart).entries
             .filter { entry -> (entry.sourceStartLine ?: Long.MAX_VALUE) > header.size }
             .mapIndexed { index, entry -> entry.copy(id = firstEntryId + index) }
         val spans = recordSpans(entries, header.size, lines.size)
@@ -692,7 +752,7 @@ internal class TextProfileLaneLogSource(
         val heldFrom = if (release.released == release.releasedWithoutHeld) keep else holdFrom(release.releasedWithoutHeld) ?: keep
         val selected = rowsThroughSettlingLine(keep, groupSpans, open)
         val unheld = if (heldFrom == keep) selected else rowsThroughSettlingLine(heldFrom, groupSpans, open)
-        val rows = rowsOf(entries, spans, groupSpans, lines, selected, open, unheld, firstLineFragment)
+        val rows = rowsOf(entries, spans, groupSpans, lines, selected, open, unheld, firstLineFragment, jsonOffsets?.starts)
         val heldStart = if (keep < entries.size) lines[groupSpans[keep].first].start else null
         return chunkEndingAfter(openRowsAtTheLargestRead(rows, open, holdFrom, allKept = keep == entries.size, windowEnd), heldStart, lines.last().end)
     }
@@ -759,10 +819,11 @@ internal class TextProfileLaneLogSource(
         open: BooleanArray?,
         unheld: List<Int>,
         firstLineFragment: Boolean,
+        recordStarts: List<Long>?,
     ): List<LogRow> {
         val ends = groupEnds(selected.map(groupSpans::get), selected.size)
         return selected.mapIndexed { position, index ->
-            val recordStart = lines[spans[index].first].start
+            val recordStart = recordStarts?.get(index) ?: lines[spans[index].first].start
             val recordEnd = lines[spans[index].last].end
             // A CRI record ends with its F, or where the parser gave up on it (a later line, maybe a later step's): it is the record of
             // the step it was settled in, so a step's evidence never gains it after that step was judged.

@@ -545,7 +545,7 @@ internal class ScriptVideoCapture private constructor(
             val (argv, group) = groupFile?.let { ScriptProcessGroup.wrap(command.argv, it) }
                 ?: (command.argv to null)
             val windowsJob = WindowsCaptureJob.supported
-            val builder = (if (windowsJob) WindowsCaptureJob.processBuilder(argv, file) else ProcessBuilder(argv))
+            val builder = (if (windowsJob) WindowsCaptureJob.processBuilder(argv) else ProcessBuilder(argv))
                 .directory(command.workingDirectory)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             sanitizeAppImageRuntimeForChild(builder.environment())

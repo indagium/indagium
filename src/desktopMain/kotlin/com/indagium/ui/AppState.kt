@@ -4401,13 +4401,7 @@ class AppState(
             notes = notes,
             onStatus = onStatus,
         )
-        val updated = persistImportedCaptureSnapshotCursors(
-            refreshed,
-            result.logCoveredEndMs,
-            result.videoCheckpointMs,
-            result.logCoveredEndByteOffset,
-            result.logCoveredEndRowOrdinal,
-        )
+        val updated = persistImportedCaptureSnapshotCursors(refreshed, result)
         importedCaptureSnapshots.compute(tabId) { _, current ->
             if (current?.identity == imported.identity) updated else current
         }

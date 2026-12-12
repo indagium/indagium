@@ -861,13 +861,7 @@ internal class CaptureService(
             // Since-last-save selects from the newest durable checkpoint.
             val current = recorder.listSessions().firstOrNull { it.id == session.id } ?: session
             val result = CaptureArchiveExporter().export(current, request, notes = notes, onStatus = onStatus)
-            val updated = recorder.updateSuccessfulExportCheckpoints(
-                sessionId = current.id,
-                logCheckpointMs = result.logCoveredEndMs,
-                videoCheckpointMs = result.videoCheckpointMs,
-                logCheckpointByteOffset = result.logCoveredEndByteOffset,
-                logCheckpointRowOrdinal = result.logCoveredEndRowOrdinal,
-            )
+            val updated = recorder.recordSuccessfulExport(current.id, result)
             sessions = sessions.map { if (it.id == updated.id) updated else it }
             result
         }
@@ -1125,13 +1119,7 @@ internal class TabCaptureController(
         // ordinal-based; cutoff only bounds the non-selection ranges.
         val boundedRequest = request.copy(cutoffElapsedMs = boundary.elapsedMs)
         val result = archiveExporter.export(boundary.session, boundedRequest, onWaitingForVideo, notes, onStatus)
-        recorder.updateSuccessfulExportCheckpoints(
-            sessionId = boundary.session.id,
-            logCheckpointMs = result.logCoveredEndMs,
-            videoCheckpointMs = result.videoCheckpointMs,
-            logCheckpointByteOffset = result.logCoveredEndByteOffset,
-            logCheckpointRowOrdinal = result.logCoveredEndRowOrdinal,
-        )
+        recorder.recordSuccessfulExport(boundary.session.id, result)
         return result
     }
 

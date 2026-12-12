@@ -48,4 +48,34 @@ class ImportedCaptureSnapshotTest {
         assertEquals(17_100L, refreshed.videoCheckpointMs)
         assertEquals(20, refreshed.exportCounter)
     }
+
+    @Test
+    fun aSaveOfAnImportedSnapshotMovesItsVideoCursorToWhereTheFramesEnd() {
+        val root = createTempDirectory("imported-capture-held-cursor").toFile()
+        val session = CaptureSession(
+            id = "imported-held-picture",
+            directory = root,
+            device = CaptureDevice("serial", "device", "Pixel"),
+            settings = CaptureSettings(recordVideo = true),
+            startedEpochMs = 1_700_000_000_000,
+            elapsedMs = 20_000,
+            status = CaptureStatus.STOPPED,
+        )
+        val source = ImportedCaptureSnapshot("held-source", session, File(root, "cursor.properties"))
+        // The archive shows the held picture to 8 000; its frames end at 5 000.
+        val result = CaptureExportResult(
+            file = File(root, "held.zip"),
+            logCoveredEndMs = 8_000,
+            videoCoveredEndMs = 8_000,
+            videoActualStartMs = 4_000,
+            message = "Capture exported with video",
+            videoCheckpointMs = 5_000,
+        )
+
+        persistImportedCaptureSnapshotCursors(source, result)
+
+        val refreshed = refreshImportedCaptureSnapshotCursors(source).session
+        assertEquals(5_000L, refreshed.videoCheckpointMs)
+        assertEquals(8_000L, refreshed.effectiveSnapshotCheckpointMs)
+    }
 }
