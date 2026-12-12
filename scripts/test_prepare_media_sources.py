@@ -80,8 +80,8 @@ class MediaSourceValidationTest(unittest.TestCase):
                     "ffmpeg-8.1.2-1.5.14-macosx-arm64.jar",
                 ),
                 (
-                    "com.github.luben/zstd-jni/1.5.7-4",
-                    "zstd-jni-1.5.7-4-darwin_aarch64.jar",
+                    "com.github.luben/zstd-jni/1.6.0-2",
+                    "zstd-jni-1.6.0-2-darwin_aarch64.jar",
                 ),
             )
             for relative_directory, filename in relative_jars:

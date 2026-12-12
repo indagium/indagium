@@ -123,7 +123,7 @@ target.
 | HTTP server | Ktor CIO + CORS | 3.4.3 | `debug/ControlServer.kt` |
 | HTTP client | Ktor CIO | 3.4.3 | AI providers and the update checker |
 | Archives | Apache Commons Compress + XZ | 1.28.0 / 1.10 | `.zip` and `.7z` bug reports; capture archive writing |
-| Zstandard | `com.github.luben:zstd-jni` (per-platform classifier jar) | 1.5.7-4 | ZIP method 93 for the Compact capture log (`utils/CaptureZstd.kt`); native selected like the bytedeco classifier |
+| Zstandard | `com.github.luben:zstd-jni` (per-platform classifier jar) | 1.6.0-2 | ZIP method 93 for the Compact capture log (`utils/CaptureZstd.kt`); native selected like the bytedeco classifier |
 | Video | bytedeco JavaCV + JavaCPP + FFmpeg | 1.5.14 / 8.1.2-1.5.14 | Per-OS native classifier resolved at configure time |
 | Speech | App-owned JNI bridge to pinned `whisper.cpp` | 1.9.5 (CMake source archive, SHA-256 checked) | Statically links Whisper/GGML into the generated host library; macOS embeds Metal, Linux/Windows use portable CPU kernels |
 | Markdown rendering | multiplatform-markdown-renderer (+ M3) | 0.41.0 | Renders streaming AI answers without a web view |
@@ -644,7 +644,7 @@ need copying into `screen.mkv`. Working-space preflight reserves a second copy o
 file included) plus the transcoded video. Cancellation and failures clean conversion/archive staging;
 callers advance save checkpoints only after successful publication.
 
-Reading. `zstd-jni` 1.5.7-4 supplies the codec to commons-compress, with the per-platform classifier
+Reading. `zstd-jni` 1.6.0-2 (libzstd 1.6.0) supplies the codec to commons-compress, with the per-platform classifier
 jar selected like the bytedeco natives (`zstdJniPlatform`, `build.gradle.kts`). The JDK's
 `java.util.zip.ZipFile` rejects an archive when any entry uses method 93, so `ArchiveFormat.isValidZip`
 tries the JDK first and falls back to commons `ZipFile`, and `BugReportZip` scan, extract and stream

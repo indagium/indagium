@@ -51,8 +51,8 @@ OpenH264 2.6.0 is built from its source release. Indagium does not include the s
 | JavaCV (`javacv`) | 1.5.14 | bundled-java | `Apache-2.0` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/apache-2.0.txt` |
 | JavaCPP (`javacpp`) | 1.5.14 | bundled-java | `Apache-2.0` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/apache-2.0.txt` |
 | FFmpeg (`ffmpeg`) | 8.1.2-1.5.14 | bundled-native | `LGPL-3.0-or-later` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/ffmpeg-lgpl-3.0.txt`, `texts/gpl-3.0.txt` |
-| zstd-jni (`zstd-jni`) | 1.5.7-4 | bundled-native | `BSD-2-Clause` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/zstd-jni-license.txt` |
-| Zstandard native library (`zstandard-native`) | 1.5.7 | bundled-native-compression | `BSD-3-Clause` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/zstd-license.txt` |
+| zstd-jni (`zstd-jni`) | 1.6.0-2 | bundled-native | `BSD-2-Clause` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/zstd-jni-license.txt` |
+| Zstandard native library (`zstandard-native`) | 1.6.0 | bundled-native-compression | `BSD-3-Clause` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/zstd-license.txt` |
 | libaom (`libaom`) | 3.14.1 | ffmpeg-linked-native | `BSD-2-Clause AND LicenseRef-AOM-Patent-1.0` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/libaom-license.txt`, `texts/aom-patent-license.txt`, `texts/libaom-fastfeat-license.txt`, `texts/libaom-libyuv-license.txt`, `texts/libaom-libwebm-license.txt`, `texts/libaom-libwebm-patents.txt`, `texts/libaom-vector-license.txt`, `texts/libaom-x86inc-license.txt` |
 | SVT-AV1 (`svt-av1`) | 4.2.0 | ffmpeg-linked-native | `BSD-3-Clause-Clear AND LicenseRef-AOM-Patent-1.0` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/svt-av1-license.md`, `texts/svt-av1-patents.md`, `texts/svt-fastfeat-license.txt`, `texts/svt-safestringlib-license.txt` |
 | zlib (`zlib`) | 1.3.2 | ffmpeg-linked-native | `Zlib` | linux-arm64, linux-x64, macos-arm64, windows-x64 | `texts/zlib-license.txt` |

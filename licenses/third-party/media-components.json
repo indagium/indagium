@@ -284,7 +284,7 @@
     {
       "id": "zstd-jni",
       "name": "zstd-jni",
-      "version": "1.5.7-4",
+      "version": "1.6.0-2",
       "scope": "bundled-native",
       "license": "BSD 2-Clause",
       "licenseFiles": [
@@ -299,7 +299,7 @@
         "windows-x64"
       ],
       "copyrightAndAttribution": [
-        "Copyright (c) 2015-present, Luben Karavelov. Source: zstd-jni-1.5.7-4/LICENSE."
+        "Copyright (c) 2015-present, Luben Karavelov. Source: zstd-jni-1.6.0-2/LICENSE."
       ],
       "sourceIds": [
         "zstd-jni"
@@ -307,17 +307,17 @@
       "sourceReferences": [
         {
           "sourceId": "zstd-jni",
-          "version": "1.5.7-4",
-          "upstreamRef": "v1.5.7-4",
-          "archive": "zstd-jni-1.5.7-4.tar.gz",
-          "sha256": "71b0e1d5fd0580725808524c21df0ccad329cfac83ad2d386fbde5a0fd616b3a"
+          "version": "1.6.0-2",
+          "upstreamRef": "v1.6.0-2",
+          "archive": "zstd-jni-1.6.0-2.tar.gz",
+          "sha256": "9047686b34e77323b6951f2e751dba32baccab6c2798054b8a1e76c91dd6c80b"
         }
       ]
     },
     {
       "id": "zstandard-native",
       "name": "Zstandard native library",
-      "version": "1.5.7",
+      "version": "1.6.0",
       "scope": "bundled-native-compression",
       "license": "BSD 3-Clause",
       "licenseFiles": [
@@ -332,7 +332,7 @@
         "windows-x64"
       ],
       "copyrightAndAttribution": [
-        "Copyright (c) Meta Platforms, Inc. and affiliates. Source: zstd-1.5.7/LICENSE."
+        "Copyright (c) Meta Platforms, Inc. and affiliates. Source: zstd-1.6.0/LICENSE."
       ],
       "sourceIds": [
         "zstd"
@@ -340,10 +340,10 @@
       "sourceReferences": [
         {
           "sourceId": "zstd",
-          "version": "1.5.7",
-          "upstreamRef": "v1.5.7",
-          "archive": "zstd-1.5.7.tar.gz",
-          "sha256": "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3"
+          "version": "1.6.0",
+          "upstreamRef": "v1.6.0",
+          "archive": "zstd-1.6.0.tar.gz",
+          "sha256": "289bb207935e5b4f241239f9832e665fa6b9636c3f87f479e125371e13842b8e"
         }
       ]
     },
@@ -1510,10 +1510,10 @@
     "javacv": "org.bytedeco:javacv:1.5.14",
     "javacpp": "org.bytedeco:javacpp:1.5.14",
     "ffmpeg": "org.bytedeco:ffmpeg:8.1.2-1.5.14",
-    "zstdJni": "com.github.luben:zstd-jni:1.5.7-4"
+    "zstdJni": "com.github.luben:zstd-jni:1.6.0-2"
   },
   "licenseTextHashes": {
-    "SOURCE-BUNDLE.md": "ab8d7958af59d19183839bd0382d9e4e37f2d01538d51032171d08075d9a6240",
+    "SOURCE-BUNDLE.md": "12a9065844824ae5666837ba51166adf7e24145526105d8feadf19bf3ca9b6e0",
     "texts/alsa-lib-license.txt": "32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b",
     "texts/aom-patent-license.txt": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61",
     "texts/apache-2.0.txt": "8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb",
@@ -1587,17 +1587,17 @@
     },
     "texts/zstd-jni-license.txt": {
       "sourceId": "zstd-jni",
-      "upstreamRef": "v1.5.7-4",
-      "archive": "zstd-jni-1.5.7-4.tar.gz",
-      "archiveSha256": "71b0e1d5fd0580725808524c21df0ccad329cfac83ad2d386fbde5a0fd616b3a",
-      "memberPath": "zstd-jni-1.5.7-4/LICENSE"
+      "upstreamRef": "v1.6.0-2",
+      "archive": "zstd-jni-1.6.0-2.tar.gz",
+      "archiveSha256": "9047686b34e77323b6951f2e751dba32baccab6c2798054b8a1e76c91dd6c80b",
+      "memberPath": "zstd-jni-1.6.0-2/LICENSE"
     },
     "texts/zstd-license.txt": {
       "sourceId": "zstd",
-      "upstreamRef": "v1.5.7",
-      "archive": "zstd-1.5.7.tar.gz",
-      "archiveSha256": "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3",
-      "memberPath": "zstd-1.5.7/LICENSE"
+      "upstreamRef": "v1.6.0",
+      "archive": "zstd-1.6.0.tar.gz",
+      "archiveSha256": "289bb207935e5b4f241239f9832e665fa6b9636c3f87f479e125371e13842b8e",
+      "memberPath": "zstd-1.6.0/LICENSE"
     },
     "texts/libaom-license.txt": {
       "sourceId": "libaom",

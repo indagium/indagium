@@ -1,6 +1,6 @@
 # Indagium media source bundle
 
-This repository records the source inputs for media and compression libraries distributed with Indagium 1.9.0. The inspected versions are FFmpeg 8.1.2-1.5.14, JavaCV and JavaCPP 1.5.14, and zstd-jni 1.5.7-4. The pinned FFmpeg classifier libraries cover macOS arm64, Windows x64, Linux x64, and Linux arm64. The lock includes native source archives, the complete Bytedeco recipe tree and patches, relevant compiler/runtime sources, target configurations, legal notices, and checksums.
+This repository records the source inputs for media and compression libraries distributed with Indagium 1.9.0. The inspected versions are FFmpeg 8.1.2-1.5.14, JavaCV and JavaCPP 1.5.14, and zstd-jni 1.6.0-2. The pinned FFmpeg classifier libraries cover macOS arm64, Windows x64, Linux x64, and Linux arm64. The lock includes native source archives, the complete Bytedeco recipe tree and patches, relevant compiler/runtime sources, target configurations, legal notices, and checksums.
 
 ## Prepare and verify the source archive
 
@@ -35,7 +35,7 @@ bash cppbuild.sh -platform linux-arm64 install ffmpeg
 
 The equivalent Maven build entry point is `mvn -B -f ffmpeg/pom.xml -Djavacpp.platform=<classifier> install`, with classifier values `macosx-arm64`, `windows-x86_64`, `linux-x86_64`, and `linux-arm64`. Build the normal FFmpeg configuration without the optional `gpl` extension. The inspected packaged configuration uses shared libraries, `--enable-version3`, and no `--enable-gpl` or `--enable-nonfree`; the source build should retain those choices.
 
-The zstd-jni 1.5.7-4 source archive contains its JNI wrapper and native Zstandard C sources under `src/main/native`; the separate upstream Zstandard 1.5.7 archive is included as an independently inspectable source reference. zstd-jni uses SBT, not Maven. The source archive includes its `sbt-java-module-info` helper; from the zstd-jni project root, first run `cd sbt-java-module-info && ./sbt publishLocal && cd -`, then `./sbt compile test package`. Follow the archived README and `make_so.sh`/`make_so_cross.sh` scripts for the target classifier and toolchain. Do not treat the FFmpeg recipe as a zstd-jni build recipe or claim that an arbitrary host build reproduces the published classifier.
+The zstd-jni 1.6.0-2 source archive contains its JNI wrapper and native Zstandard C sources under `src/main/native`; the separate upstream Zstandard 1.6.0 archive is included as an independently inspectable source reference. zstd-jni uses SBT, not Maven. The source archive includes its `sbt-java-module-info` helper; from the zstd-jni project root, first run `cd sbt-java-module-info && ./sbt publishLocal && cd -`, then `./sbt compile test package`. Follow the archived README and `make_so.sh`/`make_so_cross.sh` scripts for the target classifier and toolchain. Do not treat the FFmpeg recipe as a zstd-jni build recipe or claim that an arbitrary host build reproduces the published classifier.
 
 ## Replace an FFmpeg classifier in an application image
 

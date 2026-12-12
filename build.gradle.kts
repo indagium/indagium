@@ -442,7 +442,7 @@ val validateMediaLicenseInventory by tasks.registering(Exec::class) {
         "--ffmpeg-version", ffmpegVersion,
         "--javacv-version", javacvVersion,
         "--javacpp-version", javacppVersion,
-        "--zstd-jni-version", "1.5.7-4",
+        "--zstd-jni-version", "1.6.0-2",
         "--inventory-only",
     )
 }
@@ -467,7 +467,7 @@ val prepareMediaSources by tasks.registering(Exec::class) {
         "--ffmpeg-version", ffmpegVersion,
         "--javacv-version", javacvVersion,
         "--javacpp-version", javacppVersion,
-        "--zstd-jni-version", "1.5.7-4",
+        "--zstd-jni-version", "1.6.0-2",
         "--fetch-missing",
     )
 }
@@ -500,7 +500,7 @@ val validateMediaRuntimeArtifacts by tasks.registering(Exec::class) {
     doFirst {
         val runtimeJars = configurations.getByName("desktopRuntimeClasspath").files
         val ffmpegPrefix = "ffmpeg-$ffmpegVersion-$bytedecoPlatform"
-        val zstdPrefix = "zstd-jni-1.5.7-4-$zstdJniPlatform"
+        val zstdPrefix = "zstd-jni-1.6.0-2-$zstdJniPlatform"
         val ffmpegJar = runtimeJars.singleOrNull { it.name.startsWith(ffmpegPrefix) }
             ?: error("Could not resolve exactly one FFmpeg classifier JAR for $bytedecoPlatform")
         val zstdJar = runtimeJars.singleOrNull { it.name.startsWith(zstdPrefix) }
@@ -511,7 +511,7 @@ val validateMediaRuntimeArtifacts by tasks.registering(Exec::class) {
             "--ffmpeg-version", ffmpegVersion,
             "--javacv-version", javacvVersion,
             "--javacpp-version", javacppVersion,
-            "--zstd-jni-version", "1.5.7-4",
+            "--zstd-jni-version", "1.6.0-2",
             "--validate-runtime-artifacts",
             "--platform", mediaPlatform,
             "--ffmpeg-jar", ffmpegJar.absolutePath,
@@ -532,7 +532,7 @@ val validatePackagedMediaResources by tasks.registering(Exec::class) {
             "--ffmpeg-version", ffmpegVersion,
             "--javacv-version", javacvVersion,
             "--javacpp-version", javacppVersion,
-            "--zstd-jni-version", "1.5.7-4",
+            "--zstd-jni-version", "1.6.0-2",
             "--validate-package",
             "--platform", mediaPlatform,
             "--package-root", distributionImageRoot.get().asFile.absolutePath,
@@ -541,7 +541,7 @@ val validatePackagedMediaResources by tasks.registering(Exec::class) {
         if (mediaPlatform == "macos-arm64") {
             val runtimeJars = configurations.getByName("desktopRuntimeClasspath").files
             val ffmpegPrefix = "ffmpeg-$ffmpegVersion-$bytedecoPlatform"
-            val zstdPrefix = "zstd-jni-1.5.7-4-$zstdJniPlatform"
+            val zstdPrefix = "zstd-jni-1.6.0-2-$zstdJniPlatform"
             val ffmpegJar = runtimeJars.singleOrNull { it.name.startsWith(ffmpegPrefix) }
                 ?: error("Could not resolve exactly one original FFmpeg classifier JAR for $bytedecoPlatform")
             val zstdJar = runtimeJars.singleOrNull { it.name.startsWith(zstdPrefix) }
@@ -723,8 +723,8 @@ kotlin {
                 implementation(compose.components.resources)
                 implementation("org.apache.commons:commons-compress:1.28.0")
                 // Backs commons-compress' ZIP method 93 (zstd) reader/writer (compact capture archives).
-                // 1.5.7-4 is the version commons-compress 1.28.0 itself declares (as optional).
-                implementation("com.github.luben:zstd-jni:1.5.7-4:$zstdJniPlatform")
+                // 1.6.0-2 (libzstd 1.6.0) is newer than the 1.5.7-4 commons-compress 1.28.0 declares as optional; same API.
+                implementation("com.github.luben:zstd-jni:1.6.0-2:$zstdJniPlatform")
                 implementation("org.tukaani:xz:1.10")
                 // capture/WirelessAdb.kt: the Wi-Fi pairing dialog draws a QR code (ui/WirelessPairingDialogs.kt).
                 // Only the encoder in `core` is used; there is no camera or image-IO dependency.

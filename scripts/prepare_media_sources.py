@@ -29,7 +29,7 @@ SUPPORTED_RUNTIME_VERSIONS = {
     "ffmpeg": "8.1.2-1.5.14",
     "javacv": "1.5.14",
     "javacpp": "1.5.14",
-    "zstdJni": "1.5.7-4",
+    "zstdJni": "1.6.0-2",
 }
 PLATFORM_KEYS = {"macos-arm64", "windows-x64", "linux-x64", "linux-arm64"}
 CONFIG_KEYS = {
@@ -111,8 +111,8 @@ EXPECTED_SOURCE_VERSIONS = {
     "x265": "3.4",
     "zimg": "3.0.6",
     "zlib": "1.3.2",
-    "zstd": "1.5.7",
-    "zstd-jni": "1.5.7-4",
+    "zstd": "1.6.0",
+    "zstd-jni": "1.6.0-2",
 }
 REQUIRED_SOURCE_IDS = set(EXPECTED_SOURCE_VERSIONS)
 COMPONENT_REQUIRED_SOURCES = {

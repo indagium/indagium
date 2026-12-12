@@ -413,21 +413,21 @@
     {
       "id": "zstd",
       "component": "Zstandard native source",
-      "version": "1.5.7",
-      "archive": "zstd-1.5.7.tar.gz",
-      "url": "https://github.com/facebook/zstd/archive/refs/tags/v1.5.7.tar.gz",
-      "upstreamRef": "v1.5.7",
-      "sha256": "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3",
+      "version": "1.6.0",
+      "archive": "zstd-1.6.0.tar.gz",
+      "url": "https://github.com/facebook/zstd/archive/refs/tags/v1.6.0.tar.gz",
+      "upstreamRef": "v1.6.0",
+      "sha256": "289bb207935e5b4f241239f9832e665fa6b9636c3f87f479e125371e13842b8e",
       "role": "bundled-native-source"
     },
     {
       "id": "zstd-jni",
       "component": "zstd-jni Java/native wrapper source",
-      "version": "1.5.7-4",
-      "archive": "zstd-jni-1.5.7-4.tar.gz",
-      "url": "https://github.com/luben/zstd-jni/archive/refs/tags/v1.5.7-4.tar.gz",
-      "upstreamRef": "v1.5.7-4",
-      "sha256": "71b0e1d5fd0580725808524c21df0ccad329cfac83ad2d386fbde5a0fd616b3a",
+      "version": "1.6.0-2",
+      "archive": "zstd-jni-1.6.0-2.tar.gz",
+      "url": "https://github.com/luben/zstd-jni/archive/refs/tags/v1.6.0-2.tar.gz",
+      "upstreamRef": "v1.6.0-2",
+      "sha256": "9047686b34e77323b6951f2e751dba32baccab6c2798054b8a1e76c91dd6c80b",
       "role": "bundled-source"
     }
   ],
@@ -435,7 +435,7 @@
     {
       "path": "licenses/third-party/SOURCE-BUNDLE.md",
       "upstreamRef": "Indagium matching-source and library replacement instructions",
-      "sha256": "ab8d7958af59d19183839bd0382d9e4e37f2d01538d51032171d08075d9a6240"
+      "sha256": "12a9065844824ae5666837ba51166adf7e24145526105d8feadf19bf3ca9b6e0"
     },
     {
       "path": "licenses/third-party/recipe-inputs/classifier-binary-evidence.json",
@@ -802,41 +802,41 @@
     {
       "id": "zstd-jni-macos-arm64",
       "component": "com.github.luben:zstd-jni",
-      "version": "1.5.7-4",
+      "version": "1.6.0-2",
       "classifier": "darwin_aarch64",
-      "archive": "zstd-jni-1.5.7-4-darwin_aarch64.jar",
-      "url": "https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.5.7-4/zstd-jni-1.5.7-4-darwin_aarch64.jar",
-      "sha256": "79d3212ddb30943306b0698498a748ee1bba54271af57da8529c29b76e58c652",
+      "archive": "zstd-jni-1.6.0-2-darwin_aarch64.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.6.0-2/zstd-jni-1.6.0-2-darwin_aarch64.jar",
+      "sha256": "d30552d196af492f8a17385ee34d28847649a2707e9a37355f5535b45ef80178",
       "platform": "macos-arm64"
     },
     {
       "id": "zstd-jni-windows-x64",
       "component": "com.github.luben:zstd-jni",
-      "version": "1.5.7-4",
+      "version": "1.6.0-2",
       "classifier": "win_amd64",
-      "archive": "zstd-jni-1.5.7-4-win_amd64.jar",
-      "url": "https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.5.7-4/zstd-jni-1.5.7-4-win_amd64.jar",
-      "sha256": "84f7b564ffa9b5e40582e3aca7cb9b4d0ea04d029c297fe99957d0845c49bff2",
+      "archive": "zstd-jni-1.6.0-2-win_amd64.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.6.0-2/zstd-jni-1.6.0-2-win_amd64.jar",
+      "sha256": "d7bef0001303ab8f0cfd92d58b6f55a08d8c9a35aef5dc521d30373600658b1a",
       "platform": "windows-x64"
     },
     {
       "id": "zstd-jni-linux-x64",
       "component": "com.github.luben:zstd-jni",
-      "version": "1.5.7-4",
+      "version": "1.6.0-2",
       "classifier": "linux_amd64",
-      "archive": "zstd-jni-1.5.7-4-linux_amd64.jar",
-      "url": "https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.5.7-4/zstd-jni-1.5.7-4-linux_amd64.jar",
-      "sha256": "5383742fb9e7287a5d614460faf5da3b5164904f615c9e3135efbf4556eb8235",
+      "archive": "zstd-jni-1.6.0-2-linux_amd64.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.6.0-2/zstd-jni-1.6.0-2-linux_amd64.jar",
+      "sha256": "16a901f618a613e3b65e7826f8a5e9e4f1e1eece9f7dc63edef9a1eca7be4205",
       "platform": "linux-x64"
     },
     {
       "id": "zstd-jni-linux-arm64",
       "component": "com.github.luben:zstd-jni",
-      "version": "1.5.7-4",
+      "version": "1.6.0-2",
       "classifier": "linux_aarch64",
-      "archive": "zstd-jni-1.5.7-4-linux_aarch64.jar",
-      "url": "https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.5.7-4/zstd-jni-1.5.7-4-linux_aarch64.jar",
-      "sha256": "dc534b700476e9fd5c464d4bc872e8788f44b978c3a21f1f93376dc598c92a46",
+      "archive": "zstd-jni-1.6.0-2-linux_aarch64.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/github/luben/zstd-jni/1.6.0-2/zstd-jni-1.6.0-2-linux_aarch64.jar",
+      "sha256": "8d60e736db2ccc77b4cbcd9491c72362f0be2acaf262f3effce44ec6c1765118",
       "platform": "linux-arm64"
     }
   ],
@@ -844,8 +844,8 @@
     "javacv": "1.5.14",
     "javacpp": "1.5.14",
     "ffmpeg": "8.1.2-1.5.14",
-    "zstd-jni": "1.5.7-4",
-    "zstandard-native": "1.5.7",
+    "zstd-jni": "1.6.0-2",
+    "zstandard-native": "1.6.0",
     "libaom": "3.14.1",
     "svt-av1": "4.2.0",
     "zlib": "1.3.2",

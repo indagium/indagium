@@ -23,7 +23,7 @@
     "com.fasterxml.jackson.core:jackson-annotations:2.18.0",
     "com.fasterxml.jackson.core:jackson-core:2.18.0",
     "com.fasterxml.jackson.core:jackson-databind:2.18.0",
-    "com.github.luben:zstd-jni:1.5.7-4",
+    "com.github.luben:zstd-jni:1.6.0-2",
     "com.google.android:annotations:4.1.1.4",
     "com.google.api.grpc:proto-google-common-protos:2.59.2",
     "com.google.code.findbugs:jsr305:3.0.2",
