@@ -521,6 +521,38 @@ class LaneLogWatcherTest {
     }
 
     @Test
+    fun aCriRecordFromBeforeTheStepThatEndsAfterTheDeadlineNeverDecides() = runBlocking<Unit> {
+        for (absence in listOf(true, false)) {
+            // stdout opened a matching record before the step; the step writes nothing, and the record ends just after the deadline took
+            // the log's size, before the check has read on. It is a later step's record, however soon its end arrives.
+            val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P boom \n") }
+            val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+            val marker = source.completeLength()
+            val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) {
+                source.length().also { file.appendText("2024-01-01T00:00:00.500000000Z stdout F  done\n") }
+            }
+
+            if (absence) {
+                assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, marker, 100))
+            } else {
+                assertIs<LogWaitResult.TimedOut>(watcher.waitFor("boom", null, marker, 100))
+            }
+        }
+    }
+
+    @Test
+    fun aCriRecordFromBeforeTheStepThatEndsInTheStepDecides() = runBlocking<Unit> {
+        val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P boom \n") }
+        val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
+        val marker = source.completeLength()
+        // The record ends inside the step: the step it was settled in.
+        file.appendText("2024-01-01T00:00:00.500000000Z stdout F  done\n")
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.length() }
+
+        assertEquals("boom  done", assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("boom", null, marker, 100)).entry.msg)
+    }
+
+    @Test
     fun aWholeCriRecordHeldBehindAnOpenOneMatchesWithoutWaitingForTheDeadline() = runBlocking<Unit> {
         // stdout's record stays open; stderr's matching record is whole, held back behind it.
         val file = files.newFile().also {

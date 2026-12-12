@@ -24,6 +24,9 @@ private const val FINISH_SIZE_POLL_MS = 100L
 // A video file that grew this recently is still being written: a process the script left behind has not finished it.
 private const val FINISH_QUIET_MS = 1_000L
 
+// The Windows launcher's status line: a decimal DWORD and a newline.
+private const val LAUNCHER_STATUS_MAX_BYTES = 32
+
 /** What a video stopped at the session storage limit while it finished says. */
 internal const val STORAGE_LIMIT_VIDEO_MESSAGE =
     "The video script was stopped at the storage limit while it finished: the video may be incomplete."
@@ -213,10 +216,15 @@ internal class ScriptVideoCapture private constructor(
 
     @Volatile private var windowsScriptExited = false
 
+    // The script's own exit status, which the Windows launcher reports as soon as the script exits (null: not yet, or not reported).
+    @Volatile private var windowsScriptExitCode: Int? = null
+
     init {
         if (windowsJob) thread(name = "capture-video-script-exit", isDaemon = true) {
-            // The launcher closes its stdout pipe when the script exits, even while the job is still running.
-            runCatching { process.inputStream.use { it.read() } }
+            // The launcher writes the script's status and closes its stdout pipe when the script exits, even while the job still runs.
+            val status = runCatching { process.inputStream.use { it.readNBytes(LAUNCHER_STATUS_MAX_BYTES) } }.getOrNull()
+            // A DWORD status, as Java's exitValue reads one (an NTSTATUS such as 0xC0000005 is negative).
+            windowsScriptExitCode = status?.decodeToString()?.trim()?.toLongOrNull()?.toInt()
             synchronized(growthLock) {
                 // Subsequent growth can come from a background encoder. The script's last write is already on disk.
                 seenBytes = file.length()
@@ -295,6 +303,18 @@ internal class ScriptVideoCapture private constructor(
 
     /** The script's exit code, or null while it is still running. Safe from any thread. */
     fun exitCodeIfExited(): Int? = if (process.isAlive) null else process.exitValue()
+
+    /**
+     * The script's exit status once it has ended and nothing still writes the video, for the Video tile's health; null while it runs.
+     * Unlike [exitCodeIfExited], on Windows it does not wait for the launcher: a helper the script left (an adb server) keeps the job,
+     * and so the launcher, running until Stop. A writer the script left that still writes ([writingNow]) keeps the video live.
+     */
+    fun scriptEndedCode(): Int? {
+        if (!windowsJob) return exitCodeIfExited()
+        exitCodeIfExited()?.let { return it }
+        val code = windowsScriptExitCode ?: return null
+        return code.takeUnless { writingNow() }
+    }
 
     /**
      * The newest text the script wrote to stderr, trimmed and at most [maxChars] long (its end, when it is longer). Once the script

@@ -97,7 +97,13 @@ int main() {
     DWORD exitCode = 0;
     if (!GetExitCodeProcess(child, &exitCode)) fail("GetExitCodeProcess");
     CloseHandle(child);
-    CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE));
+    // Tell Indagium the script's status now, then close the pipe: a helper the script left can keep the job running much longer.
+    const HANDLE status = GetStdHandle(STD_OUTPUT_HANDLE);
+    char text[16];
+    const int length = std::snprintf(text, sizeof(text), "%lu\n", exitCode);
+    DWORD written = 0;
+    if (length > 0) WriteFile(status, text, static_cast<DWORD>(length), &written, nullptr);
+    CloseHandle(status);
 
     // Keep the launcher, and its sole non-inheritable job handle, alive while an
     // background writer finishes. A closed output file does not prove a writer's done.

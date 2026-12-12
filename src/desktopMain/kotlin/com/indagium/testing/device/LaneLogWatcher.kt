@@ -139,7 +139,7 @@ internal class LaneLogWatcher(
         while (true) {
             val scan = withContext(Dispatchers.IO) {
                 if (limit == null && elapsedMs(startedNanos) >= windowMs) limit = deadlineSize.await()
-                scanForMatch(matcher, cursor, limit ?: Long.MAX_VALUE)
+                scanForMatch(matcher, cursor, sinceOffset, limit ?: Long.MAX_VALUE)
             }
             val frozen = limit
             // If a live scan crossed the deadline, reread from the same cursor against the frozen boundary.
@@ -150,7 +150,7 @@ internal class LaneLogWatcher(
             ensureLive()
             if (frozen != null) {
                 if (scan.sawRows) continue
-                val held = judgeHeldRecord(matcher, cursor, frozen)?.takeIf { it.match != null }
+                val held = judgeHeldRecord(matcher, cursor, sinceOffset, frozen)?.takeIf { it.match != null }
                 return WatchEnd(held?.match, held?.resumeAt ?: cursor)
             }
             if (!scan.sawRows) delay(minOf(LOG_POLL_INTERVAL_MS, windowMs - elapsedMs(startedNanos)))
@@ -177,13 +177,15 @@ internal class LaneLogWatcher(
      * waited for like the first (the rows up to it were all written by the deadline; the source releases them in order). Records that start
      * at or after [limit], the log's size at the deadline, are past it.
      */
-    private suspend fun judgeHeldRecord(matcher: LogRowMatcher, cursor: Long, limit: Long): HeldVerdict? {
+    private suspend fun judgeHeldRecord(matcher: LogRowMatcher, cursor: Long, since: Long, limit: Long): HeldVerdict? {
         val held = withContext(Dispatchers.IO) { source.readRowsIncludingHeld(cursor).rows.startingBefore(limit) }
-        held.firstOrNull { it.settled && matcher.matchesWhole(it) }?.let { return HeldVerdict(it, resumeAfter(held, it, cursor)) }
+        // A record still open from before the step can only end after the deadline: a later step's (see [ofTheStep]).
+        val candidates = held.filter { it.ofTheStep(since, limit) }
+        candidates.firstOrNull { it.settled && matcher.matchesWhole(it) }?.let { return HeldVerdict(it, resumeAfter(held, it, cursor)) }
         // The held rows up to the last one that matches as it stands are the ones written by the deadline that can decide.
-        val judged = held.indexOfLast(matcher::matchesWhole) + 1
+        val judged = candidates.indexOfLast(matcher::matchesWhole) + 1
         if (judged == 0) return null
-        val deadline = DeadlineRecords(held.take(judged))
+        val deadline = DeadlineRecords(candidates.take(judged))
         val graceStartedNanos = System.nanoTime()
         while (elapsedMs(graceStartedNanos) < heldRecordGraceMs) {
             // A record the deadline saw that ended meanwhile decides as soon as it is whole, even while the source still holds it back
@@ -234,19 +236,29 @@ internal class LaneLogWatcher(
     private fun List<LogRow>.startingBefore(limit: Long): List<LogRow> =
         if (limit == Long.MAX_VALUE) this else filter { it.recordStartOffset < limit }
 
+    /**
+     * Whether a row read for a check of the step that starts at [since] can decide it, with [limit] the log's size at its deadline. A
+     * record that started in the step counts, even one that ends after the deadline. A CRI record that started before the step is the
+     * step's only if it ended in it ([LogRow.stepOffset]) and is whole: one that ends after the deadline is a later step's, so the
+     * verdict never depends on whether its end arrived before the check finished reading.
+     */
+    private fun LogRow.ofTheStep(since: Long, limit: Long): Boolean =
+        recordStartOffset >= since || ((!held || settled) && stepOffset < limit)
+
     /** [matchResumeAt]: where a read after [match] goes on (its end, or for a held match see [resumeAfter]). */
     private class MatchScan(val match: LogRow?, val cursor: Long, val sawRows: Boolean, val matchResumeAt: Long = match?.endOffset ?: cursor)
 
     /**
      * Reads one chunk from [cursor]; [MatchScan.sawRows] says there may be more to read right away (it had rows, or it moved on). Records
-     * that start at or after [limit] are left out, and a chunk that has one is the last: those before it have been read. Caught up
+     * that start at or after [limit] are left out, and a chunk that has one is the last: those before it have been read. Only rows of the
+     * step that starts at [since] can match ([ofTheStep]); the others still move the read on. Caught up
      * with what the source releases, it also looks at the rows it still holds back: a whole one ([LogRow.settled], a CRI record held
      * behind the other stream's open one) that matches decides now, not only at the deadline, which a step may not live to see.
      */
-    private fun scanForMatch(matcher: LogRowMatcher, cursor: Long, limit: Long): MatchScan {
+    private fun scanForMatch(matcher: LogRowMatcher, cursor: Long, since: Long, limit: Long): MatchScan {
         val chunk = source.readRows(cursor)
         val rows = chunk.rows.startingBefore(limit)
-        val hit = rows.firstOrNull(matcher::matchesWhole)
+        val hit = rows.firstOrNull { it.ofTheStep(since, limit) && matcher.matchesWhole(it) }
         if (hit == null && rows.size < chunk.rows.size) {
             // A read from here on starts with the first row left out, and takes its whole group (rows that share its end).
             val firstOut = chunk.rows.first { it.recordStartOffset >= limit }
@@ -264,7 +276,7 @@ internal class LaneLogWatcher(
         val sawRows = rows.isNotEmpty() || scanEnd > cursor
         if (hit != null || sawRows) return MatchScan(hit, hit?.endOffset ?: scanEnd, sawRows)
         val held = source.readRowsIncludingHeld(cursor).rows.startingBefore(limit)
-        val settled = held.firstOrNull { it.held && it.settled && matcher.matchesWhole(it) }
+        val settled = held.firstOrNull { it.held && it.settled && it.ofTheStep(since, limit) && matcher.matchesWhole(it) }
             ?: return MatchScan(null, scanEnd, sawRows = false)
         return MatchScan(settled, cursor, sawRows = false, matchResumeAt = resumeAfter(held, settled, cursor))
     }

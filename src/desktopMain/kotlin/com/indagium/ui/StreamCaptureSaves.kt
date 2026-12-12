@@ -54,17 +54,32 @@ private const val NO_SELECTION = "No rows are selected in this tab; select rows 
  * the record index the archive's coverage comes from.
  */
 internal class StreamCaptureSaves(private val appState: AppState) {
-    // One per recording ever snapshotted in this launch; a handful of small objects.
+    // One per recording ever saved or discarded in this launch; a handful of small objects.
     private val snapshotLocks = ConcurrentHashMap<String, ReentrantLock>()
 
+    private fun recordingLock(recording: File): ReentrantLock =
+        snapshotLocks.computeIfAbsent(recording.absoluteFile.normalize().path) { ReentrantLock() }
+
     /**
-     * Runs [block] while no other snapshot of [recording] runs: the popover's job and any number of AI `export_capture_snapshot` calls
-     * share it, so two saves never read the same manifest cursor and counter (the same "since last save" records, the same free name)
-     * before either advances them. Blocking; the wait is interruptible, so a cancelled save stops waiting.
+     * Runs [block] while no other save or discard of [recording] runs: the popover's job, whole saves and any number of AI
+     * `export_capture_snapshot` calls share it, so two saves never read the same manifest cursor and counter (the same "since last
+     * save" records, the same free name) before either advances them, and Discard never deletes files a save is reading
+     * ([unlessSaving]). Blocking; the wait is interruptible, so a cancelled save stops waiting.
      */
     fun <T> withSnapshotLock(recording: File, block: () -> T): T {
-        val lock = snapshotLocks.computeIfAbsent(recording.absoluteFile.normalize().path) { ReentrantLock() }
+        val lock = recordingLock(recording)
         lock.lockInterruptibly()
+        try {
+            return block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /** Runs [block] (a discard) only while no save of [recording] runs, and keeps any from starting until it returns; null: one runs. */
+    fun <T> unlessSaving(recording: File, block: () -> T): T? {
+        val lock = recordingLock(recording)
+        if (!lock.tryLock()) return null
         try {
             return block()
         } finally {
@@ -134,7 +149,10 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         }
     }
 
-    /** The shared body of both whole saves. Reads the lease, manifest, and [rows] off the UI thread. */
+    /**
+     * The shared body of both whole saves. Reads the lease, manifest, and [rows] off the UI thread, all under the recording's lock
+     * ([withSnapshotLock]): a Discard confirmed meanwhile waits for none of it and deletes nothing it reads.
+     */
     private fun launchWholeSave(
         owner: String,
         recording: File,
@@ -144,35 +162,45 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         rows: (LogFormatProfile) -> List<LogEntry>,
     ) {
         appState.launchCaptureExportJob(owner, busyMessageFor(format), "stream capture export", "Stream capture export failed") { report ->
-            if (streamRecordingLeaseHeld(recording)) {
-                report.error(STREAM_RECORDING_LEASE_HELD_MESSAGE)
-                return@launchCaptureExportJob
-            }
-            val current = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))
-            val profile = pinned ?: current?.let { logFormatProfileFromJson(it.profileJson) }
-            if (current == null || profile == null) {
-                report.error("The recording's log format profile could not be read")
-                return@launchCaptureExportJob
-            }
-            val destination = destinationFor(recording, current, CaptureRange.ALL, format)
-            if (destination.exists()) {
-                report.warning(CaptureExportWarning("Already saved: ${destination.name}", destination))
-                return@launchCaptureExportJob
-            }
             // The index scan and the copy both block on disk: interruptible so Cancel stops them and the exporter cleans up.
-            report.result(
-                runInterruptible {
-                    report.status("Reading the recording…")
-                    val rowsOfRecording = rows(profile)
-                    val index = streamRecordIndex(recording, profile, current, rowsOfRecording, live = false)
-                    val markers = streamMarkersFor(notes, rowsOfRecording, index, profile, recording, cut = false)
-                    StreamCaptureArchiveExporter().export(
-                        StreamArchiveRequest(recording, current, profile, index, destination, notes, format = format, markers = markers),
-                        onStatus = report::status,
-                    )
-                },
-            )
+            val result = runInterruptible { withSnapshotLock(recording) { saveWholeLocked(recording, format, notes, pinned, rows, report) } }
+            result?.let(report::result)
         }
+    }
+
+    // A recording discarded before the save got its lock has no manifest any more: that save reports it could not be read.
+    @Suppress("LongParameterList")
+    private fun saveWholeLocked(
+        recording: File,
+        format: CaptureExportFormat,
+        notes: Annotations?,
+        pinned: LogFormatProfile?,
+        rows: (LogFormatProfile) -> List<LogEntry>,
+        report: AppState.CaptureExportReport,
+    ): CaptureExportResult? {
+        if (streamRecordingLeaseHeld(recording)) {
+            report.error(STREAM_RECORDING_LEASE_HELD_MESSAGE)
+            return null
+        }
+        val current = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))
+        val profile = pinned ?: current?.let { logFormatProfileFromJson(it.profileJson) }
+        if (current == null || profile == null) {
+            report.error("The recording's log format profile could not be read")
+            return null
+        }
+        val destination = destinationFor(recording, current, CaptureRange.ALL, format)
+        if (destination.exists()) {
+            report.warning(CaptureExportWarning("Already saved: ${destination.name}", destination))
+            return null
+        }
+        report.status("Reading the recording…")
+        val rowsOfRecording = rows(profile)
+        val index = streamRecordIndex(recording, profile, current, rowsOfRecording, live = false)
+        val markers = streamMarkersFor(notes, rowsOfRecording, index, profile, recording, cut = false)
+        return StreamCaptureArchiveExporter().export(
+            StreamArchiveRequest(recording, current, profile, index, destination, notes, format = format, markers = markers),
+            onStatus = report::status,
+        )
     }
 
     /**

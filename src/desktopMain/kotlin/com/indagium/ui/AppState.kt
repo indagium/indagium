@@ -3604,6 +3604,7 @@ class AppState(
         activeRecording = { synchronized(stateLock) { activeStreamCapture?.recording } },
         openRecordingPaths = { tabs.mapNotNull { it.sourcePath }.toSet() },
         scope = ioScope,
+        unlessSaving = { recording, discard -> streamCaptureSaves.unlessSaving(recording, discard) },
     )
 
     // Where captures lived before save folders became configurable (Application Support/Indagium/
@@ -6931,7 +6932,8 @@ class AppState(
          */
         private fun checkVideoHealth(recorder: ScriptVideoCapture, health: VideoHealth) {
             val hasOutput = recorder.file.length() > 0L
-            val exitCode = recorder.exitCodeIfExited()
+            // The script's own end, not the Windows launcher's: a helper the script left can keep the launcher running until Stop.
+            val exitCode = recorder.scriptEndedCode()
             if (exitCode != null) {
                 if (health.exitReported) return
                 health.exitReported = true
