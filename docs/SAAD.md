@@ -905,7 +905,8 @@ Stop stopped what it knew stops that writer itself. When no video was confirmed,
 even when the file is empty so that a repair process can safely use it. Group signals happen in a single termination attempt.
 On Windows the bundled `indagium_capture_job.exe` launcher joins a Job Object before it starts the script. The kernel puts child
 processes in the same job even when the parent exits before the app could sample them. The launcher waits for the job to drain and
-returns the script's exit status; it never looks at the video file. Stop (`ScriptVideoCapture.awaitExit`) closes the script's input,
+returns the script's exit status. It closes its status pipe as soon as the script exits. While the job drains, live screen
+reads require recent video growth after that signal. Stop (`ScriptVideoCapture.awaitExit`) closes the script's input,
 then confirms the video once the launcher has exited (so the job has drained) and the file has not changed for a second. A writer can
 close the file and reopen it later, so a quiet file with a live job is still unconfirmed. A Stop timeout or forced storage-limit Stop terminates the launcher, which closes the sole job handle
 and kills remaining members, and leaves any partial video in the capture folder. On Unix, capture scripts should keep their writers in the
@@ -6410,8 +6411,9 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
 
 While it polls, a log wait or absence check that has caught up with what the source releases also looks at the rows it still holds
 back: a whole one (`LogRow.settled`, a CRI record held behind the other stream's open one) that matches decides then, not only at the
-deadline, which the step may not live to see. At its deadline a check flushes the recorder and takes the log's size: it judges the
-records whose actual start offsets are before it and nothing later, including when a reader skipped separators or bytes between frames.
+deadline, which the step may not live to see. A timer flushes the recorder and takes the log's raw byte length independently of polling.
+A scan that crosses the deadline is repeated with that boundary. The check judges records whose actual start offsets are before it,
+including when a reader skipped separators or bytes between frames.
 Past it, the check resumes after the last row it took, never at that size, which can fall inside a line being written. A log that never
 goes quiet cannot keep it running. It then also looks at a record
 still held back (`readRowsIncludingHeld`, complete lines only).

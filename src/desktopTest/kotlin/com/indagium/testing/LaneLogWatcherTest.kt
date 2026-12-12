@@ -35,6 +35,8 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -139,25 +141,37 @@ class LaneLogWatcherTest {
     }
 
     @Test
+    fun theDeadlineFreezesTheLogWhileAPollIsStillReading() = runBlocking<Unit> {
+        val file = files.newFile()
+        val reader = DltLaneLogSource(file)
+        val deadlineFrozen = CountDownLatch(1)
+        val source = object : LaneLogSource by reader {
+            override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk {
+                assertTrue(deadlineFrozen.await(5, TimeUnit.SECONDS), "the deadline does not wait for this read")
+                return reader.readRows(fromOffset, maxBytes, firstEntryId)
+            }
+        }
+        val watcher = LaneLogWatcher(source, { true }) {
+            file.length().also {
+                file.appendBytes(frame("late"))
+                deadlineFrozen.countDown()
+            }
+        }
+
+        val timedOut = assertIs<LogWaitResult.TimedOut>(watcher.waitFor("late", null, 0L, 200))
+        assertEquals("late", watcher.readSince(timedOut.endOffset, 1, null, null).rows.single().msg)
+    }
+
+    @Test
     fun aDeadlineInSkippedBytesDoesNotIncludeTheNextRecord() = runBlocking<Unit> {
         for (dlt in listOf(false, true)) {
             val file = files.newFile()
             val gap = if (dlt) "bytes between frames" else "--------- beginning of main\n\n"
             val late = if (dlt) frame("boom") else "01-02 03:04:09.006  100  101 I App: boom\n".toByteArray()
             val reader = if (dlt) DltLaneLogSource(file) else LogcatLaneLogSource(file)
-            var appendAfterDeadline = false
-            val source = object : LaneLogSource by reader {
-                override fun length(): Long = reader.length().also {
-                    if (appendAfterDeadline) {
-                        appendAfterDeadline = false
-                        file.appendBytes(late)
-                    }
-                }
-            }
-            val watcher = LaneLogWatcher(source, { true }) {
+            val watcher = LaneLogWatcher(reader, { true }) {
                 file.appendText(gap)
-                appendAfterDeadline = true
-                file.length()
+                file.length().also { file.appendBytes(late) }
             }
             val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, 0L, 0L))
             assertEquals("boom", watcher.readSince(absent.endOffset, 1, null, null).rows.single().msg)
@@ -170,20 +184,10 @@ class LaneLogWatcherTest {
         val row = "01-02 03:04:05.006  100  101 I App: hello\n".toByteArray()
         file.writeBytes(row)
         val reader = LogcatLaneLogSource(file)
-        var finishTheLineAfterDeadline = false
-        val source = object : LaneLogSource by reader {
-            override fun length(): Long = reader.length().also {
-                if (finishTheLineAfterDeadline) {
-                    finishTheLineAfterDeadline = false
-                    file.appendText("ning of crash\n")
-                }
-            }
-        }
         // logcat is half way through a separator line when the deadline takes the log's size.
-        val watcher = LaneLogWatcher(source, { true }) {
+        val watcher = LaneLogWatcher(reader, { true }) {
             file.appendText("--------- begin")
-            finishTheLineAfterDeadline = true
-            file.length()
+            file.length().also { file.appendText("ning of crash\n") }
         }
 
         val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("crash", null, 0L, 0L))
@@ -201,19 +205,19 @@ class LaneLogWatcherTest {
     fun aPackedJsonRecordStartingAtTheDeadlineCannotDecide() = runBlocking<Unit> {
         val file = files.newFile()
         val reader = TextProfileLaneLogSource(file, json, { true }, quietReleaseMs = 0L)
-        var appendAfterDeadline = false
+        var frozen = false
         val source = object : LaneLogSource by reader {
-            override fun length(): Long = reader.length().also {
-                if (appendAfterDeadline) {
-                    appendAfterDeadline = false
-                    file.appendText("{\"message\":\"boom\"}\n")
-                }
+            override fun readRows(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk {
+                assertTrue(frozen, "an expired check takes its boundary before reading")
+                return reader.readRows(fromOffset, maxBytes, firstEntryId)
             }
         }
         val watcher = LaneLogWatcher(source, { true }) {
             file.writeText("{\"message\":\"déjà lancé 🚀\"} ")
-            appendAfterDeadline = true
-            file.length()
+            file.length().also {
+                frozen = true
+                file.appendText("{\"message\":\"boom\"}\n")
+            }
         }
 
         val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, 0L, 0L))
@@ -264,7 +268,7 @@ class LaneLogWatcherTest {
         // Released only once the file has been quiet for 400 ms: longer than the window, so the check judges it after its deadline.
         val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 400L)
         assertEquals(listOf("boot"), source.readRows(0L).rows.map { it.entry.msg.trimEnd() })
-        val watcher = LaneLogWatcher(source, { true }) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }) { source.length() }
 
         val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("crash", null, 0L, 100))
         assertEquals("crash in router", found.entry.msg.trimEnd())
@@ -278,7 +282,7 @@ class LaneLogWatcherTest {
         // "crash in rou" is the first part of "crash in router": "rou$" matches the part, never the whole line.
         val file = files.newFile().also { it.writeText(line(0, "boot") + "2024-03-01T10:00:01Z INFO net: crash in rou") }
         val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 100L)
-        val watcher = LaneLogWatcher(source, { true }) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }) { source.length() }
 
         assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("rou$", null, 0L, 100))
         assertIs<LogWaitResult.TimedOut>(watcher.waitFor("rou$", null, 0L, 100))
@@ -290,7 +294,7 @@ class LaneLogWatcherTest {
     fun aHeldRecordThatGrowsIntoOneThatNoLongerMatchesIsNoMatch() = runBlocking<Unit> {
         val file = files.newFile().also { it.writeText(line(0, "boot") + line(1, "crash in router")) }
         val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 600L)
-        val watcher = LaneLogWatcher(source, { true }) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }) { source.length() }
         // Matches the record as it stands, but not once its continuation line says it was handled.
         val regex = "(?s)crash in router(?!.*handled)"
 
@@ -312,7 +316,7 @@ class LaneLogWatcherTest {
         val file = files.newFile().also { it.writeText(line(0, "boot") + line(1, "crash in router")) }
         // The file is never quiet for long enough here, so the last record is never released.
         val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.length() }
 
         val absence = assertFailsWith<IllegalStateException> { watcher.ensureAbsent("crash", null, 0L, 100) }
         assertEquals(UNSETTLED_LOG_RECORD_REASON, absence.message)
@@ -329,7 +333,7 @@ class LaneLogWatcherTest {
         // Released only once the file has been quiet for 500 ms: longer than the wait's own 100 ms.
         val source = TextProfileLaneLogSource(file, multiLine, { true }, quietReleaseMs = 500L)
         assertTrue(source.readRows(0L).rows.none { it.entry.msg.startsWith("crash") }, "the last record is held at first")
-        val watcher = LaneLogWatcher(source, { true }) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }) { source.length() }
 
         val matched = assertIs<LogWaitResult.Matched>(watcher.waitFor("crash", null, 0L, 100))
         assertEquals("crash in router", matched.entry.msg.trimEnd())
@@ -342,7 +346,7 @@ class LaneLogWatcherTest {
     fun anAbsenceCheckNeverPassesOnADltScriptThatHasWrittenNothingYet() = runBlocking<Unit> {
         val file = files.newFile()
         val source = PendingDltLaneLogSource(file)
-        val watcher = LaneLogWatcher(source, { true }) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }) { source.length() }
 
         val refused = assertFailsWith<LaneCapabilityMissing> { watcher.ensureAbsent("crash", null, 0L, 200) }
         assertEquals(LaneCapability.LIVE_LOG, refused.capability)
@@ -401,7 +405,7 @@ class LaneLogWatcherTest {
             it.writeText("2024-01-01T00:00:00.000000000Z stdout P first half \n2024-01-01T00:00:00.100000000Z stderr F boom\n")
         }
         val source = TextProfileLaneLogSource(file, cri, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.length() }
 
         assertEquals("boom", assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("boom", null, 0L, 100)).entry.msg)
         val matched = assertIs<LogWaitResult.Matched>(watcher.waitFor("boom", null, 0L, 100))
@@ -434,7 +438,7 @@ class LaneLogWatcherTest {
             )
         }
         val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.length() }
 
         val matched = assertIs<LogWaitResult.Matched>(watcher.waitFor("alpha omega", null, 0L, 100))
         assertEquals("alpha omega", matched.entry.msg)
@@ -448,7 +452,7 @@ class LaneLogWatcherTest {
             it.writeText("2024-01-01T00:00:00.000000000Z stdout P first half \n2024-01-01T00:00:00.100000000Z stderr P boom \n")
         }
         val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 300L) { source.length() }
 
         val absence = assertFailsWith<IllegalStateException> { watcher.ensureAbsent("boom", null, 0L, 100) }
         assertEquals(UNSETTLED_LOG_RECORD_REASON, absence.message)
@@ -463,7 +467,7 @@ class LaneLogWatcherTest {
             it.writeText("2024-01-01T00:00:00.000000000Z stdout P first half \n2024-01-01T00:00:00.100000000Z stderr P boom \n")
         }
         val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 3_000L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 3_000L) { source.length() }
 
         val ender = kotlin.concurrent.thread {
             Thread.sleep(400)
@@ -486,7 +490,7 @@ class LaneLogWatcherTest {
         val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
         val marker = source.completeLength()
         file.appendText("2024-01-01T00:00:00.100000000Z stderr P boom \n")
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 3_000L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 3_000L) { source.length() }
 
         // During the grace stdout's record ends first (it starts before stderr's, so it is read first from then on), then stderr's.
         val writer = kotlin.concurrent.thread {
@@ -510,7 +514,7 @@ class LaneLogWatcherTest {
         val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
         val marker = source.completeLength()
         file.appendText("2024-01-01T00:00:00.100000000Z stderr F something else\n")
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.length() }
 
         // Nothing of it was written in the step: it is no record of the step's until it ends there.
         assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("boom", null, marker, 100))
@@ -523,7 +527,7 @@ class LaneLogWatcherTest {
             it.writeText("2024-01-01T00:00:00.000000000Z stdout P slow \n2024-01-01T00:00:00.100000000Z stderr F step error\n")
         }
         val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.length() }
 
         val matched = assertIs<LogWaitResult.Matched>(watcher.waitFor("step error", null, 0L, 10_000))
         assertTrue(matched.waitedMs < 5_000, "found while it polls, not at the end of the wait: ${matched.waitedMs} ms")
@@ -538,7 +542,7 @@ class LaneLogWatcherTest {
         // The deadline saw one open stdout record that matches as it stands; a whole matching stderr record is written only afterwards.
         val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P boom \n") }
         val source = TextProfileLaneLogSource(file, criProfile, { true }, quietReleaseMs = 60_000L) { file.lastModified() + 10L }
-        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.completeLength() }
+        val watcher = LaneLogWatcher(source, { true }, heldRecordGraceMs = 1_000L) { source.length() }
 
         val later = kotlin.concurrent.thread {
             Thread.sleep(300)

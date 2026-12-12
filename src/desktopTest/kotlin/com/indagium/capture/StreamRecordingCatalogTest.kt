@@ -125,6 +125,29 @@ class StreamRecordingCatalogTest {
         assertFalse(recording.exists())
     }
 
+    @Test
+    fun aManifestCannotDiscardAnotherRecordingsSidecarsInTheSameFolder() {
+        val root = files.newFolder()
+        val other = script(root, "other.log")
+        val otherVideo = other.resolveSibling("other-video.mp4").apply { writeText("video") }
+        val otherTiming = ScriptLogReceiptTiming.fileFor(other).apply { writeText("timing") }
+        val recording = seedStreamRecording(
+            root, "scripts", "take.log", "row\n".toByteArray(), StreamCaptureKind.SCRIPT, "Logs", "plain-text",
+            videoFileName = otherVideo.name, lineTimingFileName = otherTiming.name,
+        )
+        val ownVideo = recording.resolveSibling("take-video.mkv").apply { writeText("partial") }
+        val ownTiming = ScriptLogReceiptTiming.fileFor(recording).apply { writeText("timing") }
+        val entry = scanStreamRecordings(root, null).single { it.recording == recording }
+
+        assertTrue(discardStreamRecording(entry))
+
+        assertFalse(ownVideo.exists())
+        assertFalse(ownTiming.exists())
+        assertEquals("video", otherVideo.readText())
+        assertEquals("timing", otherTiming.readText())
+        assertEquals(listOf(other), scanStreamRecordings(root, null).map { it.recording })
+    }
+
     // Another app process recording into the same folder holds the recording's lease. POSIX locks are per process, so that owner is
     // simulated through the lease's own in-process registry, as CaptureRecordingLeaseTest does.
     @Test

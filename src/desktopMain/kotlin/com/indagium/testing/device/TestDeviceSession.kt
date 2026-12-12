@@ -235,7 +235,9 @@ internal class TestDeviceSession private constructor(
     override val capture: LaneCapture,
 ) : LaneDevice {
     // The wait and read loops keep the file the capture handed out when the lane opened (a borrowed capture's live source)...
-    private val logWatcher = LaneLogWatcher(LogcatLaneLogSource(capture.readLogFile), { capture.isRecording }) { logMarker() }
+    private val logWatcher = LaneLogWatcher(
+        LogcatLaneLogSource(capture.readLogFile), { capture.isRecording }, flushAtDeadline = capture::flushedLogLength,
+    )
     private val inputLock = Mutex()
     private val rotationRestore = AtomicReference<RotationRestore?>(null)
 

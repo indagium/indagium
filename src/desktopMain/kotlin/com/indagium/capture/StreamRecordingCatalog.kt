@@ -87,25 +87,20 @@ internal fun awaitStreamRecordingFinished(recording: File, waitMs: Long): Boolea
 private const val NANOS_PER_MILLI = 1_000_000L
 
 /**
- * The files that belong to [entry] besides the recording and its manifest: the receipt timing, the video its manifest names (and
- * the file the video script writes its first-frame time to), and, for a recording that never got its video named, the video the
- * script would have written beside it. Never anything else in the folder.
+ * Sidecar paths generated for [entry]'s recording: receipt timing, possible video outputs, and their first-frame time files.
+ * The same paths cover interrupted captures whose manifest never recorded the video.
  */
 internal fun streamRecordingSidecars(entry: StreamRecordingEntry): List<File> {
     val recording = entry.recording
     val directory = recording.absoluteFile.parentFile
-    val videoNames = buildSet {
-        entry.manifest.videoFileName?.takeIf { File(it).name == it }?.let(::add)
-        VIDEO_CONTAINER_EXTENSIONS.forEach { add("${recording.nameWithoutExtension}-video.$it") }
-    }
     return buildList {
         add(ScriptLogReceiptTiming.fileFor(recording))
-        entry.manifest.lineTimingFileName?.takeIf { File(it).name == it }?.let { add(File(directory, it)) }
-        videoNames.forEach { name ->
+        for (extension in VIDEO_CONTAINER_EXTENSIONS) {
+            val name = "${recording.nameWithoutExtension}-video.$extension"
             add(File(directory, name))
             add(File(directory, name + START_TIME_SUFFIX))
         }
-    }.distinct()
+    }
 }
 
 /**
