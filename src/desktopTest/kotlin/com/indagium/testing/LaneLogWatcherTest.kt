@@ -164,6 +164,34 @@ class LaneLogWatcherTest {
         }
     }
 
+    @Test
+    fun aDeadlineInsideASkippedLineResumesAtTheLastRowsEnd() = runBlocking<Unit> {
+        val file = files.newFile()
+        val row = "01-02 03:04:05.006  100  101 I App: hello\n".toByteArray()
+        file.writeBytes(row)
+        val reader = LogcatLaneLogSource(file)
+        var finishTheLineAfterDeadline = false
+        val source = object : LaneLogSource by reader {
+            override fun length(): Long = reader.length().also {
+                if (finishTheLineAfterDeadline) {
+                    finishTheLineAfterDeadline = false
+                    file.appendText("ning of crash\n")
+                }
+            }
+        }
+        // logcat is half way through a separator line when the deadline takes the log's size.
+        val watcher = LaneLogWatcher(source, { true }) {
+            file.appendText("--------- begin")
+            finishTheLineAfterDeadline = true
+            file.length()
+        }
+
+        val absent = assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("crash", null, 0L, 0L))
+
+        assertEquals(row.size.toLong(), absent.endOffset, "a read resumed there never starts inside the separator")
+        assertEquals(emptyList(), watcher.readSince(absent.endOffset, 10, null, null).rows.map { it.msg })
+    }
+
     private val json = LogFormatProfile(
         id = "watch-json", name = "JSON", engine = LogFormatEngine.JSON_LINES,
         fieldMappings = mapOf(LogFieldRole.MESSAGE to "message"),

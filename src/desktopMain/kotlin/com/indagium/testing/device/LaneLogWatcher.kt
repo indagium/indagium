@@ -233,10 +233,12 @@ internal class LaneLogWatcher(
             return@withContext MatchScan(null, resumeAt, sawRows = false)
         }
         // Skipped separators or frame gaps do not move the verdict past its deadline. A record that started in time may end later.
+        // Past the deadline the read stops after the last row it took, never at the deadline itself: the log's size then can fall
+        // inside a line, and a read resumed there (the result's offset) would start on a broken row.
         val scanEnd = if (chunk.endOffset <= limit) {
             chunk.endOffset
         } else {
-            minOf(chunk.endOffset, maxOf(cursor, limit, rows.maxOfOrNull { it.endOffset } ?: cursor))
+            minOf(chunk.endOffset, maxOf(cursor, rows.maxOfOrNull { it.endOffset } ?: cursor))
         }
         val sawRows = rows.isNotEmpty() || scanEnd > cursor
         if (hit != null || sawRows) return@withContext MatchScan(hit, hit?.endOffset ?: scanEnd, sawRows)
