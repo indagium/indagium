@@ -617,11 +617,15 @@ class ScriptVideoCaptureTest {
     fun aVideoIsNotSavedWhenTheGroupsLeaderWasKilledAndAQuietWriterWasNeverSeen() {
         assumeTrue(ScriptProcessGroup.supported && canFindFileWriters())
         val directory = files.newFolder()
-        // The writer is left through a subshell that exits at once, so it is never a sampled descendant; it keeps the video open quietly.
+        // A short-lived subshell can still be sampled. Let a helper fork the writer only after the wrapper has
+        // exited, when the writer cannot be sampled as its descendant. The writer stays in the same process group.
         val script = File(directory, "video.sh").apply {
             writeText(
                 "out=\"\${1#--output=}\"\n" +
-                    "( ( exec 5>\"\$out\"; printf first >&5; sleep 30 ) & echo \$! > \"\$(dirname \"\$0\")/encoder.pid\" )\nexit 0\n",
+                    "dir=\"\$(dirname \"\$0\")\"\n" +
+                    "( i=0; until test -f \"\$dir/start-writer\"; do i=\$((i+1)); test \$i -lt 200 || exit 1; sleep 0.05; done\n" +
+                    "  ( exec 5>\"\$out\"; printf first >&5; exec sleep 30 ) & echo \$! > \"\$dir/encoder.pid\"\n" +
+                    ") &\nexit 0\n",
             )
         }
         val recorder = ScriptVideoCapture.start(
@@ -629,7 +633,9 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L && File(directory, "encoder.pid").length() > 0L }
+            waitFor { recorder.exitCodeIfExited() != null }
+            File(directory, "start-writer").createNewFile()
+            waitFor { recorder.file.length() > 4L && File(directory, "encoder.pid").length() > 0L }
             val writer = ProcessHandle.of(File(directory, "encoder.pid").readText().trim().toLong()).orElseThrow()
             // The writer's parent died with the script's subshell, so its process group is the only thing that names its leader.
             val groupId = ProcessBuilder("ps", "-o", "pgid=", "-p", writer.pid().toString()).start().inputStream.readBytes().decodeToString().trim()
