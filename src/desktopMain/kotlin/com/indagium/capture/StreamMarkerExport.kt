@@ -109,7 +109,7 @@ fun logcatRowLines(recording: File, limitBytes: Long, maxRows: Int): LongArray {
             lines[count++] = line
         }
     }
-    return lines.copyOf(count)
+    return if (count == lines.size) lines else lines.copyOf(count)
 }
 
 private const val LOGCAT_SEPARATOR = "-----"

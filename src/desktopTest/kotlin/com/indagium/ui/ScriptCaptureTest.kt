@@ -11,6 +11,7 @@ import com.indagium.capture.CaptureLogSource
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.ScriptCaptureConfiguration
+import com.indagium.capture.StreamCaptureManifest
 import com.indagium.dltStorageHeader
 import com.indagium.dltTestFrame
 import com.indagium.model.LogFieldRole
@@ -24,6 +25,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 
 @OptIn(ExperimentalTestApi::class)
 class ScriptCaptureTest {
@@ -124,7 +126,7 @@ class ScriptCaptureTest {
     }
 
     @Test
-    fun aScriptCanReturnAnExistingDltProfileAsBinaryOutput() {
+    fun binaryScriptDltFitsTheExactSessionLimitWithAFirstOutputTimestamp() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
         val data = dltStorageHeader() + dltTestFrame("Script DLT row")
@@ -132,14 +134,18 @@ class ScriptCaptureTest {
         val script = File(directory, "dlt.sh").apply { writeText("cat output.bin\n") }
         val state = AppState(autosaveFile = File(directory, "workspace.cache"), autoExportNotes = false)
         try {
-            state.updateSettings { it.copy(captureSessionsDir = directory.absolutePath) }
+            state.updateSettings {
+                it.copy(captureSessionsDir = directory.absolutePath, captureSettings = it.captureSettings.copy(sessionLimitBytes = data.size.toLong()))
+            }
             state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("example", "Binary output", CaptureScript(script.absolutePath), "automotive-dlt"))
             val id = requireNotNull(state.startScriptCaptureTab("example"))
             rule.waitUntil(5_000) { state.manualCaptureTabId == null }
             val tab = requireNotNull(state.tab(id))
             assertEquals(LogFormat.DLT, tab.logFormat)
             assertEquals("Script DLT row", tab.logData.single().msg)
-            assertEquals(data.toList(), File(requireNotNull(tab.sourcePath)).readBytes().toList())
+            val recording = File(requireNotNull(tab.sourcePath))
+            assertEquals(data.toList(), recording.readBytes().toList())
+            assertNotNull(StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))?.firstLogOutputEpochMs)
         } finally {
             state.close()
         }

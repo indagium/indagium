@@ -13,6 +13,8 @@ import com.indagium.capture.CaptureArchiveReader
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.scanStreamRecordings
+import com.indagium.capture.streamRecordingUseLeaseFile
 import com.indagium.dltStorageHeader
 import com.indagium.dltTestFrame
 import com.indagium.model.TabContentState
@@ -24,6 +26,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val WAIT_MS = 15_000L
@@ -88,6 +91,31 @@ class UnfinishedStreamRecordingsUiTest {
     }
 
     @Test
+    fun openingAnUnfinishedRecordingAsIsAfterAPromptPublishesItsVideoWithTheLog() {
+        val directory = files.newFolder()
+        val state = appFor(directory).apply { heapFreeBytesProvider = { 0L } }
+        try {
+            val recording = seedStreamRecording(
+                directory, "scripts", "take.log", "alpha\nbeta\n".toByteArray(), StreamCaptureKind.SCRIPT, "Camera logs", "plain-text",
+                videoFileName = "take-video.mp4", videoStartEpochMs = FIXTURE_STARTED_EPOCH_MS,
+            )
+            val video = recording.resolveSibling("take-video.mp4").apply { writeText("video fixture") }
+            val entry = scanStreamRecordings(directory, activeRecording = null).single()
+            assertNull(state.openStreamRecording(entry))
+            val source = assertNotNull(state.pendingSplitPrompt).sources.single()
+
+            state.confirmSplitPrompt(mapOf(source.id to SplitMode.OPEN_AS_IS), directory, "part", emptyMap())
+            rule.waitUntil(WAIT_MS) { state.tabs.any { it.sourcePath == recording.absolutePath } }
+
+            val tab = state.tabs.single { it.sourcePath == recording.absolutePath }
+            assertEquals(listOf("alpha", "beta"), tab.logData.map { it.msg })
+            assertEquals(VideoSource.LocalFile(video.absolutePath), assertNotNull(tab.attachedVideo).source)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun saveZipAndSaveCompactWriteTheWholeRecordingWithNoTabAndShowTheNoticeUnderTheRow() {
         val directory = files.newFolder()
         val state = appFor(directory)
@@ -141,6 +169,33 @@ class UnfinishedStreamRecordingsUiTest {
             assertFalse(sidecar.exists())
             assertTrue(neighbour.exists() && StreamCaptureManifest.fileFor(neighbour).exists())
             rule.onNodeWithText("Unfinished sessions · 1").assertExists()
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun discardReportsAnUnavailableLockAndLeavesTheRecordingIntact() {
+        val directory = files.newFolder()
+        val state = appFor(directory)
+        try {
+            val recording = scriptRecording(directory, "take.log", "alpha\n")
+            scriptRecording(directory, "other.log", "beta\n")
+            assertTrue(streamRecordingUseLeaseFile(recording).mkdir())
+            showLauncher(state)
+            waitForText("Camera logs · STOPPED", count = 2)
+
+            rule.onNodeWithTag(rowTag(recording) + "-discard").performClick()
+            rule.onNodeWithTag(rowTag(recording) + "-confirm-discard").performClick()
+            val reason = "Could not lock the recording. Check access to the recording folder and its lock file."
+            waitForText(reason)
+
+            rule.onNodeWithTag(rowTag(recording) + "-select").performClick()
+            rule.onNodeWithText("Delete selected (1)").performClick()
+            rule.onNodeWithText("Delete").performClick()
+            waitForText("Couldn't delete 1 session(s). $reason")
+            assertTrue(recording.isFile)
+            assertTrue(StreamCaptureManifest.fileFor(recording).isFile)
         } finally {
             state.close()
         }

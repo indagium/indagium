@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.StreamRecordingEntry
+import com.indagium.capture.StreamRecordingLockFailure
 
 /** The tag of the row of the recording [entry] (and, with a suffix, of its buttons). */
 internal fun streamRecordingRowTag(entry: StreamRecordingEntry): String = "unfinished-stream-${entry.recording.name}"
@@ -108,10 +109,14 @@ internal fun UnfinishedStreamRecordingRow(
     }
 }
 
-/** What "Delete selected" says when [failed] of the selected rows were not deleted, with the one reason worth acting on. */
+/** Reports how many selected recordings could not be deleted and gives an actionable reason when available. */
 internal fun deleteSelectedFailureMessage(failedSessions: Int, streamFailures: Collection<String>): String? {
     val count = failedSessions + streamFailures.size
     if (count == 0) return null
-    val hint = if (STREAM_RECORDING_CLOSE_TAB_FIRST in streamFailures) ". $STREAM_RECORDING_CLOSE_TAB_FIRST" else ""
+    val hint = when {
+        STREAM_RECORDING_CLOSE_TAB_FIRST in streamFailures -> ". $STREAM_RECORDING_CLOSE_TAB_FIRST"
+        StreamRecordingLockFailure.UNAVAILABLE.message in streamFailures -> ". ${StreamRecordingLockFailure.UNAVAILABLE.message}"
+        else -> ""
+    }
     return "Couldn't delete $count session(s)$hint"
 }

@@ -3,13 +3,19 @@
 #endif
 #include <windows.h>
 
+#include <cerrno>
 #include <cstdio>
+#include <cwchar>
 #include <vector>
 
 namespace {
 constexpr wchar_t commandVariable[] = L"INDAGIUM_CAPTURE_JOB_COMMAND";
+constexpr wchar_t ownerVariable[] = L"INDAGIUM_CAPTURE_JOB_OWNER";
 constexpr int setupFailure = 125;
+constexpr int ownerExited = 126;
 constexpr DWORD jobPollMs = 50;
+constexpr ULONGLONG windowsEpochOffsetMs = 11'644'473'600'000ULL;
+constexpr ULONGLONG fileTimeTicksPerMs = 10'000ULL;
 
 [[noreturn]] void fail(const char* operation) {
     const DWORD error = GetLastError();
@@ -41,6 +47,38 @@ std::vector<wchar_t> takeVariable(const wchar_t* name) {
     if (GetEnvironmentVariableW(name, value.data(), size) != size - 1) fail("GetEnvironmentVariableW");
     if (!SetEnvironmentVariableW(name, nullptr)) fail("SetEnvironmentVariableW");
     return value;
+}
+
+HANDLE openCaptureOwner() {
+    const auto identity = takeVariable(ownerVariable);
+    wchar_t* separator = nullptr;
+    errno = 0;
+    const DWORD pid = std::wcstoul(identity.data(), &separator, 10);
+    if (errno == ERANGE || pid == 0 || *separator != L':') {
+        SetLastError(ERROR_INVALID_DATA);
+        fail("Read capture owner PID");
+    }
+    wchar_t* end = nullptr;
+    errno = 0;
+    const ULONGLONG expectedStart = std::wcstoull(separator + 1, &end, 10);
+    if (errno == ERANGE || expectedStart == 0 || *end != L'\0') {
+        SetLastError(ERROR_INVALID_DATA);
+        fail("Read capture owner start time");
+    }
+    const HANDLE owner = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!owner) fail("Open capture owner");
+    FILETIME creation{}, exit{}, kernel{}, user{};
+    if (!GetProcessTimes(owner, &creation, &exit, &kernel, &user)) fail("GetProcessTimes");
+    const ULONGLONG startTicks = (static_cast<ULONGLONG>(creation.dwHighDateTime) << 32) | creation.dwLowDateTime;
+    // Java's ProcessHandle reports the creation time in Unix epoch milliseconds. A reused PID is not our owner.
+    if (startTicks / fileTimeTicksPerMs - windowsEpochOffsetMs != expectedStart) ExitProcess(ownerExited);
+    return owner;
+}
+
+void exitIfOwnerGone(HANDLE owner, DWORD waitMs) {
+    const DWORD result = WaitForSingleObject(owner, waitMs);
+    if (result == WAIT_OBJECT_0) ExitProcess(ownerExited);
+    if (result != WAIT_TIMEOUT) fail("Wait for capture owner");
 }
 
 HANDLE inheritStandardHandle(DWORD stream) {
@@ -90,10 +128,15 @@ HANDLE launch(std::vector<wchar_t>& command) {
 
 int main() {
     auto command = takeVariable(commandVariable);
+    const HANDLE owner = openCaptureOwner();
+    exitIfOwnerGone(owner, 0);
     const HANDLE job = createCaptureJob();
     const HANDLE child = launch(command);
 
-    if (WaitForSingleObject(child, INFINITE) != WAIT_OBJECT_0) fail("WaitForSingleObject");
+    const HANDLE processes[] = {owner, child};
+    const DWORD completed = WaitForMultipleObjects(2, processes, FALSE, INFINITE);
+    if (completed == WAIT_OBJECT_0) ExitProcess(ownerExited);
+    if (completed != WAIT_OBJECT_0 + 1) fail("Wait for capture owner or script");
     DWORD exitCode = 0;
     if (!GetExitCodeProcess(child, &exitCode)) fail("GetExitCodeProcess");
     CloseHandle(child);
@@ -114,7 +157,7 @@ int main() {
             fail("QueryInformationJobObject");
         }
         if (accounting.ActiveProcesses == 1) break;
-        Sleep(jobPollMs);
+        exitIfOwnerGone(owner, jobPollMs);
     }
     // CloseHandle here would kill the launcher too. ExitProcess preserves the script's status.
     ExitProcess(exitCode);

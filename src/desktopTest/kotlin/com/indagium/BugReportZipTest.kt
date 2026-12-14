@@ -4,6 +4,7 @@ import com.indagium.model.LogLevel
 import com.indagium.utils.ArchiveBudgetExceededException
 import com.indagium.utils.CONTENT_SNIFF_BYTES
 import com.indagium.utils.LogContentKind
+import com.indagium.utils.SEVEN_Z_UNFAMILIAR_SNIFF_SKIP_BYTES
 import com.indagium.utils.ZipLogCandidateKind
 import com.indagium.utils.candidateKindFromContent
 import com.indagium.utils.extractArchiveVideoToCache
@@ -15,6 +16,7 @@ import com.indagium.utils.listArchiveVideoCandidates
 import com.indagium.utils.listLogcatCandidates
 import com.indagium.utils.openArchiveCandidateStream
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZMethod
 import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -327,6 +329,26 @@ class BugReportZipTest {
         assertEquals("boom", entries.first().msg)
         val raw = openArchiveCandidateStream(zip, zstdCandidate)!!.bufferedReader().use { it.readText() }
         assertEquals(text, raw)
+    }
+
+    @Test
+    fun sevenZSkipsAnOptionalProbeAfterALargeFileEvenWhenANamedLogFollows() {
+        val dir = createTempDirectory("openlog-7z-probe").toFile()
+        val archive = File(dir, "multi-block.7z")
+        val chunk = ByteArray(64 * 1024)
+        SevenZOutputFile(archive).use { sevenZ ->
+            sevenZ.setContentCompression(SevenZMethod.DEFLATE)
+            sevenZ.putArchiveEntry(SevenZArchiveEntry().apply { name = "ignored.so" })
+            repeat((SEVEN_Z_UNFAMILIAR_SNIFF_SKIP_BYTES / chunk.size).toInt() + 1) { sevenZ.write(chunk) }
+            sevenZ.closeArchiveEntry()
+            for (path in listOf("expensive.out", "main.log", "cheap.out")) {
+                sevenZ.putArchiveEntry(SevenZArchiveEntry().apply { name = path })
+                sevenZ.write("readable text\n".toByteArray())
+                sevenZ.closeArchiveEntry()
+            }
+        }
+
+        assertEquals(listOf("main.log", "cheap.out"), listArchiveLogCandidates(archive).map { it.entryPath })
     }
 
     @Test

@@ -84,16 +84,20 @@ internal class CaptureRecordingLease private constructor(
          * it is already held or cannot be created or locked (no file locks, read-only folder): the recording is never
          * blocked by that, it just goes unprotected like a session written by an older build.
          */
-        fun create(directory: File): CaptureRecordingLease? = createAt(keyOf(directory), leaseFile(directory))
+        fun create(directory: File): CaptureRecordingLease? =
+            (createAt(keyOf(directory), leaseFile(directory)) as? Attempt.Acquired)?.lease
 
         /**
          * Like [create] for a recording that shares its folder with others (DLT and script recordings): [leaseFile] is the recording's
          * own lease file, see `streamRecordingLeaseFile`.
          */
-        fun createForFile(leaseFile: File): CaptureRecordingLease? = createAt(canonicalRegistryKey(leaseFile), leaseFile)
+        fun createForFile(leaseFile: File): CaptureRecordingLease? = (tryCreateForFile(leaseFile) as? Attempt.Acquired)?.lease
 
-        private fun createAt(key: String, file: File): CaptureRecordingLease? {
-            if (!held.add(key)) return null
+        /** Creates the lease if needed and distinguishes a held lock from an inaccessible one. */
+        fun tryCreateForFile(leaseFile: File): Attempt = createAt(canonicalRegistryKey(leaseFile), leaseFile)
+
+        private fun createAt(key: String, file: File): Attempt {
+            if (!held.add(key)) return Attempt.Held
             var lease: CaptureRecordingLease? = null
             try {
                 val channel = FileChannel.open(
@@ -103,12 +107,13 @@ internal class CaptureRecordingLease private constructor(
                     StandardOpenOption.WRITE,
                 )
                 lease = lockedLeaseOrClose(key, channel, file)
+                return lease?.let { Attempt.Acquired(it) } ?: Attempt.Held
             } catch (failure: IOException) {
                 runCatching { AppLogger.warn("capture", "Capture recording lease unavailable: ${failure.message}") }
+                return Attempt.Unavailable
             } finally {
                 if (lease == null) held.remove(key)
             }
-            return lease
         }
 
         /**

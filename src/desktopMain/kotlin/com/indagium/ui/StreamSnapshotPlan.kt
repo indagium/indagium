@@ -2,10 +2,12 @@ package com.indagium.ui
 
 import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.CaptureRange
+import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCutSupport
 import com.indagium.capture.StreamRangeWindow
 import com.indagium.capture.StreamRecordIndex
+import com.indagium.capture.UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE
 import com.indagium.capture.isDltFrameRow
 import com.indagium.model.LogEntry
 import com.indagium.utils.indexOfEntryId
@@ -115,6 +117,8 @@ internal fun resolveStreamSnapshot(choice: StreamSnapshotChoice, context: Stream
     val index = context.index
     if (index.cutSupport == StreamCutSupport.ALL_ONLY) {
         return when {
+            index.dltClockOffsetMs == null && (context.live || choice.range != SnapshotRangeChoice.ALL) ->
+                StreamSnapshotRefusal(UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE)
             context.live -> StreamSnapshotRefusal("This format can be saved when the capture stops")
             choice.range != SnapshotRangeChoice.ALL -> StreamSnapshotRefusal("This format can only be saved whole")
             else -> StreamSnapshotPlan(CaptureRange.ALL, null)
@@ -182,7 +186,14 @@ private fun sinceLastSave(context: StreamSnapshotContext, time: StreamSnapshotTi
     val until = time.cutoffEpochMs ?: Long.MAX_VALUE
     val byte = context.manifest.saveCursorByte
     if (byte != null) return cut(CaptureRange.SINCE_SAVE, context.index, context.index.recordsFromByte(byte, until))
-    return cutBetween(CaptureRange.SINCE_SAVE, context, context.manifest.saveCursorEpochMs?.let { it + 1 } ?: Long.MIN_VALUE, until)
+    val cursor = context.manifest.saveCursorEpochMs
+    val after = if (cursor != null && context.dlt && context.manifest.kind == StreamCaptureKind.SCRIPT) {
+        scriptDltHostCursor(cursor, time.startedEpochMs..time.endEpochMs, context.index.dltClockOffsetMs)
+            ?: return StreamSnapshotRefusal("The last save time cannot be mapped to the capture clock. Choose another range.")
+    } else {
+        cursor
+    }
+    return cutBetween(CaptureRange.SINCE_SAVE, context, after?.let { it + 1 } ?: Long.MIN_VALUE, until)
 }
 
 private fun lastMinutes(choice: StreamSnapshotChoice, context: StreamSnapshotContext, time: StreamSnapshotTime): StreamSnapshotResolution {

@@ -104,10 +104,10 @@ class StreamCaptureArchiveExporter(
         // The receipts, read once (by StreamExportInputs): they time every copied line, and the last one ends the span the video is cut to.
         val receipts = if (records == null) null else inputs.receipts
         val span = records?.let { request.index.spanOf(it, receipts) }
-        requireLogWithinLimit(request, span)
+        val logBytes = span?.byteCount ?: request.recording.length()
+        requireLogWithinLimit(logBytes)
         val parent = destination.parentFile ?: throw IOException("The capture destination has no folder: $destination")
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Could not create the folder $parent")
-        val logBytes = span?.byteCount ?: request.recording.length()
         // A finished video whose container states no duration counts until its frames are read, which is done only when counting it
         // would refuse a save that fits without it.
         val videoStaged = videoTakesRoom(request, inputs, span, CaptureVideoEndProbe::containerEndMs) &&
@@ -147,7 +147,7 @@ class StreamCaptureArchiveExporter(
     }
 
     private fun requireExportable(request: StreamArchiveRequest, destination: File) {
-        check(request.live || !streamRecordingLeaseHeld(request.recording)) { STREAM_RECORDING_LEASE_HELD_MESSAGE }
+        if (!request.live) streamRecordingLeaseError(request.recording)?.let { error(it) }
         val records = request.records
         if (records == null) {
             require(request.range == CaptureRange.ALL && !request.live) { "A range or a live recording is saved as a cut of its records" }
@@ -290,6 +290,11 @@ class StreamCaptureArchiveExporter(
         val manifest = request.manifest
         val coverage = staged.coverage
         val videoStartMs = staged.videoStartEpochMs?.let { it - manifest.startedEpochMs }
+        val wholeVideo = request.records == null && staged.video != null
+        val captureEnd = if (wholeVideo) maxOf(manifest.endedEpochMs ?: request.recording.lastModified(), manifest.startedEpochMs) else null
+        val firstOutput = if (wholeVideo) manifest.firstLogOutputEpochMs else request.records
+            ?.takeIf { staged.video != null && (request.index.dltClockOffsetMs ?: 0L) != 0L }
+            ?.let { request.index.record(it.first).receivedEpochMs }
         return CaptureArchiveDescriptor(
             formatVersion = CAPTURE_STREAM_ARCHIVE_VERSION,
             app = "Indagium ${BuildInfo.APP_VERSION}",
@@ -318,6 +323,8 @@ class StreamCaptureArchiveExporter(
             recordCount = staged.recordCount,
             logStartEpochMs = coverage.startEpochMs,
             logEndEpochMs = coverage.endEpochMs,
+            streamCaptureEndedEpochMs = captureEnd,
+            firstLogOutputEpochMs = firstOutput,
         )
     }
 
@@ -360,9 +367,8 @@ class StreamCaptureArchiveExporter(
         return asset(STREAM_NOTES_ENTRY, target)
     }
 
-    /** The log payload is the cut (its records and the header) or the whole recording. */
-    private fun requireLogWithinLimit(request: StreamArchiveRequest, span: StreamCutSpan?) {
-        val logBytes = span?.byteCount ?: request.recording.length()
+    /** Whole saves check before indexing. Export checks again for the actual payload, including the header of a cut. */
+    internal fun requireLogWithinLimit(logBytes: Long) {
         if (logBytes > logLimitBytes) {
             throw IOException(
                 "This recording is ${megabytes(logBytes)} MB, more than the ${megabytes(logLimitBytes)} MB a saved capture can hold, " +

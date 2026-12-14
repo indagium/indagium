@@ -6,6 +6,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -183,12 +184,12 @@ class StreamRecordingCatalogTest {
             assertEquals(StreamRecordingDiscard.IN_USE, discardUnlessLive(entry))
             assertTrue(stopped.exists() && StreamCaptureManifest.fileFor(stopped).exists(), "nothing a save reads is deleted")
         } finally {
-            saving.closeDeletingFile()
+            saving.close()
         }
 
         assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(entry))
         assertFalse(stopped.exists())
-        assertFalse(streamRecordingUseLeaseFile(stopped).exists(), "a discard leaves no lock file behind")
+        assertTrue(streamRecordingUseLeaseFile(stopped).isFile, "the lock file stays in place after a discard")
     }
 
     @Test
@@ -197,16 +198,51 @@ class StreamRecordingCatalogTest {
         val stopped = script(root, "stopped.log")
         val useFile = streamRecordingUseLeaseFile(stopped)
 
-        val heldWhileSaving = useStreamRecording(stopped, busy = { error("nobody else uses it") }) { lockIsHeldByAnotherProcess(useFile) }
+        val heldWhileSaving = useStreamRecording(stopped, onFailure = { error(it.message) }) { lockIsHeldByAnotherProcess(useFile) }
 
         assertTrue(heldWhileSaving, "another process cannot take the lock while the save runs")
-        assertFalse(useFile.exists(), "the save removes its lock file")
+        assertTrue(useFile.isFile, "the lock file stays in place after a save")
+        assertFalse(lockIsHeldByAnotherProcess(useFile), "the save releases the lock")
         val other = requireNotNull(CaptureRecordingLease.createForFile(useFile))
         try {
-            assertEquals("busy", useStreamRecording(stopped, busy = { "busy" }) { "ran" })
+            assertEquals(StreamRecordingLockFailure.HELD, useStreamRecording(stopped, onFailure = { it }) { error("already locked") })
         } finally {
-            other.closeDeletingFile()
+            other.close()
         }
+    }
+
+    @Test
+    fun discardLeavesTheRecordingIntactIfItCannotAcquireTheUseLock() {
+        val root = files.newFolder()
+        val stopped = script(root, "stopped.log")
+        val manifest = StreamCaptureManifest.fileFor(stopped)
+        val entry = scanStreamRecordings(root, null).single()
+        assertTrue(streamRecordingUseLeaseFile(stopped).mkdir(), "a directory prevents opening this path as a lock file")
+
+        assertEquals(StreamRecordingDiscard.LOCK_UNAVAILABLE, discardUnlessLive(entry))
+        assertTrue(stopped.isFile)
+        assertTrue(manifest.isFile)
+    }
+
+    @Test
+    fun anUnavailableRecorderLeaseKeepsTheRecordingAndItsSidecars() {
+        val root = files.newFolder()
+        val recording = script(root, "interrupted.log", StreamCaptureState.RECORDING)
+        val entry = scanStreamRecordings(root, activeRecording = null).single()
+        val manifest = StreamCaptureManifest.fileFor(recording)
+        val sidecar = ScriptLogReceiptTiming.fileFor(recording).apply { writeText("timing") }
+        val lease = streamRecordingLeaseFile(recording)
+        assertTrue(lease.mkdir())
+
+        assertTrue(scanStreamRecordings(root, activeRecording = null).isEmpty())
+        assertEquals(StreamRecordingDiscard.LOCK_UNAVAILABLE, discardUnlessLive(entry))
+        val failure = assertFailsWith<IllegalStateException> { awaitStreamRecordingFinished(recording, waitMs = 0L) }
+        assertEquals(StreamRecordingLockFailure.UNAVAILABLE.message, failure.message)
+        assertTrue(listOf(recording, manifest, sidecar).all { it.isFile })
+        assertTrue(lease.isDirectory)
+
+        assertTrue(lease.delete())
+        assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(entry))
     }
 
     @Test
@@ -245,6 +281,6 @@ class StreamRecordingCatalogTest {
         assertTrue(discardStreamRecording(entry))
         assertFalse(crashed.exists())
         assertFalse(leaseFile.exists())
-        assertEquals(emptyList(), root.resolve("scripts").listFiles().orEmpty().map { it.name })
+        assertEquals(listOf(streamRecordingUseLeaseFile(crashed)), root.resolve("scripts").listFiles().orEmpty().toList())
     }
 }

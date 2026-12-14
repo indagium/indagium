@@ -1961,6 +1961,8 @@ data class PendingSplitPrompt(
     val originGroupIds: Map<String, String> = emptyMap(),
     /** Profile snapshots selected for explicit format opens; split parts must use the same parser. */
     val profileSnapshotsBySource: Map<String, String> = emptyMap(),
+    /** Unfinished recordings whose own video should be attached if the original log is opened as-is. */
+    val streamRecordingsBySource: Map<String, StreamRecordingEntry> = emptyMap(),
 )
 
 /**
@@ -1981,6 +1983,7 @@ internal fun mergeSplitPrompts(existing: PendingSplitPrompt, added: PendingSplit
         video = existing.video ?: added.video,
         originGroupIds = existing.originGroupIds + added.originGroupIds,
         profileSnapshotsBySource = existing.profileSnapshotsBySource + added.profileSnapshotsBySource,
+        streamRecordingsBySource = existing.streamRecordingsBySource + added.streamRecordingsBySource,
     )
 }
 
@@ -6075,23 +6078,30 @@ class AppState(
             showOpenError("Could not open recording", entry.recording.absolutePath, "Its log format profile could not be read.")
             return null
         }
-        val tabId = openFileInternal(entry.recording, bypassSplitPrompt = false, profile = profile) ?: return null
-        linkStreamRecordingVideoWhenLoaded(tabId, entry)
-        return tabId
+        return openFileInternal(entry.recording, bypassSplitPrompt = false, profile = profile, streamRecording = entry)
     }
 
-    private fun linkStreamRecordingVideoWhenLoaded(tabId: String, entry: StreamRecordingEntry) {
+    /** Runs on IO after parsing, so the video and its sync link are ready when the tab is published. */
+    private fun withStreamRecordingVideo(tab: LogTab, entry: StreamRecordingEntry): LogTab {
         val manifest = entry.manifest
-        val name = manifest.videoFileName?.takeIf { File(it).name == it } ?: return
-        val videoStart = manifest.videoStartEpochMs ?: return
-        ioScope.launch {
-            val video = File(entry.recording.absoluteFile.parentFile, name).takeIf { it.isFile && it.length() > 0 } ?: return@launch
-            val deadline = System.currentTimeMillis() + VIDEO_ATTACH_AWAIT_TIMEOUT_MS
-            while (isLoadInFlight(tabId) && System.currentTimeMillis() < deadline) delay(VIDEO_ATTACH_AWAIT_POLL_MS)
-            val timing = streamLineTiming(entry.recording, manifest, allowPartialTail = entry.interrupted)
-            val end = maxOf(manifest.endedEpochMs ?: entry.recording.lastModified(), manifest.startedEpochMs)
-            attachStreamCaptureVideo(tabId, video, videoStart, timing, manifest.startedEpochMs..end, null)
-        }
+        val name = manifest.videoFileName?.takeIf { File(it).name == it } ?: return tab
+        val videoStart = manifest.videoStartEpochMs ?: return tab
+        val recording = entry.recording.absoluteFile
+        val video = recording.resolveSibling(name).takeIf { it.isFile && it.length() > 0 } ?: return tab
+        val timing = streamLineTiming(recording, manifest, allowPartialTail = entry.interrupted)
+        val end = maxOf(manifest.endedEpochMs ?: recording.lastModified(), manifest.startedEpochMs)
+        val link = streamVideoLink(tab, videoStart, timing, manifest.startedEpochMs..end, manifest.firstLogOutputEpochMs, recording)
+        val source = VideoSource.LocalFile(video.path)
+        return tab.copy(
+            attachedVideo = VideoAttachment(
+                source = source,
+                sourceLabel = source.annotationDisplayLabel(),
+                anchor = link.anchor,
+                doubleClickSeekEnabled = link.anchor != null && settings.enableDoubleClickVideoSeekOnLink,
+                usesScriptLogReceiptTiming = link.receiptTiming != null,
+            ),
+            scriptLogReceiptTiming = link.receiptTiming,
+        )
     }
 
     /** True while the running capture behind [tabId] has a video script (its video may still be starting or may have failed to start). */
@@ -6592,17 +6602,15 @@ class AppState(
         title: String = configuration.name,
         limits: CaptureSettings = settings.captureSettings,
     ): StreamCapturePlan {
-        val receiver = ScriptLogCapture()
+        // Keep the AI test lane's streamLaneLogKind in step with this choice.
+        val output = when (profile.engine) {
+            LogFormatEngine.DLT, LogFormatEngine.METADATA_JSON -> StreamCaptureOutput.COMPLETE_FILE
+            else -> StreamCaptureOutput.LIVE_TEXT
+        }
+        val receiver = ScriptLogCapture(writesReceipts = output == StreamCaptureOutput.LIVE_TEXT)
         val otherBytes = AtomicReference<() -> Long> { 0L }
         return StreamCapturePlan(
-            sourceId = configuration.id, title = title, kind = StreamCaptureKind.SCRIPT, endpoint = null, profile = profile,
-            // An AI test lane reads this recording's rows by the same choice: testing/device/StreamLaneLogSources.kt `streamLaneLogKind`
-            // (DLT TCP: frames, DLT or metadata JSON script output: a complete file, otherwise live text). Keep the two in step.
-            output = if (profile.engine in setOf(LogFormatEngine.DLT, LogFormatEngine.METADATA_JSON)) {
-                StreamCaptureOutput.COMPLETE_FILE
-            } else {
-                StreamCaptureOutput.LIVE_TEXT
-            },
+            sourceId = configuration.id, title = title, kind = StreamCaptureKind.SCRIPT, endpoint = null, profile = profile, output = output,
             reset = scriptResetAction(configuration), stop = receiver::close, isStopping = { receiver.isStopping }, limits = limits,
             otherStorageBytes = otherBytes,
         ) { started, _, onOutput ->
@@ -6828,8 +6836,10 @@ class AppState(
         /** The capture's files beside the video that count toward the session limit: the log [file] and its receipts. */
         private fun otherCaptureBytes(file: File): Long = file.length() + (receiptWriter?.file?.length() ?: 0L)
 
-        /** Live text keeps receipt times for every capture; a video also needs the first output time. */
-        private fun needsOutputCallback() = capture.video != null || plan.output == StreamCaptureOutput.LIVE_TEXT
+        /** Script DLT needs a host clock anchor even without video. */
+        private val timesScriptDltOutput = plan.kind == StreamCaptureKind.SCRIPT && plan.profile.engine == LogFormatEngine.DLT
+
+        private fun needsOutputCallback() = capture.video != null || plan.output == StreamCaptureOutput.LIVE_TEXT || timesScriptDltOutput
 
         private fun onStarted(file: File) {
             publishStreamCapture(capture, file, originLauncherId, originGroupId)
@@ -6865,7 +6875,13 @@ class AppState(
 
         /** Returns the bytes written beside the log (the receipt timing), which count toward the session storage limit. */
         private fun onOutput(bytes: ByteArray, count: Int, receivedAt: Long): Long {
-            if (firstLogOutputEpochMs == null) firstLogOutputEpochMs = receivedAt
+            if (firstLogOutputEpochMs == null) {
+                firstLogOutputEpochMs = receivedAt
+                // Live snapshots need the host anchor as soon as the first script DLT bytes arrive.
+                if (timesScriptDltOutput) recording?.let { file ->
+                    writeManifest(file, update = true) { it.copy(firstLogOutputEpochMs = receivedAt) }
+                }
+            }
             val writer = receiptWriter ?: return 0L
             return try {
                 writer.record(bytes, count, receivedAt)
@@ -7103,6 +7119,7 @@ class AppState(
                     lineTimingFileName = timingFile?.takeIf { timing -> timing.isFile && timing.length() > 0 }?.name,
                     videoFileName = savedVideo?.video?.name,
                     videoStartEpochMs = savedVideo?.videoStartEpochMs,
+                    firstLogOutputEpochMs = firstLogOutputEpochMs,
                 )
             }
             return kept
@@ -9635,7 +9652,11 @@ class AppState(
         }
     }
 
-    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+    fun updateSettings(transform: (AppSettings) -> AppSettings) = applySettings(transform, backgroundSave = false)
+
+    internal fun updateSettingsWithBackgroundSave(transform: (AppSettings) -> AppSettings) = applySettings(transform, backgroundSave = true)
+
+    private fun applySettings(transform: (AppSettings) -> AppSettings, backgroundSave: Boolean) {
         val prev = settings
         val next = transform(settings).let { value ->
             value.copy(
@@ -9652,7 +9673,7 @@ class AppState(
         if (next.theme != prev.theme || next.holiday != prev.holiday) recomputeTidMapColorsForThemeChange()
         if (next.customIssueRules != prev.customIssueRules) recomputeIssueAnalysis(next.customIssueRules)
         if (testFolderSettingsChanged(prev, next)) reconcileTestStorage()
-        autosaveNow()
+        if (backgroundSave) autosaveInBackground() else autosaveNow()
     }
 
     internal fun availableLogFormatProfiles(): List<LogFormatProfile> =
@@ -13531,7 +13552,14 @@ class AppState(
         val receiptTiming = tab.videoReceiptTiming()
         elapsedIndexByTab[tab.id]?.takeIf { it.logDataRef === tab.logData && it.receiptTimingRef === receiptTiming }?.let { return it }
         val index = receiptTiming?.let { buildReceiptElapsedIndex(tab, it) } ?: buildLogElapsedIndex(tab, receiptTiming)
-        return index.also { elapsedIndexByTab[tab.id] = it }
+        // An opener may need an anchor before it publishes its tab. Hold cached rows only while the same tab owns them.
+        synchronized(stateLock) {
+            val current = tab(tab.id)
+            if (current != null && current.logData === tab.logData && current.videoReceiptTiming() === receiptTiming) {
+                elapsedIndexByTab[tab.id] = index
+            }
+        }
+        return index
     }
 
     /** The script receipt clock, when the attached video was linked through it. */
@@ -16000,6 +16028,7 @@ class AppState(
         bypassMemoryCheck: Boolean = false,
         originGroupId: String? = null,
         profile: LogFormatProfile? = null,
+        streamRecording: StreamRecordingEntry? = null,
     ): String? {
         val path = file.absolutePath
         if (!file.exists() || !file.isFile) {
@@ -16023,24 +16052,7 @@ class AppState(
         if (existing != null) {
             activateAlreadyOpenTab(existing.id); return existing.id
         }
-        // ArchiveFormat.None, not a raw length check: see openPaths' identical guard for why a
-        // bare compressed log is exempt (its on-disk size under-reports real content, and it has
-        // no SplitSource to route into — BoundedInputStream during parsing is its size cap).
-        if (!bypassSplitPrompt && detectArchiveFormat(file) is ArchiveFormat.None) {
-            val shortfall = if (bypassMemoryCheck) null else memoryShortfallFor(estimatedOpenHeapBytes(file, profile))
-            if (requiresSplitPrompt(file.length()) || shortfall != null) {
-                val source = SplitSource.RealFile(file)
-                raiseSplitPrompt(
-                    PendingSplitPrompt(
-                        sources = listOf(source),
-                        memoryShortfall = shortfall,
-                        originGroupIds = originGroupId?.let { mapOf(source.id to it) }.orEmpty(),
-                        profileSnapshotsBySource = profile?.let { mapOf(source.id to logFormatProfileJson(it)) }.orEmpty(),
-                    ),
-                )
-                return null
-            }
-        }
+        if (!bypassSplitPrompt && promptToSplitFile(file, bypassMemoryCheck, originGroupId, profile, streamRecording)) return null
         val n = tabCounter.getAndIncrement() // capture on calling thread before launching
         val tabId = "t$n"
         val originLauncherId = activeLauncherTabId() // same: the launcher this open came from, if any
@@ -16096,10 +16108,12 @@ class AppState(
                         logFormatCandidateIds = parsed.candidateProfileIds,
                         profileSourceLineCount = parsed.sourceLineCount,
                     )
+                val ready = streamRecording?.let { withStreamRecordingVideo(t, it) } ?: t
                 synchronized(stateLock) {
                     ensureActive()
-                    publishOpenedTab(t, originLauncherId, originGroupId)
+                    publishOpenedTab(ready, originLauncherId, originGroupId)
                     rememberLogSectionIndex(tabId, parsed.metadataSectionIndex)
+                    if (ready.attachedVideo != null) videoPanelVisible = true
                 }
                 AppLogger.info("open", "Opened ${file.name} (${logData.size} entries)")
                 markActiveLoadFinished(tabId)
@@ -16119,6 +16133,30 @@ class AppState(
         activeLoads[tabId] = ActiveLoad(job)
         job.start()
         return tabId
+    }
+
+    private fun promptToSplitFile(
+        file: File,
+        bypassMemoryCheck: Boolean,
+        originGroupId: String?,
+        profile: LogFormatProfile?,
+        streamRecording: StreamRecordingEntry?,
+    ): Boolean {
+        // Bare compressed logs have no SplitSource. Their parsing limit is enforced by BoundedInputStream.
+        if (detectArchiveFormat(file) !is ArchiveFormat.None) return false
+        val shortfall = if (bypassMemoryCheck) null else memoryShortfallFor(estimatedOpenHeapBytes(file, profile))
+        if (!requiresSplitPrompt(file.length()) && shortfall == null) return false
+        val source = SplitSource.RealFile(file)
+        raiseSplitPrompt(
+            PendingSplitPrompt(
+                sources = listOf(source),
+                memoryShortfall = shortfall,
+                originGroupIds = originGroupId?.let { mapOf(source.id to it) }.orEmpty(),
+                profileSnapshotsBySource = profile?.let { mapOf(source.id to logFormatProfileJson(it)) }.orEmpty(),
+                streamRecordingsBySource = streamRecording?.let { mapOf(source.id to it) }.orEmpty(),
+            ),
+        )
+        return true
     }
 
     private fun rememberRecentFile(file: File) {
@@ -16452,8 +16490,9 @@ class AppState(
         applyAnalysisIfRowsUnchanged(tabId, publishedRows, analysis)
     }
 
-    /** The anchor window of a stream archive: its receive-time coverage, or every time when it does not say. */
+    /** Whole videos use the original host capture window. Cuts and older archives use their recorded coverage. */
     private fun streamArchiveWindow(descriptor: com.indagium.capture.CaptureArchiveDescriptor): LongRange {
+        descriptor.streamCaptureEndedEpochMs?.let { return descriptor.sessionStartedEpochMs..it }
         val start = descriptor.logStartEpochMs
         val end = descriptor.logEndEpochMs
         return if (start != null && end != null) start..end else Long.MIN_VALUE..Long.MAX_VALUE
@@ -16461,9 +16500,12 @@ class AppState(
 
     /** The video link of [tab]'s stream archive; null when the archive has no video or does not say when it started. */
     private fun streamArchiveVideoLink(tab: LogTab, imported: com.indagium.capture.ImportedCapture): StreamVideoLink? {
-        val videoStart = imported.descriptor.videoStartEpochMs ?: return null
+        val descriptor = imported.descriptor
+        val videoStart = descriptor.videoStartEpochMs ?: return null
         if (imported.videoFile == null) return null
-        return streamVideoLink(tab, videoStart, imported.lineTiming, streamArchiveWindow(imported.descriptor), null, imported.logFile)
+        return streamVideoLink(
+            tab, videoStart, imported.lineTiming, streamArchiveWindow(descriptor), descriptor.firstLogOutputEpochMs, imported.logFile,
+        )
     }
 
     private fun streamArchiveVideoAttachment(file: File, imported: com.indagium.capture.ImportedCapture, link: StreamVideoLink): VideoAttachment {
@@ -17354,7 +17396,9 @@ class AppState(
                     when (modes[source.id] ?: SplitMode.SPLIT) {
                         SplitMode.OPEN_AS_IS -> {
                             budget?.reserveRegardless(estimatedOpenHeapBytes(source, selectedProfile))
-                            openSplitSourceAsIs(source, pending.originGroupIds[source.id], selectedProfile)?.let(openedTabIds::add)
+                            openSplitSourceAsIs(
+                                source, pending.originGroupIds[source.id], selectedProfile, pending.streamRecordingsBySource[source.id],
+                            )?.let(openedTabIds::add)
                         }
                         SplitMode.SPLIT -> {
                             val result = splitSourceAndOpenParts(
@@ -17602,8 +17646,15 @@ class AppState(
         return tabId
     }
 
-    private fun openSplitSourceAsIs(source: SplitSource, originGroupId: String? = null, profile: LogFormatProfile? = null): String? = when (source) {
-        is SplitSource.RealFile -> openFileInternal(source.file, bypassSplitPrompt = true, originGroupId = originGroupId, profile = profile)
+    private fun openSplitSourceAsIs(
+        source: SplitSource,
+        originGroupId: String?,
+        profile: LogFormatProfile?,
+        streamRecording: StreamRecordingEntry?,
+    ): String? = when (source) {
+        is SplitSource.RealFile -> openFileInternal(
+            source.file, bypassSplitPrompt = true, originGroupId = originGroupId, profile = profile, streamRecording = streamRecording,
+        )
         is SplitSource.ArchiveEntry -> openZipEntry(
             source.archiveFile, source.candidate, bypassSplitPrompt = true, originGroupId = originGroupId, profile = profile,
         )
@@ -20950,7 +21001,10 @@ class AppState(
             val publishedRows = publishRestoredTabRows(tabId, generation, loaded) ?: return
             if (!completeRestoredTabLoad(tabId, generation, loaded, publishedRows)) return
             didPublish = true
-            (source as? RestoredTabSource.FileSource)?.let { scheduleUnfinalizedCaptureAdoption(tabId, it.file) }
+            (source as? RestoredTabSource.FileSource)?.let {
+                restoreRawStreamVideoLink(tabId, generation, publishedRows, it.file)
+                scheduleUnfinalizedCaptureAdoption(tabId, it.file)
+            }
             scheduleRestoredTabAnalysis(tabId, generation, publishedRows, loaded.logFormat, loaded.profile)
         } catch (cancelled: CancellationException) {
             if (contentLoadGenerations[tabId]?.get() == generation) {
@@ -20969,6 +21023,38 @@ class AppState(
             if (activeLoads.remove(tabId, activeLoad)) finishActiveLoad(activeLoad)
             if (!didPublish && isCurrentTabLoad(tabId, generation) && tab(tabId)?.contentState == TabContentState.LOADING) {
                 publishTabLoadFailure(tabId, generation, "The load did not complete. Retry to load this log.")
+            }
+        }
+    }
+
+    /** Restores the link for a stopped stream capture whose rows were unavailable when its video was attached. Runs on IO. */
+    private fun restoreRawStreamVideoLink(tabId: String, generation: Long, rows: List<LogEntry>, recording: File) {
+        val restored = tab(tabId)?.takeIf { it.logData === rows && rows.isNotEmpty() } ?: return
+        val videoSource = restored.attachedVideo?.takeIf { it.anchor == null && !it.linkCleared }?.source as? VideoSource.LocalFile ?: return
+        val manifest = streamCaptureManifestFor(restored)
+            ?.takeIf { it.state == StreamCaptureState.STOPPED && it.recordingFileName == recording.name } ?: return
+        val videoFile = File(videoSource.path).absoluteFile
+        if (videoFile.parentFile != recording.absoluteFile.parentFile || videoFile.name != manifest.videoFileName) return
+        val videoStart = manifest.videoStartEpochMs ?: return
+        val linkGeneration = videoAnchorRequestGeneration[tabId]?.get()
+        val end = maxOf(manifest.endedEpochMs ?: recording.lastModified(), manifest.startedEpochMs)
+        val timing = streamLineTiming(recording, manifest, allowPartialTail = false)
+        val link = streamVideoLink(restored, videoStart, timing, manifest.startedEpochMs..end, manifest.firstLogOutputEpochMs, recording)
+        val anchor = link.anchor ?: return
+        upTab(tabId) { current ->
+            val currentVideo = current.attachedVideo?.takeIf { it.source == videoSource && it.anchor == null && !it.linkCleared }
+            val sameLoad = isCurrentTabLoad(tabId, generation) && current.sourcePath == restored.sourcePath && current.logData === rows
+            if (currentVideo != null && sameLoad && videoAnchorRequestGeneration[tabId]?.get() == linkGeneration) {
+                current.copy(
+                    attachedVideo = currentVideo.copy(
+                        anchor = anchor,
+                        doubleClickSeekEnabled = settings.enableDoubleClickVideoSeekOnLink,
+                        usesScriptLogReceiptTiming = link.receiptTiming != null,
+                    ),
+                    scriptLogReceiptTiming = link.receiptTiming,
+                )
+            } else {
+                current
             }
         }
     }

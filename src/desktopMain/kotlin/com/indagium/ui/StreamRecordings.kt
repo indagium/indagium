@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.indagium.capture.StreamRecordingDiscard
 import com.indagium.capture.StreamRecordingEntry
+import com.indagium.capture.StreamRecordingLockFailure
 import com.indagium.capture.discardUnlessLive
 import com.indagium.capture.scanStreamRecordings
 import kotlinx.coroutines.CoroutineScope
@@ -60,9 +61,11 @@ internal class StreamRecordings(
                     target.recording.absolutePath in open -> STREAM_RECORDING_CLOSE_TAB_FIRST
                     target.recording.absoluteFile == active -> STREAM_RECORDING_BEING_RECORDED
                     else -> when (unlessSaving(target.recording) { discardUnlessLive(target) }) {
-                        null, StreamRecordingDiscard.IN_USE -> STREAM_RECORDING_BEING_SAVED
+                        null -> STREAM_RECORDING_BEING_SAVED
                         StreamRecordingDiscard.DELETED -> null
                         StreamRecordingDiscard.LIVE -> STREAM_RECORDING_BEING_RECORDED
+                        StreamRecordingDiscard.IN_USE -> StreamRecordingLockFailure.HELD.message
+                        StreamRecordingDiscard.LOCK_UNAVAILABLE -> StreamRecordingLockFailure.UNAVAILABLE.message
                         StreamRecordingDiscard.NOT_DELETED -> STREAM_RECORDING_NOT_DELETED
                     }
                 }

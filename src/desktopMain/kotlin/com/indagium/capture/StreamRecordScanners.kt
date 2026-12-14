@@ -21,19 +21,20 @@ private const val JSON_SNIFF_BYTES = 64 * 1024
 private val DLT_MAGIC = byteArrayOf('D'.code.toByte(), 'L'.code.toByte(), 'T'.code.toByte(), 1)
 
 /** Bounded forward-only window over a file: at most [limit] bytes, refilled in large blocks. */
-private class ScanWindow(private val input: InputStream, private val limit: Long) {
+private class ScanWindow(private val input: InputStream, private val limit: Long, startOffset: Long = 0L) {
     private val buffer = ByteArray(SCAN_BUFFER_BYTES)
     private var start = 0
     private var end = 0
 
     /** Absolute file offset of the first buffered byte. */
-    var offset = 0L
+    var offset = startOffset
         private set
 
     /** Makes at least [count] bytes available; false when the limit or the end of the file comes first. */
     fun fill(count: Int): Boolean {
         require(count <= buffer.size) { "Window of $count bytes exceeds the buffer" }
         if (end - start >= count) return true
+        checkNotInterrupted()
         if (start > 0) {
             buffer.copyInto(buffer, 0, start, end)
             end -= start
@@ -96,16 +97,46 @@ object DltRecordScanner {
      * is not a record.
      */
     fun scan(file: File, limitBytes: Long = file.length()): StreamRecordIndex {
-        val limit = limitBytes.coerceIn(0L, file.length())
         val builder = StreamRecordBuilder(withLines = false)
-        file.inputStream().use { stream ->
-            val window = ScanWindow(stream, limit)
-            while (true) {
-                val frame = nextFrame(window) ?: break
-                builder.add(frame.byteStart, frame.byteStart + frame.size, frame.receivedEpochMs, null)
-            }
+        scanFrames(file, limitBytes, start = 0L) { frame ->
+            builder.add(frame.byteStart, frame.byteStart + frame.size, frame.receivedEpochMs, null)
         }
         return builder.build(0L, builder.lastEnd ?: 0L, StreamCutSupport.PARTIAL, 0L)
+    }
+
+    /** Keeps just the clock summary and resumes at the next frame while the popover polls a growing capture. */
+    internal class ClockScan {
+        private var source: File? = null
+        private var clock = ScriptDltClock(0L)
+        private var scannedLength = 0L
+        private var resumeAt = 0L
+
+        fun read(file: File, limitBytes: Long, startedEpochMs: Long): ScriptDltClock {
+            if (source != file || clock.startedEpochMs != startedEpochMs || limitBytes < scannedLength) {
+                source = file
+                clock = ScriptDltClock(startedEpochMs)
+                scannedLength = 0L
+                resumeAt = 0L
+            }
+            if (limitBytes > scannedLength) {
+                resumeAt = scanFrames(file, limitBytes, start = resumeAt) { clock.add(it.receivedEpochMs) }
+                scannedLength = limitBytes
+            }
+            return clock
+        }
+    }
+
+    private inline fun scanFrames(file: File, limitBytes: Long, start: Long, visit: (Frame) -> Unit): Long {
+        val limit = limitBytes.coerceIn(0L, file.length())
+        file.inputStream().use { stream ->
+            stream.channel.position(start)
+            val window = ScanWindow(stream, limit, start)
+            while (true) {
+                val frame = nextFrame(window) ?: break
+                visit(frame)
+            }
+            return window.offset
+        }
     }
 
     private class Frame(val byteStart: Long, val size: Int, val receivedEpochMs: Long)

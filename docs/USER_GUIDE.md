@@ -699,8 +699,11 @@ Notes editors can show local English spelling and grammar suggestions. Put the c
 word and press **Alt+Enter** (Option+Return on macOS) to open its choices. **Add to vocabulary**
 accepts a single spelling word across all existing editors; Settings → Notes & writing → **Personal
 vocabulary** lets you search, add or remove saved words. Vocabulary suppresses spelling suggestions
-for that complete word in both English variants, while grammar and style suggestions remain. **Ignore**
-still dismisses a suggestion for the current app session only.
+for that complete word in both English variants, while grammar and style suggestions remain. **Import**
+merges words from a UTF-8 text file up to 1 MiB, one word per line. **Export** saves the vocabulary
+as UTF-8 text. Larger vocabularies are split into numbered files in a folder beside the chosen path.
+Import each file to restore the complete vocabulary. **Ignore** dismisses a suggestion for the current
+app session only.
 
 ### Getting it out
 
@@ -1701,8 +1704,9 @@ first"). **Delete selected** works on these rows too.
   logcat profile has none, so Selection is off and the popover says so.
 - **Formats that save whole.** A JSON metadata recording and a JSON file that is one array (rather than one object per line) can only be
   saved with **All**, and only after Stop.
-- **Script DLT output.** Frame times come from the DLT data the script wrote. If the script did not set them to the computer's clock, ranges use
-  the script's clock and the video may not line up.
+- **Script DLT output.** Snapshot ranges use the computer's clock. If the script uses a device clock, Indagium aligns the first frame
+  to the time the script first produced output and checks that the other frames fit within the capture. If the timestamps cannot be
+  aligned, use **All** after Stop to save the whole recording.
 - **Archive version.** These archives use version 6. An older Indagium that opens one reports an unsupported archive version; Logcat archives
   are still written in a form older versions open.
 - One save runs at a time, shared with Logcat saves. **Cancel export** stops it and leaves no partial file.

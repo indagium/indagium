@@ -676,7 +676,7 @@ class ProofreadingPopupUiTest {
         val localService = EnglishProofreadingService {
             EnglishProofreader { text, _ -> checker(text) }
         }.also { service = it }
-        return ProofreadingUi(localService, ProofreadingSettings(), mutableSetOf(), onAddVocabularyWord)
+        return ProofreadingUi(localService, ProofreadingSettings(), mutableSetOf(), onAddVocabularyWord = onAddVocabularyWord)
     }
 
     private fun assertPopupMissing() {

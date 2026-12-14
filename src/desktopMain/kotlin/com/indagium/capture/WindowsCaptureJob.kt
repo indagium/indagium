@@ -9,6 +9,7 @@ internal object WindowsCaptureJob {
     val supported: Boolean get() = File.separatorChar == '\\'
     private const val RESOURCE = "/native/windows/indagium_capture_job.exe"
     private const val COMMAND_VARIABLE = "INDAGIUM_CAPTURE_JOB_COMMAND"
+    private const val OWNER_VARIABLE = "INDAGIUM_CAPTURE_JOB_OWNER"
 
     private val launcher by lazy {
         val resource = WindowsCaptureJob::class.java.getResourceAsStream(RESOURCE)
@@ -29,11 +30,14 @@ internal object WindowsCaptureJob {
         }
     }
 
-    /** The launcher returns the script's status once every process in the capture job has exited. */
+    /** The launcher watches the app while the script runs and while its job drains. */
     fun processBuilder(argv: List<String>): ProcessBuilder = ProcessBuilder(launcher.absolutePath).apply {
         // The environment preserves quotes and Unicode across Java's launch of the helper.
-        // The helper removes the variable before launching the actual script.
+        // The helper removes these variables before launching the script.
         environment()[COMMAND_VARIABLE] = argv.joinToString(" ", transform = ::quoteWindowsCaptureArgument)
+        val owner = ProcessHandle.current()
+        val started = owner.info().startInstant().orElseThrow { IOException("Could not identify the capture's owner process.") }
+        environment()[OWNER_VARIABLE] = "${owner.pid()}:${started.toEpochMilli()}"
     }
 }
 

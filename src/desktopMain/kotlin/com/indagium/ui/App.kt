@@ -51,7 +51,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
 import com.indagium.model.*
 import com.indagium.proofread.EnglishProofreadingService
-import com.indagium.proofread.normalizeProofreadingVocabulary
 import com.indagium.source.SourceCodeView
 import com.indagium.ui.holiday.*
 import com.indagium.utils.hasRecordDetails
@@ -60,6 +59,7 @@ import com.indagium.video.formatVideoTimeShort
 import com.indagium.voice.VoiceInputControllerFactory
 import com.indagium.voice.VoiceInputSessionCoordinator
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.awt.Toolkit
 import java.io.File
 import java.net.URI
@@ -241,23 +241,16 @@ fun App(
     val proofreadingService = remember { EnglishProofreadingService() }
     val ignoredProofreadingSuggestions = remember { mutableStateSetOf<String>() }
     DisposableEffect(proofreadingService) { onDispose { proofreadingService.close() } }
-    val proofreadingUi = remember(proofreadingService, state.settings.proofreading) {
+    val proofreadingScope = rememberCoroutineScope()
+    val proofreadingSettings = state.settings.proofreading
+    val vocabulary = remember(proofreadingSettings.vocabulary) { ProofreadingVocabularyCache(proofreadingSettings.vocabulary) }
+    val proofreadingUi = remember(state, proofreadingService, proofreadingSettings, vocabulary) {
         ProofreadingUi(
             proofreadingService,
-            state.settings.proofreading,
+            proofreadingSettings,
             ignoredProofreadingSuggestions,
-            onAddVocabularyWord = { word ->
-                state.updateSettings { settings ->
-                    settings.copy(
-                        proofreading = settings.proofreading.copy(
-                            vocabulary = normalizeProofreadingVocabulary(
-                                settings.proofreading.vocabulary + word,
-                            ),
-                        ),
-                    )
-                }
-            },
-        )
+            sharedVocabulary = vocabulary,
+        ) { word -> proofreadingScope.launch { state.addEditorVocabularyWord(word, vocabulary) } }
     }
     // The runtime revision is the single Compose invalidation source for active AI runs. App-level
     // dialogs (such as Add Annotation) sit outside the Notes/AI tiles, so they observe it here too.

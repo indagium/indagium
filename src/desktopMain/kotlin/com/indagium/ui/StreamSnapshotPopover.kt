@@ -38,8 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import com.indagium.capture.CaptureExportFormat
+import com.indagium.capture.DltRecordScanner
+import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCutSupport
+import com.indagium.capture.UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE
 import com.indagium.capture.streamHasHeader
 import com.indagium.capture.streamHeaderLines
 import com.indagium.model.LogEntry
@@ -48,7 +51,7 @@ import com.indagium.model.LogTab
 import com.indagium.utils.logFormatProfileFromJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import java.io.File
 
 private const val MILLIS_PER_MINUTE = 60_000L
@@ -77,7 +80,7 @@ internal class StreamSnapshotOptions(
     val dlt: Boolean,
     /** The recording's end: the manifest's, else its file's last write; null while live (it is "now"). */
     val endEpochMs: Long?,
-    /** [cutSupport] may still change (see [streamCutSupportProvisional]): the popover reads the options again until it is settled. */
+    /** [cutSupport] may still change as the format becomes known or new script DLT frames arrive. */
     val provisional: Boolean = false,
     /** The first source line after the header lines (a CSV header and raw rows before it): rows before it are in every cut anyway. */
     val firstRecordLine: Long = 1L,
@@ -85,13 +88,17 @@ internal class StreamSnapshotOptions(
     val videoStarting: Boolean = false,
     /** A video script still writes the video (false once it exited, even while the log goes on): a live MP4 is cut only after it ends. */
     val videoLive: Boolean = live,
+    /** The storage-header frames cannot be aligned to the script capture's host clock. */
+    val unmappedDltClock: Boolean = false,
+    /** Displayed time for the save cursor, using host time when the recording has a mapped DLT clock. */
+    val cursorEpochMs: Long? = manifest.saveCursorEpochMs,
 )
 
 /** Whether a save now leaves the video out until Stop: a live MP4 has no index to cut by until its script finishes it. */
 internal fun streamVideoWaitsForStop(options: StreamSnapshotOptions): Boolean = options.videoAvailable && options.videoLive && options.videoIsMp4
 
 /** Reads [StreamSnapshotOptions] for [tab]; null for a tab without a readable manifest or profile. Blocks on disk: run it on IO. */
-internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnapshotOptions? {
+private fun loadStreamSnapshotOptions(state: AppState, tab: LogTab, clockScan: DltRecordScanner.ClockScan): StreamSnapshotOptions? {
     val recording = tab.sourcePath?.takeIf { '!' !in it }?.let(::File) ?: return null
     val live = tab.tailing && state.manualCaptureTabId == tab.id
     // Before the manifest: a video that starts between the two looks is then named by the manifest, or still to come. Read after it,
@@ -99,25 +106,52 @@ internal fun loadStreamSnapshotOptions(state: AppState, tab: LogTab): StreamSnap
     val videoStarting = live && state.streamCaptureVideoStarting(tab.id)
     val manifest = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording)) ?: return null
     val profile = state.pinnedLogFormatProfile(tab.id) ?: logFormatProfileFromJson(manifest.profileJson) ?: return null
-    val video = manifest.videoFileName?.takeIf { File(it).name == it }?.let { File(recording.absoluteFile.parentFile, it) }
+    val video = snapshotVideoFile(recording, manifest)
     // One sampled length for every answer about a growing recording: the cut choices and whether they are settled must describe the
     // same bytes, or a choice read before the header (or the JSON shape) arrived could be kept as settled by a look made after it.
     val length = if (recording.isFile) recording.length() else 0L
     val headerLines = if (streamHasHeader(profile)) streamHeaderLines(profile, recording, length, includeUnterminatedLastLine = !live) else 0
+    val formatCuts = streamRecordingCutSupport(profile, recording, live, length)
+    val dlt = profile.engine == LogFormatEngine.DLT
+    val clock = clockScan.readScriptClock(recording, length, manifest, dlt, formatCuts)
+    val end = streamRecordingEndEpochMs(recording, manifest, live)
+    val clockOffset = clock?.offset(end, manifest.firstLogOutputEpochMs)
+    val unmappedDltClock = clock != null && clockOffset == null
     return StreamSnapshotOptions(
         manifest = manifest,
         live = live,
-        cutSupport = streamRecordingCutSupport(profile, recording, live, length),
+        cutSupport = if (unmappedDltClock) StreamCutSupport.ALL_ONLY else formatCuts,
         videoAvailable = video != null && video.isFile && video.length() > 0 && manifest.videoStartEpochMs != null,
         videoIsMp4 = video?.extension.equals("mp4", ignoreCase = true),
         videoPossible = video != null,
-        dlt = profile.engine == LogFormatEngine.DLT,
-        endEpochMs = if (live) null else manifest.endedEpochMs ?: recording.lastModified(),
-        provisional = streamCutSupportProvisional(profile, recording, live, length),
+        dlt = dlt,
+        endEpochMs = if (live) null else end,
+        provisional = (live && clock != null) || streamCutSupportProvisional(profile, recording, live, length),
         firstRecordLine = (headerLines ?: 0) + 1L,
         videoStarting = videoStarting,
         videoLive = live && state.streamVideoMayStillChange(recording),
+        unmappedDltClock = unmappedDltClock,
+        cursorEpochMs = streamSnapshotCursorEpochMs(manifest, end, clockOffset),
     )
+}
+
+private fun streamSnapshotCursorEpochMs(manifest: StreamCaptureManifest, end: Long, clockOffset: Long?): Long? =
+    if (clockOffset == null) manifest.saveCursorEpochMs
+    else scriptDltHostCursor(manifest.saveCursorEpochMs, manifest.startedEpochMs..end, clockOffset)
+
+private fun snapshotVideoFile(recording: File, manifest: StreamCaptureManifest): File? =
+    manifest.videoFileName?.takeIf { File(it).name == it }?.let { File(recording.absoluteFile.parentFile, it) }
+
+private fun DltRecordScanner.ClockScan.readScriptClock(
+    recording: File,
+    length: Long,
+    manifest: StreamCaptureManifest,
+    dlt: Boolean,
+    cutSupport: StreamCutSupport,
+) = if (dlt && manifest.kind == StreamCaptureKind.SCRIPT && cutSupport == StreamCutSupport.PARTIAL) {
+    read(recording, length, manifest.startedEpochMs)
+} else {
+    null
 }
 
 /**
@@ -222,11 +256,11 @@ internal fun StreamSnapshotPopover(
     onDismiss: () -> Unit,
     onReturnFocus: () -> Unit,
 ) {
-    // Read again when the tab's format is detected (it pins a new profile), and while the recording is too new to say what it can be cut
-    // to: the choices never offer a cut the save would refuse.
+    // Refresh while the format or script DLT clock can still change, and when the tab pins a new format profile.
     val options by produceState<StreamSnapshotOptions?>(null, tab.id, tab.tailing, state.captureExportBusy, tab.logFormatProfileSnapshot) {
+        val clockScan = DltRecordScanner.ClockScan()
         while (true) {
-            val loaded = withContext(Dispatchers.IO) { loadStreamSnapshotOptions(state, tab) }
+            val loaded = runInterruptible(Dispatchers.IO) { loadStreamSnapshotOptions(state, tab, clockScan) }
             value = loaded
             if (streamSnapshotOptionsSettled(loaded, tab.tailing)) break
             delay(PROVISIONAL_OPTIONS_POLL_MS)
@@ -345,14 +379,22 @@ private fun StreamRangeSection(
 private fun streamRangeHints(availability: StreamSnapshotAvailability): List<String> {
     val options = availability.options ?: return emptyList()
     if (!availability.partial) {
-        return listOf(if (options.live) "This format can be saved when the capture stops." else "This format can only be saved whole.")
+        return listOf(
+            when {
+                options.unmappedDltClock && options.live ->
+                    "The script's DLT timestamps could not be mapped to the capture clock. Save the whole recording after Stop."
+                options.unmappedDltClock -> UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE
+                options.live -> "This format can be saved when the capture stops."
+                else -> "This format can only be saved whole."
+            },
+        )
     }
-    val cursor = options.manifest.saveCursorEpochMs
+    val cursor = options.cursorEpochMs
     val hints = mutableListOf(
-        if (cursor == null) {
-            "Nothing saved yet; saves everything"
-        } else {
-            "Saves everything received after ${formatCaptureElapsed(cursor - options.manifest.startedEpochMs)}"
+        when {
+            cursor != null -> "Saves everything received after ${formatCaptureElapsed(cursor - options.manifest.startedEpochMs)}"
+            options.manifest.saveCursorByte != null -> "Saves records after the last save"
+            else -> "Nothing saved yet; saves everything"
         },
     )
     when (availability.selection) {

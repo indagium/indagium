@@ -42,6 +42,8 @@ internal fun JsonObjectBuilder.putStreamFields(descriptor: CaptureArchiveDescrip
     nullableLong("recordCount", descriptor.recordCount?.toLong())
     nullableLong("logStartEpochMs", descriptor.logStartEpochMs)
     nullableLong("logEndEpochMs", descriptor.logEndEpochMs)
+    descriptor.streamCaptureEndedEpochMs?.let { put("streamCaptureEndedEpochMs", it) }
+    descriptor.firstLogOutputEpochMs?.let { put("firstLogOutputEpochMs", it) }
 }
 
 private fun StreamCaptureKind.archiveName(): String = when (this) {
@@ -77,6 +79,8 @@ internal fun CaptureArchiveDescriptor.withStreamFields(root: JsonObject): Captur
         },
         logStartEpochMs = root.nullableLong("logStartEpochMs"),
         logEndEpochMs = root.nullableLong("logEndEpochMs"),
+        streamCaptureEndedEpochMs = root.nullableLong("streamCaptureEndedEpochMs"),
+        firstLogOutputEpochMs = root.nullableLong("firstLogOutputEpochMs"),
     )
 }
 
@@ -115,6 +119,8 @@ internal fun validateArchiveKind(descriptor: CaptureArchiveDescriptor) {
     val start = descriptor.logStartEpochMs
     val end = descriptor.logEndEpochMs
     require(start == null || end == null || end >= start) { "Stream capture coverage is invalid" }
+    val captureEnd = descriptor.streamCaptureEndedEpochMs
+    require(captureEnd == null || captureEnd >= descriptor.sessionStartedEpochMs) { "Stream capture window is invalid" }
 }
 
 /**

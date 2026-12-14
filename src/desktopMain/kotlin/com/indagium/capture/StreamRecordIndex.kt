@@ -3,6 +3,37 @@ package com.indagium.capture
 /** Whether a recording can be cut at record boundaries ([PARTIAL]) or only saved whole ([ALL_ONLY]). */
 enum class StreamCutSupport { PARTIAL, ALL_ONLY }
 
+internal const val UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE =
+    "The script's DLT timestamps could not be mapped to the capture clock. Save the whole recording instead."
+
+/** A summary of the raw times needed to map script DLT frames to the capture clock. */
+internal class ScriptDltClock(val startedEpochMs: Long) {
+    private var firstTime: Long? = null
+    private var earliestTime = Long.MAX_VALUE
+    private var latestTime = Long.MIN_VALUE
+    private var earliestHostCandidate: Long? = null
+
+    fun add(time: Long) {
+        if (firstTime == null) firstTime = time
+        earliestTime = minOf(earliestTime, time)
+        latestTime = maxOf(latestTime, time)
+        val candidate = earliestHostCandidate
+        if (time >= startedEpochMs && (candidate == null || time < candidate)) earliestHostCandidate = time
+    }
+
+    fun offset(endEpochMs: Long, firstOutputEpochMs: Long?): Long? {
+        val first = firstTime ?: return 0L
+        val window = startedEpochMs..endEpochMs
+        if (earliestTime in window && latestTime in window) return 0L
+        // One host-clock frame mixed with device-clock frames rules out shifting the entire stream.
+        if (firstOutputEpochMs == null || firstOutputEpochMs !in window || earliestHostCandidate?.let { it in window } == true) return null
+        return runCatching {
+            val shift = Math.subtractExact(firstOutputEpochMs, first)
+            shift.takeIf { Math.addExact(earliestTime, shift) in window && Math.addExact(latestTime, shift) in window }
+        }.getOrNull()
+    }
+}
+
 /** One complete record: bytes [byteStart, byteEnd) of the recording and when it arrived (host epoch ms). */
 data class StreamRecord(val byteStart: Long, val byteEnd: Long, val receivedEpochMs: Long, val firstLine: Long?)
 
@@ -32,6 +63,7 @@ private const val INITIAL_RECORD_CAPACITY = 256
  * source lines and receive time, never by the tab's row ordinals: the parsers add marker rows and skip lines,
  * so row ordinals and record indices do not line up.
  */
+@Suppress("LongParameterList")
 class StreamRecordIndex internal constructor(
     private val byteStarts: LongArray,
     private val byteEnds: LongArray,
@@ -56,16 +88,43 @@ class StreamRecordIndex internal constructor(
      * just started): the export uses that read as it was, not one taken later. False for an index without lines (DLT).
      */
     val timingPlanned: Boolean = false,
+    /** Shift from script DLT storage time to host time. Null if a requested mapping is unavailable. */
+    internal val dltClockOffsetMs: Long? = 0L,
 ) {
     val size: Int get() = byteStarts.size
+
+    private val clockShiftMs = dltClockOffsetMs ?: 0L
 
     /** True when receive times never decrease, which allows binary search. */
     val ascending: Boolean = (1 until receivedTimes.size).none { receivedTimes[it] < receivedTimes[it - 1] }
 
     fun record(index: Int): StreamRecord {
         require(index in 0 until size) { "Record $index is outside 0 until $size" }
-        return StreamRecord(byteStarts[index], byteEnds[index], receivedTimes[index], firstLines?.get(index))
+        return StreamRecord(byteStarts[index], byteEnds[index], receivedAt(index), firstLines?.get(index))
     }
+
+    /**
+     * Script DLT can carry the device's clock. Keep a host clock as-is, or use the same first-output anchor as playback
+     * when all times use a different clock and one offset fits the capture window. Refuse cuts on mixed or unanchored times.
+     * The mapped index shares its frame arrays with the original.
+     */
+    internal fun onScriptDltHostClock(window: LongRange, firstOutputEpochMs: Long?): StreamRecordIndex {
+        val offset = scriptDltClockOffset(window, firstOutputEpochMs)
+        if (offset == 0L) return this
+        return StreamRecordIndex(
+            byteStarts, byteEnds, receivedTimes, firstLines, lastLine, headerBytes, indexedBytes,
+            if (offset == null) StreamCutSupport.ALL_ONLY else cutSupport, headerLines, timing, timingPlanned,
+            dltClockOffsetMs = offset,
+        )
+    }
+
+    internal fun scriptDltClockOffset(window: LongRange, firstOutputEpochMs: Long?): Long? {
+        val clock = ScriptDltClock(window.first)
+        receivedTimes.forEach(clock::add)
+        return clock.offset(window.last, firstOutputEpochMs)
+    }
+
+    private fun receivedAt(index: Int): Long = receivedTimes[index] + clockShiftMs
 
     /**
      * The contiguous 0-based record range a [range] selects, from the first to the last record whose time
@@ -111,7 +170,7 @@ class StreamRecordIndex internal constructor(
             val middle = (low + high) ushr 1
             if (byteEnds[middle] > fromByte) high = middle else low = middle + 1
         }
-        val last = if (ascending) partitionPoint { it > untilEpochMs } - 1 else receivedTimes.indexOfLast { it <= untilEpochMs }
+        val last = if (ascending) partitionPoint { it > untilEpochMs } - 1 else receivedTimes.indices.lastOrNull { receivedAt(it) <= untilEpochMs } ?: -1
         return if (low <= last) low..last else null
     }
 
@@ -144,7 +203,7 @@ class StreamRecordIndex internal constructor(
             val after = partitionPoint { it > epochMs }
             return if (after == 0) null else after - 1
         }
-        return (size - 1 downTo 0).firstOrNull { receivedTimes[it] <= epochMs }
+        return (size - 1 downTo 0).firstOrNull { receivedAt(it) <= epochMs }
     }
 
     private fun lastMinutes(window: StreamRangeWindow, minutes: Int): IntRange? =
@@ -166,8 +225,8 @@ class StreamRecordIndex internal constructor(
             first = partitionPoint { it >= fromEpochMs }
             last = partitionPoint { it > toEpochMs } - 1
         } else {
-            first = receivedTimes.indexOfFirst(inSpan)
-            last = receivedTimes.indexOfLast(inSpan)
+            first = receivedTimes.indices.firstOrNull { inSpan(receivedAt(it)) } ?: -1
+            last = receivedTimes.indices.lastOrNull { inSpan(receivedAt(it)) } ?: -1
         }
         return if (first in 0..last) first..last else null
     }
@@ -178,7 +237,7 @@ class StreamRecordIndex internal constructor(
         var high = size
         while (low < high) {
             val middle = (low + high) ushr 1
-            if (predicate(receivedTimes[middle])) high = middle else low = middle + 1
+            if (predicate(receivedAt(middle))) high = middle else low = middle + 1
         }
         return low
     }

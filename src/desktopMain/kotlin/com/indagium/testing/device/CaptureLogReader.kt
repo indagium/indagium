@@ -211,8 +211,11 @@ internal class LogRowMatcher(regex: String?, private val tag: String?, style: La
         require(pattern == null || isValidRegexPattern(pattern, ignoreCase = false)) { "Invalid regular expression: $regex" }
     }
 
-    /** [matches] for a row a check may decide on: a [LogRow.fragment] of an oversized line never matches, whatever its text. */
-    fun matchesWhole(row: LogRow): Boolean = !row.fragment && matches(row.entry)
+    /** Matches a complete row that can decide a verdict. */
+    fun matchesWhole(row: LogRow): Boolean = !row.unfinished && matchesAsItStands(row)
+
+    /** An open record can start the grace wait while the source still holds it. */
+    fun matchesAsItStands(row: LogRow): Boolean = !row.fragment && (!row.unfinished || row.held) && matches(row.entry)
 
     fun matches(entry: LogEntry): Boolean {
         if (tag != null && !tagMatches(entry.tag)) return false

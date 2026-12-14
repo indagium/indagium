@@ -8,7 +8,6 @@ import com.indagium.model.Highlighter
 import com.indagium.model.LogLevel
 import com.indagium.model.effectiveErrorHighlightStyle
 import com.indagium.ui.highlighterEnabledCount
-import com.indagium.ui.isVocabularyDuplicate
 import com.indagium.ui.mkTab
 import com.indagium.ui.vocabularyHelperText
 import kotlin.test.Test
@@ -56,12 +55,9 @@ class ErrorHighlightStyleTest {
 
     @Test
     fun vocabularyHelperLineShowsTheCountWithTheRightPluralOrTheDuplicateWarning() {
-        assertEquals("No words yet.", vocabularyHelperText("", emptyList()))
-        assertEquals("1 word", vocabularyHelperText("", listOf("Indagium")))
-        assertEquals("2 words", vocabularyHelperText("", listOf("Indagium", "Logcat")))
-        assertEquals("2 words", vocabularyHelperText("new", listOf("Indagium", "Logcat")))
-        assertEquals("Already in your vocabulary.", vocabularyHelperText("  indagium ", listOf("Indagium", "Logcat")))
-        assertEquals(true, isVocabularyDuplicate("LOGCAT", listOf("Indagium", "Logcat")))
-        assertEquals(false, isVocabularyDuplicate("two words", listOf("Indagium")))
+        assertEquals("No words yet.", vocabularyHelperText(0, duplicate = false))
+        assertEquals("1 word", vocabularyHelperText(1, duplicate = false))
+        assertEquals("2 words", vocabularyHelperText(2, duplicate = false))
+        assertEquals("Already in your vocabulary.", vocabularyHelperText(2, duplicate = true))
     }
 }

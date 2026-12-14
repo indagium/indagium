@@ -78,11 +78,14 @@ import com.indagium.proofread.EnglishProofreadingService
 import com.indagium.proofread.ProofreadingCategory
 import com.indagium.proofread.ProofreadingIssue
 import com.indagium.proofread.isProofreadingVocabularyIssue
-import com.indagium.proofread.normalizeProofreadingVocabulary
 import com.indagium.proofread.normalizeProofreadingVocabularyWord
 import com.indagium.proofread.proofreadingVocabularyWordForIssue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -91,8 +94,44 @@ internal data class ProofreadingUi(
     val service: EnglishProofreadingService,
     val settings: ProofreadingSettings,
     val ignoredSuggestions: MutableSet<String>,
+    private val sharedVocabulary: ProofreadingVocabularyCache? = null,
     val onAddVocabularyWord: (String) -> Unit = {},
-)
+) {
+    val vocabulary = sharedVocabulary?.takeIf { it.words === settings.vocabulary } ?: ProofreadingVocabularyCache(settings.vocabulary)
+}
+
+/** Builds one vocabulary index for the settings page and all editors using these words. */
+internal class ProofreadingVocabularyCache(val words: List<String>) {
+    private val lock = Mutex()
+    var prepared by mutableStateOf(if (words.isEmpty()) PreparedProofreadingVocabulary(emptySet()) else null)
+        private set
+
+    suspend fun prepare(): PreparedProofreadingVocabulary = lock.withLock {
+        prepared ?: withContext(Dispatchers.Default) {
+            PreparedProofreadingVocabulary(words.mapNotNullTo(HashSet(), ::normalizeProofreadingVocabularyWord))
+        }.also { prepared = it }
+    }
+}
+
+/** One key set shared by the editors using the same proofreading settings. */
+internal class PreparedProofreadingVocabulary(val keys: Set<String>)
+
+/** Adds an editor suggestion against the current vocabulary, even if an import or another addition finished first. */
+internal suspend fun AppState.addEditorVocabularyWord(raw: String, initialCache: ProofreadingVocabularyCache) {
+    val word = raw.trim()
+    val key = withContext(Dispatchers.Default) { normalizeProofreadingVocabularyWord(word) } ?: return
+    var cache = initialCache
+    while (true) {
+        val words = settings.proofreading.vocabulary
+        if (cache.words !== words) cache = ProofreadingVocabularyCache(words)
+        val updated = if (key in cache.prepare().keys) null else withContext(Dispatchers.Default) { words + word }
+        if (settings.proofreading.vocabulary !== words) continue
+        if (updated != null) {
+            updateSettingsWithBackgroundSave { it.copy(proofreading = it.proofreading.copy(vocabulary = updated)) }
+        }
+        return
+    }
+}
 
 internal val LocalProofreadingUi = staticCompositionLocalOf<ProofreadingUi?> { null }
 
@@ -342,20 +381,20 @@ internal fun ProofreadingAssist(
     val latestApply = rememberUpdatedState(onValueChange)
     val latestFocusRestore = rememberUpdatedState(onFocusRestored)
     val latestInteractionChange = rememberUpdatedState(onInteractionActiveChange)
-    val latestProofreadingSettings = rememberUpdatedState(ui?.settings)
+    val latestUi = rememberUpdatedState(ui)
     val active = canProofread && (editorFocused || keyboardPopupOpen)
     val latestActive = rememberUpdatedState(active)
-    val vocabularyKeys = remember(ui?.settings?.vocabulary) {
-        normalizeProofreadingVocabulary(ui?.settings?.vocabulary.orEmpty())
-            .mapNotNull(::normalizeProofreadingVocabularyWord).toSet()
+    LaunchedEffect(ui, active) {
+        if (active) ui.vocabulary.prepare()
     }
+    val vocabulary = if (active) ui.vocabulary.prepared else null
     val firstActionFocusRequester = remember(targetId) { FocusRequester() }
     val density = LocalDensity.current
 
     // Marks follow the text while the next check is pending, so typing never blanks the underlines.
-    val liveIssues = if (active) remember(snapshot, value.text, vocabularyKeys) {
+    val liveIssues = if (active && vocabulary != null) remember(snapshot, value.text, vocabulary) {
         shiftProofreadingIssues(snapshot.issues, snapshot.text, value.text)
-            .filterNot { isProofreadingVocabularyIssue(value.text, it, vocabularyKeys) }
+            .filterNot { isProofreadingVocabularyIssue(value.text, it, vocabulary.keys) }
     } else emptyList()
     val latestLive = rememberUpdatedState(liveIssues)
     SideEffect { anchorState?.marks = liveIssues }
@@ -412,27 +451,24 @@ internal fun ProofreadingAssist(
         }
     }
 
-    LaunchedEffect(targetId, value.text, active, ui?.settings?.language, ui?.settings?.vocabulary) {
+    LaunchedEffect(targetId, value.text, active, ui, vocabulary) {
         if (!active || value.text.isBlank()) {
             snapshot = IssueSnapshot(value.text, emptyList())
             return@LaunchedEffect
         }
+        if (vocabulary == null) return@LaunchedEffect
         val text = value.text
         snapshot = IssueSnapshot(text, shiftProofreadingIssues(snapshot.issues, snapshot.text, text))
         val language = ui.settings.language
-        val vocabulary = normalizeProofreadingVocabulary(ui.settings.vocabulary)
-        val vocabularyKeys = vocabulary.mapNotNull(::normalizeProofreadingVocabularyWord).toSet()
         delay(PROOFREADING_DEBOUNCE_MS)
         val result = try {
-            ui.service.check(text, language, vocabularyKeys)
+            ui.service.check(text, language, vocabulary.keys)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             emptyList()
         }
-        if (latestActive.value && latestValue.value.text == text &&
-            normalizeProofreadingVocabulary(latestProofreadingSettings.value?.vocabulary.orEmpty()) == vocabulary
-        ) {
+        if (latestActive.value && latestValue.value.text == text && latestUi.value === ui) {
             snapshot = IssueSnapshot(
                 text,
                 result.filter { issue ->

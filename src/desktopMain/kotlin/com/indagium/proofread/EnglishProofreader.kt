@@ -30,7 +30,8 @@ data class ProofreadingIssue(
     val category: ProofreadingCategory = ProofreadingCategory.SPELLING,
 )
 
-private val VOCABULARY_WORD = Regex("[\\p{L}\\p{M}]+(?:['’\\-‐‑][\\p{L}\\p{M}]+)*")
+// Word characters and separators do not overlap. Possessive repetitions need no backtracking for long imported tokens.
+private val VOCABULARY_WORD = Regex("[\\p{L}\\p{M}]++(?:['’\\-‐‑][\\p{L}\\p{M}]++)*+")
 
 /** One normalized single-word key, or null for empty/multiword/punctuated input. */
 internal fun normalizeProofreadingVocabularyWord(raw: String): String? {

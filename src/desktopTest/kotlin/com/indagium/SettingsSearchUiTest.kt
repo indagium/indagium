@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import com.indagium.model.ErrorHighlightStyle
 import com.indagium.model.SearchScopeBehavior
@@ -30,15 +33,21 @@ import com.indagium.ui.isMacOs
 import com.indagium.ui.mkTab
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+private const val VOCABULARY_UI_TIMEOUT_MS = 5_000L
 
 /** Drives the real Settings dialog: typing into the nav search, Esc, and opening a result. */
 @OptIn(ExperimentalTestApi::class)
 class SettingsSearchUiTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @get:Rule
+    val files = TemporaryFolder()
 
     private fun install() {
         val state = AppState()
@@ -114,7 +123,7 @@ class SettingsSearchUiTest {
 
         // Typing a saved word again (any case) warns instead of counting and blocks Add.
         query.performTextInput("indagium")
-        rule.onNodeWithText("Already in your vocabulary.").assertExists()
+        awaitVocabularyText("Already in your vocabulary.")
         rule.onNodeWithTag("proofreading-vocabulary-add").assertIsNotEnabled()
         query.performTextClearance()
         rule.onNodeWithText("1 word").assertExists()
@@ -124,6 +133,44 @@ class SettingsSearchUiTest {
         rule.runOnIdle { assertEquals(emptyList(), state.settings.proofreading.vocabulary) }
         rule.onNodeWithText("No words yet.").assertExists()
     }
+
+    @Test
+    fun anActiveVocabularySearchRefreshesWhenTheVocabularyChanges() {
+        val state = AppState(autosaveFile = files.newFile())
+        try {
+            state.updateSettings { it.copy(proofreading = it.proofreading.copy(enabled = false, vocabulary = listOf("Bravo", "Charlie"))) }
+            rule.setContent { SettingsDialog(state, onDismiss = {}) }
+            type("personal vocabulary")
+            rule.onNodeWithText("Personal vocabulary").performClick()
+
+            val query = rule.onNodeWithTag("proofreading-vocabulary-query")
+            query.performTextInput("newcomer")
+            awaitVocabularyText("No matching words")
+            val incoming = List(5_000) { index ->
+                "word" + index.toString(26).map { 'a' + it.digitToInt(26) }.joinToString("")
+            } + "Newcomer"
+            rule.runOnIdle {
+                state.updateSettingsWithBackgroundSave {
+                    it.copy(proofreading = it.proofreading.copy(vocabulary = it.proofreading.vocabulary + incoming))
+                }
+            }
+            awaitVocabularyText("Newcomer")
+            awaitVocabularyText("Already in your vocabulary.")
+            rule.onNodeWithTag("proofreading-vocabulary-add").assertIsNotEnabled()
+
+            query.performTextReplacement("brav")
+            query.performTextReplacement("CHARL")
+            awaitVocabularyText("Charlie")
+            rule.onNodeWithTag("proofreading-vocabulary-add").assertIsEnabled()
+            rule.onNodeWithText("Bravo").assertDoesNotExist()
+            rule.onNodeWithText("Newcomer").assertDoesNotExist()
+        } finally {
+            state.close()
+        }
+    }
+
+    private fun awaitVocabularyText(text: String) =
+        rule.waitUntil(VOCABULARY_UI_TIMEOUT_MS) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
     fun vocabularyStaysEditableWhileProofreadingIsOff() {

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import com.indagium.capture.CaptureArchiveReader
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.ScriptCaptureConfiguration
@@ -16,15 +17,18 @@ import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE
 import com.indagium.model.BUILTIN_LOG_FORMAT_PROFILES
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.TabContentState
+import com.indagium.streamDltBytes
 import com.indagium.utils.logFormatProfileJson
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -117,6 +121,48 @@ class StreamSnapshotPopoverTest {
     }
 
     @Test
+    fun aStoppedScriptDltWholeSaveUsesHostCursorTimeAndPreservesStorageClockCoverage() {
+        val directory = files.newFolder()
+        val state = appFor(directory)
+        val started = System.currentTimeMillis() - RECORDED_AGO_MS
+        val deviceStart = started + RECORDED_AGO_MS
+        val firstOutput = started + 6_000L
+        val gap = 4_000L
+        val recording = File(directory, "scripts/device.dlt").apply {
+            parentFile.mkdirs()
+            writeBytes(streamDltBytes(Instant.ofEpochMilli(deviceStart), 0L to "First", gap to "Second"))
+        }
+        val manifestFile = StreamCaptureManifest.fileFor(recording)
+        val profile = BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.DLT }
+        StreamCaptureManifest(
+            kind = StreamCaptureKind.SCRIPT, title = "Device log", profileJson = logFormatProfileJson(profile),
+            recordingFileName = recording.name, startedEpochMs = started, endedEpochMs = started + RECORDED_AGO_MS / 2L,
+            state = StreamCaptureState.STOPPED, firstLogOutputEpochMs = firstOutput,
+            saveCursorEpochMs = deviceStart + gap, saveCursorByte = recording.length(),
+        ).write(manifestFile)
+        try {
+            val tabId = requireNotNull(state.openFile(recording))
+            rule.waitUntil(UI_WAIT_MS) { state.tab(tabId)?.contentState == TabContentState.LOADED }
+            showStrip(state, tabId)
+            openPopover()
+            rule.onAllNodesWithText("Saves everything received after 00:10").assertCountIs(1)
+
+            rule.onNodeWithTag(SAVE_TAG).performClick()
+            rule.waitUntil(UI_WAIT_MS) { state.captureExportResult != null }
+            val saved = requireNotNull(StreamCaptureManifest.read(manifestFile))
+            assertEquals(firstOutput + gap, saved.saveCursorEpochMs)
+            assertEquals(recording.length(), saved.saveCursorByte)
+            val archive = requireNotNull(state.captureExportResult).file
+            CaptureArchiveReader.open(archive, File(directory, "check")).use { imported ->
+                assertEquals(deviceStart + gap, imported.descriptor.logEndEpochMs)
+                assertTrue(recording.readBytes().contentEquals(imported.logFile.readBytes()))
+            }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun aLogcatProfileScriptDisablesSelectionAndSaysWhy() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
@@ -161,6 +207,47 @@ class StreamSnapshotPopoverTest {
             rule.waitUntil(UI_WAIT_MS) { rule.onAllNodesWithText("This format can only be saved whole.").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag("stream-snapshot-range-all").assertIsEnabled()
             rule.onNodeWithTag("stream-snapshot-range-since-save").assertIsNotEnabled()
+            rule.onNodeWithTag(SAVE_TAG).assertIsEnabled()
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aScriptDltRecordingWithMixedClocksCanOnlyBeSavedWholeAfterStop() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        File(directory, "device.dlt").writeBytes(streamDltBytes(Instant.parse("2023-01-01T00:00:00Z"), 0L to "Device clock"))
+        val logs = File(directory, "dlt.sh").apply {
+            writeText("cat device.dlt\nuntil test -f host.ready; do sleep 0.1; done\ncat host.dlt\nexec sleep 30\n")
+        }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("dlt", "Script DLT", CaptureScript(logs.path), "automotive-dlt"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("dlt"))
+            val recording = File(waitForPath(state, tabId))
+            rule.waitUntil(UI_WAIT_MS) {
+                recording.length() > 0L && StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))?.firstLogOutputEpochMs != null
+            }
+            showStrip(state, tabId)
+            openPopover()
+            rule.waitUntil(UI_WAIT_MS) {
+                runCatching { rule.onNodeWithTag("stream-snapshot-range-last-minutes").assertIsEnabled() }.isSuccess
+            }
+
+            File(directory, "host.dlt").writeBytes(streamDltBytes(Instant.now(), 0L to "Host clock"))
+            File(directory, "host.ready").createNewFile()
+            val liveHint = "The script's DLT timestamps could not be mapped to the capture clock. Save the whole recording after Stop."
+            rule.waitUntil(UI_WAIT_MS) { rule.onAllNodesWithText(liveHint).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("stream-snapshot-range-last-minutes").assertIsNotEnabled()
+            rule.onNodeWithTag(SAVE_TAG).assertIsNotEnabled()
+
+            stop(state, tabId)
+            rule.waitUntil(UI_WAIT_MS) {
+                rule.onAllNodesWithText(UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithTag("stream-snapshot-range-all").assertIsEnabled()
+            ALL_RANGE_TAGS.drop(1).filterNot { it.endsWith("playhead") }.forEach { rule.onNodeWithTag(it).assertIsNotEnabled() }
             rule.onNodeWithTag(SAVE_TAG).assertIsEnabled()
         } finally {
             state.close()

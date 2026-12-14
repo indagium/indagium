@@ -58,6 +58,14 @@ class StreamCaptureArchiveExporterTest {
             assertEquals(STREAM_RECORDING_LEASE_HELD_MESSAGE, failure.message)
             assertFalse(destination.exists())
         }
+        val lease = streamRecordingLeaseFile(recording)
+        assertTrue(lease.delete())
+        assertTrue(lease.mkdir())
+        val failure = assertFailsWith<IllegalStateException> { exporter.export(request) }
+        assertEquals(StreamRecordingLockFailure.UNAVAILABLE.message, failure.message)
+        assertFalse(destination.exists())
+        assertTrue(lease.delete())
+
         assertEquals(destination, exporter.export(request).file)
     }
 

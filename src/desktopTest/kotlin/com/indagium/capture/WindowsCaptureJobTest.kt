@@ -14,6 +14,26 @@ import kotlin.test.assertTrue
 private const val WINDOWS_TEST_WAIT_SECONDS = 15L
 private const val WINDOWS_TEST_POLL_MS = 50L
 
+/** A separate JVM that can be killed without running Stop. */
+internal object WindowsCaptureOwnerProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val script = File(args[0])
+        val output = script.resolveSibling("capture.mkv")
+        val command = CaptureScript(script.path).command(listOf(CaptureScriptParameter("output", output.path)))
+        val launcher = WindowsCaptureJob.processBuilder(command.argv)
+            .directory(command.workingDirectory)
+            .redirectError(ProcessBuilder.Redirect.INHERIT)
+            .start()
+        script.resolveSibling("launcher.pid").writeText(launcher.pid().toString())
+        if (args[1].toBooleanStrict()) {
+            check(launcher.inputStream.bufferedReader().use { it.readLine() } == "0")
+            script.resolveSibling("job-draining").createNewFile()
+        }
+        System.`in`.read()
+    }
+}
+
 class WindowsCaptureJobTest {
     @get:Rule val files = TemporaryFolder()
 
@@ -33,6 +53,7 @@ class WindowsCaptureJobTest {
             writeText(
                 """
                 ${'$'}ErrorActionPreference = 'Stop'
+                if (${'$'}env:INDAGIUM_CAPTURE_JOB_OWNER) { throw 'The launcher passed its private owner variable to the script' }
                 ${'$'}label = ${'$'}args[0].Substring('--label='.Length)
                 ${'$'}out = ${'$'}args[1].Substring('--output='.Length)
                 ${'$'}stop = [Console]::ReadLine()
@@ -193,13 +214,81 @@ class WindowsCaptureJobTest {
         }
     }
 
+    @Test
+    fun aWindowsCaptureStopsWhenItsOwnerIsKilledWhileTheScriptRuns() {
+        assertOwnerExitStopsCapture(keepScriptAlive = true)
+    }
+
+    @Test
+    fun aWindowsCaptureStopsWhenItsOwnerIsKilledWhileTheJobDrains() {
+        assertOwnerExitStopsCapture(keepScriptAlive = false)
+    }
+
+    private fun assertOwnerExitStopsCapture(keepScriptAlive: Boolean) {
+        assumeTrue(WindowsCaptureJob.supported)
+        val directory = files.newFolder()
+        val script = backgroundVideoScript(directory, "Start-Sleep -Seconds 60", keepScriptAlive)
+        val java = File(System.getProperty("java.home"), "bin/java.exe")
+        // Keep the Gradle test classpath out of the Windows process command line.
+        val classpath = System.getProperty("java.class.path").replace('\\', '/')
+        val javaArgs = File(directory, "java.args").apply { writeText("-cp\n\"$classpath\"\n") }
+        val owner = ProcessBuilder(
+            java.path, "@${javaArgs.absolutePath}", "-Djava.io.tmpdir=${directory.absolutePath}", WindowsCaptureOwnerProbe::class.java.name,
+            script.absolutePath, (!keepScriptAlive).toString(),
+        ).redirectErrorStream(true).redirectOutput(File(directory, "owner.log")).start()
+        var launcher: ProcessHandle? = null
+        var encoder: ProcessHandle? = null
+        try {
+            val runningLauncher = awaitProcess(directory, "launcher.pid").also { launcher = it }
+            val runningEncoder = awaitProcess(directory, "left.pid").also { encoder = it }
+            val scriptPid = File(directory, "script.pid")
+            val draining = File(directory, "job-draining")
+            waitFor { scriptPid.length() > 0L && (keepScriptAlive || draining.isFile) }
+            val scriptProcess = ProcessHandle.of(scriptPid.readText().trim().toLong()).orElse(null)
+            assertEquals(keepScriptAlive, scriptProcess?.isAlive == true)
+            assertTrue(runningLauncher.isAlive)
+            assertTrue(runningEncoder.isAlive)
+
+            owner.destroyForcibly()
+            assertTrue(owner.waitFor(WINDOWS_TEST_WAIT_SECONDS, TimeUnit.SECONDS))
+
+            waitFor { !runningLauncher.isAlive && !runningEncoder.isAlive && scriptProcess?.isAlive != true }
+        } finally {
+            val ownedLauncher = launcher ?: owner.children().use { it.findFirst().orElse(null) }
+            if (owner.isAlive) owner.destroyForcibly()
+            ownedLauncher?.takeIf { it.isAlive }?.destroyForcibly()
+            encoder?.takeIf { it.isAlive }?.destroyForcibly()
+            // Windows keeps the extracted executable locked until the launcher exits.
+            waitFor { !owner.isAlive && ownedLauncher?.isAlive != true && encoder?.isAlive != true }
+        }
+    }
+
+    private fun awaitProcess(directory: File, pidFile: String): ProcessHandle {
+        val file = File(directory, pidFile)
+        waitFor { file.length() > 0L }
+        return ProcessHandle.of(file.readText().trim().toLong()).orElseThrow()
+    }
+
     /** A script that writes a whole video, starts [leftScript] in the background and exits; returns once only that process is left. */
     private fun scriptThatLeaves(leftScript: String, waitForReady: Boolean = false): Pair<ScriptVideoCapture, ProcessHandle> {
         val directory = files.newFolder("left process")
         val parentPid = File(directory, "script.pid")
         val leftPid = File(directory, "left.pid")
+        val script = backgroundVideoScript(directory, leftScript, keepScriptAlive = false)
+        val recorder = ScriptVideoCapture.start(
+            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path)),
+            File(directory, "capture log.txt"),
+        )
+        waitFor { parentPid.length() > 0L && leftPid.length() > 0L && (!waitForReady || File(directory, "left.ready").exists()) }
+        val left = ProcessHandle.of(leftPid.readText().trim().toLong()).orElseThrow()
+        val parent = parentPid.readText().trim().toLong()
+        waitFor { !ProcessHandle.of(parent).map { it.isAlive }.orElse(false) }
+        return recorder to left
+    }
+
+    private fun backgroundVideoScript(directory: File, leftScript: String, keepScriptAlive: Boolean): File {
         File(directory, "left script.ps1").writeText("${'$'}ErrorActionPreference = 'Stop'\n$leftScript")
-        val script = File(directory, "launcher script.ps1").apply {
+        return File(directory, "launcher script.ps1").apply {
             writeText(
                 """
                 ${'$'}ErrorActionPreference = 'Stop'
@@ -213,18 +302,10 @@ class WindowsCaptureJobTest {
                 ${'$'}left = [Diagnostics.Process]::Start(${'$'}info)
                 [IO.File]::WriteAllText((Join-Path ${'$'}PSScriptRoot 'script.pid'), [string]${'$'}PID)
                 [IO.File]::WriteAllText((Join-Path ${'$'}PSScriptRoot 'left.pid'), [string]${'$'}left.Id)
+                ${if (keepScriptAlive) "Start-Sleep -Seconds 60" else ""}
                 """.trimIndent(),
             )
         }
-        val recorder = ScriptVideoCapture.start(
-            ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path)),
-            File(directory, "capture log.txt"),
-        )
-        waitFor { parentPid.length() > 0L && leftPid.length() > 0L && (!waitForReady || File(directory, "left.ready").exists()) }
-        val left = ProcessHandle.of(leftPid.readText().trim().toLong()).orElseThrow()
-        val parent = parentPid.readText().trim().toLong()
-        waitFor { !ProcessHandle.of(parent).map { it.isAlive }.orElse(false) }
-        return recorder to left
     }
 
     private fun waitFor(condition: () -> Boolean) {

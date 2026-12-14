@@ -15,7 +15,9 @@ import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.LiveRecordingPreviewState
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
+import com.indagium.capture.StreamCaptureManifest
 import com.indagium.debug.AppLogger
+import com.indagium.dltStorageHeader
 import com.indagium.dltTestFrame
 import com.indagium.model.TabContentState
 import com.indagium.model.VideoSource
@@ -33,6 +35,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+private const val COMPLETE_FILE_VIDEO_WAIT_MS = 5_000L
 
 @OptIn(ExperimentalTestApi::class)
 class ScriptVideoCaptureTest {
@@ -460,6 +464,67 @@ class ScriptVideoCaptureTest {
             assertContentEquals(fixture, File(assertIs<VideoSource.LocalFile>(tab.attachedVideo?.source).path).readBytes())
             assertTrue(tab.scriptLogReceiptTiming != null)
             assertTrue(restored.logIdToVideoMs(tab, tab.logData.single().id) != null)
+        } finally {
+            restored.close()
+        }
+    }
+
+    @Test
+    fun quittingDuringACompleteFileCaptureRestoresTheVideoLinkAfterLoadingItsRows() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val message = "row before quit"
+        val metadata = """[{"metadata":{"identity":"Event","system_time":1700000000000000000},"Summary":{"Note":"$message"}}]"""
+        val inputs = mapOf(
+            "automotive-dlt" to (dltStorageHeader() + dltTestFrame(message)),
+            "metadata-json" to metadata.toByteArray(),
+        )
+        for ((profile, data) in inputs) assertQuitRestoresCompleteFileVideoLink(profile, data)
+    }
+
+    private fun assertQuitRestoresCompleteFileVideoLink(profile: String, logBytes: ByteArray) {
+        val directory = files.newFolder()
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() }
+        File(directory, "sample.mkv").writeBytes(fixture)
+        File(directory, "capture-input").writeBytes(logBytes)
+        val logs = File(directory, "logs.sh").apply { writeText("cat capture-input\nexec sleep 30\n") }
+        val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\ncp sample.mkv \"${'$'}{1#--output=}\"\n") }
+        val autosave = File(directory, "workspace.cache")
+        val state = AppState(autosaveFile = autosave, autoExportNotes = false).apply {
+            updateSettings {
+                it.copy(captureSessionsDir = directory.absolutePath, captureSettings = it.captureSettings.copy(freeSpaceReserveBytes = 0))
+            }
+        }
+        val tabId: String
+        val expectedVideoMs: Long
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Complete file", CaptureScript(logs.path), profile))
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            tabId = requireNotNull(state.startScriptCaptureTab("logs"))
+            rule.waitUntil(COMPLETE_FILE_VIDEO_WAIT_MS) {
+                state.tab(tabId)?.sourcePath?.let { File(it).length() == logBytes.size.toLong() } == true
+            }
+            state.finishStreamCaptureForQuit()
+            state.autosaveNow()
+            val tab = requireNotNull(state.tab(tabId))
+            assertTrue(tab.logData.isEmpty(), profile)
+            assertNull(assertNotNull(tab.attachedVideo).anchor, profile)
+            val recording = File(assertNotNull(tab.sourcePath))
+            val manifest = assertNotNull(StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording)))
+            expectedVideoMs = assertNotNull(manifest.firstLogOutputEpochMs) - assertNotNull(manifest.videoStartEpochMs)
+        } finally {
+            state.close()
+        }
+        val restored = AppState(autosaveFile = autosave, restoreOnCreate = true, autoExportNotes = false)
+        try {
+            restored.startPendingRestoredTabLoads()
+            rule.waitUntil(COMPLETE_FILE_VIDEO_WAIT_MS) { restored.tab(tabId)?.attachedVideo?.anchor != null }
+            val tab = requireNotNull(restored.tab(tabId))
+            val row = tab.logData.single()
+            val attachment = assertNotNull(tab.attachedVideo)
+            assertContentEquals(fixture, File(assertIs<VideoSource.LocalFile>(attachment.source).path).readBytes())
+            assertEquals(row.id, attachment.anchor?.logId, profile)
+            assertEquals(expectedVideoMs, attachment.anchor?.videoMs, profile)
+            assertNotNull(restored.logIdToVideoMs(tab, row.id), profile)
         } finally {
             restored.close()
         }

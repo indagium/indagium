@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.indagium.capture.CaptureArchiveReader
+import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.CaptureExportResult
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureVideoContainer
@@ -11,9 +12,13 @@ import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptLogReceiptTiming
 import com.indagium.capture.ScriptLogReceiptWriter
 import com.indagium.capture.ScriptVideoConfiguration
+import com.indagium.capture.StreamCaptureArchiveExporter
+import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.StreamRecordingEntry
 import com.indagium.dltTestFrame
+import com.indagium.model.LogEntry
 import com.indagium.model.LogFieldRole
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
@@ -25,6 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.assertEquals
@@ -48,6 +54,46 @@ class StreamSnapshotTest {
     @get:Rule val rule = createComposeRule()
 
     @get:Rule val files = TemporaryFolder()
+
+    @Test
+    fun stoppedWholeExportsRejectOversizedLogsBeforeIndexingButASelectionCanStillFit() {
+        val directory = files.newFolder()
+        val recording = seedStreamRecording(
+            directory, "scripts", "large.log", "one\ntwo\n".toByteArray(), StreamCaptureKind.SCRIPT, "Large", "plain-text",
+        )
+        val manifestFile = StreamCaptureManifest.fileFor(recording)
+        val manifest = requireNotNull(StreamCaptureManifest.read(manifestFile))
+        val state = appFor(directory)
+        try {
+            val saves = StreamCaptureSaves(state, StreamCaptureArchiveExporter(logLimitBytes = 4L))
+            val unreadableRows = object : AbstractList<LogEntry>() {
+                override val size: Int get() = error("Oversized whole saves must never index the rows")
+
+                override fun get(index: Int): LogEntry = error("Unexpected row access")
+            }
+            val request = StreamSnapshotRequest(
+                recording, StreamSnapshotChoice(SnapshotRangeChoice.ALL), live = false, openAfter = false, notes = null,
+                rows = unreadableRows, selected = emptySet(), pinnedProfile = null, playheadVideoMs = null,
+            )
+            val refused = assertFailsWith<IOException> {
+                StreamSnapshotSave(state, saves, request).saveStreamSnapshot { error("Unexpected scan: $it") }
+            }
+            assertTrue("shorter range" in refused.message.orEmpty())
+            assertFailsWith<IOException> { saves.exportLaneArchive(recording, File(directory, "lane.zip"), null, unreadableRows, live = false) }
+            for (format in CaptureExportFormat.entries) {
+                saves.saveWholeRecording(StreamRecordingEntry(recording, manifest, interrupted = false), format)
+                rule.waitUntil(SAVE_WAIT_MS) { !state.captureExportBusy }
+                assertEquals(refused.message, state.captureExportError)
+            }
+            assertEquals(manifest, StreamCaptureManifest.read(manifestFile))
+            val rows = state.parseStreamRecordingRows(recording, requireNotNull(com.indagium.utils.logFormatProfileFromJson(manifest.profileJson)))
+            val cut = request.copy(choice = StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), rows = rows, selected = setOf(rows.first().id))
+            val saved = StreamSnapshotSave(state, saves, cut).saveStreamSnapshot { }
+            CaptureArchiveReader.open(saved.file, File(directory, "check")).use { assertEquals("one\n", it.logFile.readText()) }
+        } finally {
+            state.close()
+        }
+    }
 
     @Test
     fun aLiveDltSnapshotHoldsExactlyTheFramesSoFarAndTheCaptureKeepsRunning() {

@@ -6,11 +6,10 @@ import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.CaptureExportResult
 import com.indagium.capture.CaptureRange
 import com.indagium.capture.DltRecordScanner
-import com.indagium.capture.STREAM_RECORDING_IN_USE_MESSAGE
-import com.indagium.capture.STREAM_RECORDING_LEASE_HELD_MESSAGE
 import com.indagium.capture.ScriptLogReceiptTiming
 import com.indagium.capture.StreamArchiveRequest
 import com.indagium.capture.StreamCaptureArchiveExporter
+import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
 import com.indagium.capture.StreamCutSupport
@@ -18,6 +17,7 @@ import com.indagium.capture.StreamMarkers
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.StreamRecordingEntry
 import com.indagium.capture.TextRecordScanner
+import com.indagium.capture.UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE
 import com.indagium.capture.jsonShapeKnown
 import com.indagium.capture.logcatRowLines
 import com.indagium.capture.parseDescriptor
@@ -26,7 +26,7 @@ import com.indagium.capture.streamCutSupport
 import com.indagium.capture.streamHasHeader
 import com.indagium.capture.streamHeaderLines
 import com.indagium.capture.streamMarkerWindows
-import com.indagium.capture.streamRecordingLeaseHeld
+import com.indagium.capture.streamRecordingLeaseError
 import com.indagium.capture.useStreamRecording
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -55,7 +55,10 @@ private const val NO_SELECTION = "No rows are selected in this tab; select rows 
  * state and the one-export-at-a-time rule; everything here is the stream-specific part: what may be saved, where it goes, and
  * the record index the archive's coverage comes from.
  */
-internal class StreamCaptureSaves(private val appState: AppState) {
+internal class StreamCaptureSaves(
+    private val appState: AppState,
+    internal val exporter: StreamCaptureArchiveExporter = StreamCaptureArchiveExporter(),
+) {
     // One per recording ever saved or discarded in this launch; a handful of small objects.
     private val snapshotLocks = ConcurrentHashMap<String, ReentrantLock>()
 
@@ -145,10 +148,7 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         val recording = entry.recording
         launchWholeSave(
             ownerForRecording(recording), recording, format, notes = null, pinned = null,
-        ) { profile ->
-            // A recording over the archive's log limit is refused by the exporter anyway: don't parse all of it first.
-            if (recording.length() > MAX_ARCHIVE_ENTRY_BYTES) emptyList() else appState.parseStreamRecordingRows(recording, profile)
-        }
+        ) { profile -> appState.parseStreamRecordingRows(recording, profile) }
     }
 
     /**
@@ -168,7 +168,10 @@ internal class StreamCaptureSaves(private val appState: AppState) {
             val result = runInterruptible {
                 withSnapshotLock(recording) {
                     // Another app process sharing the capture folder may be saving or discarding it: one at a time across them too.
-                    useStreamRecording(recording, busy = { null.also { report.error(STREAM_RECORDING_IN_USE_MESSAGE) } }) {
+                    useStreamRecording(recording, onFailure = { failure ->
+                        report.error(failure.message)
+                        null
+                    }) {
                         saveWholeLocked(recording, format, notes, pinned, rows, report)
                     }
                 }
@@ -187,8 +190,8 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         rows: (LogFormatProfile) -> List<LogEntry>,
         report: AppState.CaptureExportReport,
     ): CaptureExportResult? {
-        if (streamRecordingLeaseHeld(recording)) {
-            report.error(STREAM_RECORDING_LEASE_HELD_MESSAGE)
+        streamRecordingLeaseError(recording)?.let { message ->
+            report.error(message)
             return null
         }
         val current = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))
@@ -202,11 +205,12 @@ internal class StreamCaptureSaves(private val appState: AppState) {
             report.warning(CaptureExportWarning("Already saved: ${destination.name}", destination))
             return null
         }
+        exporter.requireLogWithinLimit(recording.length())
         report.status("Reading the recording…")
         val rowsOfRecording = rows(profile)
         val index = streamRecordIndex(recording, profile, current, rowsOfRecording, live = false)
         val markers = streamMarkersFor(notes, rowsOfRecording, index, profile, recording, cut = false)
-        return StreamCaptureArchiveExporter().export(
+        return exporter.export(
             StreamArchiveRequest(recording, current, profile, index, destination, notes, format = format, markers = markers),
             onStatus = report::status,
         )
@@ -303,19 +307,22 @@ internal class StreamCaptureSaves(private val appState: AppState) {
         pinned: LogFormatProfile? = null,
         onStatus: ((String) -> Unit)? = null,
     ): CaptureExportResult {
-        check(live || !streamRecordingLeaseHeld(recording)) { STREAM_RECORDING_LEASE_HELD_MESSAGE }
+        if (!live) streamRecordingLeaseError(recording)?.let { error(it) }
         // A live recording's video start is the launch time until the script reports its first frame: take the reported one before reading.
         if (live) appState.refreshLiveVideoStart(recording)
         val manifest = StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))?.takeIf { recording.isFile }
             ?: error("The recording's manifest could not be read")
         val profile = pinned ?: logFormatProfileFromJson(manifest.profileJson) ?: error("The recording's log format profile could not be read")
+        if (!live) exporter.requireLogWithinLimit(recording.length())
         val rowsOfRecording = rows ?: if (recording.length() > MAX_ARCHIVE_ENTRY_BYTES) emptyList() else appState.parseStreamRecordingRows(recording, profile)
         val index = streamRecordIndex(recording, profile, manifest, rowsOfRecording, live)
         // A format that is saved whole has no record boundaries to cut a growing file at.
-        check(!live || index.cutSupport == StreamCutSupport.PARTIAL) { "This recording's format can be saved when the capture stops." }
+        check(!live || index.cutSupport == StreamCutSupport.PARTIAL) {
+            if (index.dltClockOffsetMs == null) UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE else "This recording's format can be saved when the capture stops."
+        }
         val records = if (live) (0 until index.size).also { check(!it.isEmpty()) { "The lane's recording has no complete record to save yet." } } else null
         val markers = streamMarkersFor(notes, rowsOfRecording, index, profile, recording, cut = records != null)
-        return StreamCaptureArchiveExporter().export(
+        return exporter.export(
             StreamArchiveRequest(
                 recording, manifest, profile, index, destination, notes, records = records, live = live, markers = markers,
                 videoLive = live && appState.streamVideoMayStillChange(recording),
@@ -371,10 +378,16 @@ internal fun streamRecordIndex(
     manifest: StreamCaptureManifest,
     rows: List<LogEntry>,
     live: Boolean,
+    useHostClock: Boolean = live,
 ): StreamRecordIndex {
     val limitBytes = recording.length()
     if (profile.engine == LogFormatEngine.DLT) {
-        if (isDltStorageRecording(recording, limitBytes)) return DltRecordScanner.scan(recording, limitBytes)
+        if (isDltStorageRecording(recording, limitBytes)) {
+            val index = DltRecordScanner.scan(recording, limitBytes)
+            if (!useHostClock || manifest.kind != StreamCaptureKind.SCRIPT) return index
+            val end = streamRecordingEndEpochMs(recording, manifest, live)
+            return index.onScriptDltHostClock(manifest.startedEpochMs..end, manifest.firstLogOutputEpochMs)
+        }
         // DLT Viewer text or headerless frames: they open (the parser classifies them), but have no storage header to cut at or receive
         // time per frame, so they are saved whole, like a metadata JSON file; the lines only give the archive its time coverage.
         return TextRecordScanner.scan(
@@ -401,6 +414,9 @@ internal fun streamRecordIndex(
         lastRecordLine = if (live) liveLastRecordLine(profile, rows, headerLines) else null,
     )
 }
+
+internal fun streamRecordingEndEpochMs(recording: File, manifest: StreamCaptureManifest, live: Boolean): Long =
+    if (live) System.currentTimeMillis() else manifest.endedEpochMs ?: recording.lastModified()
 
 /**
  * The markers of [notes] mapped to [index]'s records ([streamMarkerWindows]); for a [cut] only, since a whole recording reopens as the

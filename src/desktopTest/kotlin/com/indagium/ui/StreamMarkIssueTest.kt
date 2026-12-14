@@ -135,14 +135,14 @@ class StreamMarkIssueTest {
     }
 
     @Test
-    fun aLogcatProfileScriptMarksItsWindowFromTheRowsTimeOfDayAndACutKeepsTheLogRef() {
+    fun aLogcatScriptMarksUntimedRowsByReceiptAndACutKeepsTheLogRef() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
         val script = File(directory, "logcat.sh").apply {
             writeText(
-                "printf '01-01 %s.000  100  200 I Tag: first\\n' \"\$(date +%H:%M:%S)\"\n" +
+                "printf '\\n--------- beginning of main\\n\\nI/Tag(  100): first\\n'\n" +
                     "sleep 1\n" +
-                    "printf '01-01 %s.000  100  200 I Tag: second\\n' \"\$(date +%H:%M:%S)\"\n" +
+                    "printf 'I/Tag(  100): second\\n'\n" +
                     "exec sleep 30\n",
             )
         }
@@ -227,7 +227,9 @@ class StreamMarkIssueTest {
         val markers = blocksOf(state, tabId).filterIsInstance<AnnBlock.Note>().map { requireNotNull(parseMarkerHeader(it.text)) }.sortedBy { it.elapsedMs }
         markers.zip(presses).forEach { (marker, held) ->
             val pressedAt = manifest.startedEpochMs + marker.elapsedMs
-            val expected = requireNotNull(state.tab(tabId)).logData.filter { row -> time(row)?.let { it in pressedAt..pressedAt + BUSY_POST_MS } == true }
+            val expected = requireNotNull(state.tab(tabId)).logData.filterIndexed { position, row ->
+                time(position, row)?.let { it in pressedAt..pressedAt + BUSY_POST_MS } == true
+            }
             assertEquals(expected.map { it.id }, held)
         }
     }

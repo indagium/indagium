@@ -212,6 +212,10 @@ data class CaptureArchiveDescriptor(
     /** v6 stream only: host receive time of the cut's first and last record. */
     val logStartEpochMs: Long? = null,
     val logEndEpochMs: Long? = null,
+    /** v6 whole stream video: host capture end, paired with [sessionStartedEpochMs] for clock selection. */
+    val streamCaptureEndedEpochMs: Long? = null,
+    /** v6 stream video: host time of the first output for a whole log, or of the first retained frame for a mapped DLT cut. */
+    val firstLogOutputEpochMs: Long? = null,
 )
 
 /** What an archive holds: a Logcat capture session (v1-v5) or a DLT/script stream recording (v6). */

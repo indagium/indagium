@@ -44,8 +44,9 @@ internal class StreamMarkIssue(
             target = TabMarkerNotes(appState, tabId),
             rowsNow = { appState.tab(tabId)?.logData.orEmpty() },
             // The receipt file of a running capture is read again at every step: it grows with the capture.
-            rowTime = {
-                streamRowEpochMs(profile, streamLineTiming(recording, manifest, allowPartialTail = true), System.currentTimeMillis())
+            rowTime = { rowCount ->
+                val timing = streamLineTiming(recording, manifest, allowPartialTail = true)
+                streamRowEpochMs(profile, timing, System.currentTimeMillis(), recording, rowCount)
             },
             captureEnded = {
                 if (appState.isStreamCaptureActive(tabId)) null else StreamCaptureManifest.read(manifestFile)?.endedEpochMs ?: System.currentTimeMillis()

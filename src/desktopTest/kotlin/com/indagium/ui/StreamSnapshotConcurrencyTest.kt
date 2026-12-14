@@ -1,8 +1,13 @@
 package com.indagium.ui
 
+import com.indagium.capture.CaptureRecordingLease
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.StreamRecordingDiscard
+import com.indagium.capture.StreamRecordingEntry
+import com.indagium.capture.discardUnlessLive
+import com.indagium.capture.streamRecordingLeaseFile
 import com.indagium.model.BUILTIN_LOG_FORMAT_PROFILES
 import com.indagium.model.LogFormatEngine
 import com.indagium.utils.logFormatProfileJson
@@ -69,6 +74,52 @@ class StreamSnapshotConcurrencyTest {
             assertEquals(recording.length(), manifest.saveCursorByte)
         } finally {
             pool.shutdownNow()
+            state.close()
+        }
+    }
+
+    @Test
+    fun aSnapshotKeepsItsSourceProtectedAfterTheRecorderStops() {
+        val directory = files.newFolder()
+        val recording = File(directory, "capture.log").apply { writeText("one\ntwo\n") }
+        val manifestFile = StreamCaptureManifest.fileFor(recording)
+        val live = StreamCaptureManifest(
+            kind = StreamCaptureKind.SCRIPT, title = "Live", profileJson = logFormatProfileJson(plain), recordingFileName = recording.name,
+            startedEpochMs = BASE_EPOCH_MS, state = StreamCaptureState.RECORDING,
+        )
+        live.write(manifestFile)
+        val stopped = live.copy(endedEpochMs = BASE_EPOCH_MS + 1_000, state = StreamCaptureState.STOPPED)
+        val entry = StreamRecordingEntry(recording, stopped, interrupted = false)
+        val state = AppState(
+            autosaveFile = File(directory, "workspace.cache"), autoExportNotes = false,
+            archiveCacheDir = File(directory, "cache"), notesDir = File(directory, "notes"),
+        ).apply {
+            updateSettings {
+                it.copy(captureZipDir = File(directory, "zips").absolutePath, captureSettings = it.captureSettings.copy(freeSpaceReserveBytes = 0))
+            }
+        }
+        val leaseFile = streamRecordingLeaseFile(recording)
+        var writerLease = CaptureRecordingLease.createForFile(leaseFile)
+        try {
+            checkNotNull(writerLease)
+            val request = StreamSnapshotRequest(
+                recording = recording, choice = StreamSnapshotChoice(SnapshotRangeChoice.ALL), live = true, openAfter = false, notes = null,
+                rows = state.parseStreamRecordingRows(recording, plain), selected = emptySet(), pinnedProfile = plain, playheadVideoMs = null,
+            )
+            val archive = StreamSnapshotSave(state, StreamCaptureSaves(state), request).saveStreamSnapshot {
+                writerLease?.let { lease ->
+                    stopped.write(manifestFile)
+                    lease.closeDeletingFile()
+                    writerLease = null
+                    assertEquals(StreamRecordingDiscard.IN_USE, discardUnlessLive(entry))
+                }
+            }.file
+
+            assertEquals(null, writerLease)
+            assertTrue(archive.isFile)
+            assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(entry))
+        } finally {
+            writerLease?.closeDeletingFile()
             state.close()
         }
     }

@@ -23,7 +23,7 @@ class ScriptLogCaptureLimitTest {
         val limit = 2 * (2 + RECEIPT_BYTES) + 2
         var recording: File? = null
 
-        val reason = ScriptLogCapture().record(
+        val reason = ScriptLogCapture(writesReceipts = true).record(
             command = CaptureScriptCommand(listOf("/bin/sh", script.path), directory),
             directory = directory,
             extension = "log",
@@ -45,7 +45,7 @@ class ScriptLogCaptureLimitTest {
         var recording: File? = null
 
         // A video beside the log already holds 95 of the 100 bytes: room for the first line only.
-        val reason = ScriptLogCapture().record(
+        val reason = ScriptLogCapture(writesReceipts = false).record(
             command = CaptureScriptCommand(listOf("/bin/sh", script.path), directory),
             directory = directory,
             extension = "log",

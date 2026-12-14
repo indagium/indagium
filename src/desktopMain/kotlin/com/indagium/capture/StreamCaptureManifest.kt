@@ -56,6 +56,8 @@ data class StreamCaptureManifest(
      * it existed reads as null, and "since last save" then falls back to [saveCursorEpochMs]).
      */
     val saveCursorByte: Long? = null,
+    /** Host time of the first output, used to restore the video link when the log has no matching host clock. */
+    val firstLogOutputEpochMs: Long? = null,
 ) {
     /** Writes this manifest to [file] atomically. Throws [IOException] like [writeFileAtomically]. */
     fun write(file: File) = writeFileAtomically(file) { it.write(toJson().toString()) }
@@ -77,6 +79,7 @@ data class StreamCaptureManifest(
         saveCursorEpochMs?.let { put("saveCursorEpochMs", it) }
         if (exportCounter != 0) put("exportCounter", exportCounter.toLong())
         saveCursorByte?.let { put("saveCursorByte", it) }
+        firstLogOutputEpochMs?.let { put("firstLogOutputEpochMs", it) }
     }
 
     companion object {
@@ -118,6 +121,7 @@ data class StreamCaptureManifest(
                 saveCursorEpochMs = obj.number("saveCursorEpochMs"),
                 exportCounter = (obj.number("exportCounter") ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
                 saveCursorByte = obj.number("saveCursorByte")?.takeIf { it >= 0L },
+                firstLogOutputEpochMs = obj.number("firstLogOutputEpochMs"),
             )
         }
 

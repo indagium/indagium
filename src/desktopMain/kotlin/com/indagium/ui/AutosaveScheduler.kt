@@ -98,9 +98,8 @@ internal class AutosaveScheduler(
         )
     }
 
-    // Used only by the drag-driven pane-size mutators — unlike saveNow(), nothing depends on this
-    // completing synchronously, so it can debounce (cancel-and-relaunch) and run entirely off the
-    // UI thread instead of doing file I/O on every pointer-move event of a drag.
+    // For changes that do not require persistence before returning. Collapse rapid updates and
+    // run both serialization and file I/O on the background scope.
     fun saveInBackground() {
         if (!writable) return
         lateinit var newJob: Job

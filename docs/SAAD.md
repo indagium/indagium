@@ -555,7 +555,9 @@ profile), `timing/lines.bin` (text sources only: the `.line-timing` receipts, re
 a reparsed tab's archive reopens the way it was cut. Descriptor keys added for v6 and written only when `kind` is `stream`: `kind`,
 `logProfile`, `lineTiming`, `source` (`{type: "dlt-tcp" | "script", title, endpoint?}`; the endpoint is the DLT
 `host:port` and exists for DLT only), `videoStartEpochMs` (host time of the clip's first frame), `recordCount`,
-`logStartEpochMs` and `logEndEpochMs` (receive times of the first and last record in the cut). `device` stays required
+`logStartEpochMs` and `logEndEpochMs` (coverage from the record index). Whole archives with video also keep the end of the
+host capture window (`streamCaptureEndedEpochMs`, paired with `sessionStartedEpochMs`) and, when available, the first host
+output time (`firstLogOutputEpochMs`). These preserve the recording's video anchor even when the log uses a device clock. `device` stays required
 and is filled from the source (serial = endpoint or title, model = title, state `stream`). Validation
 (`validateArchiveKind`): a Logcat descriptor must be v5 or older; a stream descriptor must be exactly v6, must carry
 `logProfile` and `source`, and must not carry `mapping`, `timeline`, `blocks`, `sparseSync` or `syncAnchor`;
@@ -833,13 +835,15 @@ container, the video exporter, the Compact transcoder and the export status fiel
 publishes the tab, writes the manifest, opens the receipt writer and starts the video script and the tailer; `onRows`
 appends decoded or tailed rows; `onOutput` records receipts; `finish` stops the video, loads a `COMPLETE_FILE` output,
 links the video to the rows, completes the manifest and publishes the stopped tab. `ActiveStreamCapture.stopped` is a
-latch that counts down when the run has completely finished. One stream capture runs at a time, and not beside a Logcat
+latch that counts down when the run has completely finished. On quit, complete-file output loads on the next startup and its
+saved video is linked once the raw rows are available. One stream capture runs at a time, and not beside a Logcat
 capture (`manualCaptureTabId`).
 
 **The recording manifest.** `<recording>.capture.json` (`capture/StreamCaptureManifest.kt`, format
 `indagium-stream-capture`, version 1) is written when the capture starts and completed at stop. It names the kind
 (`DLT_TCP` or `SCRIPT`), the title (`DLT — <host>` or the script configuration's name), the DLT endpoint, the pinned profile JSON, the
-recording, the start and end times, the state (`RECORDING` or `STOPPED`), the `.line-timing` file, the video file and its start time, the
+recording, the start and end times, the state (`RECORDING` or `STOPPED`), the `.line-timing` file, the video file and its start time,
+the first log output time for video synchronization, the
 "since last save" cursor (`saveCursorEpochMs`) and `exportCounter`. A tab whose `sourcePath` has a manifest offers the save actions,
 also after a restart: the autosave token did not change. A manifest still `RECORDING` while no capture runs is an
 interrupted recording (the app quit or crashed); it can be saved as it stands, but only while no capture is running at
@@ -851,7 +855,8 @@ manifest by file time and size. It never reads for a path inside an archive.
 whatever the profile and with or without a video: one 16-byte event (the last line the read reached, host epoch milliseconds) per stdout read that reaches a new line,
 flushed each time, so a live snapshot can read it
 (`ScriptLogReceiptTiming.read(file, allowPartialTail = true)`). Its bytes count toward the session's size limit with the log's
-(`ScriptLogCapture` reserves one event per read before it reads). The limit is for all of the capture's files together: the log
+(`ScriptLogCapture` reserves one event per read for live text). Complete-file scripts record their first output time
+when needed for DLT or video alignment without reserving receipt bytes. The limit is for all of the capture's files together: the log
 transport (`ScriptLogCapture.record` / `DltTcpCapture.record`, `otherBytes`) counts the video's size, read at most every 200 ms
 through `StreamCapturePlan.otherStorageBytes`, and the video monitor counts the log and its receipts
 (`ScriptVideoCapture.storageLimitMessage(otherBytes, …, headroomBytes)`). The script writes the video itself, so the monitor (every
@@ -890,7 +895,8 @@ the deadline, a writer no look could find that still writes makes the video unfi
 look could check is not added either ("could not be checked, so it was not added", `videoWritersUncheckedMessage`): it stays in the
 folder. Stop's own looks run apart from the storage monitor's, so a look the monitor started earlier (which does not count) never
 holds Stop's back. On macOS and Linux a private Bash leader launches the video script in its group (`ScriptProcessGroup`). The
-wrapper returns the script's status over a private FIFO, and the leader remains in the group. Stop sends a signal to that verified
+wrapper returns the script's status over a private FIFO, and the leader remains in the group. The leader checks the app's process
+while the script runs and after it exits, and stops the group if the app dies. Stop sends a signal to that verified
 process handle. The leader signals its own group, giving its surviving members a short grace period before SIGKILL, including background encoders reparented
 after the script exited. An old numeric group ID alone cannot authorize a group signal. The leader leaves a
 note (`<group file>.ended`) right before that last signal: a leader that is gone without it was killed from outside and left its group
@@ -911,8 +917,10 @@ While the job drains, live screen reads require recent video growth after that s
 Until the launcher exits that state is not final (`LiveStreamVideo.writersMayResume`): the picture keeps following the file, and a
 writer the script left that writes again makes the tile live again. Stop (`ScriptVideoCapture.awaitExit`) closes the script's input,
 then confirms the video once the launcher has exited (so the job has drained) and the file has not changed for a second. A writer can
-close the file and reopen it later, so a quiet file with a live job is still unconfirmed. A Stop timeout or forced storage-limit Stop terminates the launcher, which closes the sole job handle
-and kills remaining members, and leaves any partial video in the capture folder. On Unix, capture scripts should keep their writers in the
+close the file and reopen it later, so a quiet file with a live job is still unconfirmed. The launcher holds a process handle to the
+owning JVM and exits if it dies, both while the script runs and while the job drains. A Stop timeout or forced storage-limit Stop
+also terminates the launcher. Its sole job handle closes, kills remaining members, and leaves any partial video in the capture folder.
+On Unix, capture scripts should keep their writers in the
 script's process group so Stop can account for them even after reparenting.
 The log counts lines like the writer (LF, CRLF, lone CR) and so does
 not depend on how a profile parses rows. Receipts are the time base of text recordings: they give a row its host time from its
@@ -963,6 +971,8 @@ export runs at a time across both kinds.
   `.line-timing` file and its video verbatim into a v6 archive. Compact stores the log with zstd and ships AV1 only when it is
   smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`). Whole saves and offline snapshots
   check the recording lease on IO before indexing or copying, including when the recording is open in a different window.
+  Whole saves, stopped All snapshots and stopped lane exports reject logs above the 500 MiB reader limit before parsing
+  or indexing. A cut checks the size of just the exported records and header, so a smaller range can still fit.
 - *Snapshots* (`saveSnapshot`, the popover's ranges: All, Last N minutes, Since last save, Current selection, Around playhead, Start to
   playhead + offset, Start and end): `StreamSnapshotSave.saveStreamSnapshot` reads the manifest as it is on disk, indexes the
   recording, resolves the choice to a contiguous range of records (`resolveStreamSnapshot`, pure), and the exporter writes the
@@ -973,7 +983,14 @@ later of the last record's time and the latest receipt of any of its lines (`Scr
 may have none yet while an earlier one does), so the video reaches the last copied row. A cut that lies
   before the video start is saved without video; a video that cannot be cut (the exporter throws or returns an empty clip) is saved without video and the
   result message says "Video could not be cut: <reason>". Time is host receive time:
-  "now" while recording, the manifest's end after Stop, and elapsed values count from the recording's start. Last N
+  script DLT timestamps inside the capture window are used directly. For a device clock, the first host output time aligns
+  the first frame if a single offset places every frame inside the capture window. The popover checks the same clock rule and
+  follows newly completed frames while the capture runs. When the clock cannot be mapped, it offers only a whole save after Stop.
+  A mapped DLT cut stores the first retained frame's host time so its video stays aligned on reopen. A stopped whole snapshot
+  keeps the archive's storage-clock coverage and records the save cursor on the host clock when mapping is available.
+  Since last save resumes by byte when available. A legacy time-only script DLT cursor uses the same host clock mapping
+  as the popover. If the cursor cannot be mapped, the user must choose another range.
+  Elapsed values count from the recording's start to now while recording or to the manifest's end after Stop. Last N
   minutes and Since last save end at the video playhead on a stopped recording whose video is open. The popover checks the
   playhead ranges against that same playhead (`streamPlayheadElapsedMs`), not the recording's end, so a forward-only range from an
   earlier playhead stays valid. A selection is mapped by source line for
@@ -1029,8 +1046,9 @@ may have none yet while an earlier one does), so the video reaches the last copi
 (`indagium:marker` header, `markerPreMs` before and `markerPostMs` after, a LogRef under the Note, Undo). A press takes no screenshot;
 a test lane attaches its step's. Rows reach the tab up to a tail poll (500 ms) or a DLT batch after they were received, so the writer
 first waits (`AppState.awaitStreamRows`, at most 10 s) until the tab shows all that was received by the window's end: for text, the
-recording's bytes at that time (`FileTailer.deliveredLength`); for DLT, the receiver's batch (`DltTcpCapture.hasPublishedRowsThrough`). The window is found by row receive time (`streamRowEpochMs`: DLT storage time; a text row's receipt through its
-`sourceStartLine`; else its parsed time). The steps both writers share are in `ui/MarkerNoteOps.kt`. A recording whose rows load only
+recording's bytes at that time (`FileTailer.deliveredLength`); for DLT, the receiver's batch (`DltTcpCapture.hasPublishedRowsThrough`). The window uses the row's receive time (`streamRowEpochMs`). DLT uses storage time.
+Text uses the receipt for `sourceStartLine`. Both halves of a Logcat script marker use `logcatRowLines` to recover the
+physical lines of the displayed rows. Parsed timestamps provide a fallback when no receipt is available. The steps both writers share are in `ui/MarkerNoteOps.kt`. A recording whose rows load only
 at Stop (script DLT, JSON metadata) gets the Note without a LogRef while recording. On save, `streamMarkerWindows`
 (`capture/StreamMarkerExport.kt`) maps each marker's rows to records and clips its window to the cut; a marker outside the cut keeps its Note
 and loses its LogRef, as in a Logcat snapshot.
@@ -2910,7 +2928,7 @@ Everything is a plain file under one app-data directory, resolved per OS by
 | `filter-backups/` | Automatic saved-filter backups | Filter-library JSON |
 | `archive-cache/` | `videos/`: videos extracted from bug-report archives (budget-enforced). `captures/`: one reusable `capture-<key>` extraction per capture `.zip`/`.ind` state (§14.6). `capture-log-restore/`: transient verified-log copies | Raw media; derived, safe to delete |
 | `captures/` | New retained sessions: `logs/logcat.log`, `mapping/blocks.jsonl`, `timeline/sync.json`, `video/screen.mkv`, screenshots, `session.json`, finalized `capture.indagium.json` | Sparse timing/storage metadata; interrupted sessions are recoverable from the launcher. Legacy sessions keep their original `mapping/capture-index.jsonl`; v5 ZIP/Compact exports use the same compact timing/block metadata with export-local offsets |
-| `<capture sessions dir>/dlt/`, `<capture sessions dir>/scripts/` | DLT and script recordings (the Capture folder setting; default `<save root>/captures`, the legacy `captures/` above when no save root is set). Per recording: `capture-dlt-<id>.dlt` or `capture-script-<id>.<ext>`, `<recording>.capture.json` (the manifest, §6.2.1), `<recording>.line-timing` (script text output only: receipt times) and `<recording stem>-video.<mkv\|mp4>` (script video) | Raw bytes, JSON manifest, 16-byte receipt events; kept after Stop so they can be saved again (§6.2.1). Discard deletes the sidecars first and the manifest last; one that stays keeps the recording listed. Discard refuses a recording a save is reading: saves and discards of one recording share `StreamCaptureSaves`' per-recording lock, and across app processes sharing the folder an OS lock on `.<recording>.in-use` (`useStreamRecording`), there only while one runs |
+| `<capture sessions dir>/dlt/`, `<capture sessions dir>/scripts/` | DLT and script recordings (the Capture folder setting; default `<save root>/captures`, the legacy `captures/` above when no save root is set). Per recording: `capture-dlt-<id>.dlt` or `capture-script-<id>.<ext>`, `<recording>.capture.json` (the manifest, §6.2.1), `<recording>.line-timing` (script text output only: receipt times) and `<recording stem>-video.<mkv\|mp4>` (script video) | Raw bytes, JSON manifest, 16-byte receipt events; kept after Stop so they can be saved again (§6.2.1). Discard deletes the sidecars first and the manifest last; one that stays keeps the recording listed. Discard refuses a recording a save is reading: saves and discards of one recording share `StreamCaptureSaves`' per-recording lock, and across app processes sharing the folder an OS lock on the persistent `.<recording>.in-use` file (`useStreamRecording`). Every snapshot holds this lock through export, including ones that start before Stop |
 | `testing/` | **Legacy** home of the AI test data (library, suites, assets, `issues/`, `runs/`). Now only read once at startup: `migrateLegacyTestStorage` moves it into the three configurable folders (§26.3), and a bare `AppState` with no save root still uses it as its fallback | — |
 | `<save root>/test-suites/`, `<save root>/test-runs/<runId>/`, `<save root>/test-issues/<issueId>/` | The AI test data: the library (`library.json`, `suites/`, `assets/`), one folder per run (`run.json` (frozen suite + results), `lanes/<laneId>/{capture,screens,transcript.jsonl}`, `judge.jsonl`) and one folder per issue. **Not** under `appDataDir`: each is a user setting (`testSuitesDir` / `testRunsDir` / `testIssuesDir`, JSON-only) defaulting to a subfolder of the Default save folder | `indagium-test-library`, `indagium-test-suite`, `indagium-issue`, `indagium-test-run`, each a versioned JSON envelope, plus JSON lines (§26.3) |
 | `indagium-debug.log` | Opt-in diagnostic log | Android threadtime text |
@@ -3471,11 +3489,11 @@ extracted to `archive-cache/` under a cache budget with unreferenced-file prunin
 
 The candidate scan reads at most 8 KB of an entry, and only when its name allows: a log, trace or
 content-typed name always (`EntrySniff.NAMED`), an unfamiliar name (no or an unknown extension) to
-look for readable text. In a solid `.7z`, opening an entry decompresses every entry before it, so
-`SevenZReadPlan` limits the unfamiliar-name reads. Those before the last entry the scan must open
-anyway are free. After it, all of them together may cost at most 64 MB of skipped data; past that,
-an entry is judged by its name alone. Commons Compress does not expose block boundaries, so the plan
-treats the archive as one solid stream.
+look for readable text. A `.7z` can contain several independent solid blocks. Opening an entry can decompress
+the entries before it within its block, even if a later named log is directly accessible in another block.
+Commons Compress does not expose block boundaries. `SevenZReadPlan` therefore charges each unfamiliar-name
+probe for all unread bytes since the last actual read, with a shared 64 MiB skip budget. Named candidates
+and nested tar files remain readable regardless of that budget.
 
 Capture archives (`.zip`/`.ind`, `CaptureArchiveReader.open`) extract into
 `archive-cache/captures/capture-<key>` where `<key>` is the first 128 bits of SHA-256 over the archive's
@@ -6418,7 +6436,7 @@ deadline, which the step may not live to see. A timer flushes the recorder and t
 A scan that crosses the deadline is repeated with that boundary. The check judges records whose actual start offsets are before it,
 including when a reader skipped separators or bytes between frames. A CRI record that started before the step counts only if it is whole
 and ended before the boundary (`LogRow.stepOffset`): one that ends after it is a later step's, however soon its end arrives. The offset
-a check that finds nothing returns never passes such a record, so a read from it still gets it.
+a check returns never passes a skipped record of a later step, including when a match shares its CRI group.
 Past it, the check resumes after the last row it took, never at that size, which can fall inside a line being written. A log that never
 goes quiet cannot keep it running. It then also looks at a record
 still held back (`readRowsIncludingHeld`, complete lines only).
@@ -6431,7 +6449,8 @@ that ends (it becomes settled) decides as soon as it is whole, even while the so
 open record. The records the deadline saw are found again by where each starts (`LogRow.recordStartOffset`), never by their count,
 so a record read only later never decides or takes one's place: one that started after the deadline, or one begun before the step's
 marker that ends during the grace and is then read first. A record that grew into one that no longer matches is no match. A record still unreleased after the wait is an
-`ERROR` (`UNSETTLED_LOG_RECORD_REASON`), never a pass or a fail. A line without its terminator never decides a check.
+`ERROR` (`UNSETTLED_LOG_RECORD_REASON`), never a pass or a fail. A line without its terminator or a CRI record the stream left
+unfinished at Stop never decides a check.
 
 `streamLaneLogKind` chooses among them. A script capture whose file starts with the DLT storage magic (checked for up to 3 s) counts
 as live DLT. `LaneTagStyle.DLT` matches the whole `ECU/APID/CTID` tag or its trailing `APID/CTID` or `CTID` (whole parts only).

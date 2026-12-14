@@ -5,10 +5,25 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+
+private const val OWNER_EXIT_TIMEOUT_SECONDS = 10L
+private const val OWNER_EXIT_POLL_MS = 25L
+
+/** A separate JVM can be killed while the wrapper, script and its child are still running. */
+internal object UnixCaptureOwnerProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val script = "sleep 60 & printf '%s\\n' \"$!\" > \"$1\"; wait"
+        val (argv, _) = ScriptProcessGroup.wrap(listOf("/bin/sh", "-c", script, "capture", args[1]), File(args[0]))
+        ProcessBuilder(argv).inheritIO().start()
+        System.`in`.read()
+    }
+}
 
 class ScriptProcessGroupTest {
     @get:Rule val files = TemporaryFolder()
@@ -65,6 +80,52 @@ class ScriptProcessGroupTest {
             runningLeader.second?.terminate()
             runningLeader.second?.close()
             leaderProcess.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun aUnixCaptureStopsWhenItsOwnerIsKilledWhileTheScriptRuns() {
+        assumeTrue(ScriptProcessGroup.supported)
+        val directory = files.newFolder()
+        val group = File(directory, "capture.group")
+        val childPid = File(directory, "capture.group.child")
+        val encoderPid = File(directory, "encoder.pid")
+        val java = File(System.getProperty("java.home"), "bin/java")
+        val owner = ProcessBuilder(
+            java.path, "-cp", System.getProperty("java.class.path"), UnixCaptureOwnerProbe::class.java.name, group.path, encoderPid.path,
+        ).redirectErrorStream(true).redirectOutput(File(directory, "owner.log")).start()
+        var anchor: ProcessHandle? = null
+        var script: ProcessHandle? = null
+        var encoder: ProcessHandle? = null
+        try {
+            anchor = awaitProcess(group)
+            val wrapper = anchor.parent().orElseThrow()
+            script = awaitProcess(childPid)
+            encoder = awaitProcess(encoderPid)
+            assertTrue(anchor.isAlive && script.isAlive && encoder.isAlive)
+
+            owner.destroyForcibly()
+            assertTrue(owner.waitFor(OWNER_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+            waitFor { !wrapper.isAlive && !anchor.isAlive && !script.isAlive && !encoder.isAlive }
+            assertTrue(File(directory, "capture.group.ended").isFile, "the leader stopped the group")
+        } finally {
+            if (owner.isAlive) owner.destroyForcibly()
+            anchor?.takeIf { it.isAlive }?.destroy()
+            script?.takeIf { it.isAlive }?.destroyForcibly()
+            encoder?.takeIf { it.isAlive }?.destroyForcibly()
+        }
+    }
+
+    private fun awaitProcess(pidFile: File): ProcessHandle {
+        waitFor { pidFile.isFile && pidFile.length() > 0L }
+        return ProcessHandle.of(pidFile.readText().trim().toLong()).orElseThrow()
+    }
+
+    private fun waitFor(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(OWNER_EXIT_TIMEOUT_SECONDS)
+        while (!condition()) {
+            check(System.nanoTime() - deadline < 0L) { "Timed out waiting for the Unix capture process" }
+            Thread.sleep(OWNER_EXIT_POLL_MS)
         }
     }
 

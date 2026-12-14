@@ -500,8 +500,9 @@ class LaneLogWatcherTest {
             file.appendText("2024-01-01T00:00:00.300000000Z stderr F !\n")
         }
         try {
-            val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("boom", null, marker, 100))
+            val found = assertIs<LogWaitResult.Matched>(watcher.waitFor("boom", null, marker, 100))
             assertEquals("boom !", found.entry.msg)
+            assertTrue(watcher.readSince(found.endOffset, 10, null, null).rows.any { it.msg == "slow tail" })
         } finally {
             writer.join()
         }
@@ -555,6 +556,25 @@ class LaneLogWatcherTest {
     }
 
     @Test
+    fun aMatchLeavesAnExcludedCriRecordInTheSameGroupReadable() = runBlocking<Unit> {
+        val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P before \n") }
+        val source = TextProfileLaneLogSource(file, criProfile, { true })
+        val marker = source.completeLength()
+        file.appendText("2024-01-01T00:00:00.100000000Z stderr P boom \n")
+        val watcher = LaneLogWatcher(source, { true }) {
+            source.length().also {
+                file.appendText("2024-01-01T00:00:00.200000000Z stdout F tail\n2024-01-01T00:00:00.300000000Z stderr F done\n")
+            }
+        }
+
+        val match = assertIs<LogWaitResult.Matched>(watcher.waitFor("boom", null, marker, 0))
+
+        assertEquals("boom done", match.entry.msg)
+        assertEquals(marker, match.endOffset)
+        assertTrue(watcher.readSince(match.endOffset, 10, null, null).rows.any { it.msg == "before tail" })
+    }
+
+    @Test
     fun aWholeCriRecordHeldBehindAnOpenOneMatchesWithoutWaitingForTheDeadline() = runBlocking<Unit> {
         // stdout's record stays open; stderr's matching record is whole, held back behind it.
         val file = files.newFile().also {
@@ -589,5 +609,25 @@ class LaneLogWatcherTest {
         } finally {
             later.join()
         }
+    }
+
+    @Test
+    fun stoppingDuringGraceNeverTurnsAPartialCriRecordIntoAMatch() = runBlocking<Unit> {
+        val file = files.newFile().also { it.writeText("2024-01-01T00:00:00.000000000Z stdout P unfinished match\n") }
+        var recording = true
+        val reader = TextProfileLaneLogSource(file, criProfile, { recording })
+        var heldReads = 0
+        val source = object : LaneLogSource by reader {
+            override fun readRowsIncludingHeld(fromOffset: Long, maxBytes: Int, firstEntryId: Int): LogChunk =
+                reader.readRowsIncludingHeld(fromOffset, maxBytes, firstEntryId).also {
+                    if (it.rows.any { row -> row.held } && ++heldReads == 2) recording = false
+                }
+        }
+        val watcher = LaneLogWatcher(source, { recording }) { file.length() }
+
+        assertIs<LogWaitResult.TimedOut>(watcher.waitFor("unfinished", null, 0L, 0L))
+        assertFalse(recording)
+        assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("unfinished", null, 0L, 0L))
+        assertTrue(watcher.readSince(0L, 1, null, null).rows.single().msg.contains("unfinished"))
     }
 }

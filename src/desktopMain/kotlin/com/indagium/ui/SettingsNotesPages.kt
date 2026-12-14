@@ -18,8 +18,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,8 +33,10 @@ import com.indagium.diagram3.DiagramExportMode
 import com.indagium.model.AnnotationCopyFormat
 import com.indagium.model.AnnotationLogBlockStyle
 import com.indagium.model.CopyMaskRule
-import com.indagium.proofread.normalizeProofreadingVocabulary
+import com.indagium.proofread.VocabularySearchMatcher
 import com.indagium.proofread.normalizeProofreadingVocabularyWord
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 // Settings › Notes & writing and Settings › Copy & export: how notes are written and proofread, what copying includes and masks, and how
 // exported notes are named.
@@ -149,28 +153,55 @@ internal fun NotesWritingSettingsSection(state: AppState, reclaimFocus: () -> Un
     }
 }
 
-/** True when [typed] normalizes to a word that [words] already holds. */
-internal fun isVocabularyDuplicate(typed: String, words: List<String>): Boolean {
-    val key = normalizeProofreadingVocabularyWord(typed) ?: return false
-    return words.any { normalizeProofreadingVocabularyWord(it) == key }
+/** The one helper line under the vocabulary field: the duplicate warning while the typed word is already saved, else the word count. */
+internal fun vocabularyHelperText(wordCount: Int, duplicate: Boolean): String = when {
+    duplicate -> "Already in your vocabulary."
+    wordCount == 0 -> "No words yet."
+    wordCount == 1 -> "1 word"
+    else -> "$wordCount words"
 }
 
-/** The one helper line under the vocabulary field: the duplicate warning while the typed word is already saved, else the word count. */
-internal fun vocabularyHelperText(typed: String, words: List<String>): String = when {
-    isVocabularyDuplicate(typed, words) -> "Already in your vocabulary."
-    words.isEmpty() -> "No words yet."
-    words.size == 1 -> "1 word"
-    else -> "${words.size} words"
+private class VocabularyMatches(val source: ProofreadingVocabularyCache, val query: String, val words: List<String>)
+
+@Composable
+private fun visibleVocabulary(vocabulary: ProofreadingVocabularyCache, query: String): List<String>? {
+    val matches by produceState<VocabularyMatches?>(null, vocabulary, query) {
+        value = if (query.isEmpty()) {
+            null
+        } else {
+            withContext(Dispatchers.Default) {
+                val matcher = VocabularySearchMatcher(query, coroutineContext)
+                val words = vocabulary.words.filter(matcher::matches)
+                VocabularyMatches(vocabulary, query, words)
+            }
+        }
+    }
+    // The effect can still hold the last answer when a new query or vocabulary is first composed.
+    return if (query.isEmpty()) vocabulary.words else matches?.takeIf { it.source === vocabulary && it.query == query }?.words
 }
 
 @Composable
 private fun ProofreadingVocabularyManager(state: AppState) {
     var query by remember { mutableStateOf("") }
-    val proofreading = state.settings.proofreading
-    val words = proofreading.vocabulary
-    val queryKey = normalizeProofreadingVocabularyWord(query)
-    val duplicate = isVocabularyDuplicate(query, words)
-    val visible = remember(words, query) { words.filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) } }
+    val words = state.settings.proofreading.vocabulary
+    val shared = LocalProofreadingUi.current?.vocabulary
+    val vocabulary = remember(words, shared) { shared?.takeIf { it.words === words } ?: ProofreadingVocabularyCache(words) }
+    LaunchedEffect(vocabulary) { vocabulary.prepare() }
+    val typed = query
+    val needle = remember(typed) { typed.trim() }
+    val queryKey = remember(needle) { normalizeProofreadingVocabularyWord(needle) }
+    val keys = vocabulary.prepared?.keys
+    val duplicate = queryKey != null && keys?.contains(queryKey) == true
+    val canAdd = keys != null && queryKey != null && !duplicate
+    val helperText = vocabularyHelperText(words.size, duplicate)
+    val visible = visibleVocabulary(vocabulary, needle)
+
+    fun addWord() {
+        if (!canAdd || query != typed || state.settings.proofreading.vocabulary !== words) return
+        state.updateSettingsWithBackgroundSave { it.copy(proofreading = it.proofreading.copy(vocabulary = words + needle)) }
+        query = ""
+    }
+
     val tc = tc()
     val listShape = RoundedCornerShape(6.dp)
     SettingsStackedRow(
@@ -188,29 +219,21 @@ private fun ProofreadingVocabularyManager(state: AppState) {
                     Modifier.weight(1f),
                     placeholder = "Search or add a word",
                     onClear = { query = "" },
-                    onSubmit = {
-                        if (queryKey != null && !duplicate) {
-                            addVocabularyWord(state, query)
-                            query = ""
-                        }
-                    },
+                    onSubmit = ::addWord,
                     testTag = "proofreading-vocabulary-query",
                 )
                 SettingsButton(
                     "Add",
-                    onClick = {
-                        addVocabularyWord(state, query)
-                        query = ""
-                    },
-                    enabled = queryKey != null && !duplicate,
+                    onClick = ::addWord,
+                    enabled = canAdd,
                     modifier = Modifier.testTag("proofreading-vocabulary-add"),
                 )
             }
             if (words.isEmpty()) {
-                SettingsEmptyState(vocabularyHelperText(query, words), testTag = "proofreading-vocabulary-helper")
+                SettingsEmptyState(helperText, testTag = "proofreading-vocabulary-helper")
             } else {
                 AppText(
-                    vocabularyHelperText(query, words),
+                    helperText,
                     color = tc.ts,
                     fontSize = 11.sp,
                     modifier = Modifier.testTag("proofreading-vocabulary-helper"),
@@ -227,7 +250,7 @@ private fun ProofreadingVocabularyManager(state: AppState) {
                         Modifier.fillMaxWidth().padding(end = (THIN_SCROLLBAR_DP + 2f).dp),
                         state = scroll,
                     ) {
-                        items(visible, key = { it }) { word ->
+                        items(visible.orEmpty(), key = { it }) { word ->
                             Row(
                                 Modifier.fillMaxWidth().height(24.dp).padding(start = 8.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -237,16 +260,9 @@ private fun ProofreadingVocabularyManager(state: AppState) {
                                     "×",
                                     fontSize = 12.sp,
                                     onClick = {
-                                        val removedKey = normalizeProofreadingVocabularyWord(word)
-                                        state.updateSettings { settings ->
-                                            val current = settings.proofreading.vocabulary
-                                            settings.copy(
-                                                proofreading = settings.proofreading.copy(
-                                                    vocabulary = normalizeProofreadingVocabulary(
-                                                        current.filterNot { normalizeProofreadingVocabularyWord(it) == removedKey },
-                                                    ),
-                                                ),
-                                            )
+                                        state.updateSettingsWithBackgroundSave { settings ->
+                                            val proofreading = settings.proofreading
+                                            settings.copy(proofreading = proofreading.copy(vocabulary = proofreading.vocabulary - word))
                                         }
                                     },
                                     modifier = Modifier.testTag("proofreading-vocabulary-remove-${word.hashCode()}"),
@@ -254,10 +270,10 @@ private fun ProofreadingVocabularyManager(state: AppState) {
                                 )
                             }
                         }
-                        if (visible.isEmpty()) {
+                        if (visible.isNullOrEmpty()) {
                             item {
                                 AppText(
-                                    "No matching words",
+                                    if (visible == null) "Searching…" else "No matching words",
                                     color = tc.ts,
                                     fontSize = 11.sp,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -271,15 +287,6 @@ private fun ProofreadingVocabularyManager(state: AppState) {
                 }
             }
         }
-    }
-}
-
-private fun addVocabularyWord(state: AppState, raw: String) {
-    val word = normalizeProofreadingVocabularyWord(raw) ?: return
-    state.updateSettings { settings ->
-        val normalized = normalizeProofreadingVocabulary(settings.proofreading.vocabulary + raw.trim())
-        val containsWord = normalized.any { normalizeProofreadingVocabularyWord(it) == word }
-        if (containsWord) settings.copy(proofreading = settings.proofreading.copy(vocabulary = normalized)) else settings
     }
 }
 

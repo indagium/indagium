@@ -7,6 +7,7 @@ import com.indagium.capture.StreamCaptureState
 import com.indagium.capture.StreamCutSupport
 import com.indagium.capture.StreamRecord
 import com.indagium.capture.StreamRecordIndex
+import com.indagium.capture.UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.model.LogRecordMetadata
@@ -71,6 +72,20 @@ class StreamSnapshotPlanTest {
     }
 
     @Test
+    fun scriptDltWithMissingOrMixedClockAnchorsCanOnlyBeSavedWhole() {
+        val window = STARTED..STARTED + SECOND
+        val withoutAnchor = index(-2, -1).onScriptDltHostClock(window, firstOutputEpochMs = null)
+        val mixed = index(-1, 0).onScriptDltHostClock(window, firstOutputEpochMs = STARTED)
+        for (unmapped in listOf(withoutAnchor, mixed)) {
+            assertEquals(
+                UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE,
+                refusal(StreamSnapshotChoice(SnapshotRangeChoice.SELECTION), context(unmapped, dlt = true)),
+            )
+            assertNull(plan(StreamSnapshotChoice(SnapshotRangeChoice.ALL), context(unmapped, dlt = true)).records)
+        }
+    }
+
+    @Test
     fun lastMinutesCountBackFromNowWhileLiveAndNameTheRangeByItsMinutes() {
         val index = index(0, 60, 120, 180, 240, 300)
         val now = STARTED + 300 * SECOND
@@ -109,6 +124,24 @@ class StreamSnapshotPlanTest {
         assertEquals(0..4, first.records)
         assertEquals(3..4, plan(choice, context(index, manifest(cursor = STARTED + 2 * SECOND), live = true)).records)
         assertEquals("Nothing to save in this range", refusal(choice, context(index, manifest(cursor = STARTED + 4 * SECOND), live = true)))
+    }
+
+    @Test
+    fun sinceLastSaveMapsLegacyScriptDltTimeCursorsAndStillPrefersBytes() {
+        val choice = StreamSnapshotChoice(SnapshotRangeChoice.SINCE_SAVE)
+        val end = STARTED + 10 * SECOND
+        val firstOutput = STARTED + SECOND
+        for (device in listOf(-100L, 100L)) {
+            val mapped = index(device, device + 1, device + 2).onScriptDltHostClock(STARTED..end, firstOutput)
+            val legacy = manifest(cursor = STARTED + (device + 1) * SECOND, ended = end)
+            assertEquals(2..2, plan(choice, context(mapped, legacy, dlt = true)).records)
+            val host = legacy.copy(saveCursorEpochMs = firstOutput + SECOND)
+            assertEquals(2..2, plan(choice, context(mapped, host, dlt = true)).records)
+            val withBytes = legacy.copy(saveCursorByte = 10L)
+            assertEquals(1..2, plan(choice, context(mapped, withBytes, dlt = true)).records)
+            val invalid = legacy.copy(saveCursorEpochMs = STARTED + 500 * SECOND)
+            assertTrue(refusal(choice, context(mapped, invalid, dlt = true)).contains("last save time"))
+        }
     }
 
     @Test

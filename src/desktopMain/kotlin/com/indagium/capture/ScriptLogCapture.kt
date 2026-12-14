@@ -15,14 +15,13 @@ private const val SCRIPT_DIAGNOSTIC_BYTES = 2_048
 private const val SCRIPT_EXIT_GRACE_MS = 750L
 private const val FREE_SPACE_CHECK_INTERVAL_BYTES = 1_048_576L
 
-/** The most the output callback writes beside the log for one read: one receipt event ([ScriptLogReceiptWriter.record]). */
-private const val MAX_SIDECAR_BYTES_PER_READ = RECEIPT_EVENT_BYTES
-
 /**
  * Copies only stdout to the log file. Stderr is drained separately and used for start/exit diagnostics. The output callback returns how
  * many bytes it wrote beside the log (the receipt timing), which count toward the session storage limit with the log's own.
  */
-internal class ScriptLogCapture : Closeable {
+internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
+    // Complete-file captures also report the first output time, but never write a receipt.
+    private val sidecarReserve = if (writesReceipts) RECEIPT_EVENT_BYTES else 0L
     private val process = AtomicReference<Process?>()
     private val processDescendants = AtomicReference<ProcessDescendants?>()
     private val stopping = AtomicBoolean(false)
@@ -90,7 +89,6 @@ internal class ScriptLogCapture : Closeable {
                 if (count < 0) break
                 // The receipt file the output callback keeps beside the log counts too (at most one event per read), and so do the
                 // capture's other files (a video).
-                val sidecarReserve = if (onOutput != null) MAX_SIDECAR_BYTES_PER_READ else 0L
                 if (limits.sessionLimitBytes > 0 && written + count + sidecarReserve + otherBytes() > limits.sessionLimitBytes) {
                     return "Capture reached the session storage limit."
                 }

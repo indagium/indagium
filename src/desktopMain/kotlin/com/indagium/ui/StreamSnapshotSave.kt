@@ -1,15 +1,13 @@
 package com.indagium.ui
 
 import com.indagium.capture.CaptureExportResult
-import com.indagium.capture.STREAM_RECORDING_IN_USE_MESSAGE
-import com.indagium.capture.STREAM_RECORDING_LEASE_HELD_MESSAGE
 import com.indagium.capture.StreamArchiveRequest
-import com.indagium.capture.StreamCaptureArchiveExporter
+import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureManifestStore
 import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.spanOf
-import com.indagium.capture.streamRecordingLeaseHeld
+import com.indagium.capture.streamRecordingLeaseError
 import com.indagium.capture.useStreamRecording
 import com.indagium.debug.AppLogger
 import com.indagium.model.Annotations
@@ -87,17 +85,12 @@ internal class StreamSnapshotSave(
     fun saveStreamSnapshot(onStatus: (String) -> Unit): CaptureExportResult =
         // From reading the manifest to advancing its cursor and counter, one snapshot of a recording at a time.
         saves.withSnapshotLock(request.recording) {
-            // A stopped recording's files may be saved or discarded by another app process sharing the capture folder: never at once.
-            // A live one is this process's own recording, which nobody else may save or discard while its lease is held.
-            if (request.live) {
-                saveLocked(onStatus)
-            } else {
-                useStreamRecording(request.recording, busy = { refuse(STREAM_RECORDING_IN_USE_MESSAGE) }) { saveLocked(onStatus) }
-            }
+            // Stop can release the recorder's lease while a live snapshot is still reading its files.
+            useStreamRecording(request.recording, onFailure = { refuse(it.message) }) { saveLocked(onStatus) }
         }
 
     private fun saveLocked(onStatus: (String) -> Unit): CaptureExportResult {
-        if (!request.live && streamRecordingLeaseHeld(request.recording)) refuse(STREAM_RECORDING_LEASE_HELD_MESSAGE)
+        if (!request.live) streamRecordingLeaseError(request.recording)?.let { refuse(it) }
         val manifestFile = StreamCaptureManifest.fileFor(request.recording)
         // A live recording's video start is the launch time until the script reports its first frame: take the reported one before planning.
         if (request.live) appState.refreshLiveVideoStart(request.recording)
@@ -105,6 +98,8 @@ internal class StreamSnapshotSave(
             ?: refuse("The recording's manifest could not be read")
         val profile = request.pinnedProfile ?: logFormatProfileFromJson(manifest.profileJson)
             ?: refuse("The recording's log format profile could not be read")
+        // Live All is a cut of complete records only. Only a stopped All copies every byte.
+        if (!request.live && request.choice.range == SnapshotRangeChoice.ALL) saves.exporter.requireLogWithinLimit(request.recording.length())
         onStatus("Reading the recording…")
         val resolved = resolve(manifest, profile)
         val plan = when (val resolution = resolved.resolution) {
@@ -112,17 +107,25 @@ internal class StreamSnapshotSave(
             is StreamSnapshotPlan -> resolution
         }
         val destination = destinationFor(manifest, plan)
-        val markers = streamMarkersFor(request.notes, request.rows, resolved.index, profile, request.recording, cut = plan.records != null)
-        val result = StreamCaptureArchiveExporter().export(
+        val index = resolved.index
+        val scriptDltWindow = scriptDltWindow(manifest, profile, index)
+        val cursorOffset = if (scriptDltWindow != null && plan.records == null) {
+            index.scriptDltClockOffset(scriptDltWindow, manifest.firstLogOutputEpochMs)
+        } else {
+            index.dltClockOffsetMs
+        }
+        val saved = savedThrough(index, plan.records, cursorOffset, rawScriptClock = scriptDltWindow != null && plan.records == null)
+        val markers = streamMarkersFor(request.notes, request.rows, index, profile, request.recording, cut = plan.records != null)
+        val result = saves.exporter.export(
             StreamArchiveRequest(
-                recording = request.recording, manifest = manifest, profile = profile, index = resolved.index, destination = destination,
+                recording = request.recording, manifest = manifest, profile = profile, index = index, destination = destination,
                 notes = request.notes, range = plan.range, records = plan.records, live = request.live,
                 videoLive = request.live && appState.streamVideoMayStillChange(request.recording),
                 includeVideo = request.choice.includeVideo, format = request.choice.format, markers = markers,
             ),
             onStatus = onStatus,
         )
-        advanceManifest(manifestFile, savedThrough(resolved.index, plan.records))
+        advanceManifest(manifestFile, saved, scriptDltWindow, cursorOffset)
         return result
     }
 
@@ -138,7 +141,10 @@ internal class StreamSnapshotSave(
 
     private fun resolve(manifest: StreamCaptureManifest, profile: LogFormatProfile): SnapshotResolved {
         val dlt = profile.engine == LogFormatEngine.DLT
-        val index = streamRecordIndex(request.recording, profile, manifest, request.rows, request.live)
+        val index = streamRecordIndex(
+            request.recording, profile, manifest, request.rows, request.live,
+            useHostClock = request.live || request.choice.range != SnapshotRangeChoice.ALL,
+        )
         val context = StreamSnapshotContext(
             manifest = manifest, index = index, live = request.live, nowEpochMs = System.currentTimeMillis(), playheadVideoMs = request.playheadVideoMs,
             selection = streamSelectedRows(request.rows, request.selected, dlt, firstRecordLine = index.headerLines + 1L), dlt = dlt,
@@ -146,22 +152,36 @@ internal class StreamSnapshotSave(
         return SnapshotResolved(index, resolveStreamSnapshot(request.choice, context))
     }
 
+    private fun scriptDltWindow(manifest: StreamCaptureManifest, profile: LogFormatProfile, index: StreamRecordIndex): LongRange? {
+        // DLT Viewer text and headerless frames use the text index, with timing planned even when receipts are absent.
+        if (manifest.kind != StreamCaptureKind.SCRIPT || profile.engine != LogFormatEngine.DLT || index.timingPlanned) return null
+        return manifest.startedEpochMs..streamRecordingEndEpochMs(request.recording, manifest, request.live)
+    }
+
     /** How far a save reached, which "since last save" continues after: the latest receive time and the end byte of the saved records. */
-    private class SavedThrough(val epochMs: Long, val byte: Long)
+    private class SavedThrough(val epochMs: Long?, val byte: Long)
 
     /** Null without records. */
-    private fun savedThrough(index: StreamRecordIndex, records: IntRange?): SavedThrough? {
+    private fun savedThrough(index: StreamRecordIndex, records: IntRange?, offset: Long?, rawScriptClock: Boolean): SavedThrough? {
         val saved = records ?: 0 until index.size
-        return if (saved.isEmpty()) null else SavedThrough(index.spanOf(saved).endEpochMs, index.record(saved.last).byteEnd)
+        if (saved.isEmpty()) return null
+        // A whole archive keeps its storage-clock coverage. Only the snapshot cursor needs the host time.
+        val epoch = if (rawScriptClock) offset?.let { index.spanOf(saved).endEpochMs + it } else index.spanOf(saved).endEpochMs
+        return SavedThrough(epoch, index.record(saved.last).byteEnd)
     }
 
     /** A save that worked is not failed by its bookkeeping: a manifest that cannot be updated only costs the next snapshot its cursor. */
-    private fun advanceManifest(manifestFile: File, saved: SavedThrough?) {
+    private fun advanceManifest(manifestFile: File, saved: SavedThrough?, scriptDltWindow: LongRange?, scriptDltOffset: Long?) {
         try {
             StreamCaptureManifestStore.update(manifestFile) { current ->
+                val priorTime = if (scriptDltWindow == null) {
+                    current.saveCursorEpochMs
+                } else {
+                    scriptDltHostCursor(current.saveCursorEpochMs, scriptDltWindow, scriptDltOffset)
+                }
                 current.copy(
                     exportCounter = current.exportCounter + 1,
-                    saveCursorEpochMs = listOfNotNull(current.saveCursorEpochMs, saved?.epochMs).maxOrNull(),
+                    saveCursorEpochMs = listOfNotNull(priorTime, saved?.epochMs).maxOrNull(),
                     saveCursorByte = listOfNotNull(current.saveCursorByte, saved?.byte).maxOrNull(),
                 )
             }
@@ -169,4 +189,10 @@ internal class StreamSnapshotSave(
             AppLogger.warn("capture", "Could not update the capture manifest after saving", failure)
         }
     }
+}
+
+/** Earlier whole exports could leave a device-clock cursor outside the capture window. */
+internal fun scriptDltHostCursor(cursor: Long?, window: LongRange, offset: Long?): Long? {
+    if (cursor == null || cursor in window) return cursor
+    return offset?.let { runCatching { Math.addExact(cursor, it) }.getOrNull()?.takeIf { time -> time in window } }
 }

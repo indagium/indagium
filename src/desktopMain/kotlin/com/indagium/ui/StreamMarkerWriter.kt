@@ -28,7 +28,7 @@ internal data class StreamMarkerContext(
 internal class StreamMarkerWriter(
     private val target: MarkerNotesTarget,
     private val rowsNow: () -> List<LogEntry>,
-    private val rowTime: () -> (LogEntry) -> Long?,
+    private val rowTime: (Int) -> (Int, LogEntry) -> Long?,
     private val captureEnded: () -> Long?,
     private val status: MarkerStatusSink = MarkerStatusSink { },
     private val undo: MarkerUndoSink? = null,
@@ -101,8 +101,9 @@ internal class StreamMarkerWriter(
 
     /** The rows received from [start] to [end] (both inclusive) on the host clock. */
     private fun windowRows(start: Long, end: Long): List<LogEntry> {
-        val time = rowTime()
-        return rowsNow().filter { row -> time(row)?.let { it in start..end } == true }
+        val rows = rowsNow()
+        val time = rowTime(rows.size)
+        return rows.filterIndexed { position, row -> time(position, row)?.let { it in start..end } == true }
     }
 
     /** The smallest range of row ids that holds [rows]; null for none. */

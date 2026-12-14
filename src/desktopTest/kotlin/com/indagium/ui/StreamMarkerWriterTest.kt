@@ -78,7 +78,7 @@ class StreamMarkerWriterTest {
         now: Long = PRESS_MS,
         ended: () -> Long? = { null },
     ) = StreamMarkerWriter(
-        target = target, rowsNow = { rows }, rowTime = { ::timeOfRow }, captureEnded = ended, status = sink, undo = sink, clock = { now },
+        target = target, rowsNow = { rows }, rowTime = { { _, row -> timeOfRow(row) } }, captureEnded = ended, status = sink, undo = sink, clock = { now },
     )
 
     private fun noteHeader(target: Target, noteId: String): CaptureMarker =
@@ -138,7 +138,7 @@ class StreamMarkerWriterTest {
         val shown = rows(10).toMutableList()
         val waitedFor = mutableListOf<Long>()
         val writer = StreamMarkerWriter(
-            target = target, rowsNow = { shown.toList() }, rowTime = { ::timeOfRow }, captureEnded = { null }, clock = { PRESS_MS },
+            target = target, rowsNow = { shown.toList() }, rowTime = { { _, row -> timeOfRow(row) } }, captureEnded = { null }, clock = { PRESS_MS },
             // Row 11 was received inside the window and is shown only now; row 12 came after it.
             awaitRows = { through -> waitedFor += through; shown += rows(12).drop(10) },
         )
@@ -227,8 +227,8 @@ class StreamMarkerWriterTest {
             1, "12:00:10.250", LogLevel.I, "CTX1", "frame", dltEcuId = "ECU1", dltTimestamp = STORAGE_SECONDS, dltTimestampSource = "storage",
         )
 
-        assertEquals(STORAGE_SECONDS * 1_000L + 250L, streamRowEpochMs(dlt, null, PRESS_MS)(row))
-        assertNull(streamRowEpochMs(dlt, null, PRESS_MS)(LogEntry(2, "", LogLevel.I, "", "skipped bytes")), "a raw row has no time")
+        assertEquals(STORAGE_SECONDS * 1_000L + 250L, streamRowEpochMs(dlt, null, PRESS_MS)(0, row))
+        assertNull(streamRowEpochMs(dlt, null, PRESS_MS)(0, LogEntry(2, "", LogLevel.I, "", "skipped bytes")), "a raw row has no time")
     }
 
     @Test
@@ -247,10 +247,28 @@ class StreamMarkerWriterTest {
 
             val time = streamRowEpochMs(plain, timing, PRESS_MS)
 
-            assertEquals(STARTED_MS + 100L, time(row(1L)), "lines up to the first receipt share its time")
-            assertEquals(STARTED_MS + 900L, time(row(3L)))
-            assertNull(time(row(null)), "a row with neither a source line nor a parsed time has none")
-            assertNull(time(row(6L)), "a line after the last receipt has not been received yet")
+            assertEquals(STARTED_MS + 100L, time(0, row(1L)), "lines up to the first receipt share its time")
+            assertEquals(STARTED_MS + 900L, time(0, row(3L)))
+            assertNull(time(0, row(null)), "a row with neither a source line nor a parsed time has none")
+            assertNull(time(0, row(6L)), "a line after the last receipt has not been received yet")
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun logcatMarkersUsePhysicalLineReceiptsEvenWhenDeviceTimesDisagree() {
+        val logcat = BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.LOGCAT }
+        val directory = createTempDirectory("stream-logcat-marker").toFile()
+        try {
+            val file = File(directory, "capture.log").apply { writeText("----- main\r\nfirst\n\n----- system\rsecond\n") }
+            val receipts = ScriptLogReceiptTiming.fileFor(file).apply {
+                writeBytes(streamLineTimingBytes(1L to STARTED_MS, 2L to STARTED_MS + 100L, 5L to PRESS_MS))
+            }
+            val time = streamRowEpochMs(logcat, ScriptLogReceiptTiming.read(receipts), PRESS_MS, file, 2)
+            val row = LogEntry(17, "02:00:00.000", LogLevel.I, "Tag", "first")
+            assertEquals(STARTED_MS + 100L, time(0, row))
+            assertEquals(PRESS_MS, time(1, row.copy(id = 18, ts = "", msg = "second")))
         } finally {
             directory.deleteRecursively()
         }
@@ -264,10 +282,10 @@ class StreamMarkerWriterTest {
         val ts = "%02d:%02d:%02d.%03d".format(press.hour, press.minute, press.second, press.nano / 1_000_000)
         val row = LogEntry(1, ts, LogLevel.I, "Tag", "logcat row")
 
-        val time = streamRowEpochMs(logcat, null, PRESS_MS)(row)
+        val time = streamRowEpochMs(logcat, null, PRESS_MS)(0, row)
 
         assertEquals(PRESS_MS, time)
-        assertNotNull(streamRowEpochMs(logcat, null, PRESS_MS)(row.copy(ts = "00:00:00.000")))
-        assertNull(streamRowEpochMs(logcat, null, PRESS_MS)(row.copy(ts = "")), "a brief row has no time of day")
+        assertNotNull(streamRowEpochMs(logcat, null, PRESS_MS)(0, row.copy(ts = "00:00:00.000")))
+        assertNull(streamRowEpochMs(logcat, null, PRESS_MS)(0, row.copy(ts = "")), "a brief row has no time of day")
     }
 }

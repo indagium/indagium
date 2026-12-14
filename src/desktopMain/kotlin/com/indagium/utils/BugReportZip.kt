@@ -210,73 +210,54 @@ private fun scanZip(zipFile: File, budget: ScanBudget, logs: MutableList<ZipLogC
 private fun scanSevenZ(archiveFile: File, budget: ScanBudget, logs: MutableList<ZipLogCandidate>, videos: MutableList<ZipLogCandidate>) {
     runCatching {
         sevenZFile(archiveFile).use { sevenZ ->
-            val entries = sevenZ.entries.toList()
-            val reads = SevenZReadPlan(entries.filterNot { it.isDirectory }.take(budget.remaining).map { it.name to it.size })
-            for (entry in entries) {
+            val reads = SevenZReadPlan()
+            for (entry in sevenZ.entries) {
                 checkParserCancellation()
                 if (budget.remaining <= 0) break
                 if (entry.isDirectory) continue
                 budget.remaining--
-                val read = reads.next()
+                var stream: CountingInputStream? = null
+                var optional = false
                 if (isNestedTarContainer(entry.name)) {
-                    scanNestedTar(entry.name, sevenZ.getInputStream(entry), budget, logs, videos)
+                    stream = CountingInputStream(sevenZ.getInputStream(entry))
+                    scanNestedTar(entry.name, stream, budget, logs, videos)
                 } else {
-                    // Fresh per-entry stream: close it here (see classifyEntry's doc).
-                    classifyEntry(entry.name, entry.size, logs, videos, allowUnfamiliarText = read.unfamiliarAllowed) { fallback ->
-                        read.opened()
-                        sevenZ.getInputStream(entry).use { sniffLogContentKind(it, entry.name.substringAfterLast('/'), requireReadableText = fallback) }
+                    classifyEntry(entry.name, entry.size, logs, videos, allowUnfamiliarText = reads.unfamiliarAllowed) { fallback ->
+                        optional = fallback
+                        CountingInputStream(sevenZ.getInputStream(entry)).use {
+                            stream = it
+                            sniffLogContentKind(it, entry.name.substringAfterLast('/'), requireReadableText = fallback)
+                        }
                     }
                 }
+                reads.record(entry.size, stream?.count ?: 0L, optional)
             }
         }
     }.onFailure(::rethrowArchiveCancellation)
 }
 
-/** How much uncompressed data an unfamiliar-name sniff may cost in a 7z, all such sniffs together, beyond what the scan reads anyway. */
+/** Uncompressed bytes that may be skipped to reach unfamiliar-name probes across the entire archive. */
 internal const val SEVEN_Z_UNFAMILIAR_SNIFF_SKIP_BYTES = 64L shl 20
 
 /**
- * Which unfamiliar-name entries a 7z scan may sniff without decompressing much more than it must. A solid 7z decompresses
- * every entry before the one it opens, and commons-compress says nothing about block boundaries, so the plan treats the
- * archive as one solid stream in entry order ([entries] are name and uncompressed size, directories left out):
- * - an entry before the last NAMED entry (or nested .tar) is free: reaching that one decompresses it anyway;
- * - after it, sniffing costs the bytes from where the decoder stands to the entry, and all those sniffs together may cost
- *   at most [skipBudgetBytes]; past that the entry is judged by its name, as a scan without unfamiliar text does.
- * Call [next] once per entry in order, and [Read.opened] when the entry is actually read.
+ * Commons Compress can seek between solid blocks but doesn't expose their boundaries. A later named log may be in
+ * another block, so charge every optional probe for the worst-case skip from the last actual read. Required reads
+ * move the decoder without spending the optional budget. Even a nested tar may leave an unread tail.
  */
-internal class SevenZReadPlan(
-    private val entries: List<Pair<String, Long>>,
-    private val skipBudgetBytes: Long = SEVEN_Z_UNFAMILIAR_SNIFF_SKIP_BYTES,
-) {
-    private val lastRequiredIndex = entries.indexOfLast { (name, _) -> isNestedTarContainer(name) || entrySniff(name) == EntrySniff.NAMED }
-    private var index = -1
-    private var start = 0L
-    private var decoderAt = 0L
-    private var spent = 0L
+internal class SevenZReadPlan(private var remaining: Long = SEVEN_Z_UNFAMILIAR_SNIFF_SKIP_BYTES) {
+    private var pending = 0L
 
-    inner class Read internal constructor(private val entryStart: Long, private val size: Long, val unfamiliarAllowed: Boolean) {
-        /** The entry is being read: the decoder moves to just past the bytes a sniff takes from it. */
-        fun opened() {
-            decoderAt = maxOf(decoderAt, entryStart + minOf(size, CONTENT_SNIFF_BYTES.toLong()))
-        }
-    }
+    val unfamiliarAllowed: Boolean get() = pending <= remaining
 
-    fun next(): Read {
-        index++
-        val (name, size) = entries.getOrNull(index) ?: return Read(start, 0L, unfamiliarAllowed = false)
-        val entryStart = start
-        start += size.coerceAtLeast(0L)
-        val allowed = when {
-            index < lastRequiredIndex -> true
-            // A video is listed by its name and never read; anything else that is not UNFAMILIAR needs no allowance.
-            isVideoEntryName(name.substringAfterLast('/')) || isNestedTarContainer(name) || entrySniff(name) != EntrySniff.UNFAMILIAR -> true
-            else -> {
-                val cost = (entryStart - decoderAt).coerceAtLeast(0L)
-                (spent + cost <= skipBudgetBytes).also { if (it) spent += cost }
-            }
+    /** Called in archive order for every file, including skipped entries and failed reads. */
+    fun record(size: Long, bytesRead: Long, optional: Boolean) {
+        if (optional) remaining -= pending
+        if (bytesRead > 0L) {
+            pending = size.coerceAtLeast(bytesRead) - bytesRead
+        } else {
+            // Saturate instead of wrapping a large sum back into the budget.
+            pending += size.coerceIn(0L, Long.MAX_VALUE - pending)
         }
-        if (isNestedTarContainer(name)) decoderAt = maxOf(decoderAt, entryStart + size.coerceAtLeast(0L))
-        return Read(entryStart, size.coerceAtLeast(0L), allowed)
     }
 }
 
@@ -377,7 +358,7 @@ private fun sevenZFile(file: File): SevenZFile = SevenZFile.builder().setFile(fi
 private fun openCommonsZip(file: File): ZipFile = ZipFile.builder().setFile(file).get()
 
 /** What [candidateKindFromContent] reads of an entry, decided by its name alone. */
-internal enum class EntrySniff {
+private enum class EntrySniff {
     /** A name that is never a log candidate (an image, a library, a nested archive…): never read. */
     NONE,
 
@@ -416,9 +397,6 @@ private class EntryNameRules(entryPath: String) {
         }
     }
 }
-
-/** What a scan reads of [entryPath] (see [EntrySniff]); a scan that allows no unfamiliar text never reads an UNFAMILIAR one. */
-internal fun entrySniff(entryPath: String): EntrySniff = EntryNameRules(entryPath).sniff
 
 /**
  * Shared name and content rules for archive and folder scanning. Archive scans also look for

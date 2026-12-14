@@ -16,7 +16,8 @@ private val GROUP_WRAPPER = """
     file=${'$'}1; shift
     mkfifo -m 600 "${'$'}file.status" || exit 1
     set -m
-    "${'$'}@" &
+    # The FIFO open delays exec until the wrapper has finished creating the child's process group.
+    ( exec 4>"${'$'}file.status"; exec "${'$'}@" ) &
     echo ${'$'}! > "${'$'}file"
     set +m
     IFS= read -r status < "${'$'}file.status" && exit "${'$'}status"
@@ -26,6 +27,15 @@ private val GROUP_WRAPPER = """
 // A Bash builtin sends each group signal from inside the group. Its PID anchors the group until the final signal.
 private val GROUP_ANCHOR = """
     file=${'$'}1; owner=${'$'}2; shift 2
+    owner_info() {
+        TZ=UTC LC_ALL=C ps -p "${'$'}owner" -o stat= -o lstart= 2>/dev/null
+    }
+    owner_is_alive() {
+        local state started
+        kill -0 "${'$'}owner" 2>/dev/null || return 1
+        read -r state started <<< "${'$'}(owner_info)"
+        [[ "${'$'}state" != Z* && ( -z "${'$'}owner_started" || -z "${'$'}started" || "${'$'}started" == "${'$'}owner_started" ) ]]
+    }
     has_live_members() {
         ps -ax -o pid= -o pgid= -o stat= > "${'$'}file.members" || return 0
         while read -r pid pgid state; do
@@ -47,21 +57,28 @@ private val GROUP_ANCHOR = """
         kill -KILL -- "-${'$'}${'$'}"
     }
     trap stop_group TERM
-    exec 4>"${'$'}file.status"
+    read -r _ owner_started <<< "${'$'}(owner_info)"
+    owner_is_alive || stop_group
     exec 3<&0
     "${'$'}@" <&3 3<&- 4>&- &
     child=${'$'}!
     printf '%s\n' "${'$'}child" > "${'$'}file.child"
     exec 3<&-
+    # Keep the check in the leader so Stop and owner death use the same cleanup and no watcher outlives the group.
+    while [[ ${'$'}'\n'${'$'}(jobs -p)${'$'}'\n' == *${'$'}'\n'"${'$'}child"${'$'}'\n'* ]]; do
+        owner_is_alive || stop_group
+        sleep 0.25 &
+        wait ${'$'}!
+    done
     wait "${'$'}child"
     status=${'$'}?
     exec </dev/null >/dev/null 2>&1
     printf '%s\n' "${'$'}status" >&4
     exec 4>&-
 
-    # Also clean up if the app exits without reaching Stop.
-    while kill -0 "${'$'}owner" 2>/dev/null; do
-        sleep 5 &
+    # The script can leave writers behind after the wrapper returned its exit code.
+    while owner_is_alive; do
+        sleep 1 &
         wait ${'$'}!
     done
     stop_group
