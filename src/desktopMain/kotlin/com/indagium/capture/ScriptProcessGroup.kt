@@ -91,6 +91,8 @@ private val GROUP_ANCHOR = """
  */
 internal class ScriptProcessGroup private constructor(private val groupFile: File) {
     @Volatile private var leader: ProcessHandle? = null
+
+    @Volatile private var scriptPid: Long? = null
     private val terminationStarted = AtomicBoolean()
 
     // Remembered, since [close] deletes the file that says it.
@@ -124,7 +126,9 @@ internal class ScriptProcessGroup private constructor(private val groupFile: Fil
     fun scriptHasExited(): Boolean {
         id()
         val anchor = leader?.takeIf { it.isAlive } ?: return false
-        val pid = runCatching { sidecar("child").readText().trim().toLongOrNull() }.getOrNull() ?: return false
+        // The anchor starts one script. Live screen checks can reuse its PID without reading the sidecar on every gesture.
+        val pid = scriptPid ?: runCatching { sidecar("child").readText().trim().toLongOrNull() }.getOrNull()?.also { scriptPid = it }
+            ?: return false
         val script = ProcessHandle.of(pid).orElse(null)
         return script == null || !script.isAlive || script.parent().orElse(null) != anchor
     }

@@ -91,10 +91,9 @@ internal class ScriptVideoCapture private constructor(
     // Writers of the video the script left behind that were never seen as its descendants (see [writersOfFile]); found at Stop.
     @Volatile private var strays: List<ProcessHandle> = emptyList()
 
-    private fun captureDescendants(): List<ProcessHandle> {
+    private fun captureDescendants(scriptExited: Boolean = !process.isAlive): List<ProcessHandle> {
         // A short script can exit before the background group watcher has identified the anchor.
         group?.id()
-        val scriptExited = !process.isAlive
         return descendants.handles().filter { it.isAlive && group?.isControlProcess(it, scriptExited) != true }
     }
 
@@ -266,7 +265,10 @@ internal class ScriptVideoCapture private constructor(
      */
     fun writingNow(): Boolean {
         if (windowsJob) return process.isAlive && (!windowsScriptExited || grewRecently())
-        return process.isAlive || strays.any { it.isAlive } || (captureDescendants().isNotEmpty() && grewRecently())
+        // The Unix wrapper can still be waiting to relay the script's exit. Neither it nor the anchor's polling
+        // helpers are writers, even if the last frame was written just before the script exited.
+        if (process.isAlive && group?.scriptHasExited() != true) return true
+        return strays.any { it.isAlive } || (captureDescendants(scriptExited = true).isNotEmpty() && grewRecently())
     }
 
     /**
