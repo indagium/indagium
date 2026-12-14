@@ -5,14 +5,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.FakeAudioLines
 import com.indagium.capture.LiveRecordingPreview
 import com.indagium.capture.LiveRecordingPreviewState
+import com.indagium.capture.ScriptControlAction
+import com.indagium.capture.ScriptControlCapabilities
 import com.indagium.capture.StreamingMkvWriter
 import com.indagium.capture.SyntheticH264Fixture
 import com.indagium.capture.SyntheticOpusFixture
@@ -118,6 +122,30 @@ class StreamLiveVideoCardTest {
             rule.onNodeWithTag("stream-live-video-problem").assertDoesNotExist()
             rule.onNodeWithTag("stream-control-picture").assertExists()
         } finally {
+            recording.end()
+        }
+    }
+
+    @Test
+    fun anEndedDecoderLeavesTheLastFrameVisibleWithoutTouchControls() {
+        val recording = LiveAudioRecording()
+        val preview = LiveRecordingPreview(recording.file, "card-test")
+        val video = LiveStreamVideo(recording.file, CaptureVideoContainer.MKV)
+        val control = StreamControlState("control", ScriptControlCapabilities(1280, 720, emptyList(), setOf(ScriptControlAction.TAP)))
+        var taps = 0
+        val actions = StreamControlActions(tap = { _, _ -> taps++; true })
+        try {
+            rule.setContent { StreamLiveVideoCard(video, control, actions) { leaseOf(preview) } }
+            rule.waitUntil(JOIN_MS) { preview.state.value == LiveRecordingPreviewState.Live }
+            rule.onNodeWithTag("stream-control-picture").performTouchInput { click() }
+            assertEquals(1, taps)
+            preview.finish()
+            rule.waitUntil(JOIN_MS) { preview.state.value == LiveRecordingPreviewState.Ended }
+            rule.onNodeWithTag("stream-live-video-status").assertTextEquals("Preview ended")
+            rule.onNodeWithTag("stream-control-picture").performTouchInput { click() }
+            assertEquals(1, taps)
+        } finally {
+            preview.close()
             recording.end()
         }
     }

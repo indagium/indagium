@@ -190,12 +190,18 @@ internal enum class SystemPanel(val toolValue: String, val command: String) {
 /** What the rotation settings were before the lane first rotated the device: null means the setting did not exist. */
 private data class RotationRestore(val accelerometer: Int?, val user: Int?)
 
-/** A screenshot as the agent sees it, plus the full-resolution PNG kept for evidence. */
+private val JPEG_HEADER = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte())
+
+/** A screenshot as the agent sees it, plus the original full-resolution PNG or JPEG kept for evidence. */
 internal class SessionScreenshot(
-    val png: ByteArray,
+    val evidenceBytes: ByteArray,
     val image: BoundedDeviceScreenImage,
     val space: DeviceScreenCoordinateSpace,
-)
+) {
+    // The agent image is always JPEG. Only the original bytes determine the evidence file's format.
+    val evidenceExtension: String
+        get() = if (JPEG_HEADER.indices.all { evidenceBytes.getOrNull(it) == JPEG_HEADER[it] }) "jpg" else "png"
+}
 
 internal data class GestureResult(val imageCoordinates: List<Int>, val deviceCoordinates: List<Int>)
 

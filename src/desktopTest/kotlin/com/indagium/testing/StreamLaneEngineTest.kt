@@ -1,5 +1,6 @@
 package com.indagium.testing
 
+import com.indagium.debug.encodeBoundedDeviceScreen
 import com.indagium.dltStorageHeader
 import com.indagium.dltTestFrame
 import com.indagium.testing.device.DltLaneLogSource
@@ -32,6 +33,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -124,6 +126,23 @@ class StreamLaneEngineTest {
         val result = run.caseResult("Route").steps.single()
         assertEquals(StepStatus.PASS, result.status, result.observation)
         assertTrue(result.checks.single().detail.contains("route ready"), result.checks.single().detail)
+    }
+
+    @Test
+    fun jpegEvidenceKeepsItsFormatAndOriginalBytesAtBothEndsOfTheStep() {
+        val suite = suiteOf(caseOf("Evidence", step("Tap the button")))
+        val opener = StreamOpener()
+        val jpeg = encodeBoundedDeviceScreen(fixturePng(400, 200)).bytes
+        val tap = toolTurn("tap", """{"x":10,"y":20}""", before = { opener.devices.single().screenshotBytes = jpeg })
+        val h = RunHarness(libraryOf(suite), TurnProvider(listOf(tap, finishTurn("PASS"))), openDevice = opener).also { harness = it }
+        val run = run(h, streamLane(scriptTarget), suite = suite)
+        assertEquals(RunStatus.PASSED, run.status, run.lanes.single().error)
+        val result = run.caseResult("Evidence").steps.single()
+        for (path in listOf(result.startScreenshotPath, result.screenshotPath)) {
+            val file = File(h.store.runDir(run.id), assertNotNull(path))
+            assertEquals("jpg", file.extension)
+            assertContentEquals(jpeg, file.readBytes())
+        }
     }
 
     @Test

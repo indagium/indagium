@@ -1,15 +1,24 @@
 package com.indagium.ui
 
 import com.indagium.capture.LiveRecordingPreview
+import com.indagium.capture.LiveRecordingPreviewState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** How long the AI keeps a tab's live picture running after its last read of the screen. */
 internal const val AI_LIVE_PREVIEW_HOLD_MS = 30_000L
+
+/** A stopped decoder keeps its last picture for display only, even if the recording script is still running. */
+internal fun LiveRecordingPreviewState?.screenProblem(): String? = when (this) {
+    is LiveRecordingPreviewState.Failed -> "The live video cannot be decoded: $message"
+    LiveRecordingPreviewState.Ended -> "The video preview has ended. Its last frame no longer shows the current screen."
+    else -> null
+}
 
 /** One holder's share of a tab's [LiveRecordingPreview]. [release] is idempotent; the last release of a preview stops its decoder. */
 internal class LivePreviewLease(val preview: LiveRecordingPreview, private val onRelease: () -> Unit) {
@@ -89,6 +98,13 @@ internal class StreamLivePreviews(
 
     /** The preview other holders currently share for [tabId], without taking a share; null when nobody holds one. */
     fun current(tabId: String): LiveRecordingPreview? = synchronized(lock) { entries[tabId]?.preview }
+
+    /** Check the decoder that supplied the picture too. Its lease may expire while a gesture waits in the control queue. */
+    fun screenProblem(tabId: String, source: StateFlow<LiveRecordingPreviewState>? = null): String? {
+        val active = current(tabId)?.state
+        if (source != null && source !== active) return "The preview changed. Read the current screen before trying again."
+        return active?.value.screenProblem()
+    }
 
     /** The recording of [tabId] has ended: whatever is left of the file is read and the picture keeps its last frame. */
     fun finish(tabId: String) {

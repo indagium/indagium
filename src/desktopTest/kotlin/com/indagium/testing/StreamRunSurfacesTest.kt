@@ -3,7 +3,9 @@ package com.indagium.testing
 import com.indagium.capture.CaptureDevice
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
+import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.ScriptControlConfiguration
+import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.edition.EditionLimits
 import com.indagium.model.AppSettings
 import com.indagium.testing.device.LaneCapability
@@ -31,6 +33,7 @@ import com.indagium.testing.run.StreamTargetCatalog
 import com.indagium.testing.run.controlScriptFingerprintKey
 import com.indagium.testing.run.streamLaneSystemPrompt
 import com.indagium.testing.run.streamScriptFingerprints
+import com.indagium.testing.run.streamTargetCatalog
 import com.indagium.testing.run.validateRun
 import com.indagium.ui.LaneChoice
 import com.indagium.ui.RunDialogModel
@@ -58,7 +61,7 @@ class StreamRunSurfacesTest {
             ScriptTargetEntry("script-1", "Bench rig", "plain", "Plain text", completeFile = false),
             ScriptTargetEntry("script-2", "Dump rig", "dlt", "DLT", completeFile = true),
         ),
-        videos = listOf(NamedConfiguration("video-1", "Bench camera")),
+        videos = listOf(NamedConfiguration("video-1", "Bench camera", CaptureVideoContainer.MKV)),
         controls = listOf(NamedConfiguration("control-1", "Bench control")),
     )
     private val agent = LaneChoice("p1", "My Claude")
@@ -235,6 +238,27 @@ class StreamRunSurfacesTest {
         )
         assertTrue(warnings.any { it.startsWith("Lane 1: the log of 'Dump rig' is a complete file") }, warnings.toString())
         assertTrue(STREAM_LANES_ONE_AT_A_TIME_WARNING in warnings, warnings.toString())
+    }
+
+    @Test
+    fun onlyAnMkvRecordingGivesALaneWithoutControlALiveScreen() {
+        val settings = AppSettings(
+            scriptVideoConfigurations = listOf(
+                ScriptVideoConfiguration("archive", container = CaptureVideoContainer.MP4),
+                ScriptVideoConfiguration("preview", container = CaptureVideoContainer.MKV),
+            ),
+        )
+        val targets = streamTargetCatalog(settings) { null }
+        val suite = suiteOf(caseOf("Case", step("Look")))
+        val lanes = listOf("archive", "preview").map { lane(targets.dltTarget("10.0.0.5:3490", it, null)) }
+        val config = RunConfig(suite.id, null, lanes)
+        val result = validateRun(config, libraryOf(suite), EditionLimits.UNLIMITED, emptyList(), targets) { "key" }
+        assertTrue(result.errors.isEmpty(), result.errors.toString())
+        val warnings = result.warnings
+        assertTrue(warnings.any { it.startsWith("Lane 1 has no control script") && "can only read the log" in it })
+        assertTrue(warnings.any { it.startsWith("Lane 1 has no screen") })
+        assertTrue(warnings.any { it.startsWith("Lane 2 has no control script") && "can read the screen" in it })
+        assertFalse(warnings.any { it.startsWith("Lane 2 has no screen") })
     }
 
     @Test

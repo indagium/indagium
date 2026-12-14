@@ -1661,6 +1661,8 @@ configuration you added.
   `INDAGIUM_VIDEO_START_TIME_FILE`. Without it, Indagium uses the moment the script was launched. While the capture runs, the
   Video tile shows a live picture of an **MKV** recording, usually less than a second behind it; for that, flush the file often (with FFmpeg:
   `-flush_packets 1 -cluster_time_limit 200`). On Stop the tile switches to the normal player. An MP4 recording has no live picture.
+  If the preview stops while recording continues, the last frame stays visible. You and the AI can no longer tap or swipe on it.
+  The AI can still use screenshots if your control script provides them.
 
 The recordings are kept in the **Capture folder** (Settings → Storage & files), in `dlt` and `scripts` folders, together with a small
 `.capture.json` file that describes the recording and, for text output, a `.line-timing` file with the arrival time of each line. The

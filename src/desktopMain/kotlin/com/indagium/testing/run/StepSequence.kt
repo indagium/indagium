@@ -5,6 +5,7 @@ import com.indagium.model.AiUsageStats
 import com.indagium.testing.device.DeviceInputAction
 import com.indagium.testing.device.LaneCapability
 import com.indagium.testing.device.LaneDevice
+import com.indagium.testing.device.SessionScreenshot
 import com.indagium.testing.device.has
 import com.indagium.testing.model.CaseAttemptRecord
 import com.indagium.testing.model.CheckResult
@@ -90,7 +91,6 @@ private const val NANOS_PER_MILLI = 1_000_000L
 private const val PLAYBACK_SAMPLE_COUNT = 3
 private const val PLAYBACK_SAMPLE_INTERVAL_MS = 500L
 private val PLAYBACK_RELEVANCE = Regex("\\b(play(?:back|ing|ed)?|pause(?:d)?|video|stream(?:ing)?|media)\\b", RegexOption.IGNORE_CASE)
-private const val SCREENSHOT_EXTENSION = "png"
 private const val DRIVER_STEP_MESSAGE =
     "The app is performing this step itself (a manual, script or replay step); wait for the next step before using device or script tools."
 private const val HANDOFF_MESSAGE =
@@ -996,9 +996,9 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
             }
         }
         val captured = try {
-            val current = env.session.screenshot()
+            val current = env.session.evidenceScreenshot()
             val capturedAtMs = env.wallClock()
-            val path = if (env.evidence.screenshots) saveScreenshot(current.png, "start", capturedFor.first, capturedFor.second) else null
+            val path = if (env.evidence.screenshots) saveScreenshot(current, "start", capturedFor.first, capturedFor.second) else null
             val structure = captureUiStructure(spec.steps[capturedFor.first], path)
             Shot(path, current.image.bytes.takeIf { env.judge != null }, capturedAtMs, structure)
         } catch (cancelled: CancellationException) {
@@ -1955,8 +1955,8 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
         val keep = env.evidence.screenshots
         if (!keep && env.judge == null) return Shot(null, null, env.wallClock())
         return try {
-            val shot = env.session.screenshot()
-            val path = if (keep) saveScreenshot(shot.png, suffix) else null
+            val shot = env.session.evidenceScreenshot()
+            val path = if (keep) saveScreenshot(shot, suffix) else null
             val capturedAtMs = env.wallClock()
             val structure = captureUiStructure(spec.steps[index], path)
             Shot(path, shot.image.bytes.takeIf { env.judge != null }, capturedAtMs, structure).also { lastAttemptShot = it }
@@ -1978,11 +1978,12 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
         return structure
     }
 
-    private fun saveScreenshot(png: ByteArray, suffix: String? = null, stepIndex: Int = index, attemptNumber: Int = attempt): String {
+    private fun saveScreenshot(shot: SessionScreenshot, suffix: String? = null, stepIndex: Int = index, attemptNumber: Int = attempt): String {
         val tagged = suffix?.let { "-$it" }.orEmpty()
-        val file = File(File(env.laneDir, SCREENS_DIR), "${spec.evidencePrefix}-s${stepIndex + 1}-a$attemptNumber$tagged.$SCREENSHOT_EXTENSION")
+        val name = "${spec.evidencePrefix}-s${stepIndex + 1}-a$attemptNumber$tagged.${shot.evidenceExtension}"
+        val file = File(File(env.laneDir, SCREENS_DIR), name)
         file.parentFile?.mkdirs()
-        file.writeBytes(png)
+        file.writeBytes(shot.evidenceBytes)
         return file.relativeTo(env.runDir).invariantSeparatorsPath
     }
 

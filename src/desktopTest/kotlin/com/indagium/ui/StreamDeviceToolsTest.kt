@@ -5,11 +5,13 @@ package com.indagium.ui
 import com.indagium.ai.StreamControlGuidance
 import com.indagium.ai.streamCapturePromptGuidance
 import com.indagium.capture.CaptureScript
+import com.indagium.capture.LiveRecordingPreviewState
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.StreamingMkvWriter
 import com.indagium.capture.SyntheticH264Fixture
+import com.indagium.capture.feedRecording
 import com.indagium.model.AnnBlock
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -18,8 +20,10 @@ import org.junit.rules.TemporaryFolder
 import java.awt.image.BufferedImage
 import java.io.File
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
-import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -254,20 +258,8 @@ class StreamDeviceToolsTest {
             val live = requireNotNull(state.liveStreamVideo(tabId))
             val writer = StreamingMkvWriter(live.file, clusterTimeLimitMs = 100, clusterSizeLimitBytes = 2_048)
                 .also { it.start(fixture.width, fixture.height, fixture.extradata) }
-            val feeder = thread(isDaemon = true, name = "device-tools-test-feeder") {
-                runCatching {
-                    var index = 0
-                    while (index < fixture.samples.size) {
-                        repeat(4) {
-                            if (index < fixture.samples.size) {
-                                val sample = fixture.samples[index++]
-                                writer.writeVideoPacket(sample.ptsUs, sample.keyFrame, sample.data)
-                            }
-                        }
-                        Thread.sleep(160)
-                    }
-                }
-            }
+            val failed = AtomicBoolean()
+            val feeder = feedRecording(writer, fixture, null, 0, fixture.samples.size, failed)
             try {
                 // The tile holds a share of the picture; the AI's read joins it instead of starting a second decoder.
                 val tile = requireNotNull(state.acquireLivePreview(tabId))
@@ -289,9 +281,103 @@ class StreamDeviceToolsTest {
                 feeder.join(WAIT_MS)
                 writer.close()
             }
+            assertFalse(failed.get())
+            val preview = requireNotNull(state.streamLivePreviews.current(tabId))
+            preview.finish()
+            waitFor("the decoder to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            assertNotNull(preview.frame.value)
+            assertTrue(live.stillRecording)
+            assertNull(state.streamDeviceTools.controlStatus(tabId)["screenSource"])
+            assertNotNull(state.streamDeviceTools.screen(tabId)["error"])
+            assertNotNull(state.streamDeviceTools.tap(tabId, 5, 5)["error"])
             stop(state, tabId)
             assertFalse(state.streamLivePreviews.aiHolds(tabId), "the AI's hold ends with the capture")
             assertNull(state.streamLivePreviews.current(tabId))
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun failedDecoderRetainsThePictureButRefusesScreenReadsAndQueuedGestures() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val state = appForRecording(directory)
+        val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\nexit 0\n") }
+        // Keep the control lane busy until both a tile tap and an AI swipe have been submitted.
+        val control = controlScript(directory, describeNoScreenshot, "until test -f \"\$d/release\"; do sleep 0.05; done\n")
+        val release = File(directory, "release")
+        val fixture = SyntheticH264Fixture(frameCount = 100, gop = 10)
+        try {
+            val tabId = startCapture(state, directory, control, video)
+            waitFor("the live video entry") { state.liveStreamVideo(tabId) != null }
+            val live = requireNotNull(state.liveStreamVideo(tabId))
+            val tools = state.streamDeviceTools
+            val tile = requireNotNull(state.acquireLivePreview(tabId))
+            try {
+                StreamingMkvWriter(live.file, clusterTimeLimitMs = 100, clusterSizeLimitBytes = 2_048).use { writer ->
+                    writer.start(fixture.width, fixture.height, fixture.extradata)
+                    val failed = AtomicBoolean()
+                    val feeder = feedRecording(writer, fixture, null, 0, 75, failed)
+                    try {
+                        assertEquals("live_video", tools.screen(tabId)["frameSource"])
+                    } finally {
+                        feeder.join(WAIT_MS)
+                    }
+                    assertFalse(failed.get())
+                    assertTrue(state.streamControlKey(tabId, "HOME"))
+                    waitFor("the key action") { argvLog(directory).any { "--action=key" in it } }
+                    assertTrue(state.streamControlTap(tabId, 10, 10))
+                    val swipe = CompletableFuture.supplyAsync { tools.swipe(tabId, 1, 1, 30, 30) }
+                    waitFor("both queued gestures") { state.streamControls.runner(tabId)?.pendingCount == 3 }
+                    tile.preview.observeLiveVideoConversion = { _, _ -> error("decoder test failure") }
+                    fixture.samples.drop(75).forEach { writer.writeVideoPacket(it.ptsUs, it.keyFrame, it.data) }
+                    waitFor("a decoder failure") { tile.preview.state.value is LiveRecordingPreviewState.Failed }
+                    assertNotNull(tile.preview.frame.value)
+                    assertTrue(live.stillRecording)
+                    assertFalse(requireNotNull(tools.guidance(tabId)).hasScreen)
+                    assertNotNull(tools.screen(tabId)["error"])
+                    assertFalse(state.streamControlSwipe(tabId, 1, 1, 20, 20, 350))
+                    assertNotNull(tools.tap(tabId, 5, 5)["error"])
+                    // Even if the failed preview disappears before dispatch, the queued gestures still target its old frame.
+                    state.streamLivePreviews.discard(tabId)
+                    assertNull(state.streamLivePreviews.current(tabId))
+                    release.createNewFile()
+                    assertNotNull(swipe.get(WAIT_MS, TimeUnit.MILLISECONDS)["error"])
+                    assertTrue(state.streamControls.awaitIdle(tabId, WAIT_MS))
+                    assertEquals(listOf("|--action=describe", "|--action=key|--key=HOME"), argvLog(directory))
+                }
+            } finally {
+                release.createNewFile()
+                tile.release()
+            }
+            stop(state, tabId)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aScriptScreenshotStillWorksWhenTheVideoDecoderHasEnded() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        png(directory)
+        val state = appForRecording(directory)
+        val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\nexit 0\n") }
+        try {
+            val tabId = startCapture(state, directory, controlScript(directory), video)
+            waitFor("the video script") { state.liveStreamVideo(tabId) != null }
+            val tile = requireNotNull(state.acquireLivePreview(tabId))
+            try {
+                tile.preview.finish()
+                waitFor("the preview to end") { tile.preview.state.value == LiveRecordingPreviewState.Ended }
+                assertFalse(state.streamControlTap(tabId, 1, 1))
+                assertEquals("screenshot", state.streamDeviceTools.screen(tabId)["frameSource"])
+                assertEquals("tap", state.streamDeviceTools.tap(tabId, 5, 5)["action"])
+            } finally {
+                tile.release()
+            }
+            stop(state, tabId)
         } finally {
             state.close()
         }

@@ -91,7 +91,8 @@ class TestDeviceSessionTest {
         assertEquals(FIXTURE_DEVICE_WIDTH, shot.space.deviceWidth)
         assertEquals(FIXTURE_DEVICE_HEIGHT, shot.space.deviceHeight)
         assertTrue(shot.image.width < FIXTURE_DEVICE_WIDTH, "downscaled for the agent")
-        assertTrue(shot.png.isNotEmpty())
+        assertTrue(shot.evidenceBytes.isNotEmpty())
+        assertEquals("png", shot.evidenceExtension)
     }
 
     @Test

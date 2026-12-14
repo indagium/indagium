@@ -8,7 +8,7 @@ import com.indagium.testing.run.StreamTargetCatalog
 // `list_test_targets` lists the choices. Ids and names only: a script capture configuration's path, command and parameter values never
 // leave the settings.
 
-private const val MAX_TCP_PORT = 65_535
+private const val MAX_TCP_PORT = 65_535L
 private const val LANE_TARGET_HINT = "see list_test_targets"
 
 /**
@@ -54,8 +54,8 @@ private fun dltTarget(label: String, target: Map<String, Any?>, catalog: StreamT
     val host = (target["host"] as? String)?.trim().orEmpty()
     if (host.isEmpty()) toolArgError("$label.host is required for a DLT target.")
     if (host.any { it.isWhitespace() || it.isISOControl() }) toolArgError("$label.host must not contain spaces or control characters.")
-    val port = (target["port"] as? Number)?.toInt() ?: toolArgError("$label.port is required for a DLT target.")
-    if (port !in 1..MAX_TCP_PORT) toolArgError("$label.port must be between 1 and $MAX_TCP_PORT.")
+    val port = (target["port"] as? Number)?.toLong() ?: toolArgError("$label.port is required for a DLT target.")
+    if (port !in 1L..MAX_TCP_PORT) toolArgError("$label.port must be between 1 and $MAX_TCP_PORT.")
     return catalog.dltTarget("$host:$port", video, control)
 }
 

@@ -318,18 +318,24 @@ private fun streamLaneChecks(
             errors += "$label: ${usages.size - MAX_STREAM_PROBLEMS_PER_LANE} more uses of Android-only features $NOT_ON_A_STREAM_TARGET."
         }
         if (catalog != null) errors += missingConfigurationProblems(label, target, catalog)
-        if (target.controlConfigurationId == null) {
-            // A video script is a screen to read, never a way to act on the target.
-            val reads = if (target.videoConfigurationId == null) "can only read the log" else "can read the screen and the log but give no input"
-            warnings += "$label has no control script: the agent $reads; AI steps that need input will fail."
-        }
-        if (target.controlConfigurationId == null && target.videoConfigurationId == null) {
-            warnings += "$label has no screen (no control script and no video script): screen checks and golden screenshots cannot be judged."
-        }
+        if (target.controlConfigurationId == null) warnings += uncontrolledLaneWarnings(label, target.videoConfigurationId, catalog)
         catalog?.script(target.configurationId)?.takeIf { it.completeFile }?.let {
             warnings += "$label: the log of '${it.name}' is a complete file (profile ${it.logProfileName}); its rows arrive only when the capture " +
                 "ends, so log checks and wait_for_log will report ERROR unless the script writes live DLT frames."
         }
+    }
+}
+
+private fun uncontrolledLaneWarnings(label: String, videoId: String?, catalog: StreamTargetCatalog?): List<String> = buildList {
+    val liveVideo = if (videoId == null) false else catalog?.hasLiveVideo(videoId)
+    val reads = when (liveVideo) {
+        true -> "can read the screen and the log but give no input"
+        false -> "can only read the log"
+        null -> "can read the log and can see the screen only with an MKV video script"
+    }
+    add("$label has no control script: the agent $reads; AI steps that need input will fail.")
+    if (liveVideo == false) {
+        add("$label has no screen. Screen checks and golden screenshots require a live MKV preview or a control script with screenshots.")
     }
 }
 

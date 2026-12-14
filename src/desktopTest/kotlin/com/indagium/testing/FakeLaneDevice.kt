@@ -94,12 +94,14 @@ internal class FakeLaneDevice(
 
     fun appendLogBytes(bytes: ByteArray) = file.appendBytes(bytes)
 
+    var screenshotBytes: ByteArray? = null
+
     override suspend fun screenshot(): SessionScreenshot {
         calls += "screenshot"
         if (LaneCapability.SCREEN !in capabilities) throw LaneCapabilityMissing(LaneCapability.SCREEN, missingReason(LaneCapability.SCREEN))
-        val png = fixturePng()
-        val image = encodeBoundedDeviceScreen(png)
-        return SessionScreenshot(png, image, DeviceScreenCoordinateSpace(image.width, image.height, image.sourceWidth, image.sourceHeight))
+        val bytes = screenshotBytes ?: fixturePng()
+        val image = encodeBoundedDeviceScreen(bytes)
+        return SessionScreenshot(bytes, image, DeviceScreenCoordinateSpace(image.width, image.height, image.sourceWidth, image.sourceHeight))
     }
 
     override suspend fun screenSpace(): DeviceScreenCoordinateSpace = screenshot().space

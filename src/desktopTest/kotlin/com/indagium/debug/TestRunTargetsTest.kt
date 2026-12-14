@@ -88,6 +88,17 @@ class TestRunTargetsTest {
     }
 
     @Test
+    fun dltPortsAreCheckedBeforeTheyCanWrapAroundToAValidPort() {
+        fun target(port: Long) = "target" to mapOf("kind" to "dlt", "host" to "h", "port" to port)
+        for (port in listOf(0L, 65_536L, 4_294_970_786L, -4_294_963_806L)) {
+            assertTrue(problem(target(port)).contains("between 1 and 65535"), "port $port")
+        }
+        for (port in listOf(1L, 65_535L)) {
+            assertEquals("h:$port", assertIs<LaneTarget.Stream>(parse(target(port))).endpoint)
+        }
+    }
+
+    @Test
     fun aLaneNeedsExactlyOneOfDeviceSerialAndTargetAndEveryIdIsChecked() {
         assertTrue(problem("deviceSerial" to "SER-1", "target" to mapOf("kind" to "dlt")).contains("either deviceSerial or target, not both"))
         assertTrue(problem().contains("give deviceSerial"))

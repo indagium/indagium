@@ -2,6 +2,7 @@ package com.indagium.testing.run
 
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
+import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
@@ -18,7 +19,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 // The DLT and script capture configurations a test lane may drive, as the run surfaces (the run dialog, the MCP tools, validation) see
-// them: ids and names only, never a script path, interpreter or parameter value. A snapshot of the settings, built by
+// them: ids, names and formats, never a script path, interpreter or parameter value. A snapshot of the settings, built by
 // [streamTargetCatalog]; the lane itself resolves the real configuration again when it opens.
 
 /** One saved script capture configuration: its [id], [name] and the log profile it records with. */
@@ -33,7 +34,7 @@ internal data class ScriptTargetEntry(
 )
 
 /** A saved video or control script configuration. */
-internal data class NamedConfiguration(val id: String, val name: String)
+internal data class NamedConfiguration(val id: String, val name: String, val videoContainer: CaptureVideoContainer? = null)
 
 internal class StreamTargetCatalog(
     /** The saved DLT endpoint as `host:port`, or null when none is set. */
@@ -53,6 +54,8 @@ internal class StreamTargetCatalog(
     fun script(id: String?): ScriptTargetEntry? = scripts.firstOrNull { it.id == id }
 
     fun hasVideo(id: String): Boolean = videos.any { it.id == id }
+
+    fun hasLiveVideo(id: String): Boolean = videos.any { it.id == id && it.videoContainer == CaptureVideoContainer.MKV }
 
     fun hasControl(id: String): Boolean = controls.any { it.id == id }
 
@@ -97,7 +100,7 @@ internal fun streamTargetCatalog(settings: AppSettings, logProfile: (String) -> 
     return StreamTargetCatalog(
         dltEndpoint = endpoint,
         scripts = scripts,
-        videos = settings.scriptVideoConfigurations.map { NamedConfiguration(it.id, it.name.ifBlank { it.id }) },
+        videos = settings.scriptVideoConfigurations.map { NamedConfiguration(it.id, it.name.ifBlank { it.id }, it.container) },
         controls = settings.scriptControlConfigurations.map { NamedConfiguration(it.id, it.name.ifBlank { it.id }) },
         defaultVideoId = settings.selectedScriptVideoId,
         defaultControlId = settings.selectedScriptControlId,

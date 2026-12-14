@@ -102,6 +102,7 @@ internal fun streamLiveVideoStatus(
     problemKind == LiveVideoProblemKind.EXITED && !finishing -> "Video script stopped"
     state is LiveRecordingPreviewState.Failed -> "Preview unavailable"
     finishing -> "Finalizing video…"
+    state == LiveRecordingPreviewState.Ended -> "Preview ended"
     problemKind == LiveVideoProblemKind.NO_OUTPUT -> "No video yet"
     state == null -> "Recording"
     state == LiveRecordingPreviewState.Waiting -> "Waiting for video…"
@@ -186,8 +187,11 @@ internal fun StreamLiveVideoCard(
                     maxLines = 3,
                     modifier = Modifier.padding(12.dp).testTag("stream-live-video-hint"),
                 )
-                // A frame of a video that ended is the screen as it was: it takes no touches (the gesture would aim at what is gone).
-                else -> LivePreviewPicture(preview, control?.capabilities?.takeUnless { ended }, actions, live.problem, problemKind)
+                // A stopped decoder retains its last frame, even if the script is still recording.
+                else -> LivePreviewPicture(
+                    preview, control?.capabilities?.takeIf { !ended && previewState == LiveRecordingPreviewState.Live },
+                    actions, live.problem, problemKind,
+                )
             }
         }
         if (control != null) StreamControlBar(control, actions, reclaimFocus)

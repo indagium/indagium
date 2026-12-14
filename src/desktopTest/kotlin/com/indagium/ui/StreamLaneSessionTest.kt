@@ -28,6 +28,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -272,12 +273,59 @@ class StreamLaneSessionTest {
             runBlocking {
                 val screen = session.screenshot()
                 assertEquals(200, screen.space.imageWidth)
+                assertEquals("png", screen.evidenceExtension)
+                // The automatic evidence read sees a different image, but the agent still uses the original pixels.
+                val screenshotFile = File(directory, "screen.png")
+                java.awt.image.BufferedImage(400, 200, java.awt.image.BufferedImage.TYPE_INT_RGB)
+                    .also { javax.imageio.ImageIO.write(it, "jpeg", screenshotFile) }
+                val evidence = session.evidenceScreenshot()
+                assertEquals("jpg", evidence.evidenceExtension)
+                assertContentEquals(screenshotFile.readBytes(), evidence.evidenceBytes)
+                assertEquals(400, evidence.space.imageWidth)
+                assertEquals(200, session.screenSpace().imageWidth)
                 // The image's (100, 50) is the screen's (643, 363), as for the AI tools on a manual capture.
                 val result = session.tap(100, 50)
                 assertEquals(listOf(643, 363), result.deviceCoordinates)
                 session.close()
             }
             assertTrue(argvLog(directory).contains("|--action=tap|--x=643|--y=363"), argvLog(directory).toString())
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun evidenceFromANewPreviewCannotAuthorizeATapOnThePreviousFrame() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val state = appForRecording(directory)
+        try {
+            configure(state, directory, describeTapOnly)
+            val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\nexit 0\n") }
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val session = open(state, directory, scriptTarget(control = true).copy(videoConfigurationId = "camera"))
+            val tabId = assertNotNull(session.capture.tabId)
+            state.streamTabControl.liveFrameReader = { _, _ -> File(directory, "screen.png").readBytes() }
+            val first = assertNotNull(state.acquireLivePreview(tabId))
+            try {
+                runBlocking { session.screenshot() }
+            } finally {
+                first.release()
+            }
+            val replacement = assertNotNull(state.acquireLivePreview(tabId))
+            try {
+                runBlocking {
+                    session.evidenceScreenshot()
+                    val refusal = assertFailsWith<IllegalStateException> { session.tap(100, 50) }
+                    assertTrue(refusal.message.orEmpty().contains("preview changed"))
+                    assertFalse(argvLog(directory).any { "--action=tap" in it })
+                    session.screenshot()
+                    assertEquals(listOf(643, 363), session.tap(100, 50).deviceCoordinates)
+                }
+            } finally {
+                replacement.release()
+                runBlocking { session.close() }
+            }
         } finally {
             state.close()
         }

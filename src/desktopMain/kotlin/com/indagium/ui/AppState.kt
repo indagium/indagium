@@ -6462,8 +6462,12 @@ class AppState(
      * finishing it) that frame is the screen as it was, so the gesture is refused with [STREAM_VIDEO_ENDED_MESSAGE]. A capture without
      * a video has no picture to aim at, so nothing to check.
      */
-    private fun livePictureStillValid(tabId: String): () -> String? = {
-        liveStreamVideo(tabId)?.let { if (it.stillRecording) null else STREAM_VIDEO_ENDED_MESSAGE }
+    private fun livePictureStillValid(tabId: String): () -> String? {
+        val source = streamLivePreviews.current(tabId)?.state
+        return {
+            val live = liveStreamVideo(tabId)
+            if (live != null && !live.stillRecording) STREAM_VIDEO_ENDED_MESSAGE else streamLivePreviews.screenProblem(tabId, source)
+        }
     }
 
     internal fun streamControlKey(tabId: String, key: String): Boolean = streamControls.key(tabId, key)

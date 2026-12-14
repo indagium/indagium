@@ -18,6 +18,7 @@ import com.indagium.video.seekToTimestampUs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.bytedeco.ffmpeg.global.avcodec.AV_PKT_FLAG_KEY
 import org.bytedeco.ffmpeg.global.avcodec.av_packet_unref
 import org.bytedeco.ffmpeg.global.avutil.AV_NOPTS_VALUE
@@ -575,8 +576,8 @@ internal class LiveRecordingPreview(
             if (closed || finished) {
                 states.value = LiveRecordingPreviewState.Ended
             } else {
-                AppLogger.warn("capture", "Live recording preview stopped", failure)
                 states.value = LiveRecordingPreviewState.Failed(failure.message ?: failure::class.java.simpleName)
+                AppLogger.warn("capture", "Live recording preview stopped", failure)
             }
         } finally {
             presenter.stop()
@@ -769,7 +770,8 @@ internal class LiveRecordingPreview(
         presenter.postVideo(dueMs) {
             if (!ended) {
                 frames.value = picture
-                states.value = LiveRecordingPreviewState.Live
+                // The decoder can fail while the presenter is publishing this frame. Never revive a terminal state.
+                states.update { if (ended) it else LiveRecordingPreviewState.Live }
             }
         }
         presenter.awaitRoom()

@@ -182,7 +182,12 @@ internal class StreamLaneSession(
 
     override fun missingReason(capability: LaneCapability): String = when {
         capability == LaneCapability.LIVE_LOG && logTurnedComplete -> COMPLETE_FILE_LOG_REASON
-        capability == LaneCapability.SCREEN && videoScreenEnded -> STREAM_VIDEO_ENDED_MESSAGE
+        capability == LaneCapability.SCREEN && videoScreenEnded ->
+            if (app.liveStreamVideo(tabId)?.stillRecording == true) {
+                app.streamLivePreviews.screenProblem(tabId) ?: STREAM_NO_SCREEN_MESSAGE
+            } else {
+                STREAM_VIDEO_ENDED_MESSAGE
+            }
         else -> abilities.reasonFor(capability) ?: super.missingReason(capability)
     }
 
@@ -192,15 +197,19 @@ internal class StreamLaneSession(
 
     // ── Screen ───────────────────────────────────────────────────────
 
-    override suspend fun screenshot(): SessionScreenshot {
+    override suspend fun screenshot(): SessionScreenshot = captureScreen(rememberForGestures = true)
+
+    override suspend fun evidenceScreenshot(): SessionScreenshot = captureScreen(rememberForGestures = false)
+
+    private suspend fun captureScreen(rememberForGestures: Boolean): SessionScreenshot {
         needs(LaneCapability.SCREEN)
-        val screen = runInterruptible(Dispatchers.IO) { app.streamTabControl.readScreen(tabId) }
+        val screen = runInterruptible(Dispatchers.IO) { app.streamTabControl.readScreen(tabId, rememberForGestures) }
         val image = screen.image
         val control = app.liveStreamControl(tabId)?.capabilities
         val current = DeviceScreenCoordinateSpace(
             image.width, image.height, control?.screenWidth ?: image.sourceWidth, control?.screenHeight ?: image.sourceHeight,
         )
-        space = current
+        if (rememberForGestures) space = current
         return SessionScreenshot(screen.raw.bytes, image, current)
     }
 

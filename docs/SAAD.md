@@ -1159,7 +1159,11 @@ the described screen:
 accept a stream capture tab. They are served by `ui/StreamDeviceTools.kt`:
 - **The screen:** comes from the script's `screenshot` action when it declares one, else from the newest live video frame (through
   the shared preview, which is about a second behind).
-- **Coordinates:** are in the last returned image's pixels and are mapped to the script's screen.
+- **Coordinates:** are in the last returned image's pixels and are mapped to the script's screen. Automatic test evidence
+  never replaces that image's coordinate mapping or preview identity.
+- If the preview decoder fails or ends, the tile keeps its last picture for display only. Screen reads and gestures check the
+  decoder that supplied the frame, including when a queued tap or swipe reaches the control script. A separate script screenshot
+  and gestures based on it remain available.
 - **Unsupported tools:** `device_launch_app` and `device_open_url` are refused for these tabs before any approval
   (`STREAM_UNSUPPORTED_MCP_TOOLS`).
 - **Approval:** external MCP approval for all of them is keyed to the recording, like the other stream tools
@@ -4791,7 +4795,7 @@ remain readable with their previous defaults.
 | `<test suites folder>/assets/<suiteId>/` | Golden-screenshot images (png/jpg/webp, ≤ 10 MB); a suite stores only a *relative* `assetPath` | Raw images (`testing/store/TestAssets.kt`) |
 | `<issues folder>/<issueId>/issue.json` + `attachments/` | One issue and its copied evidence | `indagium-issue` v2 writes and v1/v2 reads (`testing/store/IssueCodec.kt`); v2 preserves newer attachment kinds such as Android bugreports; ≤ 4 MB per record, ≤ 1 GiB per attachment |
 | `<test runs folder>/<runId>/run.json` | The run: a **frozen** suite snapshot, the library scripts and shared steps it used, config (`manualSteps`), per-lane results (a step result appends `kind`, `completedBy`, `manualCompletion`, `classification`), comparisons | `indagium-test-run` v1 (`testing/store/TestRunCodec.kt:41`); ≤ 64 MB |
-| `<test runs folder>/<runId>/lanes/<laneId>/` | `capture/<sessionId>/` (the lane's capture session exactly as a manual capture writes it: `logs/logcat.log`, `mapping/`, optional `video/screen.mkv` with audio, `session.json`, and after the lane the finalized `capture.indagium.json`), `lane-notes.ann` (the lane's notes with every AI marker), `screens/` (step screenshots), `transcript.jsonl`, `tool-activity.jsonl` | Raw logcat, PNG and redacted JSON lines; activity remains complete within its declared cap after the bounded live cache rotates. The lane's sessions live inside the run folder (not under a capture root) so the report, the step clips and the evidence export find them where they always did, and deleting a run deletes its recordings; `CaptureService` knows them by id for this launch only (§26.5.5) |
+| `<test runs folder>/<runId>/lanes/<laneId>/` | `capture/<sessionId>/` (the lane's capture session exactly as a manual capture writes it: `logs/logcat.log`, `mapping/`, optional `video/screen.mkv` with audio, `session.json`, and after the lane the finalized `capture.indagium.json`), `lane-notes.ann` (the lane's notes with every AI marker), `screens/` (step screenshots), `transcript.jsonl`, `tool-activity.jsonl` | Raw logcat, PNG or JPEG screenshots and redacted JSON lines. Activity remains complete within its declared cap after the bounded live cache rotates. The lane's sessions live inside the run folder (not under a capture root) so the report, the step clips and the evidence export find them where they always did, and deleting a run deletes its recordings; `CaptureService` knows them by id for this launch only (§26.5.5) |
 | `<test runs folder>/<runId>/judge.jsonl` | Everything the judge runs of the run said and did, tagged with what each judged | JSON lines, redacted |
 
 **Where the folders come from.** `<test suites folder>`, `<test runs folder>` and `<issues folder>` are

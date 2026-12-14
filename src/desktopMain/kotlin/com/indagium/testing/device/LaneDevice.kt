@@ -155,6 +155,9 @@ internal interface LaneDevice {
 
     suspend fun screenshot(): SessionScreenshot
 
+    /** Private evidence for the run or judge. Stream lanes must keep gestures bound to the image the agent actually saw. */
+    suspend fun evidenceScreenshot(): SessionScreenshot = screenshot()
+
     /** The coordinate space of the latest screenshot (one is taken first when there is none): what normalized positions are scaled into. */
     suspend fun screenSpace(): DeviceScreenCoordinateSpace
 

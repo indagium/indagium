@@ -1,6 +1,7 @@
 package com.indagium.ui
 
 import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.LiveRecordingPreview
 import com.indagium.capture.LiveRecordingPreviewState
 import com.indagium.capture.ScriptControl
 import com.indagium.capture.ScriptControlAction
@@ -14,6 +15,7 @@ import com.indagium.debug.encodeBoundedDeviceScreen
 import com.indagium.debug.mapDisplayedScreenCoordinatesToDevice
 import com.indagium.debug.requireDeviceSwipe
 import com.indagium.testing.run.STREAM_SCREEN_LAG_NOTE
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -56,8 +58,13 @@ private const val ACTION_WAIT_SECONDS = 130L
 // How long a withdrawn action is waited for while its process is killed (the host runner's grace before a forced kill, and some).
 private const val CANCELLED_ACTION_CLEANUP_MS = 5_000L
 
-/** One screen read: the image as [bytes] (PNG), where it came from, and how stale a video frame is. */
-internal class RawScreen(val bytes: ByteArray, val source: String, val lagMs: Int?) {
+/** One screen read: the image as [bytes] (PNG or JPEG), where it came from, and how stale a video frame is. */
+internal class RawScreen(
+    val bytes: ByteArray,
+    val source: String,
+    val lagMs: Int?,
+    val previewState: StateFlow<LiveRecordingPreviewState>? = null,
+) {
     /** The source as a phrase for a tool message. */
     fun describe(): String =
         if (lagMs == null) "from the control script's screenshot" else "from the live video, about a second behind the target"
@@ -70,7 +77,15 @@ internal class StreamScreenImage(val raw: RawScreen, val image: BoundedDeviceScr
  * The size of the image the AI was last given for a tab, and of the picture it was made from. [fromVideo]: a frame of the live video,
  * whose pixels map to the screen only while that video runs.
  */
-private class ShownScreen(val imageWidth: Int, val imageHeight: Int, val sourceWidth: Int, val sourceHeight: Int, val fromVideo: Boolean = false)
+private class ShownScreen(
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val fromVideo: Boolean = false,
+    // Retain just the state, never the decoder or the frame buffer.
+    val previewState: StateFlow<LiveRecordingPreviewState>? = null,
+)
 
 /** Why a tap or swipe in the pixels of a live-video frame is refused once that video ended. */
 internal fun streamShownVideoEndedMessage(width: Int?, height: Int?): String =
@@ -121,11 +136,10 @@ internal class StreamTabControl(private val state: AppState) {
     }
 
     /**
-     * The growing MKV recording the live picture is decoded from, or null when [tabId] has no running MKV video script: one whose script
-     * exited shows the screen as it was then, so it is no live screen.
+     * The growing MKV file, unless its script or its current decoder has stopped. A retained picture is for display only.
      */
     fun liveVideoFile(tabId: String): File? = state.liveStreamVideo(tabId)
-        ?.takeIf { it.container == CaptureVideoContainer.MKV && it.stillRecording }
+        ?.takeIf { it.container == CaptureVideoContainer.MKV && it.stillRecording && state.streamLivePreviews.screenProblem(tabId) == null }
         ?.file
 
     /** True while [tabId] has a screen to read now: the control script's screenshot action, or a running video. */
@@ -144,18 +158,25 @@ internal class StreamTabControl(private val state: AppState) {
         // process says so at once; the health poll only at its next look.
         val live = state.liveStreamVideo(tabId)
         if (live != null && !live.finishing && !live.stillRecording) error(STREAM_VIDEO_ENDED_MESSAGE)
-        val file = liveVideoFile(tabId) ?: error(STREAM_NO_SCREEN_MESSAGE)
-        val frame = liveFrameReader?.invoke(tabId, file) ?: liveVideoFrame(tabId, file)
-        // The video may have ended while this waited for its frame: that frame is then the screen as it was, never passed off as now.
+        val file = liveVideoFile(tabId) ?: error(state.streamLivePreviews.screenProblem(tabId) ?: STREAM_NO_SCREEN_MESSAGE)
+        val reader = liveFrameReader
+        val preview = if (reader == null) state.streamLivePreviews.holdForAi(tabId, file) else state.streamLivePreviews.current(tabId)
+        val frame = reader?.invoke(tabId, file) ?: liveVideoFrame(checkNotNull(preview))
+        // Either the decoder or the script may have stopped while waiting for or encoding this frame.
+        state.streamLivePreviews.screenProblem(tabId, preview?.state)?.let { error(it) }
         if (liveVideoFile(tabId) != file) error(STREAM_VIDEO_ENDED_MESSAGE)
-        return RawScreen(frame, STREAM_FRAME_SOURCE_VIDEO, STREAM_VIDEO_LAG_MS)
+        return RawScreen(frame, STREAM_FRAME_SOURCE_VIDEO, STREAM_VIDEO_LAG_MS, preview?.state)
     }
 
-    /** Reads the screen, bounds it for an agent and remembers its size: later coordinates are pixels of this image. */
-    fun readScreen(tabId: String): StreamScreenImage {
+    /** Private evidence must not replace the coordinate mapping or decoder of the last picture returned to the agent. */
+    fun readScreen(tabId: String, rememberForGestures: Boolean = true): StreamScreenImage {
         val raw = readRawScreen(tabId)
         val image = encodeBoundedDeviceScreen(raw.bytes)
-        shown[tabId] = ShownScreen(image.width, image.height, image.sourceWidth, image.sourceHeight, fromVideo = raw.source == STREAM_FRAME_SOURCE_VIDEO)
+        val video = raw.source == STREAM_FRAME_SOURCE_VIDEO
+        if (video) state.streamLivePreviews.screenProblem(tabId, raw.previewState)?.let { error(it) }
+        if (rememberForGestures) {
+            shown[tabId] = ShownScreen(image.width, image.height, image.sourceWidth, image.sourceHeight, video, raw.previewState)
+        }
         return StreamScreenImage(raw, image)
     }
 
@@ -216,10 +237,8 @@ internal class StreamTabControl(private val state: AppState) {
      */
     private fun requireShown(tabId: String): ShownScreen {
         shown[tabId]?.let { last ->
-            if (!last.fromVideo || liveVideoFile(tabId) != null) return last
-            shown.remove(tabId, last)
-            val capabilities = state.liveStreamControl(tabId)?.capabilities
-            error(streamShownVideoEndedMessage(capabilities?.screenWidth, capabilities?.screenHeight))
+            if (last.fromVideo) shownVideoProblem(tabId, last)?.let { error(it) }
+            return last
         }
         if (!hasLiveScreen(tabId) && requireControl(tabId).canTouch) {
             assumeControlScreen(tabId)
@@ -235,15 +254,16 @@ internal class StreamTabControl(private val state: AppState) {
      */
     private fun shownStillValid(tabId: String, last: ShownScreen): (() -> String?)? {
         if (!last.fromVideo) return null
-        return {
-            if (liveVideoFile(tabId) != null) {
-                null
-            } else {
-                shown.remove(tabId, last)
-                val capabilities = state.liveStreamControl(tabId)?.capabilities
-                streamShownVideoEndedMessage(capabilities?.screenWidth, capabilities?.screenHeight)
-            }
+        return { shownVideoProblem(tabId, last) }
+    }
+
+    private fun shownVideoProblem(tabId: String, last: ShownScreen): String? {
+        if (state.liveStreamVideo(tabId)?.stillRecording == true) {
+            return state.streamLivePreviews.screenProblem(tabId, last.previewState)
         }
+        shown.remove(tabId, last)
+        val capabilities = state.liveStreamControl(tabId)?.capabilities
+        return streamShownVideoEndedMessage(capabilities?.screenWidth, capabilities?.screenHeight)
     }
 
     private fun mapToScreen(last: ShownScreen, capabilities: ScriptControlCapabilities, x: Int, y: Int): Pair<Int, Int> {
@@ -288,9 +308,7 @@ internal class StreamTabControl(private val state: AppState) {
         }
     }
 
-    private fun liveVideoFrame(tabId: String, file: File): ByteArray {
-        // Holds the picture for the AI (30 s after its last read) and waits for its first frame: a fresh decoder needs a moment.
-        val preview = state.streamLivePreviews.holdForAi(tabId, file)
+    private fun liveVideoFrame(preview: LiveRecordingPreview): ByteArray {
         if (preview.frame.value == null) {
             runBlocking {
                 withTimeoutOrNull(FIRST_FRAME_WAIT_MS) {
@@ -298,16 +316,10 @@ internal class StreamTabControl(private val state: AppState) {
                 }
             }
         }
-        val frame = preview.frame.value ?: error(liveFrameProblem(preview.state.value))
+        preview.state.value.screenProblem()?.let { error(it) }
+        val frame = preview.frame.value ?: error("The live video has no picture yet. Try again in a few seconds.")
         val image = BufferedImage(frame.width, frame.height, BufferedImage.TYPE_INT_RGB)
         image.setRGB(0, 0, frame.width, frame.height, frame.argbPixels(), 0, frame.width)
         return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
     }
-
-    private fun liveFrameProblem(state: LiveRecordingPreviewState): String =
-        if (state is LiveRecordingPreviewState.Failed) {
-            "The live video cannot be decoded: ${state.message}"
-        } else {
-            "The live video has no picture yet. Try again in a few seconds."
-        }
 }
