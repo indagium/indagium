@@ -200,6 +200,39 @@ class StreamCaptureStripUiTest {
     }
 
     @Test
+    fun liveWatchingAStoppedRecordingKeepsItsStoppedStripAndItsSaves() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "rows.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("rows", "Live rows", CaptureScript(logs.path), "plain-text"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("rows"))
+            showStrip(state, tabId)
+            rule.waitUntil(WAIT_MS) { state.tab(tabId)?.logData?.size == 1 }
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(WAIT_MS) { state.manualCaptureTabId == null }
+            waitForEnabled("capture-stream-save-zip")
+
+            state.startTailing(tabId)
+            assertTrue(requireNotNull(state.tab(tabId)).tailing)
+            rule.waitForIdle()
+            Thread.sleep(MANIFEST_READ_MS)
+            rule.waitForIdle()
+            rule.onAllNodesWithText("Stopped · ", substring = true).assertCountIs(1)
+            rule.onAllNodesWithTag("capture-stream-stop").assertCountIs(0)
+            rule.onNodeWithTag("capture-stream-save-zip").assertIsEnabled()
+
+            rule.onNodeWithTag(OPEN_TAG).performClick()
+            waitForEnabled(SAVE_TAG)
+            rule.onNodeWithTag(SAVE_TAG).performClick()
+            rule.waitUntil(WAIT_MS) { File(directory, "zips").listFiles().orEmpty().any { it.extension == "zip" } }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun aSnapshotPopoverOpenWhileTheCaptureStopsDropsAVideoThatWasNotKept() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()

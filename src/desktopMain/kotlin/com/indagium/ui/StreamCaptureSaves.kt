@@ -105,7 +105,7 @@ internal class StreamCaptureSaves(
      * running at all, so the file being written is never mistaken for an interrupted one.
      */
     fun canSave(tab: LogTab, manifest: StreamCaptureManifest? = appState.streamCaptureManifestFor(tab)): Boolean {
-        if (manifest == null || tab.tailing) return false
+        if (manifest == null) return false
         val activeTabId = appState.manualCaptureTabId
         return when (manifest.state) {
             StreamCaptureState.STOPPED -> activeTabId != tab.id
@@ -242,7 +242,7 @@ internal class StreamCaptureSaves(
         naming: StreamSnapshotNaming = StreamSnapshotNaming.Rendered,
     ): StreamSnapshotRequest? {
         val tab = appState.tab(tabId) ?: return null
-        val live = tab.tailing && appState.manualCaptureTabId == tabId
+        val live = streamCaptureIsLive(appState, tab)
         if (!live && !canSave(tab)) return null
         return StreamSnapshotRequest(
             recording = File(tab.sourcePath ?: return null),

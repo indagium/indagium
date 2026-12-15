@@ -108,7 +108,7 @@ private fun readStreamSnapshotOptions(state: AppState, tab: LogTab, clockScan: D
 /** Reads [StreamSnapshotOptions] for [tab]; null for a tab without a readable manifest or profile. Blocks on disk: run it on IO. */
 private fun loadStreamSnapshotOptions(state: AppState, tab: LogTab, clockScan: DltRecordScanner.ClockScan): StreamSnapshotOptions? {
     val recording = tab.sourcePath?.takeIf { '!' !in it }?.let(::File) ?: return null
-    val live = tab.tailing && state.manualCaptureTabId == tab.id
+    val live = streamCaptureIsLive(state, tab)
     // Before the manifest: a video that starts between the two looks is then named by the manifest, or still to come. Read after it,
     // a manifest read before the start would be taken with a capture already past it (named nowhere, never polled for).
     val videoStarting = live && state.streamCaptureVideoStarting(tab.id)
@@ -169,8 +169,8 @@ private fun DltRecordScanner.ClockScan.readScriptClock(
  * not written it or its start time), so Include video becomes available as soon as the video does; and while a live MP4 is still
  * written ([streamVideoWaitsForStop]), so its "after Stop" hint goes once its script finished it.
  */
-internal fun streamSnapshotOptionsSettled(loaded: StreamSnapshotOptions?, tailing: Boolean): Boolean = when {
-    loaded == null -> !tailing
+internal fun streamSnapshotOptionsSettled(loaded: StreamSnapshotOptions?, live: Boolean): Boolean = when {
+    loaded == null -> !live
     loaded.provisional -> false
     // A live MP4 is left out until its script finishes it: the hint saying so goes once the video ends, so the popover keeps looking.
     else -> !(loaded.live && (loaded.videoStarting || (loaded.videoPossible && !loaded.videoAvailable) || streamVideoWaitsForStop(loaded)))
@@ -266,15 +266,16 @@ internal fun StreamSnapshotPopover(
 ) {
     // Refresh while the format or script DLT clock can still change, when the tab pins a new format profile, and once more when a
     // stopping capture has finished its files: only then does the manifest say whether the video was kept.
-    val writesFiles = streamCaptureWritesFiles(state, tab)
+    val live = streamCaptureIsLive(state, tab)
+    val writesFiles = state.isStreamCaptureActive(tab.id)
     val options by produceState<StreamSnapshotOptions?>(
-        null, tab.id, tab.tailing, writesFiles, state.captureExportBusy, tab.logFormatProfileSnapshot,
+        null, tab.id, live, writesFiles, state.captureExportBusy, tab.logFormatProfileSnapshot,
     ) {
         val clockScan = DltRecordScanner.ClockScan()
         while (true) {
             val loaded = runInterruptible(Dispatchers.IO) { readStreamSnapshotOptions(state, tab, clockScan) }
             value = loaded
-            if (streamSnapshotOptionsSettled(loaded, tab.tailing)) break
+            if (streamSnapshotOptionsSettled(loaded, live)) break
             delay(PROVISIONAL_OPTIONS_POLL_MS)
         }
     }
@@ -620,7 +621,7 @@ private fun StreamSnapshotActions(
     // A recording that can only be saved whole cannot be saved while it is still being written.
     val savableNow = availability.options != null && !(availability.options.live && !availability.partial)
     // Nor can any recording between the end of its tailing and that of its files.
-    val stopping = !tab.tailing && streamCaptureWritesFiles(state, tab)
+    val stopping = state.isStreamCaptureActive(tab.id) && !streamCaptureIsLive(state, tab)
     val canSave = savableNow && !stopping && availability.enabled(form.range) && !state.captureExportBusy &&
         (form.range != SnapshotRangeChoice.LAST_MINUTES || form.minutes > 0) && streamWindowValid(form, duration, playheadMs)
     Row(

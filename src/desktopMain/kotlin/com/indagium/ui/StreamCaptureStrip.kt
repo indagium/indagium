@@ -46,10 +46,11 @@ private const val STREAM_CLOCK_TICK_MS = 1_000L
 private const val STOPPED_MANIFEST_RETRIES = 5
 
 /**
- * Whether [tab]'s capture still changes its recording's files. A text capture stops tailing before its video and its manifest are
- * finished, so the tab's own flag does not say that the recording is.
+ * Whether [tab]'s capture is receiving rows: what can still be stopped, marked and cut live. The tab's own flag alone does not say so, as
+ * Live Watching a stopped recording sets it too. Nor does it say when the files are finished ([AppState.isStreamCaptureActive] does): a
+ * text capture stops tailing before its video and its manifest are.
  */
-internal fun streamCaptureWritesFiles(state: AppState, tab: LogTab): Boolean = tab.tailing || state.isStreamCaptureActive(tab.id)
+internal fun streamCaptureIsLive(state: AppState, tab: LogTab): Boolean = tab.tailing && state.isStreamCaptureActive(tab.id)
 
 /**
  * The strip of a DLT or script capture tab, laid out like the Logcat capture strip: a 48 dp row with the source chip, the recording
@@ -61,7 +62,7 @@ internal fun streamCaptureWritesFiles(state: AppState, tab: LogTab): Boolean = t
  */
 @Composable
 internal fun StreamCaptureStrip(state: AppState, tab: LogTab, onReturnFocus: () -> Unit) {
-    val recording = streamCaptureWritesFiles(state, tab)
+    val recording = state.isStreamCaptureActive(tab.id)
     // While recording the manifest keeps changing (the video script names its file a moment after the start), so it is read again about
     // once a second; the read is cached by the file's time and size and `value` is an equal data class, so an unchanged one costs nothing.
     val manifest by produceState<StreamCaptureManifest?>(null, tab.sourcePath, recording, state.captureExportResult) {
@@ -100,7 +101,7 @@ internal fun StreamCaptureStrip(state: AppState, tab: LogTab, onReturnFocus: () 
         }
         // The popover shows the same status itself while it is open.
         if (!snapshotOpen) {
-            val owner = if (tab.tailing) state.streamCaptureRecordingOwner(tab) else state.streamCaptureExportOwner(tab, manifest)
+            val owner = if (streamCaptureIsLive(state, tab)) state.streamCaptureRecordingOwner(tab) else state.streamCaptureExportOwner(tab, manifest)
             owner?.let { CaptureExportStatusLine(state, it, onReturnFocus) }
         }
     }
@@ -175,7 +176,7 @@ private fun StreamStripActions(
     onSnapshotOpenChange: (Boolean) -> Unit,
     onReturnFocus: () -> Unit,
 ) {
-    if (tab.tailing) {
+    if (streamCaptureIsLive(state, tab)) {
         state.activeCaptureResetAction(tab.id)?.let { CaptureResetButton(state, it) }
         CaptureMarkIssueButton(
             enabled = true,

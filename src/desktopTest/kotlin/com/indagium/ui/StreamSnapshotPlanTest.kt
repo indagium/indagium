@@ -367,17 +367,17 @@ class StreamSnapshotPlanTest {
         )
 
         // The video script named its file but has not written it (or its start time) yet: Include video must still become available.
-        assertFalse(streamSnapshotOptionsSettled(options(live = true, videoAvailable = false), tailing = true))
-        assertTrue(streamSnapshotOptionsSettled(options(live = true, videoAvailable = true), tailing = true))
-        assertTrue(streamSnapshotOptionsSettled(options(live = true, videoAvailable = false, videoPossible = false), tailing = true))
+        assertFalse(streamSnapshotOptionsSettled(options(live = true, videoAvailable = false), live = true))
+        assertTrue(streamSnapshotOptionsSettled(options(live = true, videoAvailable = true), live = true))
+        assertTrue(streamSnapshotOptionsSettled(options(live = true, videoAvailable = false, videoPossible = false), live = true))
         // Opened before the video script started: the manifest does not name a video yet, but one is coming.
         assertFalse(
-            streamSnapshotOptionsSettled(options(live = true, videoAvailable = false, videoPossible = false, videoStarting = true), tailing = true),
+            streamSnapshotOptionsSettled(options(live = true, videoAvailable = false, videoPossible = false, videoStarting = true), live = true),
         )
-        assertTrue(streamSnapshotOptionsSettled(options(live = false, videoAvailable = false), tailing = false), "a stopped one never gets one")
-        assertFalse(streamSnapshotOptionsSettled(options(live = true, videoAvailable = true, provisional = true), tailing = true))
-        assertFalse(streamSnapshotOptionsSettled(null, tailing = true))
-        assertTrue(streamSnapshotOptionsSettled(null, tailing = false))
+        assertTrue(streamSnapshotOptionsSettled(options(live = false, videoAvailable = false), live = false), "a stopped one never gets one")
+        assertFalse(streamSnapshotOptionsSettled(options(live = true, videoAvailable = true, provisional = true), live = true))
+        assertFalse(streamSnapshotOptionsSettled(null, live = true))
+        assertTrue(streamSnapshotOptionsSettled(null, live = false))
     }
 
     @Test
@@ -389,8 +389,8 @@ class StreamSnapshotPlanTest {
         assertTrue(streamVideoWaitsForStop(options(videoLive = true)), "a running MP4 has no index yet")
         assertFalse(streamVideoWaitsForStop(options(videoLive = false)), "the script finished the MP4 while the log goes on: it is cut now")
         // An open popover keeps looking while the hint shows, so it goes when the script finishes the MP4.
-        assertFalse(streamSnapshotOptionsSettled(options(videoLive = true), tailing = true))
-        assertTrue(streamSnapshotOptionsSettled(options(videoLive = false), tailing = true))
+        assertFalse(streamSnapshotOptionsSettled(options(videoLive = true), live = true))
+        assertTrue(streamSnapshotOptionsSettled(options(videoLive = false), live = true))
     }
 
     @Test
