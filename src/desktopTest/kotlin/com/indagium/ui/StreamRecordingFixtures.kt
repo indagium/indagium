@@ -43,3 +43,20 @@ internal fun seedStreamRecording(
     ).write(StreamCaptureManifest.fileFor(recording))
     return recording
 }
+
+/**
+ * Makes [recording]'s manifest unreadable and returns what makes it readable again. Its size and modification time stay the same all
+ * along, as they do when a read fails for a moment.
+ */
+internal fun breakStreamManifest(recording: File): () -> Unit {
+    val manifest = StreamCaptureManifest.fileFor(recording)
+    val valid = manifest.readBytes()
+    val modified = manifest.lastModified()
+
+    fun put(bytes: ByteArray) {
+        manifest.writeBytes(bytes)
+        check(manifest.setLastModified(modified) && manifest.lastModified() == modified) { "Could not keep the manifest's time" }
+    }
+    put(ByteArray(valid.size) { ' '.code.toByte() })
+    return { put(valid) }
+}

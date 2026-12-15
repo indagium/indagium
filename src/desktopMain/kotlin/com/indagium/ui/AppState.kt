@@ -7397,14 +7397,15 @@ class AppState(
         }
     }
 
-    private class CachedStreamCaptureManifest(val lastModified: Long, val length: Long, val manifest: StreamCaptureManifest?)
+    private class CachedStreamCaptureManifest(val lastModified: Long, val length: Long, val manifest: StreamCaptureManifest)
 
     private val streamCaptureManifests = ConcurrentHashMap<String, CachedStreamCaptureManifest>()
 
     /**
      * The manifest beside the tab's recording, or null for a tab with no recording on disk (no source path, or
-     * a path inside an archive) and for a recording without a valid manifest. Re-read only when the manifest
-     * file's modification time or size changes.
+     * a path inside an archive) and for a recording without a valid manifest. A valid one is re-read only when the
+     * file's modification time or size changes. A failed read is never remembered: the file of a stopped recording
+     * does not change again, so the tab would stay without its saves.
      */
     internal fun streamCaptureManifestFor(tab: LogTab): StreamCaptureManifest? {
         val path = tab.sourcePath?.takeIf { '!' !in it } ?: return null
@@ -7417,7 +7418,7 @@ class AppState(
             return null
         }
         streamCaptureManifests[key]?.takeIf { it.lastModified == lastModified && it.length == length }?.let { return it.manifest }
-        val manifest = StreamCaptureManifest.read(file)
+        val manifest = StreamCaptureManifest.read(file) ?: return null
         if (streamCaptureManifests.size >= STREAM_CAPTURE_MANIFEST_CACHE_LIMIT) streamCaptureManifests.clear()
         streamCaptureManifests[key] = CachedStreamCaptureManifest(lastModified, length, manifest)
         return manifest

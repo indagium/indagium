@@ -28,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val WAIT_MS = 15_000L
+private const val MANIFEST_READ_MS = 500L
 private const val OPEN_TAG = "stream-snapshot-open"
 private const val SAVE_TAG = "stream-snapshot-save"
 
@@ -166,6 +167,62 @@ class StreamCaptureStripUiTest {
             rule.onAllNodesWithText("ZIP · original video").assertCountIs(1)
             rule.onAllNodesWithText("Indagium Compact (.ind) · zstd log + AV1").assertCountIs(1)
             rule.onAllNodesWithText("Playhead choices need the recording's video, after Stop").assertCountIs(1)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aCaptureThatStopsTailingBeforeItsFilesAreFinishedIsNotLeftAsInterrupted() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val logs = File(directory, "rows.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("rows", "Live rows", CaptureScript(logs.path), "plain-text"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("rows"))
+            showStrip(state, tabId)
+            rule.waitUntil(WAIT_MS) { state.tab(tabId)?.logData?.size == 1 }
+            waitForText("Live rows")
+
+            // Stop ends the tailing first; the manifest says RECORDING until the files are finished. Held here in between.
+            state.upTab(tabId) { it.copy(tailing = false) }
+            rule.waitForIdle()
+            Thread.sleep(MANIFEST_READ_MS)
+            rule.waitForIdle()
+            rule.onAllNodesWithText("Interrupted").assertCountIs(0)
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(WAIT_MS) { state.manualCaptureTabId == null }
+            waitForText("Stopped · ", substring = true)
+            rule.onNodeWithTag("capture-stream-save-zip").assertIsEnabled()
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aStoppedRecordingWhoseManifestCouldNotBeReadAtFirstStillGetsItsSaves() {
+        val directory = files.newFolder()
+        val state = appFor(directory)
+        try {
+            val recording = seedStreamRecording(
+                directory, "scripts", "rows.log", "alpha\nbeta\n".toByteArray(), StreamCaptureKind.SCRIPT, "Camera logs", "plain-text",
+                videoFileName = "rows-video.mp4", videoStartEpochMs = FIXTURE_STARTED_EPOCH_MS,
+            )
+            File(recording.parentFile, "rows-video.mp4").writeBytes(ByteArray(64))
+            val tabId = requireNotNull(state.openFile(recording))
+            rule.waitUntil(WAIT_MS) { state.tab(tabId)?.contentState == TabContentState.LOADED }
+            val repair = breakStreamManifest(recording)
+            showStrip(state, tabId)
+            rule.waitForIdle()
+            // Long enough for the first read to fail. The retries wait on the test clock, which stands still meanwhile.
+            Thread.sleep(MANIFEST_READ_MS)
+            rule.onAllNodesWithTag(OPEN_TAG).assertCountIs(0)
+
+            repair()
+            waitForText("Video saved")
+            rule.onNodeWithTag(OPEN_TAG).assertIsEnabled()
         } finally {
             state.close()
         }

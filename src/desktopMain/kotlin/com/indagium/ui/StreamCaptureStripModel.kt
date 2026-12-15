@@ -19,9 +19,9 @@ private val REDUNDANT_STATUS_PARTS = setOf(
 /** Where a DLT or script capture strip is: being recorded, stopped with its recording, or found still marked as recording (interrupted). */
 internal enum class StreamStripPhase { RECORDING, STOPPED, INTERRUPTED }
 
-/** [tailing] is true while the tab is the capture being recorded; a manifest still marked RECORDING without that means it was interrupted. */
-internal fun streamStripPhase(tailing: Boolean, manifest: StreamCaptureManifest?): StreamStripPhase = when {
-    tailing -> StreamStripPhase.RECORDING
+/** [recording] is true until the capture has finished its files; a manifest still marked RECORDING without that means it was interrupted. */
+internal fun streamStripPhase(recording: Boolean, manifest: StreamCaptureManifest?): StreamStripPhase = when {
+    recording -> StreamStripPhase.RECORDING
     manifest?.state == StreamCaptureState.RECORDING -> StreamStripPhase.INTERRUPTED
     else -> StreamStripPhase.STOPPED
 }

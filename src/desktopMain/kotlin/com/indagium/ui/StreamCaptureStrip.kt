@@ -42,6 +42,9 @@ import java.io.File
 
 private const val STREAM_CLOCK_TICK_MS = 1_000L
 
+// How often a stopped tab's manifest is looked for again, once a tick, when it could not be read: one failed read must not hide the saves.
+private const val STOPPED_MANIFEST_RETRIES = 5
+
 /**
  * The strip of a DLT or script capture tab, laid out like the Logcat capture strip: a 48 dp row with the source chip, the recording
  * indicator (a ticking timer while recording; "Stopped · time" or "Interrupted" otherwise), the storage meter, a video pill and, while
@@ -52,19 +55,21 @@ private const val STREAM_CLOCK_TICK_MS = 1_000L
  */
 @Composable
 internal fun StreamCaptureStrip(state: AppState, tab: LogTab, onReturnFocus: () -> Unit) {
-    val tailing = tab.tailing
+    // A text capture stops tailing before its manifest says STOPPED, so the tab's own flag does not say that the recording is finished.
+    val recording = tab.tailing || state.isStreamCaptureActive(tab.id)
     // While recording the manifest keeps changing (the video script names its file a moment after the start), so it is read again about
     // once a second; the read is cached by the file's time and size and `value` is an equal data class, so an unchanged one costs nothing.
-    val manifest by produceState<StreamCaptureManifest?>(null, tab.sourcePath, tailing, state.captureExportResult) {
+    val manifest by produceState<StreamCaptureManifest?>(null, tab.sourcePath, recording, state.captureExportResult) {
+        var retries = STOPPED_MANIFEST_RETRIES
         while (true) {
             value = withContext(Dispatchers.IO) { state.streamCaptureManifestFor(tab) }
-            if (!tailing) break
+            if (!recording && (value != null || retries-- == 0)) break
             delay(STREAM_CLOCK_TICK_MS)
         }
     }
     var snapshotOpen by remember(tab.id) { mutableStateOf(false) }
     if (tab.streamCaptureStatus == null && manifest == null) return
-    val phase = streamStripPhase(tab.tailing, manifest)
+    val phase = streamStripPhase(recording, manifest)
     val colors = tc()
     Column(Modifier.fillMaxWidth().background(colors.p2)) {
         Row(

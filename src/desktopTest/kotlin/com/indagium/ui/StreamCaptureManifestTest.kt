@@ -252,6 +252,25 @@ class StreamCaptureManifestTest {
     }
 
     @Test
+    fun aManifestThatCouldNotBeReadOnceIsReadAgain() {
+        val directory = files.newFolder()
+        val state = appForRecording(directory)
+        try {
+            val recording = seedStreamRecording(
+                directory, "scripts", "rows.log", "alpha\n".toByteArray(), StreamCaptureKind.SCRIPT, "Camera logs", "plain-text",
+            )
+            val tab = mkTab("t1", recording.name, emptyList()).copy(sourcePath = recording.absolutePath)
+            val repair = breakStreamManifest(recording)
+            assertNull(state.streamCaptureManifestFor(tab))
+
+            repair()
+            assertEquals("Camera logs", state.streamCaptureManifestFor(tab)?.title)
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun theManifestNamesNeitherTheScriptPathNorAParameterValue() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder("private collector folder")
