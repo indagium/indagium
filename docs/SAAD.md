@@ -886,7 +886,8 @@ judged as it is, so one that finished within the limits is "Video saved". A last
 (the writer was not running when looked at last); that video is kept and says so (`STORAGE_LIMIT_PASSED_VIDEO_MESSAGE`).
 The log and video scripts' descendants are followed while they run (`ProcessDescendants.followWhileAlive`, every 10 ms in the first
 second, when a wrapper starts its real process, then every 250 ms, `capture/CaptureProcess.kt`) and stopped with them
-(`stopScriptProcess(process, knownDescendants)`), so an encoder the script started and left behind never writes after Stop. A video
+(`stopScriptProcess(process, knownDescendants)`), so an encoder the script started and left behind never writes after Stop. Each look
+also drops the ones that finished, so the list stays as short as what runs, however long the recording is. A video
 encoder a wrapper left before it was ever sampled (it exited at once, so its child was re-parented) is found at Stop by what it writes
 (`ScriptVideoCapture.writersOfFile`: a member of the script's process group or a sampled descendant holding the video file open for writing,
 `capture/FileWriters.kt`: `lsof` access modes on macOS, `/proc/<pid>/fd` and `fdinfo` flags on Linux; one that writes through a
@@ -3516,6 +3517,10 @@ the entries before it within its block, even if a later named log is directly ac
 Commons Compress does not expose block boundaries. `SevenZReadPlan` therefore charges each unfamiliar-name
 probe for all unread bytes since the last actual read, with a shared 64 MiB skip budget. Named candidates
 and nested tar files remain readable regardless of that budget.
+
+A bug report can hold thousands of readable files with unfamiliar names, so the picker (`ui/EntryPickerDialog.kt`) builds only its
+visible rows and lists familiar log names and recognised DLT files first (`isFamiliarLogCandidate`). The selected files still open in
+archive order.
 
 Capture archives (`.zip`/`.ind`, `CaptureArchiveReader.open`) extract into
 `archive-cache/captures/capture-<key>` where `<key>` is the first 128 bits of SHA-256 over the archive's

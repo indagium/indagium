@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,22 +19,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.utils.ZipLogCandidate
+import com.indagium.utils.isFamiliarLogCandidate
+
+/** The picker's list of log files (for tests). */
+internal const val ENTRY_PICKER_LOGS_TAG = "entry_picker_logs"
 
 // Mechanical extraction of the archive picker dialog that used to live inline in App.kt's
 // pendingZipPicker?.let {} block, parameterized so both PendingZipPicker (an archive) and
@@ -63,6 +74,8 @@ internal fun EntryPickerDialog(
     var selectedVideoPath by remember(sourceLabel, videoCandidates) {
         mutableStateOf(videoCandidates.singleOrNull()?.entryPath)
     }
+    // Familiar log names first, each group in its own order, so the real log is not lost among a bug report's other text files.
+    val listed = remember(candidates) { candidates.sortedByDescending(::isFamiliarLogCandidate) }
     Dialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(dismissOnClickOutside = false),
@@ -91,8 +104,9 @@ internal fun EntryPickerDialog(
                 AppText(truncatedNotice, color = tc2.td, fontSize = 10.sp, maxLines = 2)
             }
             Spacer(Modifier.height(10.dp))
-            ScrollColumnWithBar(Modifier.heightIn(max = 260.dp)) {
-                candidates.forEach { candidate ->
+            LazyRowsWithBar(Modifier.heightIn(max = 260.dp).testTag(ENTRY_PICKER_LOGS_TAG)) {
+                // No key: an archive may hold the same path twice, and a repeated key makes a lazy list throw.
+                items(listed) { candidate ->
                     val displayEntryPath = zipEntryPathForDisplay(candidate.entryPath)
                     CheckRow(
                         checked = candidate.entryPath in selected,
@@ -140,13 +154,15 @@ internal fun EntryPickerDialog(
                     maxLines = 2,
                 )
                 Spacer(Modifier.height(5.dp))
-                ScrollColumnWithBar(Modifier.heightIn(max = 130.dp)) {
-                    ArchiveVideoChoiceRow(
-                        label = "No video",
-                        selected = selectedVideoPath == null,
-                        onClick = { selectedVideoPath = null },
-                    )
-                    videoCandidates.forEach { candidate ->
+                LazyRowsWithBar(Modifier.heightIn(max = 130.dp)) {
+                    item {
+                        ArchiveVideoChoiceRow(
+                            label = "No video",
+                            selected = selectedVideoPath == null,
+                            onClick = { selectedVideoPath = null },
+                        )
+                    }
+                    items(videoCandidates) { candidate ->
                         ArchiveVideoChoiceRow(
                             label = zipEntryPathForDisplay(candidate.entryPath),
                             tooltip = candidate.entryPath,
@@ -174,6 +190,19 @@ internal fun EntryPickerDialog(
                 }
                 DialogActionButton("Cancel", active = false) { onCancel() }
             }
+        }
+    }
+}
+
+/** [ScrollColumnWithBar] for a list of any length: only the visible rows are built, so thousands of entries open at once. */
+@Composable
+private fun LazyRowsWithBar(modifier: Modifier, content: LazyListScope.() -> Unit) {
+    val state = rememberLazyListState()
+    val overflowing by remember(state) { derivedStateOf { state.canScrollForward || state.canScrollBackward } }
+    Box(modifier) {
+        LazyColumn(Modifier.fillMaxWidth().padding(end = if (overflowing) 8.dp else 0.dp), state, content = content)
+        Box(Modifier.matchParentSize()) {
+            ThinVerticalScrollbar(state, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
     }
 }

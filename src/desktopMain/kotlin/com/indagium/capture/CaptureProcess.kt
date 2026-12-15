@@ -18,11 +18,15 @@ private const val DESCENDANT_EARLY_WINDOW_MS = 1_000L
 /**
  * Remembers every descendant of [root] seen so far, so ones that outlive it can still be found and stopped: a descendant re-parented
  * when its parent exits is no longer among its descendants. Shared by the capture scripts and the test-suite HostCommandRunner.
+ * Finished ones are dropped at each look: a script's group leader alone starts four short `sleep` processes a second, so a recording of
+ * hours would otherwise keep tens of thousands and check each of them at Stop.
  */
 internal class ProcessDescendants(private val root: ProcessHandle) {
     private val seen = ConcurrentHashMap<Long, ProcessHandle>()
 
     fun sample() {
+        // First, so that a new process that got a finished one's id is remembered below.
+        seen.values.removeIf { !it.isAlive }
         runCatching { root.descendants().forEach { seen.putIfAbsent(it.pid(), it) } }
     }
 

@@ -399,6 +399,13 @@ private class EntryNameRules(entryPath: String) {
 }
 
 /**
+ * Whether [candidate] is likely what the user is looking for: its name is one the scan always reads, or its content was recognised as
+ * DLT. The others are readable text with an unfamiliar name, and a bug report can hold thousands of those.
+ */
+internal fun isFamiliarLogCandidate(candidate: ZipLogCandidate): Boolean =
+    candidate.kind == ZipLogCandidateKind.DLT || EntryNameRules(candidate.entryPath).sniff == EntrySniff.NAMED
+
+/**
  * Shared name and content rules for archive and folder scanning. Archive scans also look for
  * readable text with unfamiliar suffixes and ask [sniff] to validate its encoding and characters.
  */
