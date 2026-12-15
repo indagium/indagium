@@ -24,7 +24,6 @@ import com.indagium.testing.run.StartRunResult
 import com.indagium.testing.store.TEST_RUN_JUDGE_FILE_NAME
 import com.indagium.testing.store.TranscriptWriter
 import com.indagium.ui.AppState
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -54,6 +53,7 @@ import kotlin.test.assertTrue
 
 private const val AWAIT_MS = 20_000L
 private const val POLL_MS = 10L
+private const val NANOS_PER_MS = 1_000_000L
 private const val SETTLE_MS = 300L
 private const val SLOW_START_MS = 400L
 private const val PASS_ARGUMENTS = """{"verdict":"pass","reasoning":"The screen matches."}"""
@@ -82,7 +82,14 @@ private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?
 private class TurnInfo(val process: FakeProcess, val number: Int, val threadId: String, val turnId: String, val text: String)
 
 /** One fake `codex app-server`; its managed MCP client is connected once per process, as a real Codex does. */
-private class FakeProcess(val index: Int, val process: ScriptedCodexProcess, command: List<String>, environment: Map<String, String>) {
+private class FakeProcess(
+    val index: Int,
+    val process: ScriptedCodexProcess,
+    command: List<String>,
+    environment: Map<String, String>,
+    /** How many turns the host that launched this process has seen confirmed; null for a process no host keeps. */
+    val turnsConfirmed: (() -> Int)?,
+) {
     private val url = command.windowed(2).map { it[1] }.single { it.startsWith("mcp_servers.indagium.url=") }.substringAfter("=").trim('"')
     private val token = environment.getValue("INDAGIUM_MCP_TOKEN")
     val mcp: FakeAgentMcp by lazy { FakeAgentMcp(url, token).also { it.start() } }
@@ -110,11 +117,11 @@ private class FakeCodexFarm {
         else turn.process.mcp.call("submit_verdict", PASS_ARGUMENTS)
     }
 
-    fun launch(command: List<String>, environment: Map<String, String>, @Suppress("UNUSED_PARAMETER") scope: CoroutineScope): CodexAppServerClient {
+    fun launch(command: List<String>, environment: Map<String, String>, turnsConfirmed: (() -> Int)? = null): CodexAppServerClient {
         val index = processes.size + 1
         lateinit var fake: FakeProcess
         val process = ScriptedCodexProcess { process, line -> handle(fake, process, line) }
-        fake = FakeProcess(index, process, command, environment)
+        fake = FakeProcess(index, process, command, environment, turnsConfirmed)
         processes += fake
         return CodexAppServerClient(process)
     }
@@ -149,10 +156,26 @@ private class FakeCodexFarm {
         val turnId = "turn-${fake.index}-${fake.turns.size + 1}"
         fake.turns += turnId
         val text = params.getValue("input").toString()
-        val number = turnStarts.incrementAndGet()
+        val confirmed = fake.turnsConfirmed
+        val confirmedBefore = confirmed?.invoke() ?: 0
         process.send("""{"id":$id,"result":{"turn":{"id":"$turnId","threadId":"$threadId","status":{"type":"inProgress"}}}}""")
         process.send("""{"method":"turn/started","params":{"turn":{"id":"$turnId","threadId":"$threadId","status":"inProgress"}}}""")
-        thread { runCatching { onTurn(TurnInfo(fake, number, threadId, turnId, text)) } }
+        thread {
+            // A real model takes seconds to answer. A verdict (or a test's cancel) that comes before the host has seen the turn confirmed
+            // makes the host drop the process, so the fake model starts only then.
+            if (confirmed == null || awaitConfirmed(confirmed, confirmedBefore)) {
+                runCatching { onTurn(TurnInfo(fake, turnStarts.incrementAndGet(), threadId, turnId, text)) }
+            }
+        }
+    }
+
+    private fun awaitConfirmed(turnsConfirmed: () -> Int, before: Int): Boolean {
+        val deadline = System.nanoTime() + AWAIT_MS * NANOS_PER_MS
+        while (turnsConfirmed() <= before) {
+            if (System.nanoTime() >= deadline) return false
+            Thread.sleep(1)
+        }
+        return true
     }
 
     companion object {
@@ -195,16 +218,20 @@ class CodexJudgeHostTest {
             maxTurns = request.maxTurns,
             promptPreamble = request.promptPreamble,
             cliCheck = readyCheck,
-            codexLauncher = { command, environment, scope -> farm.launch(command, environment, scope) },
+            codexLauncher = { command, environment, _ -> farm.launch(command, environment) },
         )
 
-        override fun judgeHost(profile: AiProviderProfile): CodexJudgeHost = CodexJudgeHost(
-            profile = profile,
-            routeLeaseFactory = { route -> ManagedMcpServerLease.startSwitchable(state, route) },
-            cliCheck = readyCheck,
-            codexLauncher = { command, environment, scope -> farm.launch(command, environment, scope) },
-            interruptSettleMs = settleMs,
-        ).also { hosts += it }
+        override fun judgeHost(profile: AiProviderProfile): CodexJudgeHost {
+            lateinit var host: CodexJudgeHost
+            host = CodexJudgeHost(
+                profile = profile,
+                routeLeaseFactory = { route -> ManagedMcpServerLease.startSwitchable(state, route) },
+                cliCheck = readyCheck,
+                codexLauncher = { command, environment, _ -> farm.launch(command, environment) { host.turnsConfirmed } },
+                interruptSettleMs = settleMs,
+            )
+            return host.also { hosts += it }
+        }
     }
 
     private fun service(settleMs: Long = SETTLE_MS, file: File = File(dir, TEST_RUN_JUDGE_FILE_NAME)): JudgeService =

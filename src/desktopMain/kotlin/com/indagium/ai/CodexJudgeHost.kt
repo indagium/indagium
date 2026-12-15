@@ -84,6 +84,11 @@ internal class CodexJudgeHost(
     var processStarts: Int = 0
         private set
 
+    /** How many turns Codex has confirmed to this host; a judge cancelled before that costs the process (a test reads it, as above). */
+    @Volatile
+    var turnsConfirmed: Int = 0
+        private set
+
     /** Starts one judge; like [AccountAgentRunner.start] it returns the run at once and the run ends by itself (Done, Error or Cancelled). */
     fun start(turn: CodexJudgeTurn): AiRun {
         require(turn.prompt.isNotBlank()) { "AI prompt must not be blank" }
@@ -174,6 +179,7 @@ internal class CodexJudgeHost(
                 )
             }
             slot.turnId = started.id
+            turnsConfirmed++
             listener.terminal.await()
             run.emit(AiRunEvent.Done)
         } catch (_: CancellationException) {
