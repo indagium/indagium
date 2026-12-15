@@ -5,6 +5,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <vector>
 
@@ -90,12 +91,17 @@ HANDLE inheritStandardHandle(DWORD stream) {
     return inherited;
 }
 
-HANDLE launch(std::vector<wchar_t>& command) {
-    // The launcher holds stdout open until the script exits. The script's own output is discarded.
+HANDLE scriptOutput(bool logCapture) {
+    if (logCapture) return inheritStandardHandle(STD_OUTPUT_HANDLE);
+    // Video capture reserves stdout for the script's status.
     SECURITY_ATTRIBUTES inheritance{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     const HANDLE discard = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritance, OPEN_EXISTING, 0, nullptr);
     if (discard == INVALID_HANDLE_VALUE) fail("CreateFileW");
-    HANDLE handles[] = {inheritStandardHandle(STD_INPUT_HANDLE), discard, inheritStandardHandle(STD_ERROR_HANDLE)};
+    return discard;
+}
+
+HANDLE launch(std::vector<wchar_t>& command, bool logCapture) {
+    HANDLE handles[] = {inheritStandardHandle(STD_INPUT_HANDLE), scriptOutput(logCapture), inheritStandardHandle(STD_ERROR_HANDLE)};
 
     SIZE_T attributeSize = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeSize);
@@ -126,12 +132,14 @@ HANDLE launch(std::vector<wchar_t>& command) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool logCapture = argc == 2 && std::strcmp(argv[1], "--log") == 0;
     auto command = takeVariable(commandVariable);
     const HANDLE owner = openCaptureOwner();
     exitIfOwnerGone(owner, 0);
     const HANDLE job = createCaptureJob();
-    const HANDLE child = launch(command);
+    const HANDLE child = launch(command, logCapture);
+    if (logCapture) CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE));
 
     const HANDLE processes[] = {owner, child};
     const DWORD completed = WaitForMultipleObjects(2, processes, FALSE, INFINITE);
@@ -140,6 +148,8 @@ int main() {
     DWORD exitCode = 0;
     if (!GetExitCodeProcess(child, &exitCode)) fail("GetExitCodeProcess");
     CloseHandle(child);
+    // The log is the script's stdout. Close the job on exit so a helper cannot hold the pipe open.
+    if (logCapture) ExitProcess(exitCode);
     // Tell Indagium the script's status now, then close the pipe: a helper the script left can keep the job running much longer.
     const HANDLE status = GetStdHandle(STD_OUTPUT_HANDLE);
     char text[16];

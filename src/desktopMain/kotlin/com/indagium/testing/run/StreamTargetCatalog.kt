@@ -34,7 +34,9 @@ internal data class ScriptTargetEntry(
 )
 
 /** A saved video or control script configuration. */
-internal data class NamedConfiguration(val id: String, val name: String, val videoContainer: CaptureVideoContainer? = null)
+internal data class NamedConfiguration(val id: String, val name: String, val videoContainer: CaptureVideoContainer? = null) {
+    val liveScreen: Boolean get() = videoContainer == CaptureVideoContainer.MKV
+}
 
 internal class StreamTargetCatalog(
     /** The saved DLT endpoint as `host:port`, or null when none is set. */
@@ -55,7 +57,7 @@ internal class StreamTargetCatalog(
 
     fun hasVideo(id: String): Boolean = videos.any { it.id == id }
 
-    fun hasLiveVideo(id: String): Boolean = videos.any { it.id == id && it.videoContainer == CaptureVideoContainer.MKV }
+    fun hasLiveVideo(id: String): Boolean = videos.any { it.id == id && it.liveScreen }
 
     fun hasControl(id: String): Boolean = controls.any { it.id == id }
 

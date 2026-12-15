@@ -47,6 +47,7 @@ import com.indagium.testing.run.ComparedStepPresence
 import com.indagium.testing.run.StreamTargetCatalog
 import com.indagium.testing.run.TestRunReportFormat
 import com.indagium.testing.run.deviceSharingWarnings
+import com.indagium.testing.run.streamCapabilityWarnings
 import com.indagium.testing.run.streamLaneWarnings
 import java.text.SimpleDateFormat
 import java.time.Instant
@@ -182,13 +183,15 @@ internal data class RunDialogModel(
         return withLanes(lanes).let { if (hasTarget) it.copy(staleTargets = staleTargets - id) else it }
     }
 
-    /**
-     * Sentences about lanes sharing a device or target, more devices than run at once, and stream lanes running one at a time, for the
-     * dialog to show.
-     */
-    fun deviceWarnings(): List<String> {
-        val configs = allLanes().mapNotNull { draft -> draft.target()?.let { LaneConfig(draft.id, LaneKind.AGENT_PROFILE, null, it) } }
-        return deviceSharingWarnings(configs) + streamLaneWarnings(configs)
+    /** Show scheduling and capability limits before Start. Keep the row number even when an earlier target is still blank. */
+    fun deviceWarnings(streamTargets: StreamTargetCatalog? = null): List<String> = buildList {
+        val drafts = allLanes()
+        val configs = drafts.mapNotNull { draft -> draft.target()?.let { LaneConfig(draft.id, LaneKind.AGENT_PROFILE, null, it) } }
+        addAll(deviceSharingWarnings(configs))
+        addAll(streamLaneWarnings(configs))
+        drafts.forEachIndexed { index, draft ->
+            draft.stream?.let { addAll(streamCapabilityWarnings("Lane ${index + 1}", it, streamTargets)) }
+        }
     }
 }
 

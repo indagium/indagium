@@ -46,6 +46,42 @@ class WindowsCaptureJobTest {
     }
 
     @Test
+    fun aFailingWindowsLogScriptLeavesNoHelperOrStatusBytesInTheLog() {
+        assumeTrue(WindowsCaptureJob.supported)
+        val directory = files.newFolder("log with spaces")
+        val script = File(directory, "log script.ps1").apply {
+            writeText(
+                """
+                ${'$'}ErrorActionPreference = 'Stop'
+                [Console]::Out.Write('first row')
+                ${'$'}exe = Join-Path ${'$'}PSHOME 'powershell.exe'
+                ${'$'}left = Start-Process -FilePath ${'$'}exe -ArgumentList '-NoProfile -Command Start-Sleep 30' -NoNewWindow -PassThru
+                [IO.File]::WriteAllText((Join-Path ${'$'}PSScriptRoot 'helper.pid'), [string]${'$'}left.Id)
+                [Console]::Out.Write(' last row')
+                [Console]::Error.WriteLine('collector failed')
+                exit 7
+                """.trimIndent(),
+            )
+        }
+        var log: File? = null
+        val capture = ScriptLogCapture(writesReceipts = false)
+        val result = java.util.concurrent.CompletableFuture.supplyAsync {
+            capture.record(
+                CaptureScript(script.path).command(emptyList()), directory, "log", CaptureSettings(freeSpaceReserveBytes = 0),
+                onStarted = { log = it }, onOutput = null, shouldStopForMemory = { false },
+            )
+        }
+        try {
+            assertEquals("Capture script exited with code 7. collector failed", result.get(WINDOWS_TEST_WAIT_SECONDS, TimeUnit.SECONDS))
+            assertEquals("first row last row", requireNotNull(log).readText())
+            val pid = File(directory, "helper.pid").readText().trim().toLong()
+            waitFor { !ProcessHandle.of(pid).map { it.isAlive }.orElse(false) }
+        } finally {
+            capture.close()
+        }
+    }
+
+    @Test
     fun aWindowsVideoScriptReceivesStopInputAndItsOriginalArguments() {
         assumeTrue(WindowsCaptureJob.supported)
         val directory = files.newFolder("capture with spaces")

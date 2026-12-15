@@ -582,8 +582,8 @@ deterministic failures and retains ordered evidence paths; capture timestamps ar
 "configurationId" }`, either with optional `videoConfigurationId` and `controlConfigurationId` (ids from
 `list_test_targets`; an MCP call does not inherit the capture launcher's current video and control choices). The lane
 starts its own capture of that target and never borrows a running one. Only one DLT or script lane runs at a time;
-Android lanes stay parallel. What the agent is offered follows what the target has: the control script's screenshot
-and input (else the live video's newest frame, else no screen) and the log. Android-only features (device-state checks,
+Android lanes stay parallel. The control script supplies the input actions it declares. Without a screenshot action,
+only an MKV video script can supply a live screen. MP4 records for later playback. Android-only features (device-state checks,
 replay steps, scripts that run through adb shell) are refused before the run starts. Log checks on a capture whose log
 is a complete file report `ERROR`. A case may allow `reset_target`, which runs the target's reset script after a
 per-call approval; a DLT lane reconnects for up to 120 s after it. Issues from such a lane have no bug report and no step
@@ -591,8 +591,8 @@ clip. The run file keeps the target's id and name only.
 
 - `list_test_targets` (no arguments, read-only) — what a lane can drive: `devices` (`serial`, `model`, `state`; with
   `devicesError` when adb could not be asked), `dlt` (the saved endpoint `{ host, port }`, or null), `scripts`
-  (`configurationId`, `name`, `logProfile`), `videos` and `controls` (`id`, `name`). Ids and names only: never a script
-  path, interpreter or parameter value.
+  (`configurationId`, `name`, `logProfile`), `videos` (`id`, `name`, `liveScreen`) and `controls` (`id`, `name`).
+  `liveScreen` is true for MKV and false for MP4. Script paths, interpreters and parameter values are omitted.
 - `run_test_suite` (`suiteId`, `lanes`; optional `caseIds`, `repeat` 1/3/5, `caseToolCallLimit`
   1..500, `evidence` `{ video, screenshots, logcat, transcript }`, `judgeProfileId` and `judgeMode`
   `off`|`failures_only`|`every_step`, `judgeInconclusivePolicy` `block`|`keep_agent_pass`, `judgeModel`, `judgeReasoningEffort`, `capture`, `openLaneTabs`) — each lane is

@@ -819,7 +819,10 @@ container, the video exporter, the Compact transcoder and the export status fiel
   time, which is the time base of every cut. Output kind `DECODED`.
 - *Script log capture* (`capture/ScriptLogCapture.kt`, configured as `ScriptCaptureConfiguration`): runs a user script,
   copies its stdout to `capture-script-<id>.<ext>` (the extension comes from the log profile) and drains stderr for
-  diagnostics. A text profile (Logcat, plain text, regex, CSV, JSON Lines, syslog, logfmt, CRI) is `LIVE_TEXT`: the tab
+  diagnostics. A dedicated reader timestamps stdout blocks and hands them to the recording thread through a bounded queue.
+  The recording thread checks for script exit independently of EOF, drains buffered output and owns all writes and receipt callbacks.
+  A Unix process group or Windows Job Object stops leftover helpers. In log mode the Windows launcher forwards stdout unchanged
+  and reports status through the exit code. A text profile (Logcat, plain text, regex, CSV, JSON Lines, syslog, logfmt, CRI) is `LIVE_TEXT`: the tab
   tails the file. A DLT or JSON-metadata profile is `COMPLETE_FILE`: rows load when the capture ends
   (`loadCompletedCaptureOutput`). The script, interpreter and parameters are stored in settings only
   (`ScriptCaptureSettingsJson.kt`).
@@ -6500,7 +6503,9 @@ ends the lane.
 captures and video and control scripts. The run dialog's picker, `validateRun` and the MCP tools all use it. `run_test_suite` takes a
 lane `target` (`{kind, host, port | configurationId, videoConfigurationId?, controlConfigurationId?}`) instead of `deviceSerial`, exactly
 one of the two (`debug/TestRunTargets.kt`). The read-only `list_test_targets` returns the devices, the endpoint and the
-configurations by id and name only. On a re-run, a target or script that is gone is not replaced by a default: the lane stays
+configurations by id and name, with a `liveScreen` flag for each video (true for MKV, false for MP4). The dialog and
+`validateRun` share `streamCapabilityWarnings` for missing controls, missing live screens and complete-file logs.
+On a re-run, a target or script that is gone is not replaced by a default: the lane stays
 without a target, also when its AI profile, model or effort is changed, until the user picks one (`RunDialogModel.updateLane`), and the
 dialog says what is missing. An external client's run start (`RUN_STARTING_MCP_TOOLS`) is bound to what
 its approval card showed (`describeRunStartCall`, `debug/ExternalRunApproval.kt`): the card is built from one settings snapshot and

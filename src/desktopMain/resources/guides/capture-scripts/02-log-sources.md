@@ -15,11 +15,12 @@ Choose **Script** as the log source, then **Add configuration…**:
 What the script must do:
 
 - **Print log lines to stdout**, UTF-8, one record per line, and **flush** after each line, so rows appear live. A script that buffers its output shows rows in bursts.
-- **Keep running** while the capture runs. When it ends on its own, the capture stops.
+- **Keep running** while the capture runs. When the script exits, capture stops even if a helper still has stdout open.
 - **Write diagnostics to stderr.** They are shown if the script fails. A non-zero exit code is reported as a failure.
 - **Stdin is closed.** The script cannot ask questions. Anything that needs a password must be set up beforehand, such as SSH keys.
 
-On **Stop**, Indagium ends the script and every process it started (it gets a polite terminate first, then a kill after about a second).
+On **Stop** or when the script exits, Indagium cleans up the capture's process group on macOS and Linux or its job on Windows.
+Wait for any helper that produces log rows to finish before your script exits.
 
 For the **DLT** and **Metadata JSON** profiles the script prints binary DLT data or a DLT Viewer export instead. Those rows load when the capture ends rather than live.
 

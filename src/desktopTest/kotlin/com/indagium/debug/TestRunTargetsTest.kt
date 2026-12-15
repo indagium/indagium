@@ -1,6 +1,7 @@
 package com.indagium.debug
 
 import com.indagium.capture.CaptureScript
+import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
@@ -118,6 +119,12 @@ class TestRunTargetsTest {
 
     @Test
     fun listTestTargetsNamesTheConfigurationsAndNeverALocalPath() {
+        state.updateSettings {
+            it.copy(
+                scriptVideoConfigurations = it.scriptVideoConfigurations +
+                    ScriptVideoConfiguration("archive", "Archive", CaptureScript(SECRET_PATH), container = CaptureVideoContainer.MP4),
+            )
+        }
         val listing = runBlocking { operations.toolGateway.executeSuspending("list_test_targets", emptyMap()) }
         val text = Json.encode(listing)
         assertFalse(SECRET_PATH in text || "/bin/sh" in text, text)
@@ -127,7 +134,10 @@ class TestRunTargetsTest {
         assertEquals("10.0.0.5", dlt["host"])
         assertEquals(3490, (dlt["port"] as Number).toInt())
         assertEquals("script-1", ((map["scripts"] as List<*>).single() as Map<*, *>)["configurationId"])
-        assertEquals("Bench camera", ((map["videos"] as List<*>).single() as Map<*, *>)["name"])
+        val videos = (map["videos"] as List<*>).map { it as Map<*, *> }.associateBy { it["id"] }
+        assertEquals("Bench camera", videos.getValue("video-1")["name"])
+        assertEquals(true, videos.getValue("video-1")["liveScreen"])
+        assertEquals(false, videos.getValue("archive")["liveScreen"])
         assertEquals("Bench control", ((map["controls"] as List<*>).single() as Map<*, *>)["name"])
         assertNotNull(map["devices"])
     }

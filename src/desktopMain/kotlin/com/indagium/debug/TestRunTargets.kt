@@ -5,7 +5,7 @@ import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.run.StreamTargetCatalog
 
 // What a test lane may drive, for the MCP tools: `run_test_suite` lanes name an Android `deviceSerial` or a DLT or script `target`, and
-// `list_test_targets` lists the choices. Ids and names only: a script capture configuration's path, command and parameter values never
+// `list_test_targets` lists the choices and live screen support. A script capture configuration's path, command and parameter values never
 // leave the settings.
 
 private const val MAX_TCP_PORT = 65_535L
@@ -76,6 +76,6 @@ internal fun listTestTargetsMap(catalog: StreamTargetCatalog, devices: List<Map<
         mapOf("host" to endpoint.substringBeforeLast(':'), "port" to endpoint.substringAfterLast(':').toInt())
     },
     "scripts" to catalog.scripts.map { mapOf("configurationId" to it.id, "name" to it.name, "logProfile" to it.logProfileName) },
-    "videos" to catalog.videos.map { mapOf("id" to it.id, "name" to it.name) },
+    "videos" to catalog.videos.map { mapOf("id" to it.id, "name" to it.name, "liveScreen" to it.liveScreen) },
     "controls" to catalog.controls.map { mapOf("id" to it.id, "name" to it.name) },
 )

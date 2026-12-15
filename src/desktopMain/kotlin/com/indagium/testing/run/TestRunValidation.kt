@@ -318,11 +318,18 @@ private fun streamLaneChecks(
             errors += "$label: ${usages.size - MAX_STREAM_PROBLEMS_PER_LANE} more uses of Android-only features $NOT_ON_A_STREAM_TARGET."
         }
         if (catalog != null) errors += missingConfigurationProblems(label, target, catalog)
-        if (target.controlConfigurationId == null) warnings += uncontrolledLaneWarnings(label, target.videoConfigurationId, catalog)
-        catalog?.script(target.configurationId)?.takeIf { it.completeFile }?.let {
-            warnings += "$label: the log of '${it.name}' is a complete file (profile ${it.logProfileName}); its rows arrive only when the capture " +
-                "ends, so log checks and wait_for_log will report ERROR unless the script writes live DLT frames."
-        }
+        warnings += streamCapabilityWarnings(label, target, catalog)
+    }
+}
+
+/** The dialog and run validation use the same capabilities known before the control script describes itself. */
+internal fun streamCapabilityWarnings(label: String, target: LaneTarget.Stream, catalog: StreamTargetCatalog?): List<String> = buildList {
+    if (target.controlConfigurationId == null) addAll(uncontrolledLaneWarnings(label, target.videoConfigurationId, catalog))
+    catalog?.script(target.configurationId)?.takeIf { it.completeFile }?.let {
+        add(
+            "$label: the log of '${it.name}' is a complete file (profile ${it.logProfileName}); its rows arrive only when the capture " +
+                "ends, so log checks and wait_for_log will report ERROR unless the script writes live DLT frames.",
+        )
     }
 }
 

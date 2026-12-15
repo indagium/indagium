@@ -1644,7 +1644,9 @@ configuration you added.
   file, or any executable; for another runtime enter its executable in **Interpreter (optional)**), pick a **Log profile**, and
   add **Script parameters** if the script takes any. Each parameter with a value is passed as `--name=value`; an empty optional one is
   left out, and a parameter marked required must have a value before Start. The script must write the log to stdout and its
-  diagnostics to stderr, and flush stdout so rows appear live. With a text profile (Android logcat, plain text, regex, CSV, JSON Lines,
+  diagnostics to stderr, and flush stdout so rows appear live. Keep the script running for the whole capture.
+  When it exits, Indagium stops the capture and cleans up its helpers even if they still have stdout open.
+  With a text profile (Android logcat, plain text, regex, CSV, JSON Lines,
   syslog, logfmt and so on) the rows appear while the script runs. With a **DLT** or **JSON metadata** profile the rows load when the
   capture ends. A **Target reset script (optional)** adds a **Reset target…** button to the launcher and to the running capture; for
   DLT, **Configure reset…** does the same and its script receives `--host` and `--port`.
@@ -2193,15 +2195,16 @@ A deferred judge result is provisional while pending and cannot make a case pass
 A lane can also drive a target you capture over DLT or with capture scripts (see the **Capture scripts guide** in the
 capture launcher) instead of an Android device. The lane's target picker lists the connected devices first, then
 your saved DLT endpoint (*DLT · host:port*), then each script capture by name. A DLT or script target has two more
-choices, both defaulting to what the capture launcher uses: the **Video** script (the live picture) and the
+choices, both defaulting to what the capture launcher uses: the **Video** script (recording and optional live picture) and the
 **Control** script (taps, swipes, keys and the screenshot). Either can be *None*.
 
 What the agent can do depends on what the target has:
 
-- **With a control script** it reads the screen through the control script's screenshot and taps, swipes and presses
-  the keys the script declares. Coordinates are mapped to the target's own screen for it.
-- **With only a video script** it sees the newest live video frame (about a second behind) but cannot give input.
-- **With neither** it can only read the log. The dialog warns before the run starts. Steps that need input end
+- **With a control script** it can use the actions the script declares, including screenshots, taps, swipes and keys.
+  If the script has no screenshot action, a live MKV preview can supply the image.
+- **With only an MKV video script** it sees the newest live frame (about a second behind) but cannot give input.
+- **With only an MP4 video script or with neither script** it can only read the log. MP4 records video for playback
+  after capture. The dialog warns before the run starts. Steps that need input end
   **Blocked**, and screen checks and golden screenshots cannot be judged.
 - **Log checks and `wait_for_log`** read the capture's rows while it records. A DLT row's tag is
   `ECU/APID/CTID`; a check may name the whole tag or its trailing `APID/CTID` or `CTID`. A script capture whose log is
@@ -2229,7 +2232,8 @@ How such lanes run:
   control script that you have deleted since is not replaced; the dialog says which one is gone and asks you to choose.
 
 An MCP client can do the same: `list_test_targets` lists the devices, the DLT endpoint and the script captures with
-their video and control scripts (ids and names only). `run_test_suite` takes `target` instead of `deviceSerial`
+their video and control scripts. Each video entry has a `liveScreen` flag that is true for MKV and false for MP4.
+`run_test_suite` takes `target` instead of `deviceSerial`
 for such a lane.
 
 ### Reading the report

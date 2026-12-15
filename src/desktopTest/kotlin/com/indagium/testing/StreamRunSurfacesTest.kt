@@ -36,6 +36,7 @@ import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.run.streamTargetCatalog
 import com.indagium.testing.run.validateRun
 import com.indagium.ui.LaneChoice
+import com.indagium.ui.LaneDraft
 import com.indagium.ui.RunDialogModel
 import com.indagium.ui.STREAM_VIDEO_LAG_NOTE
 import com.indagium.ui.allowedToolLabel
@@ -241,6 +242,20 @@ class StreamRunSurfacesTest {
     }
 
     @Test
+    fun theDialogWarnsBeforeStartAndKeepsTheRowNumberWhenAnotherTargetIsBlank() {
+        val stream = assertNotNull(catalog.scriptTarget("script-2"))
+        val model = RunDialogModel("suite-1", all.toSet(), agent, null).addLane(LaneDraft(choice = agent, stream = stream))
+        val warnings = model.deviceWarnings(catalog)
+        assertTrue(warnings.any { it.startsWith("Lane 2 has no control script") })
+        assertTrue(warnings.any { it.startsWith("Lane 2 has no screen") })
+        assertTrue(warnings.any { it.startsWith("Lane 2: the log of 'Dump rig' is a complete file") })
+        val updated = model.updateLane(model.moreLanes.single().id) {
+            it.copy(stream = catalog.scriptTarget("script-1", "video-1", "control-1"))
+        }
+        assertTrue(updated.deviceWarnings(catalog).isEmpty())
+    }
+
+    @Test
     fun onlyAnMkvRecordingGivesALaneWithoutControlALiveScreen() {
         val settings = AppSettings(
             scriptVideoConfigurations = listOf(
@@ -259,6 +274,10 @@ class StreamRunSurfacesTest {
         assertTrue(warnings.any { it.startsWith("Lane 1 has no screen") })
         assertTrue(warnings.any { it.startsWith("Lane 2 has no control script") && "can read the screen" in it })
         assertFalse(warnings.any { it.startsWith("Lane 2 has no screen") })
+        val dialog = RunDialogModel(suite.id, all.toSet(), agent, null, firstLaneStream = targets.dltTarget("h:3490", "archive"))
+        assertTrue(dialog.deviceWarnings(targets).any { it.startsWith("Lane 1 has no screen") })
+        val live = dialog.copy(firstLaneStream = targets.dltTarget("h:3490", "preview"))
+        assertTrue(live.deviceWarnings(targets).single().contains("can read the screen"))
     }
 
     @Test

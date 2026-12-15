@@ -28,9 +28,9 @@ private val LANE_TARGET_SCHEMA = ObjectArrayItemSchema(
         "host" to "DLT only: the host name or address of the DLT daemon.",
         "port" to "DLT only: the TCP port (1..65535).",
         "configurationId" to "Script only: the id of a saved script capture configuration (list_test_targets, scripts).",
-        "videoConfigurationId" to "Optional: the id of a saved video script (list_test_targets, videos) that gives the lane a live screen. Omit for none.",
-        "controlConfigurationId" to "Optional: the id of a saved control script (list_test_targets, controls) that gives the lane touch, keys and text. " +
-            "Omit for none: the lane then cannot act on the target; it reads the log, and the screen when it has a video script.",
+        "videoConfigurationId" to "Optional video script id from list_test_targets. Only MKV provides a live screen (liveScreen=true). MP4 records only.",
+        "controlConfigurationId" to "Optional control script id from list_test_targets. The script can provide screenshots, touch, keys and text. " +
+            "Without it the lane can read the log and any live MKV preview but cannot give input.",
     ),
 )
 
@@ -122,8 +122,8 @@ internal val TEST_RUN_MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     IndagiumToolDescriptor(
         "list_test_targets",
         "What a test lane can drive: the connected Android devices (serial, model, state), the saved DLT endpoint (host, port), the saved " +
-            "script capture configurations (configurationId, name, logProfile) and the saved video and control script configurations " +
-            "(id, name). Ids and names only: never a script path, command or parameter value. Use them in run_test_suite lanes: " +
+            "script capture configurations (configurationId, name, logProfile), videos (id, name, liveScreen) and controls (id, name). " +
+            "Only MKV provides a live screen. MP4 records only. Script paths, commands and parameter values are omitted. Use in run_test_suite lanes: " +
             "deviceSerial for a device, or target { kind: dlt | script, ... } for a DLT or script capture.",
         schema(),
     ),

@@ -360,7 +360,7 @@ private fun LanesRow(
         "Lanes on different devices run at the same time (up to $MAX_PARALLEL_DEVICES devices); lanes that share a device run one after another.",
         Modifier.padding(top = 6.dp),
     )
-    model.deviceWarnings().forEach { TestsLockedNotice(it, Modifier.padding(top = 6.dp)) }
+    model.deviceWarnings(streamTargets).forEach { TestsLockedNotice(it, Modifier.padding(top = 6.dp)) }
     model.unavailableTargetHints.forEach { TestsLockedNotice(it, Modifier.padding(top = 6.dp)) }
     when (devices) {
         DevicesState.Loading -> TestsHint("Looking for devices…")

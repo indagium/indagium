@@ -18,6 +18,8 @@ private val GROUP_WRAPPER = """
     set -m
     # The FIFO open delays exec until the wrapper has finished creating the child's process group.
     ( exec 4>"${'$'}file.status"; exec "${'$'}@" ) &
+    # Only the script may keep the log pipe open. The wrapper reports status through its exit code.
+    exec >/dev/null
     echo ${'$'}! > "${'$'}file"
     set +m
     IFS= read -r status < "${'$'}file.status" && exit "${'$'}status"
@@ -63,7 +65,7 @@ private val GROUP_ANCHOR = """
     "${'$'}@" <&3 3<&- 4>&- &
     child=${'$'}!
     printf '%s\n' "${'$'}child" > "${'$'}file.child"
-    exec 3<&-
+    exec 3<&- >/dev/null
     # Keep the check in the leader so Stop and owner death use the same cleanup and no watcher outlives the group.
     while [[ ${'$'}'\n'${'$'}(jobs -p)${'$'}'\n' == *${'$'}'\n'"${'$'}child"${'$'}'\n'* ]]; do
         owner_is_alive || stop_group
@@ -85,7 +87,7 @@ private val GROUP_ANCHOR = """
 """.trimIndent()
 
 /**
- * The private process group for a Unix video script. Its leader is an independently lived Bash
+ * The private process group for a Unix capture script. Its leader is an independently lived Bash
  * process, identified by its arguments and the capture's unique file path. Only that leader can
  * signal the group, so an old numeric group ID never authorizes signaling another group.
  */

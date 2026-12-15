@@ -3,16 +3,19 @@ package com.indagium.capture
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.time.Duration
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 private const val SCRIPT_DIAGNOSTIC_BYTES = 2_048
 private const val SCRIPT_EXIT_GRACE_MS = 750L
+private const val SCRIPT_POLL_MS = 50L
+private const val STDOUT_BLOCKS = 8
 private const val FREE_SPACE_CHECK_INTERVAL_BYTES = 1_048_576L
 
 /**
@@ -22,8 +25,6 @@ private const val FREE_SPACE_CHECK_INTERVAL_BYTES = 1_048_576L
 internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
     // Complete-file captures also report the first output time, but never write a receipt.
     private val sidecarReserve = if (writesReceipts) RECEIPT_EVENT_BYTES else 0L
-    private val process = AtomicReference<Process?>()
-    private val processDescendants = AtomicReference<ProcessDescendants?>()
     private val stopping = AtomicBoolean(false)
     val isStopping: Boolean get() = stopping.get()
 
@@ -41,13 +42,8 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
         val file = Files.createTempFile(directory.toPath(), "capture-script-", ".$extension").toFile()
         try {
             if (isStopping) return null
-            val builder = ProcessBuilder(command.argv).directory(command.workingDirectory)
-            sanitizeAppImageRuntimeForChild(builder.environment())
-            val child = builder.start()
-            val descendants = ProcessDescendants(child.toHandle()).followWhileAlive()
-            process.set(child)
-            processDescendants.set(descendants)
-            try {
+            startLogScript(command).use { script ->
+                val child = script.child
                 child.outputStream.close()
                 if (isStopping) return null
                 val diagnostics = ByteArrayOutputStream(SCRIPT_DIAGNOSTIC_BYTES)
@@ -55,17 +51,14 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
                     runCatching { child.errorStream.use { it.drainDiagnostic(diagnostics) } }
                 }
                 onStarted(file)
-                val reason = copyLog(child.inputStream, file, limits, onOutput, otherBytes, shouldStopForMemory)
+                val reason = LogOutput(script).use { copyLog(it, file, limits, onOutput, otherBytes, shouldStopForMemory) }
                 if (reason != null || isStopping) return reason
                 if (!child.waitFor(SCRIPT_EXIT_GRACE_MS, TimeUnit.MILLISECONDS)) return "The capture script closed stdout."
-                stderr.join(SCRIPT_EXIT_GRACE_MS)
                 if (child.exitValue() == 0) return null
+                script.group?.terminate()
+                stderr.join(SCRIPT_EXIT_GRACE_MS)
                 val detail = synchronized(diagnostics) { diagnostics.toString(Charsets.UTF_8).trim() }
                 return listOf("Capture script exited with code ${child.exitValue()}.", detail).filter(String::isNotEmpty).joinToString(" ")
-            } finally {
-                process.compareAndSet(child, null)
-                // Also a child that outlived the script (an encoder it left running): it would go on writing after the capture.
-                stopScriptProcess(child, descendants.handles())
             }
         } finally {
             if (file.length() == 0L) file.delete()
@@ -73,20 +66,19 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
     }
 
     private fun copyLog(
-        input: InputStream,
+        input: LogOutput,
         file: File,
         limits: CaptureSettings,
         onOutput: ((ByteArray, Int, Long) -> Long)?,
         otherBytes: () -> Long,
         shouldStopForMemory: () -> Boolean,
     ): String? {
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         var written = 0L
         var nextSpaceCheck = 0L
         file.outputStream().use { output ->
             while (!isStopping) {
-                val count = input.read(buffer)
-                if (count < 0) break
+                val block = input.next() ?: break
+                val count = block.count
                 // The receipt file the output callback keeps beside the log counts too (at most one event per read), and so do the
                 // capture's other files (a video).
                 if (limits.sessionLimitBytes > 0 && written + count + sidecarReserve + otherBytes() > limits.sessionLimitBytes) {
@@ -96,8 +88,9 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
                     if (file.usableSpace - count <= limits.freeSpaceReserveBytes) return "Capture reached the free-space reserve."
                     nextSpaceCheck = written + FREE_SPACE_CHECK_INTERVAL_BYTES
                 }
-                output.write(buffer, 0, count)
-                written += count + (onOutput?.invoke(buffer, count, System.currentTimeMillis()) ?: 0L)
+                output.write(block.bytes, 0, count)
+                written += count + (onOutput?.invoke(block.bytes, count, block.receivedMs) ?: 0L)
+                input.release(block)
                 if (shouldStopForMemory()) return "Capture stopped because memory is low. The output was saved to disk."
             }
         }
@@ -105,10 +98,90 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
     }
 
     override fun close() {
-        if (!stopping.compareAndSet(false, true)) return
-        process.get()?.let { child ->
-            val known = processDescendants.get()?.handles().orEmpty()
-            thread(name = "capture-script-stop", isDaemon = true) { stopScriptProcess(child, known) }
+        stopping.set(true)
+    }
+
+    /** Only this thread can block on an inherited pipe. The recording thread owns all files and callbacks. */
+    private inner class LogOutput(private val script: LogScript) : Closeable {
+        private val free = ArrayBlockingQueue<LogBlock>(STDOUT_BLOCKS).apply { repeat(STDOUT_BLOCKS) { add(LogBlock()) } }
+        private val ready = ArrayBlockingQueue<LogBlock>(STDOUT_BLOCKS)
+        private var exitSeen: Long? = null
+
+        @Volatile private var readFailure: IOException? = null
+
+        private val reader = thread(name = "capture-script-stdout", isDaemon = true) {
+            try {
+                script.child.inputStream.use { input ->
+                    while (!Thread.currentThread().isInterrupted) {
+                        val block = free.take()
+                        block.count = input.read(block.bytes)
+                        if (block.count < 0) break
+                        block.receivedMs = System.currentTimeMillis()
+                        ready.put(block)
+                    }
+                }
+            } catch (_: InterruptedException) {
+                // The recording stopped while waiting for a free buffer.
+            } catch (failure: IOException) {
+                readFailure = failure
+            }
+        }
+
+        fun next(): LogBlock? {
+            while (!isStopping) {
+                if (exitSeen == null && !script.child.isAlive) {
+                    script.group?.terminate()
+                    exitSeen = System.nanoTime()
+                }
+                val exited = exitSeen
+                // An escaped helper may still hold the pipe. Stop accepting new blocks but keep those already received.
+                if (exited != null && System.nanoTime() - exited >= TimeUnit.MILLISECONDS.toNanos(SCRIPT_EXIT_GRACE_MS)) {
+                    reader.interrupt()
+                    return ready.poll()
+                }
+                ready.poll(SCRIPT_POLL_MS, TimeUnit.MILLISECONDS)?.let { return it }
+                if (!reader.isAlive && ready.isEmpty()) break
+            }
+            readFailure?.let { if (!isStopping) throw it }
+            return null
+        }
+
+        fun release(block: LogBlock) = free.add(block)
+
+        override fun close() = reader.interrupt()
+    }
+}
+
+private class LogBlock {
+    val bytes = ByteArray(DEFAULT_BUFFER_SIZE)
+    var count = 0
+    var receivedMs = 0L
+}
+
+/** Own the group even when a script exits before the descendant sampler's first look. */
+private fun startLogScript(command: CaptureScriptCommand): LogScript {
+    val groupFile = if (ScriptProcessGroup.supported) Files.createTempFile("indagium-log-", ".group").toFile() else null
+    val (argv, group) = groupFile?.let { ScriptProcessGroup.wrap(command.argv, it) } ?: (command.argv to null)
+    val builder = if (WindowsCaptureJob.supported) WindowsCaptureJob.processBuilder(argv, logCapture = true) else ProcessBuilder(argv)
+    builder.directory(command.workingDirectory)
+    sanitizeAppImageRuntimeForChild(builder.environment())
+    try {
+        return LogScript(builder.start(), group)
+    } catch (failure: IOException) {
+        group?.close()
+        throw failure
+    }
+}
+
+private class LogScript(val child: Process, val group: ScriptProcessGroup?) : Closeable {
+    private val descendants = if (WindowsCaptureJob.supported) null else ProcessDescendants(child.toHandle()).followWhileAlive()
+
+    override fun close() {
+        try {
+            group?.terminate()
+            stopScriptProcess(child, descendants?.handles().orEmpty())
+        } finally {
+            group?.close()
         }
     }
 }

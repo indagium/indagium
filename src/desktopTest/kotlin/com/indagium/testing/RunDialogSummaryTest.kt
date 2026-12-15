@@ -70,11 +70,12 @@ class RunDialogSummaryTest {
         val runTool = com.indagium.debug.TEST_RUN_MCP_TOOLS.first { it.schema.properties?.containsKey("openLaneTabs") == true }
         val described = runTool.schema.properties?.get("openLaneTabs").toString()
         assertTrue("DLT or script lane" in described && "either way" in described, described)
-        // Without a control script a lane with a video script still reads the screen: the schema never says "only the log".
+        // Only an MKV video supplies a live screen when the lane has no control script.
         val laneTarget = runTool.schema.toString()
-        assertTrue("only read the log" !in laneTarget && "the screen when it has a video script" in laneTarget, laneTarget)
+        assertTrue("live MKV preview" in laneTarget && "MP4 records only" in laneTarget && "liveScreen=true" in laneTarget, laneTarget)
         // The MCP reference says what the schema says.
         val reference = java.io.File("docs/mcp/AVAILABLE_METHODS.md").readText()
+        assertTrue("`liveScreen` is true for MKV and false for MP4" in reference)
         assertTrue("records an Android lane the same way without a tab" in reference && "opens one either way" in reference)
         // It never says lane tools run unasked while reset_target asks per call.
         assertTrue("built-in lane tools do not ask." !in reference && "and so does `reset_target`" in reference)
