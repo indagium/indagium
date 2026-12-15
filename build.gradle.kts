@@ -24,9 +24,9 @@ plugins {
     id("org.gradle.test-retry") version "1.6.6"
 }
 
-// MCP SDK 0.14.0 is built with Kotlin 2.3.21 (consumable by our 2.4.0 compiler) and Ktor 3.4.3;
+// MCP SDK 0.14.0 is built with Kotlin 2.3.21 (consumable by our 2.4.0 compiler) and Ktor 3.4.x;
 // it exposes the mcpStreamableHttp {} Ktor helper the older 0.8.x line lacked.
-val ktorVersion = "3.4.3"
+val ktorVersion = "3.4.4"
 
 // bytedeco/javacv 1.5.14 (com.indagium.video.VideoPlayerController) — FFmpeg natives ship inside
 // the jar (no user install) and decode phone recordings including HEVC/.mov/WebM. The inspected
@@ -740,13 +740,15 @@ kotlin {
                 // testing/tracker/SdkTrackerMcpClient.kt: the AI test suites' issue tracker is a user-configured remote
                 // MCP server reached over Streamable HTTP. Same SDK line as the server so one set of types is used.
                 implementation("io.modelcontextprotocol:kotlin-sdk-client:0.14.0")
+                // The MCP SDK also brings Ktor modules not named here; the BOM keeps all of them on one version.
+                implementation(project.dependencies.platform("io.ktor:ktor-bom:$ktorVersion"))
                 implementation("io.ktor:ktor-server-cio:$ktorVersion")
                 implementation("io.ktor:ktor-server-cors:$ktorVersion")
                 // In-app AI providers use the same Ktor line as the MCP server. Keeping the
                 // transport explicit avoids depending on the server engine transitively.
                 implementation("io.ktor:ktor-client-cio:$ktorVersion")
-                // Already in the locked runtime via LanguageTool; stream nested JSON sections one packet at a time.
-                implementation("com.fasterxml.jackson.core:jackson-core:2.18.0")
+                // Streams nested JSON sections one packet at a time. LanguageTool brings an older Jackson; this version raises it for both.
+                implementation("com.fasterxml.jackson.core:jackson-core:2.21.10")
                 // Whisper and GGML are statically linked into an app-owned native bridge at build
                 // time; the multilingual model is downloaded only after an explicit user action.
                 // Embedded offline note proofreading: English resources only, no server or remote rules.

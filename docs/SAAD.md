@@ -120,8 +120,8 @@ target.
 | Language | Kotlin Multiplatform | 2.4.0 | Bumped from 2.1.0 specifically to consume the Kotlin MCP SDK |
 | MCP server | `io.modelcontextprotocol:kotlin-sdk-server` | 0.14.0 | Provides the `mcpStreamableHttp {}` Ktor helper |
 | MCP client | `io.modelcontextprotocol:kotlin-sdk-client` | 0.14.0 | `testing/tracker/SdkTrackerMcpClient.kt`: the issue-tracker connection (`build.gradle.kts:313`) |
-| HTTP server | Ktor CIO + CORS | 3.4.3 | `debug/ControlServer.kt` |
-| HTTP client | Ktor CIO | 3.4.3 | AI providers and the update checker |
+| HTTP server | Ktor CIO + CORS | 3.4.4 | `debug/ControlServer.kt` |
+| HTTP client | Ktor CIO | 3.4.4 | AI providers and the update checker |
 | Archives | Apache Commons Compress + XZ | 1.28.0 / 1.10 | `.zip` and `.7z` bug reports; capture archive writing |
 | Zstandard | `com.github.luben:zstd-jni` (per-platform classifier jar) | 1.6.0-2 | ZIP method 93 for the Compact capture log (`utils/CaptureZstd.kt`); native selected like the bytedeco classifier |
 | Video | bytedeco JavaCV + JavaCPP + FFmpeg | 1.5.14 / 8.1.2-1.5.14 | Per-OS native classifier resolved at configure time |

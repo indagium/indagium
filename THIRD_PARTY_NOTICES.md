@@ -10,7 +10,7 @@ Paths in the application table are relative to `licenses/` in the repository and
 | --- | --- | --- | --- | --- |
 | Kotlin, Compose Multiplatform, Skiko and AndroidX | Kotlin 2.4.0, Compose 1.11.1, Skiko 0.144.6 | Application runtime and UI toolkit | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | Skia native graphics closure | Skiko 0.144.6 / JetBrains Skia m144-22f58c9fd4 | Native rendering, fonts and image codecs; separate from FFmpeg | `LicenseRef-Skia-Native-Notices` (BSD, Apache, MIT, Unicode, FTL, IJG, libpng, Zlib and Adobe DNG terms) | `application/texts/skia-native-notices.txt`, `application/texts/skiko-NOTICE.txt`; provenance in `application/graphics-notice-provenance.json` |
-| Ktor | 3.4.3 | Loopback control server and HTTP clients | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
+| Ktor | 3.4.4 | Loopback control server and HTTP clients | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | Model Context Protocol Kotlin SDK | 0.14.0 | MCP server and client | `MIT AND Apache-2.0` | `application/texts/mcp-kotlin-sdk-license.txt` |
 | SLF4J | 2.0.17 | Logging facade (no-op binding) | `MIT` | `application/texts/slf4j-license.txt` |
 | kotlin-logging | 8.0.4 | Logging used by the MCP SDK | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
@@ -25,7 +25,7 @@ Paths in the application table are relative to `licenses/` in the repository and
 | Netty tcnative and BoringSSL (in grpc-netty-shaded) | As shaded by gRPC 1.75.0 | Native TLS support in a LanguageTool transitive JAR | `Apache-2.0 AND OpenSSL AND ISC AND MIT` | `application/texts/grpc-netty-NOTICE.txt`, `application/texts/grpc-netty-boringssl-license.txt`, `application/texts/grpc-netty-aix-netbsd-license.txt` |
 | Protocol Buffers for Java | 3.25.8 | Transitive dependency of LanguageTool (gRPC) | `BSD-3-Clause` | `application/texts/protobuf-license.txt` |
 | LanguageTool | 6.8 (english-pos-dict 0.6) | Offline English proofreading | `LGPL-2.1-or-later` | `languagetool-LGPL-2.1.txt` |
-| LanguageTool Apache-licensed dependencies | Lucene 5.5.5, OpenNLP 1.9.4, Jackson 2.18.0 and others | Transitive dependencies of LanguageTool | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
+| LanguageTool Apache-licensed dependencies | Lucene 5.5.5, OpenNLP 1.9.4, Jackson 2.21.10 and others | Transitive dependencies of LanguageTool | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | Morfologik | 2.1.9 | Spelling dictionaries for LanguageTool | `BSD-3-Clause` | `application/texts/morfologik-license.txt` |
 | Units of Measurement (unit-api, Indriya, uom-lib) | unit-api 1.0, Indriya 1.3, uom-lib-common 1.1 | Transitive dependency of LanguageTool | `BSD-3-Clause` | `application/texts/unit-api-license.txt`, `application/texts/indriya-license.txt`, `application/texts/uom-lib-license.txt` |
 | Segment | 2.0.3 | Sentence segmentation for LanguageTool | `MIT` | `application/texts/segment-license.txt` |

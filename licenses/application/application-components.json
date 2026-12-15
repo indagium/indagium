@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "inventoryDate": "2026-10-24",
+  "inventoryDate": "2026-12-16",
   "purpose": "Licence inventory for the Java/Kotlin libraries and other non-media components bundled with Indagium. The native media closure (JavaCV, JavaCPP, FFmpeg, zstd-jni and everything they link) is maintained separately in licenses/third-party/media-components.json. Every module on desktopRuntimeClasspath must match a `modules` pattern here; validateApplicationLicenseInventory fails the build otherwise. licenseFiles are resource paths relative to licenses/.",
   "components": [
     {
@@ -17,7 +17,7 @@
     {
       "id": "ktor",
       "name": "Ktor",
-      "version": "3.4.3",
+      "version": "3.4.4",
       "scope": "Loopback control server and HTTP clients",
       "license": "Apache License 2.0",
       "licenseExpression": "Apache-2.0",
@@ -176,11 +176,11 @@
     {
       "id": "languagetool-apache-deps",
       "name": "LanguageTool Apache-licensed dependencies",
-      "version": "Lucene 5.5.5, OpenNLP 1.9.4, Jackson 2.18.0 and others",
+      "version": "Lucene 5.5.5, OpenNLP 1.9.4, Jackson 2.21.10 and others",
       "scope": "Transitive dependencies of LanguageTool",
       "license": "Apache License 2.0",
       "licenseExpression": "Apache-2.0",
-      "summary": "Apache Lucene, Apache OpenNLP and the knowitall OpenNLP models, Jackson, HPPC, fastutil, Vavr, java-diff-utils, Resilience4j, Micrometer, Prometheus simpleclient, Typesafe Config, JSONIC, Optimaize language-detector and the Aho-Corasick double-array trie. Each JAR keeps its own NOTICE file where upstream ships one.",
+      "summary": "Apache Lucene, Apache OpenNLP and the knowitall OpenNLP models, Jackson, HPPC, fastutil, Vavr, java-diff-utils, Resilience4j, Micrometer, Prometheus simpleclient, Typesafe Config, JSONIC, Optimaize language-detector and the Aho-Corasick double-array trie. Each JAR keeps its own NOTICE file where upstream ships one. jackson-core also contains FastDoubleParser (MIT, with parts under the Boost Software License 1.0 and the 2-clause BSD License) and Schubfach (MIT); its JAR carries their licence files.",
       "licenseFiles": ["third-party/texts/apache-2.0.txt"],
       "modules": ["org.apache.lucene:*", "org.apache.opennlp:*", "edu.washington.cs.knowitall:opennlp-*", "com.fasterxml.jackson*:*", "com.carrotsearch:*", "it.unimi.dsi:*", "io.vavr:*", "io.github.java-diff-utils:*", "io.github.resilience4j:*", "io.micrometer:*", "io.prometheus:*", "com.typesafe:*", "net.arnx:*", "com.optimaize.languagedetector:*", "com.hankcs:*"]
     },
