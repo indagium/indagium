@@ -74,8 +74,8 @@ class StreamSnapshotPlanTest {
     @Test
     fun scriptDltWithMissingOrMixedClockAnchorsCanOnlyBeSavedWhole() {
         val window = STARTED..STARTED + SECOND
-        val withoutAnchor = index(-2, -1).onScriptDltHostClock(window, firstOutputEpochMs = null)
-        val mixed = index(-1, 0).onScriptDltHostClock(window, firstOutputEpochMs = STARTED)
+        val withoutAnchor = index(-102, -101).onScriptDltHostClock(window, firstOutputEpochMs = null)
+        val mixed = index(-100, 0).onScriptDltHostClock(window, firstOutputEpochMs = STARTED)
         for (unmapped in listOf(withoutAnchor, mixed)) {
             assertEquals(
                 UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE,
@@ -83,6 +83,31 @@ class StreamSnapshotPlanTest {
             )
             assertNull(plan(StreamSnapshotChoice(SnapshotRangeChoice.ALL), context(unmapped, dlt = true)).records)
         }
+    }
+
+    @Test
+    fun aDeviceClockAFewSecondsOffCountsAsTheCaptureClockAndALaterFrameMayArriveFasterThanTheFirst() {
+        val now = STARTED + MINUTE
+        val times = (1_000L..MINUTE step 100L).toList()
+
+        fun recorded(shift: Long) = StreamRecordIndex.of(
+            times.mapIndexed { position, time -> StreamRecord(position * 10L, position * 10L + 10, STARTED + time + shift, null) },
+        )
+        for (skew in listOf(-4_000L, -1_500L, -200L, 0L, 200L, 1_500L, 4_000L)) {
+            val mapped = recorded(skew).onScriptDltHostClock(STARTED..now, firstOutputEpochMs = STARTED + 1_000L)
+            assertEquals(0L, mapped.dltClockOffsetMs, "a clock $skew ms off")
+            val all = plan(StreamSnapshotChoice(SnapshotRangeChoice.ALL), context(mapped, manifest(), live = true, now = now, dlt = true))
+            assertEquals(0 until mapped.size, all.records)
+        }
+        // Every frame is from before the start: the exact shift is known, and it aligns the video better than the tolerance.
+        val behind = index(-3, -2).onScriptDltHostClock(STARTED..now, firstOutputEpochMs = STARTED + 500L)
+        assertEquals(3_500L, behind.dltClockOffsetMs)
+        // A clock an hour off is shifted. Its first frame took 300 ms to arrive and the newest came at once, so that one lands after now.
+        val hour = 60 * MINUTE
+        val shifted = recorded(hour).onScriptDltHostClock(STARTED..now, firstOutputEpochMs = STARTED + 1_300L)
+        assertEquals(300L - hour, shifted.dltClockOffsetMs)
+        // Half a minute is no clock error this app can tell from mixed clocks.
+        assertNull(recorded(MINUTE / 2).onScriptDltHostClock(STARTED..now, firstOutputEpochMs = STARTED + 1_000L).dltClockOffsetMs)
     }
 
     @Test

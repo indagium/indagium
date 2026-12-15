@@ -825,7 +825,8 @@ container, the video exporter, the Compact transcoder and the export status fiel
   receipts; it throws when they cannot be saved. Stop closes intake and writes the blocks already received, without waiting for EOF.
   After the script exits, reading goes on until the pipe ends, 750 ms were spent waiting for output (time spent writing does not
   count, so a slow disk never costs the last lines), or more than a pipe can hold has arrived.
-  A Unix process group or Windows Job Object stops leftover helpers. In log mode the Windows launcher forwards stdout unchanged
+  A Unix process group or Windows Job Object stops leftover helpers. The group's leader also ends it when the app is gone: it compares
+  the app's start time (`/proc/<pid>/stat` ticks on Linux, which a clock correction cannot move, and `ps` on macOS). In log mode the Windows launcher forwards stdout unchanged
   and reports status through the exit code. A text profile (Logcat, plain text, regex, CSV, JSON Lines, syslog, logfmt, CRI) is `LIVE_TEXT`: the tab
   tails the file. A DLT or JSON-metadata profile is `COMPLETE_FILE`: rows load when the capture ends
   (`loadCompletedCaptureOutput`). The script, interpreter and parameters are stored in settings only
@@ -978,10 +979,11 @@ export runs at a time across both kinds.
   `.line-timing` file and its video verbatim into a v6 archive. Compact stores the log with zstd and ships AV1 only when it is
   smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`). Whole saves and offline snapshots
   check the recording lease on IO before indexing or copying, including when the recording is open in a different window.
-  A lock file that cannot be opened refuses saves and discards. On a volume that has no file locks (some network shares) the
+  A lock file that cannot be opened refuses saves and discards, except in a folder the user cannot write to: a recording there can be
+  saved without the lock, since it cannot be deleted either. On a volume that has no file locks (some network shares) the
   lock only excludes this process (`CaptureRecordingLease.thisProcessOnly`): saves work and interrupted recordings are listed, but
   one whose manifest says RECORDING is never discarded there, since it may be live in another process. A discard also deletes the
-  recording's hidden `.in-use` file.
+  recording's hidden `.in-use` file, and so does the end of a capture that received no output.
   Whole saves, stopped All snapshots and stopped lane exports reject logs above the 500 MiB reader limit before parsing
   or indexing. A cut checks the size of just the exported records and header, so a smaller range can still fit.
 - *Snapshots* (`saveSnapshot`, the popover's ranges: All, Last N minutes, Since last save, Current selection, Around playhead, Start to
@@ -995,7 +997,9 @@ may have none yet while an earlier one does), so the video reaches the last copi
   before the video start is saved without video; a video that cannot be cut (the exporter throws or returns an empty clip) is saved without video and the
   result message says "Video could not be cut: <reason>". Time is host receive time:
   script DLT timestamps inside the capture window are used directly. For a device clock, the first host output time aligns
-  the first frame if a single offset places every frame inside the capture window. The popover checks the same clock rule and
+  the first frame if a single offset places every frame inside the capture window. A shifted frame may miss the
+  window by up to 5 s (`SCRIPT_DLT_CLOCK_TOLERANCE_MS`), since frames are delayed differently. When no shift fits, timestamps
+  within the same 5 s of the window are used directly: that device's clock is only slightly off. The popover checks the same clock rule and
   follows newly completed frames while the capture runs. When the clock cannot be mapped, it offers only a whole save after Stop.
   A mapped DLT cut stores the first retained frame's host time so its video stays aligned on reopen. A stopped whole snapshot
   keeps the archive's storage-clock coverage and records the save cursor on the host clock when mapping is available.
@@ -1172,7 +1176,8 @@ accept a stream capture tab. They are served by `ui/StreamDeviceTools.kt`:
 - **The screen:** comes from the script's `screenshot` action when it declares one, else from the newest live video frame (through
   the shared preview, which is about a second behind).
 - **Coordinates:** are in the last returned image's pixels and are mapped to the script's screen. Automatic test evidence
-  never replaces that image's coordinate mapping or preview identity.
+  never replaces that image's coordinate mapping or preview identity. An image stays usable when its decoder only stopped because
+  nobody looked any more, also after another decoder of the same recording started; not when its decoder had failed.
 - If the preview decoder fails or ends, the tile keeps its last picture for display only. Screen reads and gestures check the
   decoder that supplied the frame, including when a queued tap or swipe reaches the control script. A separate script screenshot
   and gestures based on it remain available.

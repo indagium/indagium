@@ -73,6 +73,7 @@ import com.indagium.capture.persistImportedCaptureSnapshotCursors
 import com.indagium.capture.readScreencapPng
 import com.indagium.capture.refreshImportedCaptureSnapshotCursors
 import com.indagium.capture.streamRecordingLeaseFile
+import com.indagium.capture.streamRecordingUseLeaseFile
 import com.indagium.capture.validationMessage
 import com.indagium.capture.withMirrorMode
 import com.indagium.cases.CaseIndexer
@@ -7119,7 +7120,11 @@ class AppState(
             val kept = file ?: recording?.takeIf { savedVideo != null && (it.isFile || runCatching { it.createNewFile() }.getOrDefault(false)) }
             if (kept == null) {
                 timingFile?.delete()
-                recording?.let(::deleteManifest)
+                recording?.let {
+                    deleteManifest(it)
+                    // A snapshot tried before the first output made it; the empty recording it belonged to is gone.
+                    streamRecordingUseLeaseFile(it).delete()
+                }
                 return null
             }
             writeManifest(kept, update = true) {

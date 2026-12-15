@@ -9,6 +9,7 @@ import com.indagium.capture.StreamRecordIndex
 import com.indagium.capture.spanOf
 import com.indagium.capture.streamRecordingLeaseError
 import com.indagium.capture.useStreamRecording
+import com.indagium.capture.withClockTolerance
 import com.indagium.debug.AppLogger
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -194,5 +195,7 @@ internal class StreamSnapshotSave(
 /** Earlier whole exports could leave a device-clock cursor outside the capture window. */
 internal fun scriptDltHostCursor(cursor: Long?, window: LongRange, offset: Long?): Long? {
     if (cursor == null || cursor in window) return cursor
-    return offset?.let { runCatching { Math.addExact(cursor, it) }.getOrNull()?.takeIf { time -> time in window } }
+    val accepted = window.withClockTolerance()
+    val shifted = offset?.takeIf { it != 0L }?.let { cursor + it }
+    return shifted?.takeIf { it in accepted } ?: cursor.takeIf { it in accepted }
 }

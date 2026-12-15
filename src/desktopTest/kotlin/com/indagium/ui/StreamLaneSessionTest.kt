@@ -323,7 +323,7 @@ class StreamLaneSessionTest {
     }
 
     @Test
-    fun evidenceFromANewPreviewCannotAuthorizeATapOnThePreviousFrame() {
+    fun evidenceFromANewPreviewOfTheSameRecordingKeepsTheAgentsPictureUsable() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()
         val state = appForRecording(directory)
@@ -344,10 +344,6 @@ class StreamLaneSessionTest {
             try {
                 runBlocking {
                     session.evidenceScreenshot()
-                    val refusal = assertFailsWith<IllegalStateException> { session.tap(100, 50) }
-                    assertTrue(refusal.message.orEmpty().contains("preview changed"))
-                    assertFalse(argvLog(directory).any { "--action=tap" in it })
-                    session.screenshot()
                     assertEquals(listOf(643, 363), session.tap(100, 50).deviceCoordinates)
                 }
             } finally {

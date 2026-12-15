@@ -116,6 +116,32 @@ class ScriptProcessGroupTest {
         }
     }
 
+    /** Linux `ps` computes a start time from the boot time, which moves when the clock is corrected. The owner is still the same process. */
+    @Test
+    fun aClockCorrectionDuringTheScriptDoesNotLookLikeAnotherOwner() {
+        assumeTrue(System.getProperty("os.name") == "Linux" && ScriptProcessGroup.supported)
+        val directory = files.newFolder()
+        val asked = File(directory, "asked")
+        File(directory, "ps").apply {
+            writeText(
+                "#!/bin/bash\ncase \"$*\" in *lstart*) echo x >> '${asked.path}'; " +
+                    "echo \"S Tue Dec 15 10:00:0$(wc -l < '${asked.path}') 2026\";; *) PATH=${System.getenv("PATH")} exec ps \"$@\";; esac\n",
+            )
+            setExecutable(true)
+        }
+        val (argv, wrapped) = ScriptProcessGroup.wrap(listOf("/bin/sh", "-c", "sleep 8; exit 7"), files.newFile())
+        val group = assertNotNull(wrapped)
+        val process = ProcessBuilder(argv).apply { environment()["PATH"] = directory.path + ":" + System.getenv("PATH") }.start()
+        try {
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS))
+            assertEquals(7, process.exitValue(), "the script ran to its own end, past the first owner checks")
+        } finally {
+            group.terminate()
+            group.close()
+            process.destroyForcibly()
+        }
+    }
+
     private fun awaitProcess(pidFile: File): ProcessHandle {
         waitFor { pidFile.isFile && pidFile.length() > 0L }
         return ProcessHandle.of(pidFile.readText().trim().toLong()).orElseThrow()

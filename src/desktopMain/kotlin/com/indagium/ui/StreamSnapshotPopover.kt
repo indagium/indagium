@@ -53,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import java.io.File
+import java.io.IOException
 
 private const val MILLIS_PER_MINUTE = 60_000L
 private const val DEFAULT_MINUTES_TEXT = "5"
@@ -96,6 +97,13 @@ internal class StreamSnapshotOptions(
 
 /** Whether a save now leaves the video out until Stop: a live MP4 has no index to cut by until its script finishes it. */
 internal fun streamVideoWaitsForStop(options: StreamSnapshotOptions): Boolean = options.videoAvailable && options.videoLive && options.videoIsMp4
+
+/** [loadStreamSnapshotOptions], or null when the recording cannot be read right now: a failed read must not end the popover's effect. */
+private fun readStreamSnapshotOptions(state: AppState, tab: LogTab, clockScan: DltRecordScanner.ClockScan): StreamSnapshotOptions? = try {
+    loadStreamSnapshotOptions(state, tab, clockScan)
+} catch (_: IOException) {
+    null
+}
 
 /** Reads [StreamSnapshotOptions] for [tab]; null for a tab without a readable manifest or profile. Blocks on disk: run it on IO. */
 private fun loadStreamSnapshotOptions(state: AppState, tab: LogTab, clockScan: DltRecordScanner.ClockScan): StreamSnapshotOptions? {
@@ -260,7 +268,7 @@ internal fun StreamSnapshotPopover(
     val options by produceState<StreamSnapshotOptions?>(null, tab.id, tab.tailing, state.captureExportBusy, tab.logFormatProfileSnapshot) {
         val clockScan = DltRecordScanner.ClockScan()
         while (true) {
-            val loaded = runInterruptible(Dispatchers.IO) { loadStreamSnapshotOptions(state, tab, clockScan) }
+            val loaded = runInterruptible(Dispatchers.IO) { readStreamSnapshotOptions(state, tab, clockScan) }
             value = loaded
             if (streamSnapshotOptionsSettled(loaded, tab.tailing)) break
             delay(PROVISIONAL_OPTIONS_POLL_MS)

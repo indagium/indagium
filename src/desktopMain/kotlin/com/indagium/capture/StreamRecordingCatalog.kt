@@ -1,6 +1,7 @@
 package com.indagium.capture
 
 import java.io.File
+import java.nio.file.Files
 
 private const val DLT_FOLDER = "dlt"
 private const val SCRIPTS_FOLDER = "scripts"
@@ -94,7 +95,8 @@ internal fun streamRecordingUseLeaseFile(recording: File): File {
 /**
  * Runs [block] while this process alone uses [recording]'s files for a save or a discard, across app processes sharing the capture
  * folder. Calls [onFailure] if the lock cannot be acquired. On a volume without file locks only this process is kept out: recording works
- * there, so saving must too. Never waits.
+ * there, so saving must too. In a folder this user cannot write to, [block] runs without the lock: the recording can be read and copied
+ * there, but not deleted. Never waits.
  */
 internal fun <T> useStreamRecording(recording: File, onFailure: (StreamRecordingLockFailure) -> T, block: () -> T): T =
     when (val attempt = CaptureRecordingLease.tryCreateForFile(streamRecordingUseLeaseFile(recording))) {
@@ -105,8 +107,12 @@ internal fun <T> useStreamRecording(recording: File, onFailure: (StreamRecording
             if (recording.exists()) attempt.lease.close() else attempt.lease.closeDeletingFile()
         }
         CaptureRecordingLease.Attempt.Held -> onFailure(StreamRecordingLockFailure.HELD)
-        CaptureRecordingLease.Attempt.Absent, CaptureRecordingLease.Attempt.Unavailable -> onFailure(StreamRecordingLockFailure.UNAVAILABLE)
+        CaptureRecordingLease.Attempt.Absent, CaptureRecordingLease.Attempt.Unavailable ->
+            if (inReadOnlyFolder(recording)) block() else onFailure(StreamRecordingLockFailure.UNAVAILABLE)
     }
+
+private fun inReadOnlyFolder(recording: File): Boolean =
+    recording.absoluteFile.parentFile.toPath().let { Files.isDirectory(it) && !Files.isWritable(it) }
 
 private const val LEASE_POLL_MS = 100L
 

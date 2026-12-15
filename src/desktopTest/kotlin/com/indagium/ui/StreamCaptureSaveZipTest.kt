@@ -12,6 +12,8 @@ import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.StreamCaptureKind
 import com.indagium.capture.StreamCaptureManifest
 import com.indagium.capture.StreamCaptureState
+import com.indagium.capture.StreamRecordingLockFailure
+import com.indagium.capture.useStreamRecording
 import com.indagium.dltTestFrame
 import com.indagium.model.BUILTIN_LOG_FORMAT_PROFILES
 import com.indagium.model.LogFormatEngine
@@ -25,6 +27,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.file.Files
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -191,6 +194,56 @@ class StreamCaptureSaveZipTest {
 
             assertEquals(listOf("alpha", "beta"), opened.logData.map { it.msg })
             assertEquals(manifestText, manifestFile.readText(), "the manifest is not rewritten")
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aRecordingInAReadOnlyFolderIsSavedWholeAndAsASnapshotIntoTheZipFolder() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val state = appFor(directory)
+        var folder: File? = null
+        try {
+            val tabId = recordPlainScript(state, directory, "kept")
+            folder = File(requireNotNull(state.tab(tabId)?.sourcePath)).parentFile
+            assumeTrue(folder.setWritable(false) && !Files.isWritable(folder.toPath()))
+            rule.setContent { state.tab(tabId)?.let { StreamCaptureStrip(state, it, {}) } }
+
+            val whole = saveFromStrip(state)
+            state.saveStreamCaptureSnapshot(tabId, StreamSnapshotChoice(SnapshotRangeChoice.LAST_MINUTES), openAfter = false)
+            rule.waitUntil(SAVE_WAIT_MS) {
+                !state.captureExportBusy && (state.captureExportError != null || state.captureExportResult?.file.let { it != null && it != whole })
+            }
+
+            assertNull(state.captureExportError)
+            for (zip in listOf(whole, requireNotNull(state.captureExportResult).file)) {
+                assertEquals(listOf("one", "two"), openAndWait(state, zip).logData.map { it.msg })
+            }
+        } finally {
+            folder?.setWritable(true)
+            state.close()
+        }
+    }
+
+    @Test
+    fun aCaptureThatNeverPrintedAnythingLeavesNoFileEvenAfterASnapshotWasTried() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val state = appFor(directory)
+        try {
+            val logs = File(directory, "silent.sh").apply { writeText("exec sleep 30\n") }
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("silent", "Silent", CaptureScript(logs.path), "plain-text"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("silent"))
+            rule.waitUntil(RECORD_WAIT_MS) { state.tab(tabId)?.sourcePath?.let { File(it).isFile } == true }
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            assertEquals("tried", useStreamRecording(recording, onFailure = StreamRecordingLockFailure::message) { "tried" })
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(RECORD_WAIT_MS) { state.manualCaptureTabId == null }
+
+            assertEquals(emptyList(), recording.parentFile.list().orEmpty().toList(), "hidden files included")
         } finally {
             state.close()
         }

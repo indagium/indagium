@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** How long the AI keeps a tab's live picture running after its last read of the screen. */
@@ -61,15 +62,16 @@ internal class StreamLivePreviews(
 
     private class AiHold(val lease: LivePreviewLease, var expiry: Job?)
 
-    /** A decoder its last holder let go of, and what was wrong with it by then. [state] only says "ended" once it is closed. */
-    private class Released(val state: StateFlow<LiveRecordingPreviewState>, val problem: String?)
+    /** A decoder its last holder let go of: the recording it read, and what was wrong with it by then. Its state only says "ended" since. */
+    private class Released(val tabId: String, val file: File, val problem: String?)
 
     private val lock = Any()
     private val entries = HashMap<String, Entry>()
     private val aiHolds = HashMap<String, AiHold>()
 
-    // The newest decoder of each tab that has none now, until another one starts or the capture is over.
-    private val lastReleased = HashMap<String, Released>()
+    // By the decoder's state, which a picture the AI was shown keeps alive: an entry goes when no picture of that decoder is left, and at
+    // the latest when the tab's recording changes or ends.
+    private val released = WeakHashMap<StateFlow<LiveRecordingPreviewState>, Released>()
 
     /**
      * A lease on [tabId]'s live picture of [file], for a holder that displays it: the shared preview is created by the first and
@@ -86,7 +88,7 @@ internal class StreamLivePreviews(
         }
         if (entry == null) {
             entry = Entry(file, factory(file)).also { entries[tabId] = it }
-            lastReleased.remove(tabId)
+            released.values.removeAll { it.tabId == tabId && it.file != file }
         }
         entry.holders++
         if (display) entry.displays++
@@ -103,7 +105,7 @@ internal class StreamLivePreviews(
             (entry.holders <= 0).also {
                 if (it && entries[tabId] === entry) {
                     entries.remove(tabId)
-                    lastReleased[tabId] = entry.preview.state.let { state -> Released(state, state.value.screenProblem()) }
+                    released[entry.preview.state] = Released(tabId, entry.file, entry.preview.state.value.screenProblem())
                 }
             }
         }
@@ -115,15 +117,16 @@ internal class StreamLivePreviews(
 
     /**
      * Why [tabId]'s picture is no longer the screen, or null. [source] is the decoder that supplied the picture a gesture aims at: one
-     * that failed, or that another decoder replaced, cannot vouch for it. One that only stopped because nobody looks any more (the AI
-     * takes longer than [aiHoldMs] to act on what it read) still can; the caller checks that the recording itself goes on.
+     * that failed, or that read another recording, cannot vouch for it. One that only stopped because nobody looked any more (the AI
+     * takes longer than [aiHoldMs] to act on what it read) still can, also after another decoder of the same recording started (for the
+     * Video tile or a test step's evidence), unless that one says the picture is over. The caller checks that the recording goes on.
      */
     fun screenProblem(tabId: String, source: StateFlow<LiveRecordingPreviewState>? = null): String? = synchronized(lock) {
         val active = entries[tabId]?.preview?.state
-        val released = lastReleased[tabId]
+        val earlier = source?.let(released::get)?.takeIf { it.tabId == tabId }
         when {
             source == null || source === active -> active?.value.screenProblem()
-            active == null && source === released?.state -> released.problem
+            earlier != null -> earlier.problem ?: active?.value.screenProblem()
             else -> "The preview changed. Read the current screen before trying again."
         }
     }
@@ -167,7 +170,7 @@ internal class StreamLivePreviews(
     fun discard(tabId: String) {
         val closing = synchronized(lock) {
             dropAiHoldLocked(tabId)
-            lastReleased.remove(tabId)
+            released.values.removeAll { it.tabId == tabId }
             entries.remove(tabId)
         }
         closing?.preview?.close()
@@ -178,7 +181,7 @@ internal class StreamLivePreviews(
     }
 
     fun clear() {
-        val tabIds = synchronized(lock) { entries.keys + aiHolds.keys + lastReleased.keys }
+        val tabIds = synchronized(lock) { entries.keys + aiHolds.keys + released.values.map { it.tabId } }
         tabIds.toList().forEach(::discard)
     }
 }

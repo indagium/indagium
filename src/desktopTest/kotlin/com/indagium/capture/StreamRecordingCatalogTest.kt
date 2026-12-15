@@ -1,11 +1,13 @@
 package com.indagium.capture
 
 import com.indagium.ui.seedStreamRecording
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -295,6 +297,25 @@ class StreamRecordingCatalogTest {
         assertEquals("ran", useStreamRecording(stopped, onFailure = { error(it.message) }) { "ran" })
 
         assertFalse(streamRecordingUseLeaseFile(stopped).exists())
+    }
+
+    @Test
+    fun inAReadOnlyFolderARecordingCanBeSavedWithOrWithoutItsLockFileButNotDiscarded() {
+        val root = files.newFolder()
+        val stopped = script(root, "stopped.log")
+        val folder = stopped.parentFile
+        val useFile = streamRecordingUseLeaseFile(stopped)
+        for (lockFileLeft in listOf(false, true)) {
+            if (lockFileLeft) assertTrue(useFile.createNewFile() && useFile.setReadOnly())
+            assumeTrue(folder.setWritable(false) && !Files.isWritable(folder.toPath()))
+            try {
+                assertEquals("saved", useStreamRecording(stopped, onFailure = { it.message }) { "saved" })
+                assertEquals(StreamRecordingDiscard.NOT_DELETED, discardUnlessLive(scanStreamRecordings(root, null).single()))
+                assertTrue(stopped.isFile && StreamCaptureManifest.fileFor(stopped).isFile)
+            } finally {
+                folder.setWritable(true)
+            }
+        }
     }
 
     // Some network shares open the lock file but cannot lock it. Recording works there, so saving and listing must too.

@@ -10,6 +10,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.time.Instant
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -45,6 +46,29 @@ class DltRecordScannerTest {
         assertEquals(StreamCutSupport.PARTIAL, index.cutSupport)
         assertTrue(index.ascending)
         assertNull(index.recordIndexForLine(1))
+    }
+
+    /** The snapshot popover's effect is cancelled by interrupting its read. Any other exception would end the whole composition. */
+    @Test
+    fun anInterruptedClockScanIsACancellationAndTheNextOneGoesOnWhereTheLastEnded() {
+        val first = stored(0, "one")
+        val file = write(first, stored(1_500, "two"))
+        val started = base.toEpochMilli()
+        Thread.currentThread().interrupt()
+        try {
+            assertFailsWith<InterruptedException> { DltRecordScanner.ClockScan().read(file, file.length(), started) }
+        } finally {
+            Thread.interrupted()
+        }
+
+        val scan = DltRecordScanner.ClockScan()
+        val oneFrame = scan.read(file, first.size.toLong(), started)
+        assertEquals(0L, oneFrame.offset(started, firstOutputEpochMs = null))
+        val both = scan.read(file, file.length(), started - 3_600_000L)
+        assertEquals(0L, both.offset(started + 1_500, firstOutputEpochMs = null))
+        scan.read(file, first.size.toLong(), started)
+        val resumed = scan.read(file, file.length(), started)
+        assertNull(resumed.offset(started - 60_000, firstOutputEpochMs = null), "the second frame is read from the middle of the file")
     }
 
     @Test

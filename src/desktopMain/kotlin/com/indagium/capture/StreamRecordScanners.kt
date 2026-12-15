@@ -129,7 +129,8 @@ object DltRecordScanner {
     private inline fun scanFrames(file: File, limitBytes: Long, start: Long, visit: (Frame) -> Unit): Long {
         val limit = limitBytes.coerceIn(0L, file.length())
         file.inputStream().use { stream ->
-            stream.channel.position(start)
+            // Not through the channel: on an interrupted thread that throws an IOException instead of letting the scan be cancelled.
+            stream.skipNBytes(start)
             val window = ScanWindow(stream, limit, start)
             while (true) {
                 val frame = nextFrame(window) ?: break

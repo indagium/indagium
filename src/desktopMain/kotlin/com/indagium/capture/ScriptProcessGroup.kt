@@ -29,7 +29,18 @@ private val GROUP_WRAPPER = """
 // A Bash builtin sends each group signal from inside the group. Its PID anchors the group until the final signal.
 private val GROUP_ANCHOR = """
     file=${'$'}1; owner=${'$'}2; shift 2
+    # Linux: the kernel's own start ticks. Its ps derives the start from the boot time, which moves whenever the clock is corrected.
+    owner_stat="/proc/${'$'}owner/stat"
+    [[ -r "${'$'}owner_stat" ]] || owner_stat=
     owner_info() {
+        if [[ -n "${'$'}owner_stat" ]]; then
+            local line fields
+            { IFS= read -r line < "${'$'}owner_stat"; } 2>/dev/null || return 0
+            # The process name may hold spaces and parentheses. State and start time are fields 3 and 22 of the line.
+            read -r -a fields <<< "${'$'}{line##*) }"
+            printf '%s %s\n' "${'$'}{fields[0]}" "${'$'}{fields[19]}"
+            return 0
+        fi
         TZ=UTC LC_ALL=C ps -p "${'$'}owner" -o stat= -o lstart= 2>/dev/null
     }
     owner_is_alive() {
@@ -67,7 +78,7 @@ private val GROUP_ANCHOR = """
     printf '%s\n' "${'$'}child" > "${'$'}file.child"
     exec 3<&- >/dev/null
     # Keep the check in the leader so Stop and owner death use the same cleanup and no watcher outlives the group.
-    # Signal 0 costs nothing and sees an ordinary death at once. Only ps tells a zombie or a reused PID apart, and it starts a process.
+    # Signal 0 costs nothing and sees an ordinary death at once. Only owner_info tells a zombie or a reused PID apart, but it forks.
     checks=0
     while [[ ${'$'}'\n'${'$'}(jobs -p)${'$'}'\n' == *${'$'}'\n'"${'$'}child"${'$'}'\n'* ]]; do
         if (( ++checks % 20 )); then

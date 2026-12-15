@@ -6,6 +6,12 @@ enum class StreamCutSupport { PARTIAL, ALL_ONLY }
 internal const val UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE =
     "The script's DLT timestamps could not be mapped to the capture clock. Save the whole recording instead."
 
+/** How far a device's clock may be from this computer's, and one frame's delay from another's, and still count as the capture clock. */
+internal const val SCRIPT_DLT_CLOCK_TOLERANCE_MS = 5_000L
+
+/** This capture window with [SCRIPT_DLT_CLOCK_TOLERANCE_MS] added at both ends. */
+internal fun LongRange.withClockTolerance(): LongRange = first - SCRIPT_DLT_CLOCK_TOLERANCE_MS..last + SCRIPT_DLT_CLOCK_TOLERANCE_MS
+
 /** A summary of the raw times needed to map script DLT frames to the capture clock. */
 internal class ScriptDltClock(val startedEpochMs: Long) {
     private var firstTime: Long? = null
@@ -21,17 +27,24 @@ internal class ScriptDltClock(val startedEpochMs: Long) {
         if (time >= startedEpochMs && (candidate == null || time < candidate)) earliestHostCandidate = time
     }
 
+    /** 0 when the frames carry the capture clock, the shift to it when they carry another one, null when neither can be told. */
     fun offset(endEpochMs: Long, firstOutputEpochMs: Long?): Long? {
         val first = firstTime ?: return 0L
         val window = startedEpochMs..endEpochMs
-        if (earliestTime in window && latestTime in window) return 0L
+        val accepted = window.withClockTolerance()
         // One host-clock frame mixed with device-clock frames rules out shifting the entire stream.
-        if (firstOutputEpochMs == null || firstOutputEpochMs !in window || earliestHostCandidate?.let { it in window } == true) return null
-        return runCatching {
-            val shift = Math.subtractExact(firstOutputEpochMs, first)
-            shift.takeIf { Math.addExact(earliestTime, shift) in window && Math.addExact(latestTime, shift) in window }
-        }.getOrNull()
+        val mixed = earliestHostCandidate?.let { it in window } == true
+        return when {
+            fits(window) -> 0L
+            // Exact, so it goes before the tolerance even for a small difference: a cut's video is aligned by it.
+            !mixed && firstOutputEpochMs != null && firstOutputEpochMs in window && fits(accepted, shift = firstOutputEpochMs - first) ->
+                firstOutputEpochMs - first
+            fits(accepted) -> 0L
+            else -> null
+        }
     }
+
+    private fun fits(window: LongRange, shift: Long = 0L): Boolean = earliestTime + shift in window && latestTime + shift in window
 }
 
 /** One complete record: bytes [byteStart, byteEnd) of the recording and when it arrived (host epoch ms). */

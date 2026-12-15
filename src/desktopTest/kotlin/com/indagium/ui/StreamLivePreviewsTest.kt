@@ -81,7 +81,7 @@ class StreamLivePreviewsTest {
     }
 
     @Test
-    fun aPictureWhoseHoldExpiredStillVouchesForAGestureUntilAnotherDecoderStartsOrTheCaptureEnds() {
+    fun aPictureWhoseHoldExpiredStillVouchesForAGestureUntilTheRecordingChangesOrTheCaptureEnds() {
         val hub = hub(aiHoldMs = 100)
         val read = hub.holdForAi("t", file()).state
         assertNull(hub.screenProblem("t", read))
@@ -91,13 +91,21 @@ class StreamLivePreviewsTest {
         assertNull(hub.screenProblem("t"))
 
         val tile = hub.acquire("t", file())
-        assertTrue(hub.screenProblem("t", read).orEmpty().contains("preview changed"), "another decoder took over")
+        assertNotSame(created.first(), tile.preview)
+        assertNull(hub.screenProblem("t", read), "another decoder reads the same recording")
         tile.release()
-        assertTrue(hub.screenProblem("t", read).orEmpty().contains("preview changed"), "and the first one never comes back")
+        assertNull(hub.screenProblem("t", read))
         assertNull(hub.screenProblem("t", tile.preview.state))
+        assertTrue(hub.screenProblem("other", read).orEmpty().contains("preview changed"), "only for its own tab")
+
+        val next = hub.acquire("t", file("next.mkv"))
+        assertTrue(hub.screenProblem("t", read).orEmpty().contains("preview changed"), "the tab records something else")
+        next.release()
+        assertTrue(hub.screenProblem("t", read).orEmpty().contains("preview changed"))
+        assertNull(hub.screenProblem("t", next.preview.state))
 
         hub.discard("t")
-        assertTrue(hub.screenProblem("t", tile.preview.state).orEmpty().contains("preview changed"), "the capture is over")
+        assertTrue(hub.screenProblem("t", next.preview.state).orEmpty().contains("preview changed"), "the capture is over")
     }
 
     @Test
@@ -111,6 +119,24 @@ class StreamLivePreviewsTest {
         val problem = hub.screenProblem("t", source)
         lease.release()
         assertEquals(problem, hub.screenProblem("t", source))
+
+        val replacement = hub.acquire("t", broken)
+        assertEquals(problem, hub.screenProblem("t", source), "a new decoder does not make the broken one's picture right")
+        replacement.release()
+    }
+
+    @Test
+    fun aPictureOfAnEarlierDecoderIsRefusedOnceTheCurrentOneSaysItIsOver() {
+        val hub = hub()
+        val recording = file("growing.mkv").apply { writeText("not a video") }
+        val first = hub.acquire("t", recording)
+        val source = first.preview.state
+        first.release()
+        val current = hub.acquire("t", recording)
+        current.preview.finish()
+        waitFor("the decoder to give up") { current.preview.state.value.screenProblem() != null }
+        assertEquals(current.preview.state.value.screenProblem(), hub.screenProblem("t", source))
+        current.release()
     }
 
     @Test
