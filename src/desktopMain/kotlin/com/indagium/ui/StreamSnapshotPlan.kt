@@ -13,6 +13,7 @@ import com.indagium.model.LogEntry
 import com.indagium.utils.indexOfEntryId
 
 private const val MILLIS_PER_MINUTE = 60_000L
+private const val MILLIS_PER_SECOND = 1_000L
 private const val FIVE_MINUTES = 5
 private const val TEN_MINUTES = 10
 private const val NOTHING_TO_SAVE = "Nothing to save in this range"
@@ -142,7 +143,15 @@ private class StreamSnapshotTime(
     val playheadElapsedMs: Long,
     /** The playhead as an epoch time when a stopped recording's video is open; null otherwise (no upper cut-off). */
     val cutoffEpochMs: Long?,
+    /** Script DLT: frames a little outside the capture belong to it too ([StreamRecordIndex.onScriptDltHostClock] accepted them). */
+    private val openEdges: Boolean,
 ) {
+    /** The first receive time of a range from [epochMs] on: a range from the capture's start takes what lies before it too. */
+    fun rangeStart(epochMs: Long): Long = if (openEdges && epochMs <= startedEpochMs) Long.MIN_VALUE else epochMs
+
+    /** The last receive time of a range up to [epochMs]. Ends are typed in whole seconds: the capture's last second counts as its end. */
+    fun rangeEnd(epochMs: Long): Long = if (openEdges && epochMs > endEpochMs - MILLIS_PER_SECOND) Long.MAX_VALUE else epochMs
+
     companion object {
         fun of(context: StreamSnapshotContext): StreamSnapshotTime {
             val manifest = context.manifest
@@ -153,11 +162,12 @@ private class StreamSnapshotTime(
             val duration = (end - manifest.startedEpochMs).coerceAtLeast(0L)
             val videoStart = manifest.videoStartEpochMs
             val position = context.playheadVideoMs
+            val openEdges = context.dlt && manifest.kind == StreamCaptureKind.SCRIPT
             if (context.live || videoStart == null || position == null) {
-                return StreamSnapshotTime(manifest.startedEpochMs, end, duration, duration, null)
+                return StreamSnapshotTime(manifest.startedEpochMs, end, duration, duration, null, openEdges)
             }
             val playhead = (videoStart + position - manifest.startedEpochMs).coerceIn(0L, duration)
-            return StreamSnapshotTime(manifest.startedEpochMs, end, duration, playhead, manifest.startedEpochMs + playhead)
+            return StreamSnapshotTime(manifest.startedEpochMs, end, duration, playhead, manifest.startedEpochMs + playhead, openEdges)
         }
 
         private fun lastRecordTime(index: StreamRecordIndex): Long? {
@@ -183,7 +193,7 @@ private fun cutBetween(range: CaptureRange, context: StreamSnapshotContext, from
  * (an older manifest) takes the records received strictly after the time cursor. Everything when nothing was saved yet.
  */
 private fun sinceLastSave(context: StreamSnapshotContext, time: StreamSnapshotTime): StreamSnapshotResolution {
-    val until = time.cutoffEpochMs ?: Long.MAX_VALUE
+    val until = time.cutoffEpochMs?.let(time::rangeEnd) ?: Long.MAX_VALUE
     val byte = context.manifest.saveCursorByte
     if (byte != null) return cut(CaptureRange.SINCE_SAVE, context.index, context.index.recordsFromByte(byte, until))
     val cursor = context.manifest.saveCursorEpochMs
@@ -205,7 +215,8 @@ private fun lastMinutes(choice: StreamSnapshotChoice, context: StreamSnapshotCon
         else -> CaptureRange.CUSTOM
     }
     val anchor = time.cutoffEpochMs ?: time.endEpochMs
-    return cutBetween(range, context, anchor - minutes * MILLIS_PER_MINUTE, time.cutoffEpochMs ?: Long.MAX_VALUE)
+    val until = time.cutoffEpochMs?.let(time::rangeEnd) ?: Long.MAX_VALUE
+    return cutBetween(range, context, time.rangeStart(anchor - minutes * MILLIS_PER_MINUTE), until)
 }
 
 private fun explicit(choice: StreamSnapshotChoice, context: StreamSnapshotContext, time: StreamSnapshotTime): StreamSnapshotResolution {
@@ -222,7 +233,7 @@ private fun explicit(choice: StreamSnapshotChoice, context: StreamSnapshotContex
     if (start < 0L || end <= start || start >= time.durationMs) {
         return StreamSnapshotRefusal("Enter a non-empty range inside the capture duration.")
     }
-    return cutBetween(CaptureRange.EXPLICIT, context, time.startedEpochMs + start, time.startedEpochMs + end)
+    return cutBetween(CaptureRange.EXPLICIT, context, time.rangeStart(time.startedEpochMs + start), time.rangeEnd(time.startedEpochMs + end))
 }
 
 private fun selection(context: StreamSnapshotContext): StreamSnapshotResolution {

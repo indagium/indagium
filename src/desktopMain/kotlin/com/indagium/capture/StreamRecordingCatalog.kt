@@ -60,11 +60,14 @@ internal fun streamRecordingLeaseFile(recording: File): File {
     return File(absolute.parentFile, ".${absolute.name}$LEASE_SUFFIX")
 }
 
-/** Whether the recorder's lease is held or inaccessible. Never waits. */
+/**
+ * Whether the recorder's lease is held or inaccessible. A lock file that a crash left in a folder this user cannot write to cannot be
+ * opened there, and nothing needs it: the recording can only be read and copied. Never waits.
+ */
 private fun streamRecordingLeaseFailure(recording: File): StreamRecordingLockFailure? =
     when (val attempt = CaptureRecordingLease.tryTakeOverFile(streamRecordingLeaseFile(recording))) {
         CaptureRecordingLease.Attempt.Held -> StreamRecordingLockFailure.HELD
-        CaptureRecordingLease.Attempt.Unavailable -> StreamRecordingLockFailure.UNAVAILABLE
+        CaptureRecordingLease.Attempt.Unavailable -> StreamRecordingLockFailure.UNAVAILABLE.takeUnless { inReadOnlyFolder(recording) }
         is CaptureRecordingLease.Attempt.Acquired -> null.also { attempt.lease.close() }
         CaptureRecordingLease.Attempt.Absent -> null
     }

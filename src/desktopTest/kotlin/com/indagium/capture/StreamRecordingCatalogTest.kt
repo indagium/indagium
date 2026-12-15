@@ -300,6 +300,27 @@ class StreamRecordingCatalogTest {
     }
 
     @Test
+    fun aRecordersLockACrashLeftBehindKeepsNoSaveFromAReadOnlyFolderButStillRefusesADiscard() {
+        val root = files.newFolder()
+        val crashed = script(root, "crashed.log")
+        val folder = crashed.parentFile
+        val lock = streamRecordingLeaseFile(crashed)
+        assertTrue(lock.createNewFile() && lock.setReadOnly())
+        assumeTrue(!Files.isWritable(lock.toPath()))
+        assertEquals(StreamRecordingLockFailure.UNAVAILABLE.message, streamRecordingLeaseError(crashed), "in a folder that can be written to")
+        val entry = scanStreamRecordings(root, null).single()
+        assumeTrue(folder.setWritable(false) && !Files.isWritable(folder.toPath()))
+        try {
+            assertNull(streamRecordingLeaseError(crashed))
+            assertTrue(awaitStreamRecordingFinished(crashed, waitMs = 0))
+            assertEquals(StreamRecordingDiscard.LOCK_UNAVAILABLE, discardUnlessLive(entry))
+            assertTrue(crashed.isFile && StreamCaptureManifest.fileFor(crashed).isFile)
+        } finally {
+            folder.setWritable(true)
+        }
+    }
+
+    @Test
     fun inAReadOnlyFolderARecordingCanBeSavedWithOrWithoutItsLockFileButNotDiscarded() {
         val root = files.newFolder()
         val stopped = script(root, "stopped.log")

@@ -86,6 +86,37 @@ class StreamSnapshotPlanTest {
     }
 
     @Test
+    fun aRangeThatReachesTheCapturesStartOrEndTakesTheFramesADeviceClockAFewSecondsOffPutOutsideIt() {
+        // One frame every second of a 60.4 s capture, on a device whose clock is 3 s behind or ahead.
+        val ended = STARTED + MINUTE + 400
+        val stopped = manifest(ended = ended, videoStart = STARTED)
+
+        fun recorded(skew: Long) = StreamRecordIndex.of(
+            (0L until 60L).map { StreamRecord(it * 10, it * 10 + 10, STARTED + it * SECOND + 500 + skew, null) },
+        ).onScriptDltHostClock(STARTED..ended, firstOutputEpochMs = STARTED + 500)
+
+        fun explicit(start: Long, end: Long) = StreamSnapshotChoice(SnapshotRangeChoice.EXPLICIT, explicitStartMs = start, explicitEndMs = end)
+        for (skew in listOf(-3 * SECOND, 0L, 3 * SECOND)) {
+            val index = recorded(skew)
+            assertEquals(0L, index.dltClockOffsetMs)
+            val closed = context(index, stopped, dlt = true)
+            assertEquals(0..59, plan(explicit(0, MINUTE), closed).records, "typed as 00:00 to 01:00, clock $skew ms off")
+            assertEquals(0..59, plan(StreamSnapshotChoice(SnapshotRangeChoice.START_TO_PLAYHEAD), closed).records, "$skew")
+            val live = context(index, manifest(), live = true, now = ended, dlt = true)
+            assertEquals(0..59, plan(StreamSnapshotChoice(SnapshotRangeChoice.START_TO_PLAYHEAD), live).records, "live, $skew")
+            val atTheEnd = context(index, stopped, playheadVideoMs = MINUTE + 400, dlt = true)
+            for (range in listOf(SnapshotRangeChoice.LAST_MINUTES, SnapshotRangeChoice.SINCE_SAVE, SnapshotRangeChoice.AROUND_PLAYHEAD)) {
+                assertEquals(0..59, plan(StreamSnapshotChoice(range), atTheEnd).records, "$range, $skew")
+            }
+        }
+        // An edge inside the capture stays exact, and so does every edge of a recording whose times are this computer's own.
+        val exact = context(recorded(0), stopped, dlt = true)
+        assertEquals(10..19, plan(explicit(10 * SECOND, 20 * SECOND), exact).records)
+        val text = context(index(-1, 0, 30, 61), manifest(ended = ended))
+        assertEquals(1..2, plan(explicit(0, MINUTE), text).records)
+    }
+
+    @Test
     fun aDeviceClockAFewSecondsOffCountsAsTheCaptureClockAndALaterFrameMayArriveFasterThanTheFirst() {
         val now = STARTED + MINUTE
         val times = (1_000L..MINUTE step 100L).toList()

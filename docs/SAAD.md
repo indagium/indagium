@@ -980,7 +980,7 @@ export runs at a time across both kinds.
   smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`). Whole saves and offline snapshots
   check the recording lease on IO before indexing or copying, including when the recording is open in a different window.
   A lock file that cannot be opened refuses saves and discards, except in a folder the user cannot write to: a recording there can be
-  saved without the lock, since it cannot be deleted either. On a volume that has no file locks (some network shares) the
+  saved without the lock, since it cannot be deleted either. The same goes for a recorder lock that a crash left there. On a volume that has no file locks (some network shares) the
   lock only excludes this process (`CaptureRecordingLease.thisProcessOnly`): saves work and interrupted recordings are listed, but
   one whose manifest says RECORDING is never discarded there, since it may be live in another process. A discard also deletes the
   recording's hidden `.in-use` file, and so does the end of a capture that received no output.
@@ -999,7 +999,8 @@ may have none yet while an earlier one does), so the video reaches the last copi
   script DLT timestamps inside the capture window are used directly. For a device clock, the first host output time aligns
   the first frame if a single offset places every frame inside the capture window. A shifted frame may miss the
   window by up to 5 s (`SCRIPT_DLT_CLOCK_TOLERANCE_MS`), since frames are delayed differently. When no shift fits, timestamps
-  within the same 5 s of the window are used directly: that device's clock is only slightly off. The popover checks the same clock rule and
+  within the same 5 s of the window are used directly: that device's clock is only slightly off. A time range that starts at the
+  capture's start or ends in its last second takes the frames just outside that edge too. The popover checks the same clock rule and
   follows newly completed frames while the capture runs. When the clock cannot be mapped, it offers only a whole save after Stop.
   A mapped DLT cut stores the first retained frame's host time so its video stays aligned on reopen. A stopped whole snapshot
   keeps the archive's storage-clock coverage and records the save cursor on the host clock when mapping is available.
