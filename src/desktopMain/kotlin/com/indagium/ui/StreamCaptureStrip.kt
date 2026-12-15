@@ -48,7 +48,7 @@ private const val STOPPED_MANIFEST_RETRIES = 5
 /**
  * Whether [tab]'s capture is receiving rows: what can still be stopped, marked and cut live. The tab's own flag alone does not say so, as
  * Live Watching a stopped recording sets it too. Nor does it say when the files are finished ([AppState.isStreamCaptureActive] does): a
- * text capture stops tailing before its video and its manifest are.
+ * text capture stops tailing before its manifest says whether the video was kept.
  */
 internal fun streamCaptureIsLive(state: AppState, tab: LogTab): Boolean = tab.tailing && state.isStreamCaptureActive(tab.id)
 

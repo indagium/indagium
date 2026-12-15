@@ -157,18 +157,23 @@ private fun normalizePath(path: String): String =
         .getOrDefault(File(path).absoluteFile.toPath().normalize().toString())
         .trimEnd('/')
 
+/** The descendants that [this] process and those of [listed] that are still alive have now. */
+private fun Process.startedSince(listed: List<ProcessHandle>): List<ProcessHandle> =
+    (listed + toHandle()).filter { it.isAlive }.flatMap { handle -> runCatching { handle.descendants().toList() }.getOrDefault(emptyList()) }
+
 /**
  * Politely stops [this] process and every descendant (children first), then force-kills whatever is still alive
  * after [grace]. Shared by [JvmRunningCaptureProcess] and the test-suite HostCommandRunner so both use one
  * descendant-kill implementation. [knownDescendants] are handles sampled earlier (a descendant re-parented away
- * from this process is no longer found by a fresh snapshot) that are stopped together with the fresh ones.
+ * from this process is no longer found by a fresh snapshot) that are stopped together with the fresh ones. What
+ * a process that ignored the polite stop started during [grace] is force-killed with it.
  */
 internal fun Process.terminateProcessTree(grace: Duration, knownDescendants: Collection<ProcessHandle> = emptyList()) {
     val interruptedBeforeCleanup = Thread.interrupted()
     var interruptedDuringCleanup = false
     try {
         val fresh = toHandle().descendants().toList().asReversed()
-        val descendants = (fresh + knownDescendants).distinctBy { it.pid() }
+        var descendants = (fresh + knownDescendants).distinctBy { it.pid() }
         descendants.forEach { child -> runCatching { child.destroy() } }
         runCatching { destroy() }
         val deadline = System.nanoTime() + grace.toNanos().coerceAtLeast(0L)
@@ -180,7 +185,9 @@ internal fun Process.terminateProcessTree(grace: Duration, knownDescendants: Col
             }
         }
         // The parent may exit while a resistant or detached child keeps running. Always force-kill
-        // every captured descendant after the grace period, independently of the parent's state.
+        // every captured descendant after the grace period, independently of the parent's state. Listed once more
+        // before that: killing a process hides the children it started since the first list.
+        descendants = (descendants + startedSince(descendants)).distinctBy { it.pid() }
         descendants.forEach { child -> if (child.isAlive) runCatching { child.destroyForcibly() } }
         if (isAlive) runCatching { destroyForcibly() }
         val forcedExitDeadline = System.nanoTime() + Duration.ofSeconds(1).toNanos()
