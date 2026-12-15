@@ -9,6 +9,7 @@ import com.indagium.capture.ScriptControlCapabilities
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptControlFailure
 import com.indagium.capture.ScriptControlResult
+import com.indagium.capture.processBuilderArguments
 import com.indagium.capture.scriptControlErrorText
 import com.indagium.testing.script.HostCommandSpec
 import com.indagium.testing.script.ProcessBuilderHostCommandRunner
@@ -22,7 +23,9 @@ import java.util.concurrent.ConcurrentHashMap
 internal fun hostControlCommandRunner(): ControlCommandRunner {
     val runner = ProcessBuilderHostCommandRunner()
     return ControlCommandRunner { argv, workingDirectory, timeoutMs, outputCapBytes ->
-        val result = runner.run(HostCommandSpec(argv, workingDirectory, timeoutMs = timeoutMs, outputCapBytes = outputCapBytes))
+        val result = runner.run(
+            HostCommandSpec(processBuilderArguments(argv), workingDirectory, timeoutMs = timeoutMs, outputCapBytes = outputCapBytes),
+        )
         ControlCommandOutcome(result.exitCode, result.stdoutText(), result.stderrText(), result.timedOut, result.truncated)
     }
 }

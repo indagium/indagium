@@ -37,12 +37,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -2411,7 +2409,7 @@ private fun RenderedMarkdownPreview(tab: LogTab, settings: AppSettings, mono: Fo
                         block.displayProvenance?.let {
                             AppText(it, color = tc.td, fontSize = 11.sp, fontFamily = mono)
                         }
-                        val bitmap = decodeImageBlockBitmap(block.bytes)
+                        val bitmap = remember(block.bytes) { decodeImageBlockBitmap(block.bytes) }
                         if (bitmap != null) {
                             Image(
                                 bitmap = bitmap,
@@ -3739,14 +3737,6 @@ private fun ImageBlockView(
         }
     }
 }
-
-// Pure decode of a stored image block's bytes into something Compose can draw. Returns null
-// (rendered as a placeholder above) rather than throwing on a corrupt/unsupported blob — an
-// image block should never crash the panel it's part of. internal (not private): CaptureStrip.kt's
-// CaptureMarkerRow reuses this exact decode for a marker's screenshot
-// thumbnail rather than duplicating it.
-internal fun decodeImageBlockBitmap(bytes: ByteArray): ImageBitmap? =
-    runCatching { org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
 
 // Same 18dp footprint/hover convention as SquareIconButton (Components.kt), but rendering the
 // outlined pencil glyph (Icons.Outlined.Edit — already used by Seq3Canvas.kt) instead of a text

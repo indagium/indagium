@@ -1,5 +1,6 @@
 package com.indagium.capture
 
+import com.indagium.ui.hostControlCommandRunner
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -13,6 +14,9 @@ import kotlin.test.assertTrue
 
 private const val WINDOWS_TEST_WAIT_SECONDS = 15L
 private const val WINDOWS_TEST_POLL_MS = 50L
+
+/** Texts an AI or a person may type on a target. */
+private val QUOTED_TEXTS = listOf("a\" --output=\"C:\\x", "\"whole\"", "say \"hi\"", "plain\"", "back\\\"slash", "\"", "two words")
 
 /** A separate JVM that can be killed without running Stop. */
 internal object WindowsCaptureOwnerProbe {
@@ -43,6 +47,56 @@ class WindowsCaptureJobTest {
         assertEquals("\"two words\"", quoteWindowsCaptureArgument("two words"))
         assertEquals("\"a\\\"b\"", quoteWindowsCaptureArgument("a\"b"))
         assertEquals("\"C:\\two words\\\\\"", quoteWindowsCaptureArgument("C:\\two words\\"))
+    }
+
+    /** What Java's Windows launcher makes of [argv] (it quotes spaces, never an inner quote), split again the way a program splits it. */
+    private fun argumentsAProgramSees(argv: List<String>): List<String> {
+        val line = argv.joinToString(" ") { argument ->
+            val quoted = argument.length >= 2 && argument.startsWith('"') && argument.endsWith('"')
+            if (quoted || argument.none { it.isWhitespace() }) argument else "\"$argument${argument.takeLastWhile { it == '\\' }}\""
+        }
+        val seen = mutableListOf(StringBuilder())
+        var inQuotes = false
+        var index = 0
+        while (index < line.length) {
+            val backslashes = line.drop(index).takeWhile { it == '\\' }.length
+            index += backslashes
+            val beforeQuote = line.getOrNull(index) == '"'
+            seen.last().append("\\".repeat(if (beforeQuote) backslashes / 2 else backslashes))
+            when {
+                index == line.length -> Unit
+                beforeQuote && backslashes % 2 == 1 -> seen.last().append('"')
+                beforeQuote -> inQuotes = !inQuotes
+                line[index] == ' ' && !inQuotes -> seen += StringBuilder()
+                else -> seen.last().append(line[index])
+            }
+            index++
+        }
+        return seen.map { it.toString() }
+    }
+
+    @Test
+    fun aQuoteInAnArgumentCannotStartAnotherArgumentOnWindows() {
+        val argv = listOf("powershell.exe", "-File", "C:\\my scripts\\control.ps1") + QUOTED_TEXTS.map { "--text=$it" } + QUOTED_TEXTS + "C:\\a folder\\"
+        assertEquals(argv, argumentsAProgramSees(processBuilderArguments(argv, windows = true)))
+        assertEquals(argv, processBuilderArguments(argv, windows = false))
+    }
+
+    @Test
+    fun aWindowsControlScriptReceivesQuotesAsTyped() {
+        assumeTrue(WindowsCaptureJob.supported)
+        val directory = files.newFolder("control with spaces")
+        val log = File(directory, "arguments.txt")
+        val script = File(directory, "control script.ps1").apply {
+            writeText("[IO.File]::WriteAllLines((Join-Path ${'$'}PSScriptRoot 'arguments.txt'), [string[]]${'$'}args)")
+        }
+        QUOTED_TEXTS.forEach { text ->
+            ScriptControl(ScriptControlConfiguration("c", "Control", CaptureScript(script.path)), hostControlCommandRunner()).use { control ->
+                val result = control.text(text).get(WINDOWS_TEST_WAIT_SECONDS, TimeUnit.SECONDS)
+                assertTrue(result.ok, result.shownError)
+            }
+            assertEquals(listOf("--action=text", "--text=$text"), log.readLines())
+        }
     }
 
     @Test

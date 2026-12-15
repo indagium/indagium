@@ -1152,7 +1152,8 @@ toggle, bound to the app-wide `captureSettings.playAudioLive` and `liveAudioVolu
 `selectedScriptControlId`). `capture/ScriptControl.kt` runs its script once per action with `--action=describe|tap|swipe|key|text|screenshot`,
 the action's values, and the configuration's parameters:
 - **Arguments:** an argv, never a shell string, through the `ControlCommandRunner` seam (`hostControlCommandRunner()` in
-  `ui/StreamControls.kt`). The names `RESERVED_CONTROL_PARAMETERS` are refused as user parameters.
+  `ui/StreamControls.kt`). The names `RESERVED_CONTROL_PARAMETERS` are refused as user parameters. On Windows Java passes an inner
+  quote on unescaped, so `processBuilderArguments` (`capture/WindowsCaptureJob.kt`) quotes such arguments for control and reset scripts.
 - **Ordering:** actions run one at a time on the instance's own lane, with up to `SCRIPT_CONTROL_QUEUE_LIMIT` (8) waiting. More are
   refused as busy.
 - **Timeout:** each run has a per-configuration timeout (1–120 s, default 10), after which the run and its descendants are killed.
@@ -4098,6 +4099,11 @@ They are treated as untrusted data: parsed, never executed. Reads are refused pa
 imported regex is compiled through `TextMatch`'s bounded cache and evaluated under the same 100 ms
 per-match deadline as any other user regex (§18.3), so a pathological pattern in a shared config
 cannot stall the log view.
+
+Images in a note are treated the same way, because a `.ann` file or a capture can come from someone else.
+`decodeImageBlockBitmap` (`ui/TestImagePreview.kt`) decodes a JPEG within the limits Indagium stores images
+at (1280 px, 400 KB) directly; anything else goes through the bounded ImageIO path (16 MB, 36 megapixels,
+reduced while decoding) or is shown as "Couldn't decode image". "Copy image" has the same pixel limit.
 
 ### 18.10 AI test suites
 

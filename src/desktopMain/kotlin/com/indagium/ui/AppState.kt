@@ -70,6 +70,7 @@ import com.indagium.capture.missingRequiredParameter
 import com.indagium.capture.nativeMediaAdaptationNotice
 import com.indagium.capture.parseMarkerHeader
 import com.indagium.capture.persistImportedCaptureSnapshotCursors
+import com.indagium.capture.processBuilderArguments
 import com.indagium.capture.readScreencapPng
 import com.indagium.capture.refreshImportedCaptureSnapshotCursors
 import com.indagium.capture.streamRecordingLeaseFile
@@ -6559,7 +6560,7 @@ class AppState(
     private suspend fun runCaptureReset(action: CaptureResetAction): CaptureResetOutcome {
         try {
             val command = action.script.command(action.parameters)
-            val result = ProcessBuilderHostCommandRunner().run(HostCommandSpec(command.argv, command.workingDirectory))
+            val result = ProcessBuilderHostCommandRunner().run(HostCommandSpec(processBuilderArguments(command.argv), command.workingDirectory))
             val stderr = result.stderrText().trim().take(RESET_STDERR_PREVIEW_CHARS)
             return CaptureResetOutcome(
                 exitCode = result.exitCode.takeUnless { result.timedOut },

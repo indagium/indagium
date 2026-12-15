@@ -58,3 +58,10 @@ internal fun quoteWindowsCaptureArgument(argument: String): String = buildString
     repeat(backslashes * 2) { append('\\') }
     append('"')
 }
+
+/**
+ * [argv] for a plain Java ProcessBuilder. On Windows Java passes a quote inside an argument on unescaped, so `a" --output="b` would reach
+ * the program as two arguments. An argument that is already quoted is passed on unchanged, so those with a quote are quoted here.
+ */
+internal fun processBuilderArguments(argv: List<String>, windows: Boolean = WindowsCaptureJob.supported): List<String> =
+    if (!windows) argv else argv.mapIndexed { index, argument -> if (index > 0 && '"' in argument) quoteWindowsCaptureArgument(argument) else argument }

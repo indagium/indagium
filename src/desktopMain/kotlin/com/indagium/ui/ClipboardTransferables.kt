@@ -68,7 +68,7 @@ internal fun imageBytesFromFile(file: File): ByteArray? = runCatching {
  *  from the same clipboard write. [bytes] is decoded once, lazily, via ImageIO — if decoding
  *  fails (corrupt/unsupported blob), only the string flavor is offered. */
 internal class ImageTransferable(bytes: ByteArray, private val fallbackText: String) : Transferable {
-    private val image = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull()
+    private val image = readBoundedImage(bytes)
 
     override fun getTransferDataFlavors(): Array<DataFlavor> =
         if (image != null) arrayOf(DataFlavor.imageFlavor, DataFlavor.stringFlavor) else arrayOf(DataFlavor.stringFlavor)
