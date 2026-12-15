@@ -1,21 +1,39 @@
 # Indagium
 
-Android log viewer and logcat analyzer for Windows, macOS and Linux — investigate crashes, ANRs, adb bug reports, and supported DLT captures, with optional synchronized device logcat and screen-video capture. Built with Kotlin and Compose Multiplatform.
+**A free, source-available desktop log viewer for Windows, macOS and Linux.**
+
+Open Android logcat, adb bug reports, automotive DLT, JSON, CSV and other text logs. Filter and fold
+away the noise, find crashes and ANRs, and play a screen recording in sync with the log.
+
+[![Download for Windows](https://img.shields.io/badge/Windows-.msi-0078D4?style=for-the-badge)](https://github.com/indagium/indagium/releases/download/v1.10.0/Indagium-1.10.0.msi)
+[![Download for macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple_Silicon_.dmg-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/indagium/indagium/releases/download/v1.10.0/Indagium-1.10.0.dmg)
+[![Download for Linux (x86-64 .deb)](https://img.shields.io/badge/Linux-x86--64_.deb-E95420?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/indagium/indagium/releases/download/v1.10.0/indagium_1.10.0_amd64.deb)
+
+More for Linux: [AppImage x86-64](https://github.com/indagium/indagium/releases/download/v1.10.0/Indagium-1.10.0-x86_64.AppImage) ·
+[Flatpak x86-64](https://github.com/indagium/indagium/releases/download/v1.10.0/Indagium-1.10.0-x86_64.flatpak) ·
+[.deb arm64](https://github.com/indagium/indagium/releases/download/v1.10.0/indagium_1.10.0_arm64.deb) ·
+[AppImage arm64](https://github.com/indagium/indagium/releases/download/v1.10.0/Indagium-1.10.0-aarch64.AppImage) ·
+[Flatpak arm64](https://github.com/indagium/indagium/releases/download/v1.10.0/Indagium-1.10.0-aarch64.flatpak)
+
+macOS blocks the app on first launch because it isn't notarized: [how to open it](#macos-could-not-verify-free-of-malware).
 
 ![Version](https://img.shields.io/badge/version-1.10.0-blue)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)
 
-![Folding a repeating region into a collapsible sequence](docs/images/gif-05-sequences.gif)
+<!-- PLACEHOLDER: replace this GIF with the new log + video sync recording (recording rules: docs/images/README.md). -->
+![A screen recording playing in sync with the log](docs/images/gif-09-video-sync.gif)
 
-[User guide for this branch](docs/USER_GUIDE.md) · [Published releases](https://github.com/indagium/indagium/releases)
+Bugs go to [Issues](https://github.com/indagium/indagium/issues), questions to
+[Discussions](https://github.com/indagium/indagium/discussions). Report security problems
+[privately](SECURITY.md).
 
-The development branch adds [log format profiles](docs/USER_GUIDE.md#log-formats) for structured and text
-logs, including guided CSV/TSV setup, and [shared notes](docs/USER_GUIDE.md#shared-notes) that can cite
-rows and individual fields across tabs.
+[User guide](docs/USER_GUIDE.md) · [Installation help](#installation) · [All releases](https://github.com/indagium/indagium/releases) · [License](#license)
 
 ## Features
 
 **Filtering and folding**
+
+![Folding a repeating region into a collapsible sequence](docs/images/gif-05-sequences.gif)
 
 - **Multi-tab** — open multiple log files side by side
 - **Log level filtering** — toggle V / D / I / W / E / A individually
@@ -58,6 +76,9 @@ rows and individual fields across tabs.
 - **Update checker** — optional in-app check against GitHub Releases
 
 ### Supported log formats
+
+[Log format profiles](docs/USER_GUIDE.md#log-formats) cover structured and text logs, including guided
+CSV/TSV setup, and [shared notes](docs/USER_GUIDE.md#shared-notes) can cite rows and individual fields across tabs.
 
 Indagium also opens Diagnostic Log and Trace (DLT) captures (`.dlt`), raw DLT streams, and
 DLT Viewer text/CSV exports. Binary captures are decoded as framed records; non-verbose payloads
@@ -175,8 +196,8 @@ Download the latest release for your platform from the [Releases](../../releases
 
 | Platform | File |
 |---|---|
-| Linux (x86-64) | `.deb` `indagium_x.y.z-1_amd64.deb` · AppImage `Indagium-x.y.z-x86_64.AppImage` · Flatpak `Indagium-x.y.z-x86_64.flatpak` |
-| Linux (arm64) | `.deb` `indagium_x.y.z-1_arm64.deb` · AppImage `Indagium-x.y.z-aarch64.AppImage` · Flatpak `Indagium-x.y.z-aarch64.flatpak` |
+| Linux (x86-64) | `.deb` `indagium_x.y.z_amd64.deb` · AppImage `Indagium-x.y.z-x86_64.AppImage` · Flatpak `Indagium-x.y.z-x86_64.flatpak` |
+| Linux (arm64) | `.deb` `indagium_x.y.z_arm64.deb` · AppImage `Indagium-x.y.z-aarch64.AppImage` · Flatpak `Indagium-x.y.z-aarch64.flatpak` |
 | Windows | `Indagium-x.y.z.msi` |
 | macOS (Apple Silicon) | `Indagium-x.y.z.dmg` |
 
@@ -196,7 +217,7 @@ AppImage runs without installing system files; the Flatpak bundle installs into 
 
 ```bash
 # Debian/Ubuntu and compatible distributions
-sudo dpkg -i indagium_x.y.z-1_amd64.deb
+sudo dpkg -i indagium_x.y.z_amd64.deb
 
 # AppImage (replace x86_64 with aarch64 on ARM64)
 chmod +x Indagium-x.y.z-x86_64.AppImage
