@@ -6503,7 +6503,12 @@ class AppState(
             sourceId = "dlt", title = title, kind = StreamCaptureKind.DLT_TCP, endpoint = "$host:$port",
             profile = builtinProfileFor(LogFormat.DLT), output = StreamCaptureOutput.DECODED,
             reset = dltResetAction(host, port, saved.dltResetScript), stop = receiver::close,
-            isStopping = { receiver.isStopping }, limits = limits, flush = receiver::flush, rowsPublishedThrough = receiver::hasPublishedRowsThrough,
+            isStopping = { receiver.isStopping }, limits = limits, rowsPublishedThrough = receiver::hasPublishedRowsThrough,
+            liveLogGeneration = { receiver.liveLogGeneration },
+            flush = {
+                receiver.flush()
+                null
+            },
             // Only a test lane can ask for a reconnect (around its reset_target); a manual capture never opens the window.
             reconnect = if (laneReconnect) receiver::allowReconnectUntil else null,
             statusSink = statusSink, otherStorageBytes = otherBytes,
@@ -6616,7 +6621,7 @@ class AppState(
         return StreamCapturePlan(
             sourceId = configuration.id, title = title, kind = StreamCaptureKind.SCRIPT, endpoint = null, profile = profile, output = output,
             reset = scriptResetAction(configuration), stop = receiver::close, isStopping = { receiver.isStopping }, limits = limits,
-            otherStorageBytes = otherBytes,
+            otherStorageBytes = otherBytes, flush = receiver::flush,
         ) { started, _, onOutput ->
             val extension = profile.detection.extensions.firstOrNull()?.trimStart('.')
                 ?.takeIf { it.isNotEmpty() && it.all(Char::isLetterOrDigit) } ?: "log"
@@ -6648,8 +6653,9 @@ class AppState(
         val stop: () -> Unit,
         val isStopping: () -> Boolean,
         val limits: CaptureSettings,
-        /** Pushes what the receiver still buffers to the recording file (a test lane reads the file); a no-op where nothing is buffered. */
-        val flush: () -> Unit = {},
+        /** Writes the receiver's buffer and returns its frozen byte boundary, or null to read the file size directly. */
+        val flush: () -> Long?,
+        val liveLogGeneration: () -> Long? = { 0L },
         /** Whether every row received by the given epoch ms has been handed to the tab (a receiver that batches them); true where nothing is batched. */
         val rowsPublishedThrough: (Long) -> Boolean = { true },
         /** Opens (until the given epoch ms) or closes the window in which a dropped connection is retried; null: the transport never reconnects. */
@@ -7562,6 +7568,8 @@ class AppState(
         @Volatile override var stopRequested = false
 
         override fun flush() = plan.flush()
+
+        override val liveLogGeneration: Long? get() = plan.liveLogGeneration()
 
         @Volatile private var resetWindowUntil = 0L
 

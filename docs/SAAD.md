@@ -821,6 +821,8 @@ container, the video exporter, the Compact transcoder and the export status fiel
   copies its stdout to `capture-script-<id>.<ext>` (the extension comes from the log profile) and drains stderr for
   diagnostics. A dedicated reader timestamps stdout blocks and hands them to the recording thread through a bounded queue.
   The recording thread checks for script exit independently of EOF, drains buffered output and owns all writes and receipt callbacks.
+  `flush()` freezes the count of bytes received so far and waits up to 5 s until the recording thread has written them and their
+  receipts; it throws when they cannot be saved. Stop closes intake and writes the blocks already received, without waiting for EOF.
   A Unix process group or Windows Job Object stops leftover helpers. In log mode the Windows launcher forwards stdout unchanged
   and reports status through the exit code. A text profile (Logcat, plain text, regex, CSV, JSON Lines, syslog, logfmt, CRI) is `LIVE_TEXT`: the tab
   tails the file. A DLT or JSON-metadata profile is `COMPLETE_FILE`: rows load when the capture ends
@@ -6440,6 +6442,7 @@ stream sources are in `testing/device/StreamLaneLogSources.kt`:
 While it polls, a log wait or absence check that has caught up with what the source releases also looks at the rows it still holds
 back: a whole one (`LogRow.settled`, a CRI record held behind the other stream's open one) that matches decides then, not only at the
 deadline, which the step may not live to see. A timer flushes the recorder and takes the log's raw byte length independently of polling.
+For a script log that length is the bytes received at the deadline, all written to the file before the check reads them.
 A scan that crosses the deadline is repeated with that boundary. The check judges records whose actual start offsets are before it,
 including when a reader skipped separators or bytes between frames. A CRI record that started before the step counts only if it is whole
 and ended before the boundary (`LogRow.stepOffset`): one that ends after it is a later step's, however soon its end arrives. The offset
@@ -6496,7 +6499,11 @@ taken just as the wait times out, or by a caller that is cancelled as the wait r
 `RESET_RECONNECT_WINDOW_MS` (120 s) after it. Inside the window a dropped connection is retried every 2 s, and the new connection's
 frames are appended to the same recording with continuing ids. The tab shows "Reconnecting…" meanwhile. When the window passes,
 the capture ends with "The DLT connection did not come back after the reset." A manual capture never opens a window, so it ends on a
-drop as before (`DltTcpCaptureReconnectTest`). A script capture has no transport to retry: a log script that exits during the window
+drop as before (`DltTcpCaptureReconnectTest`). `DltTcpCapture.liveLogGeneration` numbers the connections and is null during a gap.
+`LaneDevice.stepLogMarker` remembers it with the attempt's log offset, and an absence check passes only if the generation at its
+deadline is the same: rows sent during a gap are lost, so after a reconnect in the attempt the check is an ERROR. A matching row still
+fails it. The next attempt or step starts on the new connection. If the marker itself cannot be taken, the attempt has no log
+evidence: its log checks and reads report that instead of judging from an older offset (`StreamLaneLossSignalTest`). A script capture has no transport to retry: a log script that exits during the window
 ends the lane.
 
 **Run surfaces.** `StreamTargetCatalog` (`testing/run/StreamTargetCatalog.kt`) is the one list of the saved DLT endpoint, script

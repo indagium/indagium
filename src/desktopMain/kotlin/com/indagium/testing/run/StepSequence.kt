@@ -944,7 +944,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
 
     private suspend fun startAttemptLocked() {
         attemptStartedWallMs = env.wallClock()
-        attemptLogOffset = runCatching { env.session.logMarker() }.getOrDefault(attemptLogOffset)
+        attemptLogOffset = runCatching { env.session.stepLogMarker() }.getOrDefault(attemptLogOffset)
         lastKnownLogEnd = attemptLogOffset
         attemptTranscriptOffset = env.transcript?.sizeBytes ?: 0L
         attemptStartNanos = env.nanoTime()

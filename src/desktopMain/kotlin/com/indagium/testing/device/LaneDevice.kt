@@ -174,6 +174,9 @@ internal interface LaneDevice {
     /** The log's size right now, after flushing the recorder's buffers, as a marker to read from later. */
     suspend fun logMarker(): Long
 
+    /** Starts a new attempt's evidence window. A reconnecting source also remembers its connection at this marker. */
+    suspend fun stepLogMarker(): Long = logMarker()
+
     /** Complete rows written at or after [offset], at most [limit] (1..500), optionally only those matching [tag] and [regex]. */
     suspend fun readLogSince(offset: Long, limit: Int = LANE_DEFAULT_LOG_READ_ROWS, tag: String? = null, regex: String? = null): LogRead
 

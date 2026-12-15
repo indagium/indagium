@@ -9,12 +9,14 @@ import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
 
 private const val SCRIPT_DIAGNOSTIC_BYTES = 2_048
 private const val SCRIPT_EXIT_GRACE_MS = 750L
 private const val SCRIPT_POLL_MS = 50L
+private const val SCRIPT_FLUSH_SECONDS = 5L
 private const val STDOUT_BLOCKS = 8
 private const val FREE_SPACE_CHECK_INTERVAL_BYTES = 1_048_576L
 
@@ -25,8 +27,25 @@ private const val FREE_SPACE_CHECK_INTERVAL_BYTES = 1_048_576L
 internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
     // Complete-file captures also report the first output time, but never write a receipt.
     private val sidecarReserve = if (writesReceipts) RECEIPT_EVENT_BYTES else 0L
-    private val stopping = AtomicBoolean(false)
-    val isStopping: Boolean get() = stopping.get()
+    private val gate = ReentrantLock()
+    private val progress = gate.newCondition()
+    private var publishedBytes = 0L
+    private var finished = false
+
+    @Volatile var receivedBytes = 0L
+        private set
+
+    @Volatile var isStopping = false
+        private set
+
+    /** Freeze the raw boundary before waiting for the writer and its receipt callback. Later output cannot move the deadline. */
+    fun flush(): Long = gate.withLock {
+        val boundary = receivedBytes
+        var remaining = TimeUnit.SECONDS.toNanos(SCRIPT_FLUSH_SECONDS)
+        while (publishedBytes < boundary && !finished && remaining > 0) remaining = progress.awaitNanos(remaining)
+        if (publishedBytes < boundary) throw IOException("Could not save all script output through the log check boundary.")
+        boundary
+    }
 
     fun record(
         command: CaptureScriptCommand,
@@ -61,6 +80,10 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
                 return listOf("Capture script exited with code ${child.exitValue()}.", detail).filter(String::isNotEmpty).joinToString(" ")
             }
         } finally {
+            gate.withLock {
+                finished = true
+                progress.signalAll()
+            }
             if (file.length() == 0L) file.delete()
         }
     }
@@ -76,7 +99,7 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
         var written = 0L
         var nextSpaceCheck = 0L
         file.outputStream().use { output ->
-            while (!isStopping) {
+            while (true) {
                 val block = input.next() ?: break
                 val count = block.count
                 // The receipt file the output callback keeps beside the log counts too (at most one event per read), and so do the
@@ -98,7 +121,8 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
     }
 
     override fun close() {
-        stopping.set(true)
+        // Freeze intake atomically with the timestamp and enqueue. The writer drains accepted blocks without waiting for EOF.
+        gate.withLock { isStopping = true }
     }
 
     /** Only this thread can block on an inherited pipe. The recording thread owns all files and callbacks. */
@@ -116,8 +140,13 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
                         val block = free.take()
                         block.count = input.read(block.bytes)
                         if (block.count < 0) break
-                        block.receivedMs = System.currentTimeMillis()
-                        ready.put(block)
+                        gate.withLock {
+                            if (isStopping || Thread.currentThread().isInterrupted) return@thread
+                            block.receivedMs = System.currentTimeMillis()
+                            // Holding a block from the fixed pool guarantees one slot in ready.
+                            ready.add(block)
+                            receivedBytes += block.count
+                        }
                     }
                 }
             } catch (_: InterruptedException) {
@@ -136,19 +165,26 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
                 val exited = exitSeen
                 // An escaped helper may still hold the pipe. Stop accepting new blocks but keep those already received.
                 if (exited != null && System.nanoTime() - exited >= TimeUnit.MILLISECONDS.toNanos(SCRIPT_EXIT_GRACE_MS)) {
-                    reader.interrupt()
+                    close()
                     return ready.poll()
                 }
                 ready.poll(SCRIPT_POLL_MS, TimeUnit.MILLISECONDS)?.let { return it }
                 if (!reader.isAlive && ready.isEmpty()) break
             }
-            readFailure?.let { if (!isStopping) throw it }
+            if (isStopping) return ready.poll()
+            readFailure?.let { throw it }
             return null
         }
 
-        fun release(block: LogBlock) = free.add(block)
+        fun release(block: LogBlock) {
+            gate.withLock {
+                publishedBytes += block.count
+                progress.signalAll()
+            }
+            free.add(block)
+        }
 
-        override fun close() = reader.interrupt()
+        override fun close() = gate.withLock { reader.interrupt() }
     }
 }
 

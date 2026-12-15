@@ -94,6 +94,15 @@ class LaneLogWatcherTest {
         assertIs<LogAbsentResult.Absent>(watcher.ensureAbsent("crash", "PLAY", 0L, 200))
     }
 
+    @Test
+    fun aGapInTheLogRefusesAnAbsencePassButNotAMatchThatWasRead() = runBlocking<Unit> {
+        val file = files.newFile().also { it.writeBytes(frame("crash in router")) }
+        val watcher = watcher(file)
+        assertFailsWith<LaneCapabilityMissing> { watcher.ensureAbsent("panic", null, 0L, 100) { false } }
+        val found = assertIs<LogAbsentResult.Found>(watcher.ensureAbsent("crash", null, 0L, 100) { false })
+        assertEquals("crash in router", found.entry.msg)
+    }
+
     /** A log that never goes quiet: 10-byte rows "row n", always with more to read than was ever asked for. Row [matchAt] / 10 says "boom". */
     private class EndlessSource : LaneLogSource {
         @Volatile var matchAt = -1L

@@ -5,15 +5,23 @@ import com.indagium.capture.StreamCaptureKind
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
 import com.indagium.model.TestLaneTabRef
+import com.indagium.testing.device.LaneCapabilityMissing
+import com.indagium.testing.device.LogAbsentResult
 import com.indagium.testing.device.StreamLaneLogKind
+import com.indagium.testing.model.LaneTarget
+import com.indagium.testing.model.StreamTargetKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** A stream lane capture handle with no capture behind it: a test completes its signals and sets its fields itself. */
@@ -34,7 +42,12 @@ internal class FakeStreamLaneHandle(
     override var endedOnItsOwn = false
     override var stopRequested = false
 
-    override fun flush() = Unit
+    override var liveLogGeneration: Long? = 0L
+
+    /** What [flush] does: null reads the file's size; a test makes it throw. */
+    var onFlush: () -> Long? = { null }
+
+    override fun flush(): Long? = onFlush()
 
     override fun awaitStopped(waitMs: Long) = ended.isCompleted
 }
@@ -66,6 +79,55 @@ class StreamLaneLossSignalTest {
 
     private fun laneCapture(app: AppState, handle: FakeStreamLaneHandle) =
         StreamLaneCapture(app, handle, files.newFile("lane.dlt"), StreamLaneLogKind.Dlt, files.newFolder())
+
+    @Test
+    fun absenceRequiresContinuousDltCoverageFromTheStepMarkerEvenWhenTheFileDidNotGrow() {
+        val app = AppState(autosaveFile = File(files.newFolder(), "workspace.cache"), autoExportNotes = false)
+        try {
+            val handle = FakeStreamLaneHandle()
+            val target = LaneTarget.Stream(StreamTargetKind.DLT, null, "Bench", "127.0.0.1:3490", null, null)
+            val abilities = decideStreamLaneAbilities("Bench", null, liveVideo = false, logKind = StreamLaneLogKind.Dlt)
+            val session = StreamLaneSession(app, handle, files.newFolder(), target, laneCapture(app, handle), abilities)
+            runBlocking {
+                val start = session.stepLogMarker()
+                handle.liveLogGeneration = null
+                assertFailsWith<LaneCapabilityMissing> { session.ensureAbsent("error", null, start, 0L) }
+                handle.liveLogGeneration = 1L
+                assertEquals(start, session.logMarker(), "an intermediate marker must not erase the outage")
+                assertFailsWith<LaneCapabilityMissing> { session.ensureAbsent("error", null, start, 0L) }
+                val next = session.stepLogMarker()
+                assertEquals(start, next)
+                assertIs<LogAbsentResult.Absent>(session.ensureAbsent("error", null, next, 0L))
+            }
+        } finally {
+            app.close()
+        }
+    }
+
+    @Test
+    fun aStepWhoseStartMarkerCouldNotBeTakenHasNoLogEvidenceUntilTheNextMarker() {
+        val app = AppState(autosaveFile = File(files.newFolder(), "workspace.cache"), autoExportNotes = false)
+        try {
+            val handle = FakeStreamLaneHandle()
+            val target = LaneTarget.Stream(StreamTargetKind.DLT, null, "Bench", "127.0.0.1:3490", null, null)
+            val abilities = decideStreamLaneAbilities("Bench", null, liveVideo = false, logKind = StreamLaneLogKind.Dlt)
+            val session = StreamLaneSession(app, handle, files.newFolder(), target, laneCapture(app, handle), abilities)
+            runBlocking {
+                handle.onFlush = { throw IOException("the writer is stuck") }
+                assertFailsWith<IOException> { session.stepLogMarker() }
+                handle.onFlush = { null }
+                // The step falls back to the previous attempt's offset: none of what that covers may decide this one.
+                assertFailsWith<LaneCapabilityMissing> { session.ensureAbsent("error", null, 0L, 0L) }
+                assertFailsWith<LaneCapabilityMissing> { session.waitForLog("error", null, 0L, 0L) }
+                assertFailsWith<LaneCapabilityMissing> { session.readLogSince(0L, 10, null, null) }
+
+                val next = session.stepLogMarker()
+                assertIs<LogAbsentResult.Absent>(session.ensureAbsent("error", null, next, 0L))
+            }
+        } finally {
+            app.close()
+        }
+    }
 
     @Test
     fun aConnectionThatDropsIsALossBeforeTheCaptureHasFinishedItsVideo() {

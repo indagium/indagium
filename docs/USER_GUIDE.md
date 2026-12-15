@@ -2225,7 +2225,9 @@ How such lanes run:
 - **Reset target.** If the target has a reset script, a case may allow the agent the **Reset target (DLT/script lanes)**
   tool. Every reset asks you first (an external MCP client gets a **Reset once** approval). The recording keeps running.
   A DLT lane reconnects for up to two minutes after the reset; if the connection does not come back, the lane ends with
-  an error. On a script capture, a log script that exits during the reset ends the lane.
+  an error. On a script capture, a log script that exits during the reset ends the lane. A **Log absent** check cannot
+  pass in a step whose DLT connection dropped, because lines sent meanwhile are lost: it reports an error. Put that
+  check in a later step than the reset.
 - **Issues** from a DLT or script lane carry the target's name. There is no Android bug report and no step clip. The
   lane's capture archive (the stream ZIP) is made when you attach it.
 - A saved run keeps the target's id and name, never script paths or parameters. On **Re-run**, a target or a video or

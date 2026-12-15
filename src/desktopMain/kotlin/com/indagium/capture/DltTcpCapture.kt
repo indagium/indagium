@@ -51,6 +51,10 @@ internal class DltTcpCapture : Closeable {
 
     val isStopping: Boolean get() = stopRequested.get()
 
+    /** Identifies a continuous stretch of live evidence. Null while a dropped connection is being retried. */
+    @Volatile var liveLogGeneration: Long? = 0L
+        private set
+
     /** The buffered stream onto the recording file, while it is open. */
     @Volatile private var sink: java.io.OutputStream? = null
 
@@ -220,6 +224,8 @@ internal class DltTcpCapture : Closeable {
 
         /** The next connection, or null when Stop came or the window ended first. Closes the dropped one. */
         private fun reconnect(): InputStream? {
+            val nextGeneration = checkNotNull(liveLogGeneration) + 1
+            liveLogGeneration = null
             publish()
             onStatus(DLT_RECONNECTING_STATUS)
             runCatching { socket.close() }
@@ -233,8 +239,10 @@ internal class DltTcpCapture : Closeable {
                     }
                     next.connect(address, DLT_CONNECT_TIMEOUT_MS)
                     next.soTimeout = DLT_PUBLISH_INTERVAL_MS
+                    val stream = next.getInputStream().buffered()
+                    liveLogGeneration = nextGeneration
                     onStatus(null)
-                    return next.getInputStream().buffered()
+                    return stream
                 } catch (_: IOException) {
                     runCatching { next.close() }
                     if (stopLatch.await(DLT_RECONNECT_RETRY_MS, TimeUnit.MILLISECONDS)) return null

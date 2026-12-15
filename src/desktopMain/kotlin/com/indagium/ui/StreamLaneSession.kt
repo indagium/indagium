@@ -137,6 +137,13 @@ internal class StreamLaneSession(
     private val abilities: StreamLaneAbilities,
 ) : LaneDevice {
     private val tabId: String get() = handle.tabId
+
+    /** The connection the current attempt began on ([StreamLaneCaptureHandle.liveLogGeneration]): a check needs the same one at its end. */
+    @Volatile private var stepGeneration = handle.liveLogGeneration
+
+    /** False when the attempt's log marker could not be taken: its log evidence would start at an older attempt's offset. */
+    @Volatile private var stepMarkerValid = true
+
     private val logWatcher = LaneLogWatcher(
         capture.logSource, { capture.isRecording }, { needs(LaneCapability.LIVE_LOG) },
         flushAtDeadline = capture::flushedRawLogLength,
@@ -192,6 +199,9 @@ internal class StreamLaneSession(
     }
 
     private fun needs(capability: LaneCapability) {
+        if (capability == LaneCapability.LIVE_LOG && !stepMarkerValid) {
+            throw LaneCapabilityMissing(capability, "Could not flush the log at the start of this step.")
+        }
         if (capability !in capabilities) throw LaneCapabilityMissing(capability, missingReason(capability))
     }
 
@@ -272,10 +282,17 @@ internal class StreamLaneSession(
 
     /**
      * The recording's size at the end of its last complete record, after the receiver's write buffer was pushed to the file: rows written
-     * after this call have offsets at or beyond it. A DLT TCP capture buffers (flushed here); a script capture's file is written as
-     * the script's output arrives. A complete-file target has no rows to mark: its marker is always 0.
+     * after this call have offsets at or beyond it. Both buffered DLT frames and queued script output are flushed here.
+     * A complete-file target has no rows to mark: its marker is always 0.
      */
     override suspend fun logMarker(): Long = withContext(Dispatchers.IO) { capture.flushedLogLength() }
+
+    override suspend fun stepLogMarker(): Long {
+        // StepSequence falls back to the previous offset on a failed marker. Never judge this attempt on that stale evidence.
+        stepMarkerValid = false
+        stepGeneration = handle.liveLogGeneration
+        return logMarker().also { stepMarkerValid = true }
+    }
 
     override suspend fun readLogSince(offset: Long, limit: Int, tag: String?, regex: String?): LogRead {
         needs(LaneCapability.LIVE_LOG)
@@ -289,7 +306,10 @@ internal class StreamLaneSession(
 
     override suspend fun ensureAbsent(regex: String, tag: String?, sinceOffset: Long, forMs: Long): LogAbsentResult {
         needs(LaneCapability.LIVE_LOG)
-        return logWatcher.ensureAbsent(regex, tag, sinceOffset, forMs)
+        val generation = stepGeneration
+        return logWatcher.ensureAbsent(regex, tag, sinceOffset, forMs) {
+            generation != null && generation == handle.liveLogGeneration
+        }
     }
 
     // ── Reset ────────────────────────────────────────────────────────

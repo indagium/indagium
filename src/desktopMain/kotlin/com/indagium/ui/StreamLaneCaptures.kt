@@ -97,8 +97,11 @@ internal interface StreamLaneCaptureHandle {
     /** Set by the lane before it stops its capture, so that the end is not reported as lost. */
     var stopRequested: Boolean
 
-    /** Pushes what the receiver still buffers into the recording file. */
-    fun flush()
+    /** Flushes buffered rows and returns the frozen raw boundary when the receiver has its own input queue. */
+    fun flush(): Long?
+
+    /** Changes after a DLT reconnect and is null throughout the gap. */
+    val liveLogGeneration: Long?
 
     /**
      * Opens, until [untilEpochMs] (wall clock), the window in which a target reset may drop the log connection: a DLT capture retries and
@@ -197,10 +200,7 @@ internal class StreamLaneCapture(
     }
 
     /** The byte boundary for a log check, including any record that is still being written. */
-    fun flushedRawLogLength(): Long {
-        handle.flush()
-        return logSource.length()
-    }
+    fun flushedRawLogLength(): Long = handle.flush() ?: logSource.length()
 
     override fun readScreen(): ByteArray = app.streamTabControl.readRawScreen(handle.tabId).bytes
 

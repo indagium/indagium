@@ -97,12 +97,23 @@ internal class LaneLogWatcher(
      * on a source that does not yet know whether its rows can be read live (a DLT script that has written nothing): that throws
      * [LaneCapabilityMissing] with [UNCLASSIFIED_LOG_ABSENCE_REASON].
      */
-    suspend fun ensureAbsent(regex: String, tag: String?, sinceOffset: Long, forMs: Long): LogAbsentResult {
+    suspend fun ensureAbsent(
+        regex: String,
+        tag: String?,
+        sinceOffset: Long,
+        forMs: Long,
+        continuousAtDeadline: () -> Boolean = { true },
+    ): LogAbsentResult {
         require(forMs in 0..MAX_LOG_WAIT_MS) { "forMs must be between 0 and $MAX_LOG_WAIT_MS" }
         val matcher = LogRowMatcher(regex, tag, source.tagStyle)
         val startedNanos = System.nanoTime()
-        val end = watch(matcher, sinceOffset, forMs, startedNanos)
+        // Sample coverage at the deadline, before any slow tail scan. A real match still takes precedence over a gap.
+        var continuous = true
+        val end = watch(matcher, sinceOffset, forMs, startedNanos) { continuous = continuousAtDeadline() }
         end.match?.let { return LogAbsentResult.Found(it.entry, elapsedMs(startedNanos)) }
+        if (!continuous) {
+            throw LaneCapabilityMissing(LaneCapability.LIVE_LOG, "The DLT connection dropped during the check window. Log absence cannot be verified.")
+        }
         if (!source.knowsItReadsLive) throw LaneCapabilityMissing(LaneCapability.LIVE_LOG, UNCLASSIFIED_LOG_ABSENCE_REASON)
         return LogAbsentResult.Absent(end.resumeAt, elapsedMs(startedNanos))
     }
@@ -115,10 +126,17 @@ internal class LaneLogWatcher(
      * buffer count) and takes the log's size: the records that start before it are read and judged, one still held back included (see
      * [judgeHeldRecord]), and nothing after it, so a log that never goes quiet cannot keep the check past its deadline.
      */
-    private suspend fun watch(matcher: LogRowMatcher, sinceOffset: Long, windowMs: Long, startedNanos: Long): WatchEnd = coroutineScope {
+    private suspend fun watch(
+        matcher: LogRowMatcher,
+        sinceOffset: Long,
+        windowMs: Long,
+        startedNanos: Long,
+        onDeadline: () -> Unit = {},
+    ): WatchEnd = coroutineScope {
         // A slow scan must not delay the snapshot or determine the result after the deadline.
         val deadlineSize = async(Dispatchers.IO) {
             delay(windowMs - elapsedMs(startedNanos))
+            onDeadline()
             flushAtDeadline()
         }
         try {

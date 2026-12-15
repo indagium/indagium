@@ -94,6 +94,7 @@ class DltTcpCaptureReconnectTest {
             server.accept().use { peer ->
                 peer.getOutputStream().apply { write(dltTestFrame("after reset")); flush() }
                 awaitRows(2)
+                assertEquals(1L, capture.liveLogGeneration)
                 assertEquals(listOf("before reset", "after reset"), rows.map { it.msg })
                 assertEquals(listOf(1, 2), rows.map { it.id }, "ids continue across the connections")
                 capture.close()
@@ -126,6 +127,7 @@ class DltTcpCaptureReconnectTest {
         server.accept().use { it.getOutputStream().apply { write(dltTestFrame("only")); flush() } }
         server.close()
         awaitStatus("Reconnecting…")
+        assertNull(capture.liveLogGeneration)
         capture.close()
         assertNull(result.get(WAIT_MS, TimeUnit.MILLISECONDS))
     }
