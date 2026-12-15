@@ -1,14 +1,39 @@
 version: 2
 updates:
-  # Gradle version catalogs / build.gradle.kts plugin & dependency versions.
+  # build.gradle.kts plugin and dependency versions, and the Gradle wrapper. One pull request per
+  # group a month. A dependency joins the first group it matches, so the catch-all stays last.
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+    groups:
+      # Pinned to each other: see the version comments in build.gradle.kts.
+      kotlin-and-compose:
+        patterns:
+          - "org.jetbrains.kotlin.*"
+          - "org.jetbrains.compose*"
+      ktor-and-mcp:
+        patterns:
+          - "io.ktor*"
+          - "io.modelcontextprotocol*"
+      ffmpeg:
+        patterns:
+          - "org.bytedeco*"
+      minor-and-patch:
+        patterns:
+          - "*"
+    # Major upgrades (Gradle, ktlint, ...) are planned work, not routine updates.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # Keeps the SHA-pinned Actions in build.yml current — Dependabot resolves the trailing
-  # "# vX" comment back to the tag and opens a PR updating both the SHA and the comment.
+  # "# vX" comment back to the tag and updates both the SHA and the comment.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
+    groups:
+      actions:
+        patterns:
+          - "*"
