@@ -3,6 +3,7 @@ package com.indagium.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,6 +32,7 @@ private const val WAIT_MS = 15_000L
 private const val MANIFEST_READ_MS = 500L
 private const val OPEN_TAG = "stream-snapshot-open"
 private const val SAVE_TAG = "stream-snapshot-save"
+private const val INCLUDE_VIDEO_TAG = "stream-snapshot-include-video"
 
 /** The DLT and script capture strip next to the Logcat one: chip, timer, meter, follow badges, video pill, and the no-video popover. */
 @OptIn(ExperimentalTestApi::class)
@@ -185,17 +187,81 @@ class StreamCaptureStripUiTest {
             rule.waitUntil(WAIT_MS) { state.tab(tabId)?.logData?.size == 1 }
             waitForText("Live rows")
 
-            // Stop ends the tailing first; the manifest says RECORDING until the files are finished. Held here in between.
-            state.upTab(tabId) { it.copy(tailing = false) }
-            rule.waitForIdle()
-            Thread.sleep(MANIFEST_READ_MS)
-            rule.waitForIdle()
+            holdBetweenTailingAndFiles(state, tabId)
             rule.onAllNodesWithText("Interrupted").assertCountIs(0)
 
             state.stopStreamCaptureTab(tabId)
             rule.waitUntil(WAIT_MS) { state.manualCaptureTabId == null }
             waitForText("Stopped · ", substring = true)
             rule.onNodeWithTag("capture-stream-save-zip").assertIsEnabled()
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun aSnapshotPopoverOpenWhileTheCaptureStopsDropsAVideoThatWasNotKept() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        File(directory, "sample.mkv").writeBytes(requireNotNull(javaClass.getResourceAsStream("/video/normal-duration.mkv")).use { it.readBytes() })
+        File(directory, "video.sh").writeText("cp sample.mkv \"${'$'}{1#--output=}\"\nIFS= read -r stop\nexit 3\n")
+        val logs = File(directory, "rows.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("rows", "Live rows", CaptureScript(logs.path), "plain-text"))
+            state.saveScriptVideoConfiguration(
+                ScriptVideoConfiguration("camera", "Camera", CaptureScript(File(directory, "video.sh").path), container = CaptureVideoContainer.MKV),
+            )
+            val tabId = requireNotNull(state.startScriptCaptureTab("rows"))
+            showStrip(state, tabId)
+            rule.waitUntil(WAIT_MS) { state.tab(tabId)?.logData?.size == 1 }
+            waitForText("Video REC")
+            rule.onNodeWithTag(OPEN_TAG).performClick()
+            waitForEnabled(INCLUDE_VIDEO_TAG)
+
+            holdBetweenTailingAndFiles(state, tabId)
+            waitForEnabled(INCLUDE_VIDEO_TAG)
+            rule.onNodeWithTag(SAVE_TAG).assertIsNotEnabled()
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(WAIT_MS) { state.manualCaptureTabId == null }
+            waitForEnabled(SAVE_TAG)
+            rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(INCLUDE_VIDEO_TAG).fetchSemanticsNodes().isEmpty() }
+            rule.onNodeWithTag(SAVE_TAG).assertIsEnabled()
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
+    fun theStorageMeterFollowsACaptureUntilItsFilesAreFinished() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val more = File(directory, "more")
+        val logs = File(directory, "rows.sh").apply {
+            writeText(
+                "printf 'live row\\n'\nwhile [ ! -f '${more.path}' ]; do sleep 0.1; done\n" +
+                    "head -c 3000000 /dev/zero | tr '\\0' x | fold -w 1000\necho\nexec sleep 30\n",
+            )
+        }
+        val state = appFor(directory)
+        try {
+            state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("rows", "Live rows", CaptureScript(logs.path), "plain-text"))
+            val tabId = requireNotNull(state.startScriptCaptureTab("rows"))
+            showStrip(state, tabId)
+            rule.waitUntil(WAIT_MS) { state.tab(tabId)?.logData?.size == 1 }
+            waitForText("Live rows")
+
+            holdBetweenTailingAndFiles(state, tabId)
+            more.createNewFile()
+            val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
+            rule.waitUntil(WAIT_MS) { recording.length() > 3_000_000 }
+            waitForText(formatCaptureBytes(recording.length()), substring = true)
+
+            state.stopStreamCaptureTab(tabId)
+            rule.waitUntil(WAIT_MS) { state.manualCaptureTabId == null }
+            waitForText("Stopped · ", substring = true)
+            waitForText(formatCaptureBytes(recording.length()), substring = true)
         } finally {
             state.close()
         }
@@ -252,6 +318,17 @@ class StreamCaptureStripUiTest {
     private fun showStrip(state: AppState, tabId: String) {
         rule.setContent { state.tab(tabId)?.let { StreamCaptureStrip(state, it, {}) } }
     }
+
+    /** Stop ends the tailing first; the manifest says RECORDING until the files are finished. Holds the capture in between, for a read. */
+    private fun holdBetweenTailingAndFiles(state: AppState, tabId: String) {
+        state.upTab(tabId) { it.copy(tailing = false) }
+        rule.waitForIdle()
+        Thread.sleep(MANIFEST_READ_MS)
+        rule.waitForIdle()
+    }
+
+    private fun waitForEnabled(tag: String) =
+        rule.waitUntil(WAIT_MS) { runCatching { rule.onNodeWithTag(tag).assertIsEnabled() }.isSuccess }
 
     private fun waitForNode(tag: String) = rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
 

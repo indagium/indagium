@@ -264,8 +264,12 @@ internal fun StreamSnapshotPopover(
     onDismiss: () -> Unit,
     onReturnFocus: () -> Unit,
 ) {
-    // Refresh while the format or script DLT clock can still change, and when the tab pins a new format profile.
-    val options by produceState<StreamSnapshotOptions?>(null, tab.id, tab.tailing, state.captureExportBusy, tab.logFormatProfileSnapshot) {
+    // Refresh while the format or script DLT clock can still change, when the tab pins a new format profile, and once more when a
+    // stopping capture has finished its files: only then does the manifest say whether the video was kept.
+    val writesFiles = streamCaptureWritesFiles(state, tab)
+    val options by produceState<StreamSnapshotOptions?>(
+        null, tab.id, tab.tailing, writesFiles, state.captureExportBusy, tab.logFormatProfileSnapshot,
+    ) {
         val clockScan = DltRecordScanner.ClockScan()
         while (true) {
             val loaded = runInterruptible(Dispatchers.IO) { readStreamSnapshotOptions(state, tab, clockScan) }
@@ -615,7 +619,9 @@ private fun StreamSnapshotActions(
     val duration = streamDurationMs(availability.options)
     // A recording that can only be saved whole cannot be saved while it is still being written.
     val savableNow = availability.options != null && !(availability.options.live && !availability.partial)
-    val canSave = savableNow && availability.enabled(form.range) && !state.captureExportBusy &&
+    // Nor can any recording between the end of its tailing and that of its files.
+    val stopping = !tab.tailing && streamCaptureWritesFiles(state, tab)
+    val canSave = savableNow && !stopping && availability.enabled(form.range) && !state.captureExportBusy &&
         (form.range != SnapshotRangeChoice.LAST_MINUTES || form.minutes > 0) && streamWindowValid(form, duration, playheadMs)
     Row(
         Modifier.fillMaxWidth(),

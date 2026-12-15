@@ -46,6 +46,12 @@ private const val STREAM_CLOCK_TICK_MS = 1_000L
 private const val STOPPED_MANIFEST_RETRIES = 5
 
 /**
+ * Whether [tab]'s capture still changes its recording's files. A text capture stops tailing before its video and its manifest are
+ * finished, so the tab's own flag does not say that the recording is.
+ */
+internal fun streamCaptureWritesFiles(state: AppState, tab: LogTab): Boolean = tab.tailing || state.isStreamCaptureActive(tab.id)
+
+/**
  * The strip of a DLT or script capture tab, laid out like the Logcat capture strip: a 48 dp row with the source chip, the recording
  * indicator (a ticking timer while recording; "Stopped · time" or "Interrupted" otherwise), the storage meter, a video pill and, while
  * recording, the follow badges on the left; the actions on the right. While recording the actions are the optional reset, Mark issue,
@@ -55,8 +61,7 @@ private const val STOPPED_MANIFEST_RETRIES = 5
  */
 @Composable
 internal fun StreamCaptureStrip(state: AppState, tab: LogTab, onReturnFocus: () -> Unit) {
-    // A text capture stops tailing before its manifest says STOPPED, so the tab's own flag does not say that the recording is finished.
-    val recording = tab.tailing || state.isStreamCaptureActive(tab.id)
+    val recording = streamCaptureWritesFiles(state, tab)
     // While recording the manifest keeps changing (the video script names its file a moment after the start), so it is read again about
     // once a second; the read is cached by the file's time and size and `value` is an equal data class, so an unchanged one costs nothing.
     val manifest by produceState<StreamCaptureManifest?>(null, tab.sourcePath, recording, state.captureExportResult) {
@@ -107,7 +112,7 @@ private fun StreamStatusCluster(state: AppState, tab: LogTab, manifest: StreamCa
     val colors = tc()
     val chip = streamSourceChip(manifest, tab.filename)
     val recording = phase == StreamStripPhase.RECORDING
-    val disk = rememberStreamDiskStats(tab, manifest)
+    val disk = rememberStreamDiskStats(tab, recording, manifest)
     val now = rememberStreamClock(recording)
     Row(
         modifier.clipToBounds(),
@@ -149,12 +154,11 @@ private fun rememberStreamClock(running: Boolean): Long {
 
 /** The recording's size plus its video's, sampled off the UI thread about once a second while recording and once when stopped. */
 @Composable
-private fun rememberStreamDiskStats(tab: LogTab, manifest: StreamCaptureManifest?): StreamDiskStats {
-    val tailing = tab.tailing
-    val stats by produceState(StreamDiskStats(), tab.sourcePath, tailing, manifest?.videoFileName) {
+private fun rememberStreamDiskStats(tab: LogTab, recording: Boolean, manifest: StreamCaptureManifest?): StreamDiskStats {
+    val stats by produceState(StreamDiskStats(), tab.sourcePath, recording, manifest?.videoFileName) {
         while (true) {
             value = withContext(Dispatchers.IO) { streamDiskStats(tab.sourcePath, manifest?.videoFileName) }
-            if (!tailing) break
+            if (!recording) break
             delay(STREAM_CLOCK_TICK_MS)
         }
     }
