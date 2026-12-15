@@ -1,6 +1,10 @@
 @file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
 
 import org.gradle.api.tasks.Exec
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
@@ -1181,14 +1185,65 @@ tasks.withType<Test>().configureEach {
 // (six distinct ones across 7,317 tests). On CI only, a failed test is re-run up to twice within the
 // same job; one that fails every attempt still fails the build, and one that passes on a retry is
 // listed in the Gradle log as flaky rather than hidden. Local builds stay strict (no retries).
-// More than 20 failures means something is really broken, so retries are skipped and the build fails.
+// More than 20 failed tests means something is really broken, so the build fails whatever the retries say.
+//
+// The retry plugin (1.6.6, the newest) cannot do that decision alone. Gradle reports a test skipped by an assumption (assumeTrue) to
+// it as a failure, so it retries the skipped tests too, never sees a round without "failures", and fails the build even when every
+// failed test passed on its retry. The suite always has some skipped tests. They also count towards the plugin's maxFailures, which is
+// therefore only a generous stop for a broken build here. RetriedTestsVerdict makes the decision from the real results instead.
+val maxFlakyTests = 20
+val maxRetriedTests = 200
+
+/**
+ * Lets a test task with retries pass when every test that failed also passed in a later round, whatever was skipped, the way the retry
+ * plugin does it (ignoreFailures, set before Gradle looks at the results). Anything else is left as it is, so the build fails: a test
+ * whose last result is not a pass, more than [maxFlakyTests] failed tests, or a failure outside a test (a crashed test process).
+ */
+class RetriedTestsVerdict(private val task: Test, private val maxFlakyTests: Int) : TestListener {
+    private val round = HashMap<String, TestResult.ResultType>()
+    private val lastResults = HashMap<String, TestResult.ResultType>()
+    private val failedTests = sortedSetOf<String>()
+    private var failedOutsideTests = false
+
+    override fun beforeSuite(suite: TestDescriptor) = Unit
+
+    override fun beforeTest(testDescriptor: TestDescriptor) = Unit
+
+    override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {
+        val test = "${testDescriptor.className}.${testDescriptor.displayName}"
+        if (result.resultType == TestResult.ResultType.FAILURE) failedTests += test
+        // Two tests of one round can share a name; a failure of either stands.
+        if (round[test] != TestResult.ResultType.FAILURE) round[test] = result.resultType
+    }
+
+    override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+        if (result.exceptions.isNotEmpty()) failedOutsideTests = true
+        when {
+            suite.parent == null -> decide()
+            // A test process ended: each round runs in its own.
+            suite.className == null -> {
+                lastResults.putAll(round)
+                round.clear()
+            }
+        }
+    }
+
+    private fun decide() {
+        if (failedTests.isEmpty() || failedTests.size > maxFlakyTests || failedOutsideTests || round.isNotEmpty()) return
+        if (failedTests.any { lastResults[it] != TestResult.ResultType.SUCCESS }) return
+        failedTests.forEach { task.logger.lifecycle("Flaky test: $it failed, then passed on a retry") }
+        task.ignoreFailures = true
+    }
+}
+
 val runningOnCi = providers.environmentVariable("CI").map { it.equals("true", ignoreCase = true) }.getOrElse(false)
 tasks.withType<Test>().configureEach {
     retry {
         maxRetries.set(if (runningOnCi) 2 else 0)
-        maxFailures.set(20)
+        maxFailures.set(maxRetriedTests)
         failOnPassedAfterRetry.set(false)
     }
+    if (runningOnCi) addTestListener(RetriedTestsVerdict(this, maxFlakyTests))
 }
 
 // Gradle gives a test JVM a 512 MB heap unless told otherwise, and the whole desktopTest suite
