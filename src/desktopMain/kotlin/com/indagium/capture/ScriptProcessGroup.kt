@@ -67,8 +67,14 @@ private val GROUP_ANCHOR = """
     printf '%s\n' "${'$'}child" > "${'$'}file.child"
     exec 3<&- >/dev/null
     # Keep the check in the leader so Stop and owner death use the same cleanup and no watcher outlives the group.
+    # Signal 0 costs nothing and sees an ordinary death at once. Only ps tells a zombie or a reused PID apart, and it starts a process.
+    checks=0
     while [[ ${'$'}'\n'${'$'}(jobs -p)${'$'}'\n' == *${'$'}'\n'"${'$'}child"${'$'}'\n'* ]]; do
-        owner_is_alive || stop_group
+        if (( ++checks % 20 )); then
+            kill -0 "${'$'}owner" 2>/dev/null || stop_group
+        else
+            owner_is_alive || stop_group
+        fi
         sleep 0.25 &
         wait ${'$'}!
     done

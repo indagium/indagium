@@ -20,6 +20,9 @@ private const val SCRIPT_FLUSH_SECONDS = 5L
 private const val STDOUT_BLOCKS = 8
 private const val FREE_SPACE_CHECK_INTERVAL_BYTES = 1_048_576L
 
+// The most a pipe can hold (Linux's default limit for pipes of ordinary users): all a script can have left unread when it exits.
+private const val MAX_UNREAD_AT_EXIT_BYTES = 1_048_576L
+
 /**
  * Copies only stdout to the log file. Stderr is drained separately and used for start/exit diagnostics. The output callback returns how
  * many bytes it wrote beside the log (the receipt timing), which count toward the session storage limit with the log's own.
@@ -129,7 +132,9 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
     private inner class LogOutput(private val script: LogScript) : Closeable {
         private val free = ArrayBlockingQueue<LogBlock>(STDOUT_BLOCKS).apply { repeat(STDOUT_BLOCKS) { add(LogBlock()) } }
         private val ready = ArrayBlockingQueue<LogBlock>(STDOUT_BLOCKS)
-        private var exitSeen: Long? = null
+        private var exitSeen = false
+        private var receivedAtExit = 0L
+        private var waitedAfterExitNanos = 0L
 
         @Volatile private var readFailure: IOException? = null
 
@@ -158,23 +163,34 @@ internal class ScriptLogCapture(writesReceipts: Boolean) : Closeable {
 
         fun next(): LogBlock? {
             while (!isStopping) {
-                if (exitSeen == null && !script.child.isAlive) {
+                if (!exitSeen && !script.child.isAlive) {
                     script.group?.terminate()
-                    exitSeen = System.nanoTime()
+                    receivedAtExit = receivedBytes
+                    exitSeen = true
                 }
-                val exited = exitSeen
                 // An escaped helper may still hold the pipe. Stop accepting new blocks but keep those already received.
-                if (exited != null && System.nanoTime() - exited >= TimeUnit.MILLISECONDS.toNanos(SCRIPT_EXIT_GRACE_MS)) {
+                if (exitSeen && lastOutputIsIn()) {
                     close()
                     return ready.poll()
                 }
-                ready.poll(SCRIPT_POLL_MS, TimeUnit.MILLISECONDS)?.let { return it }
+                val waitStarted = System.nanoTime()
+                val block = ready.poll(SCRIPT_POLL_MS, TimeUnit.MILLISECONDS)
+                if (exitSeen) waitedAfterExitNanos += System.nanoTime() - waitStarted
+                if (block != null) return block
                 if (!reader.isAlive && ready.isEmpty()) break
             }
             if (isStopping) return ready.poll()
             readFailure?.let { throw it }
             return null
         }
+
+        /**
+         * True once everything the exited script wrote must have arrived although its pipe is still open. Only the time spent waiting
+         * for output counts, never the time spent writing it: a slow disk must not cost the end of the log.
+         */
+        private fun lastOutputIsIn(): Boolean =
+            waitedAfterExitNanos >= TimeUnit.MILLISECONDS.toNanos(SCRIPT_EXIT_GRACE_MS) ||
+                receivedBytes - receivedAtExit > MAX_UNREAD_AT_EXIT_BYTES
 
         fun release(block: LogBlock) {
             gate.withLock {

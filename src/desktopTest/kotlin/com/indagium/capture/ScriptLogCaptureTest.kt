@@ -16,6 +16,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val LOG_WAIT_SECONDS = 10L
+private const val SLOW_LOG_WAIT_SECONDS = 30L
+private const val SLOW_WRITE_MS = 300L
 
 class ScriptLogCaptureTest {
     @get:Rule val files = TemporaryFolder()
@@ -67,6 +69,50 @@ class ScriptLogCaptureTest {
         kotlin.test.assertContentEquals(data, requireNotNull(log).readBytes())
         val helper = File(directory, "helper.pid").readText().trim().toLong()
         assertFalse(ProcessHandle.of(helper).map { it.isAlive }.orElse(false))
+    }
+
+    @Test
+    fun aSlowDiskNeverCostsTheEndOfTheLogAfterTheScriptExited() {
+        assumeTrue(ScriptProcessGroup.supported)
+        val directory = files.newFolder()
+        // More than the pipe and the buffers hold together, so the script exits with output still unread.
+        val data = ByteArray(120_000) { it.toByte() }
+        File(directory, "input").writeBytes(data)
+        val script = File(directory, "fast.sh").apply { writeText("cat input\nexit 0\n") }
+        var log: File? = null
+        val result = CompletableFuture.supplyAsync {
+            ScriptLogCapture(writesReceipts = false).use { capture ->
+                capture.record(
+                    CaptureScript(script.path).command(emptyList()), directory, "log", CaptureSettings(freeSpaceReserveBytes = 0),
+                    onStarted = { log = it },
+                    onOutput = { _, _, _ ->
+                        Thread.sleep(SLOW_WRITE_MS)
+                        0L
+                    },
+                    shouldStopForMemory = { false },
+                )
+            }
+        }
+        assertNull(result.get(SLOW_LOG_WAIT_SECONDS, TimeUnit.SECONDS))
+        kotlin.test.assertContentEquals(data, requireNotNull(log).readBytes())
+    }
+
+    @Test
+    fun anEscapedHelperThatKeepsWritingCannotKeepTheCaptureOpen() {
+        assumeTrue(ScriptProcessGroup.supported)
+        val directory = files.newFolder()
+        // Job control gives the helper a group of its own, so stopping the script's group does not reach it. It ends by itself.
+        val script = File(directory, "escaped.sh").apply {
+            writeText(
+                "set -m\n( i=0; while [ \$i -lt 400 ]; do echo tick; sleep 0.05; i=\$((i+1)); done ) &\necho \$! > helper.pid\nexit 0\n",
+            )
+        }
+        try {
+            val result = CompletableFuture.supplyAsync { record(script) {} }
+            assertNull(result.get(LOG_WAIT_SECONDS, TimeUnit.SECONDS))
+        } finally {
+            File(directory, "helper.pid").readText().trim().toLongOrNull()?.let { ProcessHandle.of(it).ifPresent { helper -> helper.destroyForcibly() } }
+        }
     }
 
     @Test

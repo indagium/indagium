@@ -295,6 +295,34 @@ class StreamLaneSessionTest {
     }
 
     @Test
+    fun aTapWorksAfterThePreviewStoppedBecauseNobodyLookedForAWhile() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = files.newFolder()
+        val state = appForRecording(directory)
+        try {
+            configure(state, directory, describeTapOnly)
+            val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\nexit 0\n") }
+            state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
+            val session = open(state, directory, scriptTarget(control = true).copy(videoConfigurationId = "camera"))
+            val tabId = assertNotNull(session.capture.tabId)
+            state.streamTabControl.liveFrameReader = { _, _ -> File(directory, "screen.png").readBytes() }
+            val looking = assertNotNull(state.acquireLivePreview(tabId))
+            try {
+                runBlocking { session.screenshot() }
+            } finally {
+                looking.release()
+            }
+            assertTrue(looking.preview.awaitStopped(10_000L), "the last holder let go, as the AI's hold does when it expires")
+            runBlocking {
+                assertEquals(listOf(643, 363), session.tap(100, 50).deviceCoordinates)
+                session.close()
+            }
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test
     fun evidenceFromANewPreviewCannotAuthorizeATapOnThePreviousFrame() {
         assumeTrue(File("/bin/sh").canExecute())
         val directory = files.newFolder()

@@ -823,6 +823,8 @@ container, the video exporter, the Compact transcoder and the export status fiel
   The recording thread checks for script exit independently of EOF, drains buffered output and owns all writes and receipt callbacks.
   `flush()` freezes the count of bytes received so far and waits up to 5 s until the recording thread has written them and their
   receipts; it throws when they cannot be saved. Stop closes intake and writes the blocks already received, without waiting for EOF.
+  After the script exits, reading goes on until the pipe ends, 750 ms were spent waiting for output (time spent writing does not
+  count, so a slow disk never costs the last lines), or more than a pipe can hold has arrived.
   A Unix process group or Windows Job Object stops leftover helpers. In log mode the Windows launcher forwards stdout unchanged
   and reports status through the exit code. A text profile (Logcat, plain text, regex, CSV, JSON Lines, syslog, logfmt, CRI) is `LIVE_TEXT`: the tab
   tails the file. A DLT or JSON-metadata profile is `COMPLETE_FILE`: rows load when the capture ends
@@ -901,7 +903,7 @@ look could check is not added either ("could not be checked, so it was not added
 folder. Stop's own looks run apart from the storage monitor's, so a look the monitor started earlier (which does not count) never
 holds Stop's back. On macOS and Linux a private Bash leader launches the video script in its group (`ScriptProcessGroup`). The
 wrapper returns the script's status over a private FIFO, and the leader remains in the group. The leader checks the app's process
-while the script runs and after it exits, and stops the group if the app dies. Stop sends a signal to that verified
+while the script runs (signal 0 every 250 ms, and a `ps` look about every 5 s for a zombie or a reused PID) and after it exits, and stops the group if the app dies. Stop sends a signal to that verified
 process handle. The leader signals its own group, giving its surviving members a short grace period before SIGKILL, including background encoders reparented
 after the script exited. An old numeric group ID alone cannot authorize a group signal. The leader leaves a
 note (`<group file>.ended`) right before that last signal: a leader that is gone without it was killed from outside and left its group
@@ -976,6 +978,10 @@ export runs at a time across both kinds.
   `.line-timing` file and its video verbatim into a v6 archive. Compact stores the log with zstd and ships AV1 only when it is
   smaller, through the same `chooseCompactVideo` as Logcat (`capture/CompactVideoChoice.kt`). Whole saves and offline snapshots
   check the recording lease on IO before indexing or copying, including when the recording is open in a different window.
+  A lock file that cannot be opened refuses saves and discards. On a volume that has no file locks (some network shares) the
+  lock only excludes this process (`CaptureRecordingLease.thisProcessOnly`): saves work and interrupted recordings are listed, but
+  one whose manifest says RECORDING is never discarded there, since it may be live in another process. A discard also deletes the
+  recording's hidden `.in-use` file.
   Whole saves, stopped All snapshots and stopped lane exports reject logs above the 500 MiB reader limit before parsing
   or indexing. A cut checks the size of just the exported records and header, so a smaller range can still fit.
 - *Snapshots* (`saveSnapshot`, the popover's ranges: All, Last N minutes, Since last save, Current selection, Around playhead, Start to
@@ -1092,7 +1098,8 @@ bytes written as it gave up count. Other videos open meanwhile. A failed open fr
 arrives late, up to a 1.2 s buffer. A jump of more than 2 s late or 3 s early starts a new anchor.
 
 The recommended FFmpeg flags are `-flush_packets 1 -cluster_time_limit 200`. `ui/StreamLivePreviews.kt` shares one ref-counted preview
-per tab between the card and the AI. The AI's `holdForAi` keeps it for `AI_LIVE_PREVIEW_HOLD_MS` after its last read. A finished
+per tab between the card and the AI. The AI's `holdForAi` keeps it for `AI_LIVE_PREVIEW_HOLD_MS` after its last read. A gesture aimed at
+a picture whose preview only stopped because nobody held it any more is still accepted (`screenProblem`), so an AI may think longer than that. A finished
 or closed preview releases its decoder on its own thread.
 
 `StreamCaptureRun`'s video monitor (`checkVideoHealth`) sets the live video's `problem` in two cases:

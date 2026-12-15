@@ -5,9 +5,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Which DLT and script recordings the launcher lists, and exactly what discarding one removes. */
@@ -189,7 +191,7 @@ class StreamRecordingCatalogTest {
 
         assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(entry))
         assertFalse(stopped.exists())
-        assertTrue(streamRecordingUseLeaseFile(stopped).isFile, "the lock file stays in place after a discard")
+        assertFalse(streamRecordingUseLeaseFile(stopped).exists(), "the lock file goes with the recording")
     }
 
     @Test
@@ -281,6 +283,55 @@ class StreamRecordingCatalogTest {
         assertTrue(discardStreamRecording(entry))
         assertFalse(crashed.exists())
         assertFalse(leaseFile.exists())
-        assertEquals(listOf(streamRecordingUseLeaseFile(crashed)), root.resolve("scripts").listFiles().orEmpty().toList())
+        assertEquals(emptyList(), root.resolve("scripts").listFiles().orEmpty().toList(), "nothing stays behind, hidden files included")
+    }
+
+    @Test
+    fun aSaveThatFindsItsRecordingDiscardedLeavesNoLockFile() {
+        val root = files.newFolder()
+        val stopped = script(root, "stopped.log")
+        assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(scanStreamRecordings(root, null).single()))
+
+        assertEquals("ran", useStreamRecording(stopped, onFailure = { error(it.message) }) { "ran" })
+
+        assertFalse(streamRecordingUseLeaseFile(stopped).exists())
+    }
+
+    // Some network shares open the lock file but cannot lock it. Recording works there, so saving and listing must too.
+    @Test
+    fun onAVolumeWithoutFileLocksRecordingsCanBeSavedAndListedButOneMarkedRecordingIsNeverDeleted() {
+        val root = files.newFolder()
+        val stopped = script(root, "stopped.log", startedEpochMs = 2_000L)
+        val unfinished = script(root, "unfinished.log", StreamCaptureState.RECORDING)
+        val osLock = CaptureRecordingLease.osLock
+        CaptureRecordingLease.osLock = { channel ->
+            check(channel.isOpen)
+            throw IOException("No locks available")
+        }
+        try {
+            // This process records it: its own lease still counts here.
+            val recorder = requireNotNull(CaptureRecordingLease.createForFile(streamRecordingLeaseFile(unfinished)))
+            assertTrue(recorder.thisProcessOnly)
+            assertEquals(STREAM_RECORDING_LEASE_HELD_MESSAGE, streamRecordingLeaseError(unfinished))
+            assertEquals(listOf(stopped.absoluteFile), scanStreamRecordings(root, null).map { it.recording })
+            recorder.close()
+
+            for (recording in listOf(stopped, unfinished)) {
+                assertNull(streamRecordingLeaseError(recording))
+                assertTrue(awaitStreamRecordingFinished(recording, waitMs = 0L))
+                assertEquals("saved", useStreamRecording(recording, onFailure = { it.message }) { "saved" })
+                val nested = useStreamRecording(recording, onFailure = { it }) { useStreamRecording(recording, onFailure = { it }) { null } }
+                assertEquals(StreamRecordingLockFailure.HELD, nested, "this process still takes turns with itself")
+            }
+            val entries = scanStreamRecordings(root, null)
+            assertEquals(listOf(false, true), entries.map { it.interrupted })
+            assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(entries.first()))
+            assertEquals(StreamRecordingDiscard.LOCK_UNAVAILABLE, discardUnlessLive(entries.last()), "it may be live in another process")
+            assertTrue(unfinished.isFile && StreamCaptureManifest.fileFor(unfinished).isFile)
+        } finally {
+            CaptureRecordingLease.osLock = osLock
+        }
+        assertEquals(StreamRecordingDiscard.DELETED, discardUnlessLive(scanStreamRecordings(root, null).single()))
+        assertEquals(emptyList(), root.resolve("scripts").listFiles().orEmpty().toList())
     }
 }

@@ -8,6 +8,7 @@ import java.nio.channels.OverlappingFileLockException
 import java.nio.file.NoSuchFileException
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The key an in-process registry of file-lock owners uses for [file]: its canonical path, so an alias (a symlinked
@@ -37,8 +38,14 @@ internal class CaptureRecordingLease private constructor(
     private val key: String,
     private val channel: FileChannel,
     private val file: File,
+    /** The volume has no file locks (some network shares): this excludes the rest of this process, but no other process. */
+    val thisProcessOnly: Boolean,
 ) : AutoCloseable {
+    private val closed = AtomicBoolean(false)
+
     override fun close() {
+        // Once only: a second close must not release the registry entry of the next owner.
+        if (!closed.compareAndSet(false, true)) return
         // Closing the channel drops the OS lock; the registry entry goes last so nobody reopens a still-locked file.
         runCatching { channel.close() }
         held.remove(key)
@@ -89,14 +96,14 @@ internal class CaptureRecordingLease private constructor(
 
         /**
          * Like [create] for a recording that shares its folder with others (DLT and script recordings): [leaseFile] is the recording's
-         * own lease file, see `streamRecordingLeaseFile`.
+         * own lease file, see `streamRecordingLeaseFile`. On a volume without file locks the lease is [thisProcessOnly].
          */
         fun createForFile(leaseFile: File): CaptureRecordingLease? = (tryCreateForFile(leaseFile) as? Attempt.Acquired)?.lease
 
         /** Creates the lease if needed and distinguishes a held lock from an inaccessible one. */
-        fun tryCreateForFile(leaseFile: File): Attempt = createAt(canonicalRegistryKey(leaseFile), leaseFile)
+        fun tryCreateForFile(leaseFile: File): Attempt = createAt(canonicalRegistryKey(leaseFile), leaseFile, allowWithoutLocks = true)
 
-        private fun createAt(key: String, file: File): Attempt {
+        private fun createAt(key: String, file: File, allowWithoutLocks: Boolean = false): Attempt {
             if (!held.add(key)) return Attempt.Held
             var lease: CaptureRecordingLease? = null
             try {
@@ -106,7 +113,7 @@ internal class CaptureRecordingLease private constructor(
                     StandardOpenOption.READ,
                     StandardOpenOption.WRITE,
                 )
-                lease = lockedLeaseOrClose(key, channel, file)
+                lease = lockedLeaseOrClose(key, channel, file, allowWithoutLocks)
                 return lease?.let { Attempt.Acquired(it) } ?: Attempt.Held
             } catch (failure: IOException) {
                 runCatching { AppLogger.warn("capture", "Capture recording lease unavailable: ${failure.message}") }
@@ -123,13 +130,13 @@ internal class CaptureRecordingLease private constructor(
         fun tryTakeOver(directory: File): Attempt = takeOverAt(keyOf(directory), leaseFile(directory))
 
         /** Like [tryTakeOver] for the lease file of one recording in a shared folder (see [createForFile]). */
-        fun tryTakeOverFile(leaseFile: File): Attempt = takeOverAt(canonicalRegistryKey(leaseFile), leaseFile)
+        fun tryTakeOverFile(leaseFile: File): Attempt = takeOverAt(canonicalRegistryKey(leaseFile), leaseFile, allowWithoutLocks = true)
 
-        private fun takeOverAt(key: String, file: File): Attempt {
+        private fun takeOverAt(key: String, file: File, allowWithoutLocks: Boolean = false): Attempt {
             if (!held.add(key)) return Attempt.Held
             var attempt: Attempt = Attempt.Unavailable
             try {
-                attempt = probe(key, file)
+                attempt = probe(key, file, allowWithoutLocks)
             } finally {
                 // Only an Acquired lease keeps the registry entry (until it is closed).
                 if (attempt !is Attempt.Acquired) held.remove(key)
@@ -137,9 +144,9 @@ internal class CaptureRecordingLease private constructor(
             return attempt
         }
 
-        private fun probe(key: String, file: File): Attempt = try {
+        private fun probe(key: String, file: File, allowWithoutLocks: Boolean): Attempt = try {
             val channel = FileChannel.open(file.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE)
-            lockedLeaseOrClose(key, channel, file)?.let { Attempt.Acquired(it) } ?: Attempt.Held
+            lockedLeaseOrClose(key, channel, file, allowWithoutLocks)?.let { Attempt.Acquired(it) } ?: Attempt.Held
         } catch (_: NoSuchFileException) {
             Attempt.Absent
         } catch (failure: IOException) {
@@ -150,22 +157,31 @@ internal class CaptureRecordingLease private constructor(
         /** True when this JVM holds (or is probing) the lease of [directory] (test hook). */
         internal fun isHeldByThisProcess(directory: File): Boolean = keyOf(directory) in held
 
+        /** Takes the OS lock; false when another process holds it. Tests replace it to stand in for a volume without file locks. */
+        @Volatile internal var osLock: (FileChannel) -> Boolean = { it.tryLock() != null }
+
         // tryLock returns null when another process holds the lock; the in-process case never reaches it (see [held]),
-        // but an OverlappingFileLockException still means "held", never an error.
-        private fun lockedLeaseOrClose(key: String, channel: FileChannel, file: File): CaptureRecordingLease? {
+        // but an OverlappingFileLockException still means "held", never an error. The file is open for writing here, so an
+        // IOException means that its volume cannot lock it.
+        private fun lockedLeaseOrClose(key: String, channel: FileChannel, file: File, allowWithoutLocks: Boolean): CaptureRecordingLease? {
+            var thisProcessOnly = false
             val locked = try {
-                channel.tryLock() != null
+                osLock(channel)
             } catch (_: OverlappingFileLockException) {
                 false
             } catch (failure: IOException) {
-                runCatching { channel.close() }
-                throw failure
+                if (!allowWithoutLocks) {
+                    runCatching { channel.close() }
+                    throw failure
+                }
+                thisProcessOnly = true
+                true
             }
             if (!locked) {
                 runCatching { channel.close() }
                 return null
             }
-            return CaptureRecordingLease(key, channel, file)
+            return CaptureRecordingLease(key, channel, file, thisProcessOnly)
         }
     }
 }

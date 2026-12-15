@@ -94,6 +94,11 @@ class TestRunTargetsTest {
         for (port in listOf(0L, 65_536L, 4_294_970_786L, -4_294_963_806L)) {
             assertTrue(problem(target(port)).contains("between 1 and 65535"), "port $port")
         }
+        for (port in listOf(3490.5, 0.5, 65_535.5, Double.NaN)) {
+            assertTrue(problem("target" to mapOf("kind" to "dlt", "host" to "h", "port" to port)).contains("port has the wrong type"), "port $port")
+        }
+        val whole = parse("target" to mapOf("kind" to "dlt", "host" to "h", "port" to 3490.0))
+        assertEquals("h:3490", assertIs<LaneTarget.Stream>(whole).endpoint, "a JSON number written as 3490.0 is a whole number")
         for (port in listOf(1L, 65_535L)) {
             assertEquals("h:$port", assertIs<LaneTarget.Stream>(parse(target(port))).endpoint)
         }

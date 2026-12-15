@@ -81,6 +81,39 @@ class StreamLivePreviewsTest {
     }
 
     @Test
+    fun aPictureWhoseHoldExpiredStillVouchesForAGestureUntilAnotherDecoderStartsOrTheCaptureEnds() {
+        val hub = hub(aiHoldMs = 100)
+        val read = hub.holdForAi("t", file()).state
+        assertNull(hub.screenProblem("t", read))
+        waitFor("the AI hold to expire") { !hub.aiHolds("t") && hub.current("t") == null }
+        assertTrue(created.single().awaitStopped(STOP_WAIT_MS))
+        assertNull(hub.screenProblem("t", read), "nobody looked for a while; the recording goes on")
+        assertNull(hub.screenProblem("t"))
+
+        val tile = hub.acquire("t", file())
+        assertTrue(hub.screenProblem("t", read).orEmpty().contains("preview changed"), "another decoder took over")
+        tile.release()
+        assertTrue(hub.screenProblem("t", read).orEmpty().contains("preview changed"), "and the first one never comes back")
+        assertNull(hub.screenProblem("t", tile.preview.state))
+
+        hub.discard("t")
+        assertTrue(hub.screenProblem("t", tile.preview.state).orEmpty().contains("preview changed"), "the capture is over")
+    }
+
+    @Test
+    fun aDecoderThatFailedBeforeItsLastReleaseStillRefusesAGesture() {
+        val hub = hub()
+        val broken = file("broken.mkv").apply { writeText("not a video") }
+        val lease = hub.acquire("t", broken)
+        val source = lease.preview.state
+        lease.preview.finish()
+        waitFor("the decoder to give up") { source.value.screenProblem() != null }
+        val problem = hub.screenProblem("t", source)
+        lease.release()
+        assertEquals(problem, hub.screenProblem("t", source))
+    }
+
+    @Test
     fun everyAiReadRenewsTheHoldAndAlsoHoldsTheOnlyPreview() {
         val hub = hub(aiHoldMs = 600)
         val first = hub.holdForAi("t", file())

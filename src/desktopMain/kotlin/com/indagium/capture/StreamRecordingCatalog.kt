@@ -82,8 +82,9 @@ internal enum class StreamRecordingLockFailure(val message: String) {
 }
 
 /**
- * The stable file a save or discard locks while using [recording]'s files. Keep the file in place so a process that has opened it
- * always locks the same inode. The separate recording lease ([streamRecordingLeaseFile]) tracks the recorder's own lifetime.
+ * The stable file a save or discard locks while using [recording]'s files. It stays in place as long as the recording does, so a process
+ * that has opened it always locks the same inode, and goes with the recording. The separate recording lease
+ * ([streamRecordingLeaseFile]) tracks the recorder's own lifetime.
  */
 internal fun streamRecordingUseLeaseFile(recording: File): File {
     val absolute = recording.absoluteFile
@@ -92,11 +93,17 @@ internal fun streamRecordingUseLeaseFile(recording: File): File {
 
 /**
  * Runs [block] while this process alone uses [recording]'s files for a save or a discard, across app processes sharing the capture
- * folder. Calls [onFailure] if the OS lock cannot be acquired. Never waits.
+ * folder. Calls [onFailure] if the lock cannot be acquired. On a volume without file locks only this process is kept out: recording works
+ * there, so saving must too. Never waits.
  */
 internal fun <T> useStreamRecording(recording: File, onFailure: (StreamRecordingLockFailure) -> T, block: () -> T): T =
     when (val attempt = CaptureRecordingLease.tryCreateForFile(streamRecordingUseLeaseFile(recording))) {
-        is CaptureRecordingLease.Attempt.Acquired -> attempt.lease.use { block() }
+        is CaptureRecordingLease.Attempt.Acquired -> try {
+            block()
+        } finally {
+            // Gone with a discarded recording: whoever still waits for the lock on the deleted file finds nothing to save or discard.
+            if (recording.exists()) attempt.lease.close() else attempt.lease.closeDeletingFile()
+        }
         CaptureRecordingLease.Attempt.Held -> onFailure(StreamRecordingLockFailure.HELD)
         CaptureRecordingLease.Attempt.Absent, CaptureRecordingLease.Attempt.Unavailable -> onFailure(StreamRecordingLockFailure.UNAVAILABLE)
     }
@@ -145,7 +152,8 @@ internal fun streamRecordingSidecars(entry: StreamRecordingEntry): List<File> {
  * Deletes the recording, its manifest and its sidecars ([streamRecordingSidecars]). The sidecars go first and the manifest last,
  * so a recording whose files could not all be deleted (a sidecar included) stays listed and can be discarded again. True when
  * the recording and the manifest are both gone; false, with nothing deleted, when another capture (another app process) holds
- * the recording's lease or either lock cannot be acquired. An acquired lease is held while deleting. Blocking: run it on IO.
+ * the recording's lease or either lock cannot be acquired, or when the manifest says RECORDING on a volume without file locks, where
+ * nothing tells a live recording from an interrupted one. An acquired lease is held while deleting. Blocking: run it on IO.
  */
 fun discardStreamRecording(entry: StreamRecordingEntry): Boolean = discardUnlessLive(entry) == StreamRecordingDiscard.DELETED
 
@@ -168,6 +176,10 @@ private fun discardUnlessRecorded(entry: StreamRecordingEntry): StreamRecordingD
     return when (val attempt = CaptureRecordingLease.tryTakeOverFile(leaseFile)) {
         CaptureRecordingLease.Attempt.Held -> StreamRecordingDiscard.LIVE
         is CaptureRecordingLease.Attempt.Acquired -> attempt.lease.let { lease ->
+            if (lease.thisProcessOnly && StreamCaptureManifest.read(StreamCaptureManifest.fileFor(entry.recording))?.state != StreamCaptureState.STOPPED) {
+                lease.close()
+                return StreamRecordingDiscard.LOCK_UNAVAILABLE
+            }
             try {
                 deleteRecordingFiles(entry)
             } finally {

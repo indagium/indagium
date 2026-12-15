@@ -61,9 +61,15 @@ internal class StreamLivePreviews(
 
     private class AiHold(val lease: LivePreviewLease, var expiry: Job?)
 
+    /** A decoder its last holder let go of, and what was wrong with it by then. [state] only says "ended" once it is closed. */
+    private class Released(val state: StateFlow<LiveRecordingPreviewState>, val problem: String?)
+
     private val lock = Any()
     private val entries = HashMap<String, Entry>()
     private val aiHolds = HashMap<String, AiHold>()
+
+    // The newest decoder of each tab that has none now, until another one starts or the capture is over.
+    private val lastReleased = HashMap<String, Released>()
 
     /**
      * A lease on [tabId]'s live picture of [file], for a holder that displays it: the shared preview is created by the first and
@@ -78,7 +84,10 @@ internal class StreamLivePreviews(
             entry.preview.close()
             entry = null
         }
-        if (entry == null) entry = Entry(file, factory(file)).also { entries[tabId] = it }
+        if (entry == null) {
+            entry = Entry(file, factory(file)).also { entries[tabId] = it }
+            lastReleased.remove(tabId)
+        }
         entry.holders++
         if (display) entry.displays++
         entry.preview.setDisplayed(entry.displays > 0)
@@ -91,7 +100,12 @@ internal class StreamLivePreviews(
             entry.holders--
             if (display) entry.displays--
             entry.preview.setDisplayed(entry.displays > 0)
-            (entry.holders <= 0).also { if (it && entries[tabId] === entry) entries.remove(tabId) }
+            (entry.holders <= 0).also {
+                if (it && entries[tabId] === entry) {
+                    entries.remove(tabId)
+                    lastReleased[tabId] = entry.preview.state.let { state -> Released(state, state.value.screenProblem()) }
+                }
+            }
         }
         if (stop) entry.preview.close()
     }
@@ -99,11 +113,19 @@ internal class StreamLivePreviews(
     /** The preview other holders currently share for [tabId], without taking a share; null when nobody holds one. */
     fun current(tabId: String): LiveRecordingPreview? = synchronized(lock) { entries[tabId]?.preview }
 
-    /** Check the decoder that supplied the picture too. Its lease may expire while a gesture waits in the control queue. */
-    fun screenProblem(tabId: String, source: StateFlow<LiveRecordingPreviewState>? = null): String? {
-        val active = current(tabId)?.state
-        if (source != null && source !== active) return "The preview changed. Read the current screen before trying again."
-        return active?.value.screenProblem()
+    /**
+     * Why [tabId]'s picture is no longer the screen, or null. [source] is the decoder that supplied the picture a gesture aims at: one
+     * that failed, or that another decoder replaced, cannot vouch for it. One that only stopped because nobody looks any more (the AI
+     * takes longer than [aiHoldMs] to act on what it read) still can; the caller checks that the recording itself goes on.
+     */
+    fun screenProblem(tabId: String, source: StateFlow<LiveRecordingPreviewState>? = null): String? = synchronized(lock) {
+        val active = entries[tabId]?.preview?.state
+        val released = lastReleased[tabId]
+        when {
+            source == null || source === active -> active?.value.screenProblem()
+            active == null && source === released?.state -> released.problem
+            else -> "The preview changed. Read the current screen before trying again."
+        }
     }
 
     /** The recording of [tabId] has ended: whatever is left of the file is read and the picture keeps its last frame. */
@@ -145,6 +167,7 @@ internal class StreamLivePreviews(
     fun discard(tabId: String) {
         val closing = synchronized(lock) {
             dropAiHoldLocked(tabId)
+            lastReleased.remove(tabId)
             entries.remove(tabId)
         }
         closing?.preview?.close()
@@ -155,7 +178,7 @@ internal class StreamLivePreviews(
     }
 
     fun clear() {
-        val tabIds = synchronized(lock) { entries.keys + aiHolds.keys }
+        val tabIds = synchronized(lock) { entries.keys + aiHolds.keys + lastReleased.keys }
         tabIds.toList().forEach(::discard)
     }
 }
