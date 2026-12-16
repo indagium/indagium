@@ -9793,6 +9793,10 @@ class AppState(
             }
             return base
         }
+        // A script capture's video is linked by when each line arrived, so its rows need no time of their own.
+        if (capability == LogCapability.VIDEO_LINKING && sourceTab.videoReceiptTiming() != null) {
+            return LogCapabilityStatus(CapabilityAvailability.AVAILABLE, "Rows are linked by the time their lines arrived.")
+        }
         if (base.availability == CapabilityAvailability.UNAVAILABLE) return base
         if (capability == LogCapability.INCREMENTAL_TAIL) {
             if (sourceTab.captureSessionId != null || sourceTab.captureArchivePath != null) {
@@ -13481,6 +13485,21 @@ class AppState(
         return anchor.videoMs + (targetElapsed - anchorElapsed)
     }
 
+    /**
+     * Whether [setVideoAnchor] can link row [logId]: it has a time on the clock the tab's video uses. Unlike [logIdToVideoMs] this
+     * needs no existing link. It looks at this one row only, so opening a menu never builds the elapsed index of a huge log.
+     */
+    internal fun canLinkVideoToRow(tab: LogTab, logId: Int): Boolean {
+        if (hasCaptureTimeline(tab)) return true
+        val row = tab.rmap[logId] ?: return false
+        val receipts = tab.videoReceiptTiming()
+        return if (receipts != null) {
+            row.sourceStartLine?.let(receipts::epochMillis) != null
+        } else {
+            unrollLogTimeline(listOf(row)).byId.isNotEmpty()
+        }
+    }
+
     /** Inverse of [logIdToVideoMs]: the entry whose mapped video-time is closest to [videoMs]. */
     fun videoMsToNearestLogId(tab: LogTab, videoMs: Long): Int? {
         if (hasCaptureTimeline(tab)) {
@@ -16707,11 +16726,12 @@ class AppState(
             ) return@upTab current
             val linked = current.copy(captureTimeline = null, captureSourceSessionId = imported.descriptor.sessionId, captureArchivePath = path)
             when {
-                currentVideo == null || currentVideo.linkCleared -> linked
+                currentVideo == null -> linked
                 recomputed != null -> linked.copy(
                     attachedVideo = currentVideo.copy(anchor = recomputed.anchor, usesScriptLogReceiptTiming = recomputed.receiptTiming != null),
                     scriptLogReceiptTiming = recomputed.receiptTiming,
                 )
+                // Also after the link was cleared: the rows can only be linked again by these times.
                 else -> linked.copy(scriptLogReceiptTiming = imported.lineTiming.takeIf { currentVideo.usesScriptLogReceiptTiming })
             }
         }

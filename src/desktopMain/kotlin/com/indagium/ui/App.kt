@@ -55,7 +55,6 @@ import com.indagium.source.SourceCodeView
 import com.indagium.ui.holiday.*
 import com.indagium.utils.hasRecordDetails
 import com.indagium.utils.tidMapProcessLabel
-import com.indagium.video.formatVideoTimeShort
 import com.indagium.voice.VoiceInputControllerFactory
 import com.indagium.voice.VoiceInputSessionCoordinator
 import kotlinx.coroutines.delay
@@ -963,60 +962,10 @@ fun App(
                                     add(CtxMenuEntry.Divider)
                                 }
                             }
-                            // Video anchoring/nav (plan doc's Task B) — only offered when this tab
-                            // has a video attached at all, grouped under one "Video" header the same
-                            // way Threads groups its show/hide-map pair. "Link to <time>" always
-                            // overwrites whatever anchor already existed (one anchor per tab — see
-                            // VideoAttachment.anchor's own doc) with the CURRENT playhead position;
-                            // there is deliberately no separate "link to 0:00" action — anyone wanting
-                            // that anchor seeks the video to 0:00 first, then links. "Show" stays
-                            // visible but disabled (matching Source's own enabled-not-hidden
-                            // convention below) until BOTH an anchor exists AND this row's `ts`
-                            // actually maps to a video-time (logIdToVideoMs is null for TS_UNKNOWN
-                            // rows — brief/RAW-format lines with no timestamp).
-                            run {
-                                val attachedVideo = ctxTab.attachedVideo
-                                if (attachedVideo != null) {
-                                    val videoStatus = ctxCapabilities[LogCapability.VIDEO_LINKING]
-                                    if (videoStatus?.availability == CapabilityAvailability.UNAVAILABLE) {
-                                        add(
-                                            CtxMenuEntry.Action(
-                                                Icons.Outlined.PlayArrow,
-                                                "Video linking unavailable: ${videoStatus.reason}",
-                                                enabled = false,
-                                            ) {},
-                                        )
-                                    } else {
-                                        val videoController = state.videoController(ctxTab.id)
-                                        val mappedMs = state.logIdToVideoMs(ctxTab, entry.id)
-                                        val hasValidMappedPosition = mappedMs?.let { state.isVideoPositionValid(ctxTab, it) } == true
-                                        if (hasValidMappedPosition) {
-                                            add(
-                                                CtxMenuEntry.VideoActions(
-                                                    linkLabel = "Link to ${formatVideoTimeShort(videoController?.positionMs ?: 0L)}",
-                                                    onLink = {
-                                                        videoController?.let { vc -> state.setVideoAnchor(ctxTab.id, vc.positionMs, entry.id) }
-                                                        state.ctx = null
-                                                    },
-                                                    showEnabled = true,
-                                                    onShow = {
-                                                        mappedMs?.let { ms -> videoController?.seek(ms) }
-                                                        state.ctx = null
-                                                    },
-                                                ),
-                                            )
-                                        } else {
-                                            add(
-                                                CtxMenuEntry.Action(
-                                                    Icons.Outlined.PlayArrow,
-                                                    "No comparable timestamp is available for this row.",
-                                                    enabled = false,
-                                                ) {},
-                                            )
-                                        }
-                                    }
-                                    add(CtxMenuEntry.Divider)
-                                }
+                            // Only offered when this tab has a video attached at all; see videoLinkMenuEntry for what it shows.
+                            if (ctxTab.attachedVideo != null) {
+                                add(videoLinkMenuEntry(state, ctxTab, entry.id, ctxCapabilities[LogCapability.VIDEO_LINKING]))
+                                add(CtxMenuEntry.Divider)
                             }
                             // Only offered once source folders are configured; if they are but this
                             // particular line has no resolved call site, the actions still render
