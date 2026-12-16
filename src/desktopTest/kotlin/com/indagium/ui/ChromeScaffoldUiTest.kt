@@ -75,6 +75,7 @@ class ChromeScaffoldUiTest {
 
         // Longer than SettingsDropdown's 200 ms guard against reopening right after a dismiss.
         const val REOPEN_GUARD_WAIT_MS = 250L
+        const val CLOSE_ATTEMPTS = 5
 
         // A card bar: 6 dp margin (the log view's host padding) from the window edge and at both ends, 3 dp padding inside it; its region is 6 + 2 x 2 dp
         // thicker than a flat bar's.
@@ -149,14 +150,19 @@ class ChromeScaffoldUiTest {
         rule.waitForIdle()
     }
 
-    /** Closes the Placement list again by clicking its field, when an option the click did not choose left it open. */
+    /**
+     * Closes the Placement list again by clicking its field, when an option the click did not choose left it open. A click that takes longer
+     * than the dropdown's reopen guard (200 ms, seen on a slow CI machine) opens the list again, so this clicks until it stays closed.
+     */
     private fun closePlacementList() {
-        if (exists("toolbar-placement-WITH_TABS_END")) {
+        repeat(CLOSE_ATTEMPTS) {
+            if (!exists("toolbar-placement-WITH_TABS_END")) return
             rule.onNodeWithTag(TOOLBAR_PLACEMENT_TAG, useUnmergedTree = true).performClick()
             rule.waitForIdle()
-            // A click on the field right after a dismiss is ignored for 200 ms (the dropdown's reopen guard); wait it out.
+            // A click on the field right after a dismiss is ignored while the guard lasts; wait it out.
             Thread.sleep(REOPEN_GUARD_WAIT_MS)
         }
+        assertFalse(exists("toolbar-placement-WITH_TABS_END"), "the Placement list stays open")
     }
 
     private fun assertNear(expected: Float, actual: Float, message: String) = assertEquals(expected, actual, NEAR_DP, message)

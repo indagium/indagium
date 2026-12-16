@@ -316,8 +316,13 @@ class LaneLogWatcherTest {
         }
         assertIs<LogAbsentResult.Absent>(absent)
         assertIs<LogWaitResult.TimedOut>(wait)
-        // Its whole record is one row: the continuation line belongs to it.
-        assertEquals(listOf("boot", "crash in router\n  handled by watchdog"), source.readRows(0L).rows.map { it.entry.msg.trimEnd() })
+        // Its whole record is one row: the continuation line belongs to it. On a slow machine that line can come before the deadline; the
+        // checks then need not wait for the record, so the source may still hold it back here.
+        val rows = withTimeout(5_000) {
+            while (source.readRows(0L).rows.size < 2) delay(20)
+            source.readRows(0L).rows
+        }
+        assertEquals(listOf("boot", "crash in router\n  handled by watchdog"), rows.map { it.entry.msg.trimEnd() })
     }
 
     @Test
