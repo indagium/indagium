@@ -1,6 +1,6 @@
 # Indagium
 
-> Indagium is a free, offline Android log viewer and logcat analyzer for macOS, Windows, and Linux. It opens saved logcat files and adb bug reports and captures live Android logcat with screen video over USB or Android 11+ wireless debugging. Its multi-format viewer also opens JSON and JSON Lines (NDJSON), CSV and TSV, syslog, automotive DLT, and other system and application logs. Custom profiles map fields from JSON, delimited logs, and regex-based text logs. Indagium filters, folds, compares, and annotates logs, with shared notes that link back to evidence across tabs. Capture snapshots default to compatible ZIP archives, with optional Indagium Compact (.ind) snapshots. Indagium is source-available under the PolyForm Perimeter License.
+> Indagium is a free, offline Android log viewer and logcat analyzer for macOS, Windows, and Linux. It opens saved logcat files and adb bug reports and captures live Android logcat with screen video over USB or Android 11+ wireless debugging. It also records live DLT over TCP and the output of your own log scripts, with video and control scripts. Its multi-format viewer also opens JSON and JSON Lines (NDJSON), CSV and TSV, syslog, automotive DLT, and other system and application logs. Custom profiles map fields from JSON, delimited logs, and regex-based text logs. Indagium filters, folds, compares, and annotates logs, with shared notes that link back to evidence across tabs. Capture snapshots default to compatible ZIP archives, with optional Indagium Compact (.ind) snapshots. Indagium is source-available under the PolyForm Perimeter License.
 
 ## Pages
 
@@ -17,7 +17,7 @@
 - [Android Bug Report Viewer](https://indagium.com/android-bug-report-viewer/): Open adb bugreport .zip/.7z archives and choose logs to analyze.
 - [Log Analysis Workflow](https://indagium.com/log-analysis-workflow/): Compare the analysis workspace with generic log viewers and manual video attachment.
 - [Analyze Android Logcat Guide](https://indagium.com/guides/analyze-android-logcat/): A repeatable workflow for logcat, bugreports, and DLT.
-- [DLT Viewer](https://indagium.com/dlt-viewer/): Supported DLT captures and their limitations.
+- [DLT Viewer](https://indagium.com/dlt-viewer/): Live DLT v1 recording over TCP, supported DLT files, and their limitations.
 - [Logcat MCP Server](https://indagium.com/logcat-mcp-server/): Optional loopback MCP integration, including approved Android device-capture tools.
 - [Guides](https://indagium.com/guides/): Capture, saved-log, bugreport, and ANR guides.
 
@@ -26,6 +26,8 @@
 - [README](https://github.com/indagium/indagium/blob/master/README.md): Features, installation, live capture, and limitations.
 - [User Guide](https://github.com/indagium/indagium/blob/master/docs/USER_GUIDE.md): Setup, log analysis, capture, shortcuts, storage, and troubleshooting for the current source.
 - [Latest published release](https://github.com/indagium/indagium/releases/latest): Installers and version information.
+- [Release 1.10.1](https://github.com/indagium/indagium/blob/master/docs/releases/1.10.1.md): DLT and script captures with video and remote control, AI tests on those targets, and security fixes.
+- [Release 1.10.0](https://github.com/indagium/indagium/blob/master/docs/releases/1.10.0.md): Shared notes, more log formats, and redesigned Settings.
 - [Release 1.8.10](https://github.com/indagium/indagium/blob/master/docs/releases/1.8.10.md): AI test suites, configurable Find behavior, setup migration, and walkthrough documentation.
 - [Release 1.8.7](https://github.com/indagium/indagium/blob/master/docs/releases/1.8.7.md): Concise summary of device capture and other user-facing changes.
 - [MCP Guide](https://github.com/indagium/indagium/blob/master/docs/mcp/README.md): Connect an external MCP client and understand device-capture approvals.
