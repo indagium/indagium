@@ -4,6 +4,7 @@ import com.indagium.model.HolidayLightness
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
 import com.indagium.ui.*
+import com.indagium.ui.holiday.HOLIDAY_THEMES
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -47,9 +48,10 @@ class ReleaseAnnouncementTest {
         assertTrue(release.themes.isEmpty(), "the Halloween packs belong to the next release")
         assertNull(initialReleaseStep(release, "", ""), "a fresh install does not show historical announcements")
         val next = loadReleaseAnnouncement()
-        assertEquals("1.10.0", next.version)
+        assertEquals("1.10.1", next.version)
         assertTrue(next.pages.isNotEmpty(), "the new release bundles its real notes")
-        assertEquals(11, next.themes.size, "the special themes introduced in 1.10.0 are bundled")
+        assertTrue(next.themes.isEmpty(), "1.10.1 introduces no special themes")
+        assertEquals(11, loadReleaseAnnouncement("1.10.0").themes.size, "the special themes belong to 1.10.0, which introduced them")
         val current = loadReleaseAnnouncement("1.9.1", { name ->
             when (name) {
                 "whats-new-start.txt" -> "1.9.0"
@@ -118,7 +120,7 @@ class ReleaseAnnouncementTest {
         assertTrue(preview.preview)
         assertEquals(release.version, preview.version)
         assertEquals(release.pages, preview.pages)
-        assertEquals(release.themes, preview.themes)
+        assertEquals(release.themes.ifEmpty { HOLIDAY_THEMES.keys.toList() }, preview.themes, "a release without new themes previews all of them")
         assertFalse(preview.pages.any { "This is a preview" in it.markdown })
     }
 

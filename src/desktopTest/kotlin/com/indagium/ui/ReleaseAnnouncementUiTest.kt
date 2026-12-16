@@ -204,7 +204,7 @@ class ReleaseAnnouncementUiTest {
         rule.onNodeWithText("Done").performClick()
         rule.onNodeWithTag(HOLIDAY_ANNOUNCEMENT_TAG).assertExists()
         assertTrue(rule.onNodeWithTag("release-themes-scrollbar").isDisplayed())
-        val lastTheme = loadReleaseAnnouncement().themes.last()
+        val lastTheme = releaseAnnouncementPreview().themes.last()
         val lastCard = rule.onNodeWithTag(seasonalPackModeTag(lastTheme, dark = false))
         assertTrue(lastCard.performScrollTo().isDisplayed())
         rule.onNodeWithText("Skip").performClick()

@@ -4,8 +4,8 @@ Indagium turns a logcat capture into an answer. You open a log — or a whole An
 filter it down, fold away the noise, mark what matters, and export a write-up you can paste straight
 into a ticket.
 
-This guide follows the current source. For the published 1.9.2 installer, see the
-[1.9.2 User Guide](https://github.com/indagium/indagium/blob/v1.9.2/docs/USER_GUIDE.md).
+This guide follows the current source. For the published 1.10.1 installer, see the
+[1.10.1 User Guide](https://github.com/indagium/indagium/blob/v1.10.1/docs/USER_GUIDE.md).
 For the architecture, see [SAAD.md](SAAD.md).
 
 ---
