@@ -7,23 +7,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
+import com.indagium.edition.Edition
 import com.indagium.model.AppSettings
 import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayLightness
@@ -32,12 +39,14 @@ import com.indagium.model.HolidayPack
 import com.indagium.model.HolidaySettings
 import com.indagium.model.ThemePreset
 import com.indagium.ui.holiday.*
+import com.indagium.ui.holiday.PACK_LOCKED_HINT
 import com.indagium.ui.holiday.pumpkin.PumpkinPatchTheme
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.time.LocalDate
+import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -333,6 +342,47 @@ class SeasonalThemesSettingsUiTest {
         assertEquals(HolidayMode.ALWAYS, HolidaySettings(mode = HolidayMode.ALWAYS).withPackOn(HolidayPack.PUMPKIN_PATCH).mode)
     }
 
+    private val lockedInFree = listOf(
+        HolidayPack.GRAND_TRACE_BAYSIDE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
+    )
+
+    @Test
+    fun theFreeEditionShowsFourGrandTraceCardsLockedAndOnlyTheFirstTurnsOn() {
+        setup { assertTrue(it.editionService.setForDev(Edition.FREE)) }
+        openSeasonalTab()
+        rule.onNode(hasText(HolidayCategory.GRAND_TRACE.label) and hasAnyAncestor(hasTestTag(SEASONAL_CATEGORY_TAG))).performClick()
+        rule.waitForIdle()
+        System.getenv("INDAGIUM_CAPTURE_ARTS")?.let { dir ->
+            ImageIO.write(rule.onRoot().captureToImage().toAwtImage(), "png", File(dir, "free-cards.png"))
+        }
+        rule.onAllNodesWithText(PACK_LOCKED_HINT, useUnmergedTree = true).assertCountEquals(lockedInFree.size)
+        val before = state.settings.holiday
+        for (pack in lockedInFree) rule.onNodeWithTag(seasonalPackTag(pack)).assertIsNotEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(before, state.settings.holiday, "a locked card does nothing")
+        rule.onNodeWithTag(seasonalPackTag(HolidayPack.GRAND_TRACE)).performClick()
+        rule.waitForIdle()
+        assertEquals(HolidayPack.GRAND_TRACE, state.settings.holiday.pack)
+        assertEquals(HolidayMode.ALWAYS, state.settings.holiday.mode)
+    }
+
+    @Test
+    fun aStoredLockedPackReadsAsOffInFreeAndComesBackWithTheEdition() {
+        setup {
+            it.updateSettings { s -> s.withHoliday { h -> h.copy(mode = HolidayMode.ALWAYS, pack = HolidayPack.GRAND_TRACE_DUSK) } }
+            it.editionService.setForDev(Edition.FREE)
+        }
+        rule.onNodeWithText("Dracula").assertExists() // the block opens on the regular themes: no special one is on
+        openSeasonalTab()
+        rule.onNode(hasText("Off") and hasAnyAncestor(hasTestTag(SEASONAL_MODE_TAG))).assertIsSelected()
+        rule.onNodeWithTag(seasonalPackTag(HolidayPack.GRAND_TRACE_DUSK)).assertIsNotSelected()
+        assertEquals(HolidayPack.GRAND_TRACE_DUSK, state.settings.holiday.pack, "looking changes nothing")
+        rule.runOnIdle { state.editionService.setForDev(Edition.PREMIUM) }
+        rule.waitForIdle()
+        rule.onNodeWithTag(seasonalPackTag(HolidayPack.GRAND_TRACE_DUSK)).assertIsEnabled().assertIsSelected()
+        rule.onNodeWithText(PACK_LOCKED_HINT, useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test
     fun categoryFilterShowsOnlyThatGroupsCards() {
         setup()
@@ -348,12 +398,13 @@ class SeasonalThemesSettingsUiTest {
         filter(HolidayCategory.FUN.label).performClick()
         rule.waitForIdle()
         assertEquals(
-            setOf(
-                HolidayPack.BEER_TIME_YELLOW, HolidayPack.BEER_TIME_GREEN, HolidayPack.READY_PROMPT, HolidayPack.RETRO, HolidayPack.GRAND_TRACE,
-                HolidayPack.GRAND_TRACE_BAYSIDE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
-            ),
+            setOf(HolidayPack.BEER_TIME_YELLOW, HolidayPack.BEER_TIME_GREEN, HolidayPack.READY_PROMPT, HolidayPack.RETRO),
             HOLIDAY_THEMES.keys.filter(shown).toSet(),
         )
+
+        filter(HolidayCategory.GRAND_TRACE.label).performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(HolidayPack.GRAND_TRACE) + lockedInFree, HOLIDAY_THEMES.keys.filter(shown))
 
         filter(HolidayCategory.HOLIDAY.label).performClick()
         rule.waitForIdle()
@@ -367,7 +418,10 @@ class SeasonalThemesSettingsUiTest {
 
     @Test
     fun categoryFilterListsOnlyGroupsThatHaveThemes() {
-        assertEquals(listOf(null, HolidayCategory.HOLIDAY, HolidayCategory.FUN, HolidayCategory.PAINTING), holidayCategoryFilters(HOLIDAY_THEMES))
+        assertEquals(
+            listOf(null, HolidayCategory.HOLIDAY, HolidayCategory.FUN, HolidayCategory.PAINTING, HolidayCategory.GRAND_TRACE),
+            holidayCategoryFilters(HOLIDAY_THEMES),
+        )
         assertEquals(listOf(null, HolidayCategory.HOLIDAY), holidayCategoryFilters(FAKE_THEMES))
     }
 }

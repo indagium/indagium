@@ -27,6 +27,9 @@ enum class Edition(val label: String) {
 
     val canDisableSupportReminders: Boolean get() = this != FREE
 
+    /** Whether the special themes marked premium can be used; Free shows them locked. */
+    val hasPremiumThemes: Boolean get() = this != FREE
+
     companion object {
         /** Case-insensitive; `friends_family`, `friends-family` and `friends family` are all accepted. Null when unknown. */
         fun parse(raw: String?): Edition? {

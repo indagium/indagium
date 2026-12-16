@@ -23,16 +23,20 @@ internal class HolidayLayerPicture(
     }
 }
 
-/** The companion in the Notes corner, drawn from [layers] of `/holiday/[folder]` in its own [designWidthDp] x [designHeightDp] (240 x 240 by default). */
+/**
+ * The companion in the Notes corner, drawn from [layers] of `/holiday/[folder]` in its own [designWidthDp] x [designHeightDp] (240 x 240 by default)
+ * and up to [bleedStartDp] left of it.
+ */
 internal class HolidayLayerCompanion(
     override val label: String,
     private val folder: String,
     private val layers: List<HolidayArtLayer>,
     override val designWidthDp: Float = COMPANION_SIZE,
     override val designHeightDp: Float = COMPANION_SIZE,
+    override val bleedStartDp: Float = 0f,
 ) : HolidayCompanionPainter {
     override fun draw(scope: DrawScope, t: Float, dark: Boolean) = with(scope) {
-        clipRect(0f, 0f, designWidthDp, designHeightDp) { drawHolidayLayers(folder, layers, t, t == HOLIDAY_STILL_TIME) }
+        clipRect(-bleedStartDp, 0f, designWidthDp, designHeightDp) { drawHolidayLayers(folder, layers, t, t == HOLIDAY_STILL_TIME) }
     }
 
     private companion object {

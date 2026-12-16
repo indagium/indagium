@@ -4921,7 +4921,12 @@ leak an edition into each other.
   persisted in keyed settings JSON (old/malformed settings default false, legacy positional settings unchanged).
   Startup respects a saved opt-out, including after an edition change; the manual Support project link still opens
   the dialog and lets an eligible edition re-enable reminders. Selecting an edition in development is session-only.
-- **`decide()` is the only decision point.** It is a pure function of the library, an operation and
+- **Special themes.** A `HolidayTheme` with `premium = true` needs `Edition.hasPremiumThemes` (every edition but Free). The only ones are the
+  Grand Trace looks after the first, so Free has `GRAND_TRACE` and not `_BAYSIDE`, `_KEYS`, `_PARK` or `_DUSK`. `HolidayTheme.availableIn(edition)`
+  (`ui/holiday/HolidayRegistry.kt`) is the one rule: the resolver gets only `holidayThemesFor(edition)`, so a stored, imported or hand-edited locked
+  pack is never applied; the cards in Settings and in the release announcement show it with a lock and cannot be clicked. The stored choice is
+  kept (`HolidaySettings.asUsedIn` says how the Settings rows read meanwhile) and applies again in an edition that has the theme.
+- **`decide()` is the only decision point for tests.** It is a pure function of the library, an operation and
   the limits (`testing/limits/TestLimits.kt:146`); the store, the MCP tools, import, duplicate, the
   UI controls and the run engine all call it, so the rules cannot diverge.
 - **Over-limit rules.** The first N suites, and the first M cases of each active suite, **in the
@@ -6624,7 +6629,7 @@ static CRT scanlines (a non-moving particle effect, like Ready prompt's). Retro 
 sleigh), VHS scanlines, `NeonGlow` (the active tab's ring, glow and cyan inner bar as a tab ornament) and a neon-to-cyan gradient tile rule.
 
 The five "Grand Trace Analyzer" looks (`GRAND_TRACE`, `_BAYSIDE`, `_KEYS`, `_PARK`, `_DUSK`; objects `TraceCoastTheme`, `TraceBayTheme`, `TraceKeysTheme`,
-`TraceParkTheme`, `TraceDuskTheme` over the abstract `TraceTheme`) share the package `ui/holiday/trace/`. They are Playful packs for any time of the year, chosen
+`TraceParkTheme`, `TraceDuskTheme` over the abstract `TraceTheme`) share the package `ui/holiday/trace/`. They form the Grand Trace group for any time of the year, chosen
 by hand and never Automatic (`supportsAutomatic = false`, `automaticAt` false), enum entries appended last and registered after Retro. Their art, icons and
 sprites (`Trace*ArtData.kt`, `Trace*Icons.kt`, `TraceSpriteData.kt`, SVG under `resources/holiday/trace/`) are the app author's own original drawings, generated
 from the design canvas; no game, studio or place brand appears in a label, keyword or source (`TraceThemesTest` checks). The flying vehicles and animals are
@@ -6639,7 +6644,8 @@ the keyframe classes `s-bob`, `s-geese`, `s-flapy`, `s-flicker`, `neonflick`, `s
 for `HolidayArtLayer.Text` (the anchor works on the spaced width); and `HolidayTheme.tileDividerBands` (`HolidayDividerBands`, drawn by `HolidayBandDivider`, a
 stack of full-width colour rows; the lowest priority of the tile rules, used by the park look). The Coast look draws its tab as `CoastTabShape` (the leading
 outer corner slanted, the other rounded) with a gradient line (`TraceEdgeLines`, a `HolidayTabOrnament`); Bayside and the park use the same ornament for their
-lines, and the Keys and Dusk looks use `tabEdgeLine`. A new pack is announced by `docs/releases/seasonal-themes.txt` with the first release after 1.10.1.
+lines, and the Keys and Dusk looks use `tabEdgeLine`. The Keys' manatee draws its water left past its own box
+(`HolidayCompanionPainter.bleedStartDp`, which counts for neither size nor placement), fading out there. A new pack is announced by `docs/releases/seasonal-themes.txt` with the first release after 1.10.1.
 
 A seasonal theme ("Pumpkin patch") re-skins the chrome for a date window: its own palette, tab shapes, a scene behind the tab strip, toolbar
 pictures, a picture under the filters, a companion in the Notes corner and window-wide effects. The user's own preset and tab style are never
@@ -6746,7 +6752,7 @@ when nothing is on, the app is capturing or playing video, or the window has no 
 ### 27.5 Adding a theme
 
 1. Add the enum entry to `HolidayPack` (`model/Model.kt`).
-2. Create `ui/holiday/<name>/` with an `object <Name>Theme : HolidayTheme`: `pack`, `label`, `category` (Holidays, Playful or Painted: the Settings card filter), `occasion`, `dates`, `palette(dark)`, `chrome(dark)`,
+2. Create `ui/holiday/<name>/` with an `object <Name>Theme : HolidayTheme`: `pack`, `label`, `category` (Holidays, Playful, Painted or Grand Trace: the Settings card filter), `occasion`, `dates`, `palette(dark)`, `chrome(dark)`,
    and whichever optional parts it has (`tabShape`, `labelFontFamily`, `tabOrnament`, `icons`, `tabScene`, `picture`, `companion`, `effects`, `corners`, `keywords`).
 3. Put its art in the same package (the art kit in `HolidayArtKit.kt` has the path, gradient and ellipse helpers; `holidayIconMap` builds icons).
 4. Register it in `HOLIDAY_THEMES` (`HolidayRegistry.kt`).

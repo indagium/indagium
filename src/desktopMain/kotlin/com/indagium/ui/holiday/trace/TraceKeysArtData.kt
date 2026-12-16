@@ -81,8 +81,7 @@ internal val TRACE_KEYS_COMPANION: List<HolidayArtLayer> = listOf(
     HolidayArtLayer.Svg("companion-06", listOf(HolidayLayerAnim("s-rise2", 188f, 58f, listOf(1f, 0f, 0f, 1f, 0f, 0f)))),
     HolidayArtLayer.Svg("companion-07", listOf(HolidayLayerAnim("s-rise3", 176f, 52f, listOf(1f, 0f, 0f, 1f, 0f, 0f)))),
     HolidayArtLayer.Svg("companion-08", emptyList()),
-    HolidayArtLayer.Svg("companion-09", listOf(HolidayLayerAnim("s-twinkle", 120f, 160f, listOf(1f, 0f, 0f, 1f, 0f, 0f)))),
-    HolidayArtLayer.Svg("companion-10", listOf(HolidayLayerAnim("s-sway", 124.365f, 240f, listOf(1f, 0f, 0f, 1f, 0f, 0f)))),
+    HolidayArtLayer.Svg("companion-09", listOf(HolidayLayerAnim("s-sway", 124.365f, 240f, listOf(1f, 0f, 0f, 1f, 0f, 0f)))),
 )
 
 internal val TRACE_KEYS_TITLE: List<HolidayBandItem> = listOf(

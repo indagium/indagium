@@ -191,8 +191,9 @@ fun App(
     val holidayNow by rememberHolidayNow()
     val previewPack = state.releaseAnnouncementPreviewPack
     val previewDark = state.releaseAnnouncementPreviewDark
-    val holiday = remember(state.settings.holiday, state.settings.theme, holidayNow, previewPack, previewDark) {
-        resolveHolidayLook(state.settingsForReleaseThemePreview(), holidayNow)
+    val edition by state.editionService.current.collectAsState()
+    val holiday = remember(state.settings.holiday, state.settings.theme, holidayNow, previewPack, previewDark, edition) {
+        resolveHolidayLook(state.settingsForReleaseThemePreview(), holidayNow, holidayThemesFor(edition))
     }
     val theme = holiday?.colors ?: themeColors(state.settings.theme)
     val uiCorners = remember(state.settings.shapeStyle, state.settings.effectiveToolbarShapeStyle, holiday) {

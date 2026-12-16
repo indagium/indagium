@@ -147,6 +147,7 @@ import com.indagium.testing.store.importGoldenImage
 import com.indagium.testing.store.migrateLegacyTestStorage
 import com.indagium.testing.store.resolveTestAsset
 import com.indagium.ui.holiday.effectiveThemeColors
+import com.indagium.ui.holiday.holidayThemesFor
 import com.indagium.update.ReleaseInfo
 import com.indagium.update.RuntimePackage
 import com.indagium.update.SponsorChecker
@@ -10503,7 +10504,7 @@ class AppState(
     // that exact target — a close/reopen racing this recompute must not resurrect a map the user
     // just closed, or clobber a newer one opened for a different target in the meantime.
     private fun recomputeTidMapColorsForThemeChange() {
-        val theme = effectiveThemeColors(settings)
+        val theme = effectiveThemeColors(settings, editionService.current.value)
         val palette = listOf(theme.ac, theme.seq2, theme.seq1)
         tabs.forEach { t ->
             val target = t.tidMap?.target ?: return@forEach
@@ -10661,9 +10662,12 @@ class AppState(
     internal var releaseAnnouncementPreviewDark by mutableStateOf(false)
         private set
 
-    /** Previews [pack] in its light or [dark] version: the whole app re-themes, the settings stay untouched. */
+    private fun canUseAnnounced(pack: HolidayPack, release: ReleaseAnnouncement): Boolean =
+        pack in release.themes && pack in holidayThemesFor(editionService.current.value)
+
+    /** Previews [pack] in its light or [dark] version (not one this edition has locked): the whole app re-themes, the settings stay untouched. */
     internal fun previewAnnouncedTheme(pack: HolidayPack, dark: Boolean) {
-        if (releaseAnnouncementStep == ReleaseAnnouncementStep.HOLIDAY_THEMES && pack in releaseAnnouncement?.themes.orEmpty()) {
+        if (releaseAnnouncementStep == ReleaseAnnouncementStep.HOLIDAY_THEMES && releaseAnnouncement?.let { canUseAnnounced(pack, it) } == true) {
             releaseAnnouncementPreviewPack = pack
             releaseAnnouncementPreviewDark = dark
         }
@@ -10720,11 +10724,14 @@ class AppState(
         if (releaseAnnouncementStep == null) releaseAnnouncement = null
     }
 
-    /** Closes the theme step: [pack] (when it was announced) is switched on with [lightness] (null keeps the user's own); null [pack] is Skip. */
+    /**
+     * Closes the theme step: [pack] (when it was announced and this edition has it) is switched on with [lightness] (null keeps the user's own);
+     * null [pack] is Skip.
+     */
     internal fun finishHolidayAnnouncement(pack: HolidayPack? = null, lightness: HolidayLightness? = null) {
         val release = releaseAnnouncement ?: return
         if (releaseAnnouncementStep != ReleaseAnnouncementStep.HOLIDAY_THEMES) return
-        val validPack = pack?.takeIf { it in release.themes }
+        val validPack = pack?.takeIf { canUseAnnounced(it, release) }
         if (!release.preview || validPack != null) {
             updateSettings { current ->
                 current.copy(
@@ -12609,7 +12616,7 @@ class AppState(
         // Read from `settings` (not composed via tc()/LocalXxx) since this is a plain function, not
         // a composable — effectiveThemeColors() is the same non-composable lookup (the active seasonal pack's palette,
         // else the preset's) that App.kt feeds to LocalTheme.
-        val theme = effectiveThemeColors(settings)
+        val theme = effectiveThemeColors(settings, editionService.current.value)
         val palette = listOf(theme.ac, theme.seq2, theme.seq1)
         ioScope.launch {
             val colors = withContext(Dispatchers.Default) { computeTidMapColors(opened.logData, target, palette) }

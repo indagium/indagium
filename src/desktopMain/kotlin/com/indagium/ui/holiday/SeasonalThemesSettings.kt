@@ -19,8 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +46,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.edition.Edition
 import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayLightness
 import com.indagium.model.HolidayMode
@@ -98,6 +103,9 @@ internal const val FUN_ICONS_HINT = "Toolbar buttons become pictures. Hover one 
 internal const val SEASONAL_PAUSE_HINT = "Stops the effects and animated pictures while a capture runs or a video plays."
 internal const val SEASONAL_THEME_KIND_HINT = "Regular themes, or special ones that can switch on by date."
 internal const val OWN_TABS_HINT = "My tab style keeps your Tab style (Settings › Tabs & toolbar) in the pack's colours."
+
+/** Shown on the card of a theme the Free edition does not have. */
+internal const val PACK_LOCKED_HINT = "Not in the Free edition"
 private const val FOOTNOTE = "Log levels, sequences and highlighters keep their colours in every pack."
 
 private val DATE_FORMAT = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
@@ -147,7 +155,8 @@ internal fun ThemeSettingsBlock(state: AppState, themes: Map<HolidayPack, Holida
 
 @Composable
 private fun ThemeSettingsRows(state: AppState, themes: Map<HolidayPack, HolidayTheme>) {
-    val holiday = state.settings.holiday
+    val edition by state.editionService.current.collectAsState()
+    val holiday = state.settings.holiday.asUsedIn(edition, themes)
     var tab by remember { mutableStateOf(if (holiday.mode != HolidayMode.OFF) TAB_SEASONAL else TAB_THEMES) }
     val pending = LocalSettingsAnchors.current?.pendingKey
     LaunchedEffect(pending) { if (pending != null && pending in SEASONAL_ANCHORS) tab = TAB_SEASONAL }
@@ -178,7 +187,8 @@ private fun ThemeSettingsRows(state: AppState, themes: Map<HolidayPack, HolidayT
 // With no special theme on the rows after the pack stay editable, so a choice can be made before switching it on.
 @Composable
 private fun SeasonalThemeRows(state: AppState, themes: Map<HolidayPack, HolidayTheme>) {
-    val holiday = state.settings.holiday
+    val edition by state.editionService.current.collectAsState()
+    val holiday = state.settings.holiday.asUsedIn(edition, themes)
     val on = holiday.mode != HolidayMode.OFF
     val selected = themes[holiday.pack] ?: themes.values.firstOrNull()
     val update: (HolidaySettings.() -> HolidaySettings) -> Unit = { edit ->
@@ -190,7 +200,7 @@ private fun SeasonalThemeRows(state: AppState, themes: Map<HolidayPack, HolidayT
         var category by remember { mutableStateOf<HolidayCategory?>(null) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CategoryFilter(themes, category) { category = it }
-            PackCards(holidayThemesIn(themes, category), holiday.pack.takeIf { on }, remembered = holiday.pack.takeIf { !on }) { pack ->
+            PackCards(holidayThemesIn(themes, category), edition, holiday.pack.takeIf { on }, remembered = holiday.pack.takeIf { !on }) { pack ->
                 update { withPackOn(pack) }
             }
         }
@@ -285,7 +295,7 @@ internal fun holidayCategoryFilters(themes: Map<HolidayPack, HolidayTheme>): Lis
     return listOf(null) + HolidayCategory.entries.filter { it in present }
 }
 
-// All | Holidays | Playful | Painted: which cards show. Only a view filter, never persisted, and hidden while the themes fit one group.
+// All | Holidays | Playful | Painted | Grand Trace: which cards show. Only a view filter, never persisted, and hidden while the themes fit one group.
 @Composable
 private fun CategoryFilter(themes: Map<HolidayPack, HolidayTheme>, selected: HolidayCategory?, onSelect: (HolidayCategory?) -> Unit) {
     val filters = holidayCategoryFilters(themes)
@@ -301,12 +311,21 @@ private fun CategoryFilter(themes: Map<HolidayPack, HolidayTheme>, selected: Hol
 // One selectable card per given theme: a small thumbnail of its tab-strip scene with some of its icons, its name and dates. Two equal
 // columns that fill the row, one column in a narrow window.
 @Composable
-private fun PackCards(themes: List<HolidayTheme>, selected: HolidayPack?, remembered: HolidayPack?, onSelect: (HolidayPack) -> Unit) {
+private fun PackCards(
+    themes: List<HolidayTheme>,
+    edition: Edition,
+    selected: HolidayPack?,
+    remembered: HolidayPack?,
+    onSelect: (HolidayPack) -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         WorkspaceCardGrid(
             cards = themes.map { theme ->
                 { cardModifier: Modifier ->
-                    PackCard(theme, theme.pack == selected, modifier = cardModifier, remembered = theme.pack == remembered, onClick = { onSelect(theme.pack) })
+                    PackCard(
+                        theme, theme.pack == selected, modifier = cardModifier, remembered = theme.pack == remembered,
+                        locked = !theme.availableIn(edition), onClick = { onSelect(theme.pack) },
+                    )
                 }
             },
             columns = if (maxWidth >= TWO_PACK_COLUMNS_MIN_WIDTH) 2 else 1,
@@ -322,7 +341,8 @@ internal fun seasonalPackModeTag(pack: HolidayPack, dark: Boolean): String = sea
  * A theme card. [dark] null follows the current theme (the Settings tab); true / false draws the card in the theme's OWN dark / light palette
  * (`theme.palette(dark)` for background, border and text, `theme.chrome(dark)` for the thumbnail), whatever the app shows now (the release
  * announcement's two columns). A fixed-mode card carries [seasonalPackModeTag] and a "Pumpkin patch, light" content description. A picture
- * picker, so it follows the one selected-state rule. [modifier] sets the size; the default is a fixed 306dp card.
+ * picker, so it follows the one selected-state rule. [modifier] sets the size; the default is a fixed 306dp card. A [locked] card (a theme this
+ * edition does not have) cannot be clicked and says so next to a lock.
  */
 @Composable
 internal fun PackCard(
@@ -332,6 +352,7 @@ internal fun PackCard(
     modifier: Modifier = Modifier.width(PACK_CARD_WIDTH),
     // The pack that would turn on while none is chosen: a neutral outline instead of the accent one.
     remembered: Boolean = false,
+    locked: Boolean = false,
     onClick: () -> Unit,
 ) {
     val current = tc()
@@ -343,14 +364,14 @@ internal fun PackCard(
     val hovered by interaction.collectIsHoveredAsState()
     Row(
         modifier
-            .settingsPickerSurface(selected, hovered, shape, tc, remembered = remembered)
+            .settingsPickerSurface(selected, hovered && !locked, shape, tc, remembered = remembered)
             .hoverable(interaction)
             .semantics {
                 role = Role.Button
                 this.selected = selected
                 if (description != null) contentDescription = description
             }
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, enabled = !locked, role = Role.Button, onClick = onClick)
             .padding(8.dp)
             .testTag(tag),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -358,10 +379,23 @@ internal fun PackCard(
     ) {
         PackPreview(theme, tc, dark ?: !tc.isLight())
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            AppText(theme.label, color = if (selected) tc.ac else tc.tx, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            // An any-time pack has no dates of its own to show.
-            val dates = if (theme.supportsAutomatic) " · ${holidayDatesLabel(theme)}" else ""
-            AppText("${theme.occasion}$dates", color = tc.ts, fontSize = 10.sp, maxLines = 2)
+            val labelColor = when {
+                selected -> tc.ac
+                locked -> tc.ts
+                else -> tc.tx
+            }
+            // Two lines: "Grand Trace Analyzer · Violet dusk" does not fit one.
+            AppText(theme.label, color = labelColor, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 2)
+            if (locked) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Lock, contentDescription = null, tint = tc.ts, modifier = Modifier.size(11.dp))
+                    AppText(PACK_LOCKED_HINT, color = tc.ts, fontSize = 10.sp)
+                }
+            } else {
+                // An any-time pack has no dates of its own to show.
+                val dates = if (theme.supportsAutomatic) " · ${holidayDatesLabel(theme)}" else ""
+                AppText("${theme.occasion}$dates", color = tc.ts, fontSize = 10.sp, maxLines = 2)
+            }
         }
     }
 }

@@ -35,14 +35,20 @@ import java.time.MonthDay
 // name, logo or lettering). They share this file's base class and the effects in this package (sprites that cross the window, fog, searchlights, the
 // siren glow). Like Retro they are chosen by hand: they have no dates of their own and never displace a scheduled holiday.
 
-/** What the five looks share: a Playful pack for any time of the year, never picked by Automatic, with plain tabs that are not tinted by their group. */
+/**
+ * What the five looks share: a pack of the Grand Trace group for any time of the year, never picked by Automatic, with plain tabs that are not tinted
+ * by their group.
+ */
 internal abstract class TraceTheme(
     final override val pack: HolidayPack,
     final override val label: String,
     final override val corners: HolidayCorners,
     final override val keywords: List<String>,
 ) : HolidayTheme {
-    final override val category = HolidayCategory.FUN
+    final override val category = HolidayCategory.GRAND_TRACE
+
+    // The Free edition has the first look of the family.
+    final override val premium = pack != HolidayPack.GRAND_TRACE
     final override val occasion = "Any time"
     final override val dates = HolidayDates(MonthDay.of(1, 1), MonthDay.of(12, 31))
 
@@ -188,7 +194,10 @@ internal object TraceKeysTheme : TraceTheme(
     override val icons = TraceKeysIcons
     override val tabScene: HolidayScenePainter = HolidayBandScene("trace/keys", TRACE_KEYS_TITLE)
     override val picture: HolidayPicturePainter = HolidayLayerPicture("trace/keys", TRACE_KEYS_PICTURE)
-    override val companion: HolidayCompanionPainter = HolidayLayerCompanion("Manatee in the Notes corner", "trace/keys", TRACE_KEYS_COMPANION)
+
+    // The water runs on past the left of the manatee's box and fades out there.
+    override val companion: HolidayCompanionPainter =
+        HolidayLayerCompanion("Manatee in the Notes corner", "trace/keys", TRACE_KEYS_COMPANION, bleedStartDp = 240f)
     override val effects: List<HolidayEffectSpec> = TRACE_KEYS_EFFECTS
 
     // The light accent is the design's #0b8a9a a little deeper: white text on it is 4.1 : 1 there, and the contract wants AA (4.5 : 1).

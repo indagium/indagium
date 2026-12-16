@@ -44,13 +44,17 @@ internal const val HOLIDAY_ART_WASH_TAG = "holiday-art-wash"
 internal const val HOLIDAY_PICTURE_UNDER_CARD_ALPHA_DARK = 0.14f
 internal const val HOLIDAY_PICTURE_UNDER_CARD_ALPHA_LIGHT = 0.10f
 
-/** One art to place: its [anchor], design size, the [tag] its behind-pass canvas carries and how it [draw]s at time t in its own design coordinates. */
+/**
+ * One art to place: its [anchor], design size, the [tag] its behind-pass canvas carries and how it [draw]s at time t in its own design coordinates,
+ * up to [bleedStartDp] left of them.
+ */
 internal class HolidayBackdropArt(
     val anchor: HolidayArtAnchor,
     val designWidthDp: Float,
     val designHeightDp: Float,
     val tag: String,
     val draw: (DrawScope, Float, Boolean) -> Unit,
+    val bleedStartDp: Float = 0f,
 )
 
 /**
@@ -80,6 +84,7 @@ internal fun holidayBackdropArts(look: HolidayLook): List<HolidayBackdropArt> = 
         add(
             HolidayBackdropArt(
                 HolidayArtAnchor.BOTTOM_END, companion.designWidthDp, companion.designHeightDp, HOLIDAY_NOTES_COMPANION_TAG, companion::draw,
+                companion.bleedStartDp,
             ),
         )
     }
@@ -173,9 +178,9 @@ private fun DrawScope.drawWashArt(p: PlacedArt, time: Float, alpha: Float, dark:
             this.alpha = alpha
             blendMode = if (dark) BlendMode.SrcOver else BlendMode.Multiply
         }
-        canvas.saveLayer(bounds, layer)
+        val s = p.widthDp * density / p.art.designWidthDp
+        canvas.saveLayer(bounds.copy(left = bounds.left - p.art.bleedStartDp * s), layer)
         withTransform({ translate(bounds.left, bounds.top) }) {
-            val s = p.widthDp * density / p.art.designWidthDp
             withTransform({ scale(s, s, Offset.Zero) }) { p.art.draw(this, time, dark) }
         }
         canvas.restore()

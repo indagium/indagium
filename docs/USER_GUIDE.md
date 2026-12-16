@@ -1127,8 +1127,9 @@ shape; choosing one of the five shapes there gives the toolbar its own. An exist
 already differed from its tiles keeps that look.
 
 Under **Appearance › Theme › Special themes**, you can choose **Ready prompt**, **Tulips**, **Coffee bear**, **Retro** or
-one of the five **Grand Trace Analyzer** looks (the sunset coast, **Bayside**, **Keys**, **State park** and **Violet dusk**)
-at any time. **Día de Muertos**, **Thanksgiving**, **Classic Christmas**, **Cozy Christmas** (both December 10 to 27),
+one of the five **Grand Trace Analyzer** looks at any time. Those are the sunset coast, **Bayside**, **Keys**, **State park**
+and **Violet dusk**, under the **Grand Trace** filter; the Free edition has the sunset coast only.
+**Día de Muertos**, **Thanksgiving**, **Classic Christmas**, **Cozy Christmas** (both December 10 to 27),
 **First snow** (December 1 to January 7), **New Year's Eve** (December 28 to January 2) and **Programmers' Day**
 (September 12 to 14) also have automatic dates; when two are open, the one you selected wins, else the first in the list
 (Classic Christmas before Cozy Christmas, New Year's Eve before First snow). Retro and the Grand Trace Analyzer looks never switch on by themselves. Two of those
@@ -2387,7 +2388,8 @@ the **Test suites folder** (under `assets/<suite>/recordings/`), so the full **R
 The **Free** edition allows **1 suite with 5 cases**. Everything past the limit (in the order you keep them) is
 **locked**: you can still read, export, delete and reorder it — reordering is how you choose which entries are
 active — but not edit, run or duplicate it, and nothing is ever deleted. Importing a suite with more than 5
-cases works; the extra cases arrive locked. Premium and Friends & Family have no limits, and so does a
+cases works; the extra cases arrive locked. Of the **Grand Trace Analyzer** special themes, Free has the first one;
+the other four are shown with a lock. Premium and Friends & Family have no limits, and so does a
 default build. To try the Free limits on your own build, start it with `-Dindagium.edition=free` (or the
 environment variable `INDAGIUM_EDITION=free`); *Settings → About* can switch the edition at runtime in an
 unpackaged build or with `-Dindagium.dev=true`.

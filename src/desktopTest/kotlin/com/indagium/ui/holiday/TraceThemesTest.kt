@@ -4,6 +4,8 @@
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.graphics.Color
+import com.indagium.edition.Edition
+import com.indagium.model.AppSettings
 import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
@@ -22,6 +24,7 @@ import com.indagium.ui.holiday.trace.TraceParkTheme
 import com.indagium.ui.holiday.trace.sirenOpacity
 import com.indagium.ui.holiday.trace.sirenPeriodSec
 import com.indagium.ui.releasedHolidayThemes
+import com.indagium.ui.themeColors
 import org.junit.Test
 import java.io.File
 import java.time.LocalDate
@@ -63,7 +66,7 @@ class TraceThemesTest {
         )
     }
 
-    @Test fun carryTheirLabelsAndCompanionsAndLiveInThePlayfulGroup() {
+    @Test fun carryTheirLabelsAndCompanionsAndLiveInTheirOwnGroup() {
         assertEquals(
             listOf(
                 "Grand Trace Analyzer", "Grand Trace Analyzer · Bayside", "Grand Trace Analyzer · Keys", "Grand Trace Analyzer · State park",
@@ -78,10 +81,10 @@ class TraceThemesTest {
             ),
             all.map { it.companion?.label },
         )
+        assertEquals(packs, holidayThemesIn(HOLIDAY_THEMES, HolidayCategory.GRAND_TRACE).map { it.pack }, "the group is these five and nothing else")
         for (theme in all) {
-            assertEquals(HolidayCategory.FUN, theme.category)
+            assertEquals(HolidayCategory.GRAND_TRACE, theme.category)
             assertEquals("Any time", theme.occasion)
-            assertTrue(holidayThemesIn(HOLIDAY_THEMES, HolidayCategory.FUN).any { it.pack == theme.pack })
             assertTrue("grand trace analyzer" in theme.keywords, "${theme.pack} is found by its family name")
             assertNotNull(theme.picture)
             assertNotNull(theme.tabScene)
@@ -94,6 +97,28 @@ class TraceThemesTest {
         assertTrue("manatee" in keys.keywords && "bubbles" in keys.keywords)
         assertTrue("raccoon" in park.keywords && "fireflies" in park.keywords)
         assertTrue("gator" in dusk.keywords && "searchlights" in dusk.keywords)
+    }
+
+    @Test fun theFreeEditionHasEveryThemeButTheLastFourOfThese() {
+        val locked = packs.drop(1)
+        assertEquals(HOLIDAY_THEMES.keys.toList() - locked.toSet(), holidayThemesFor(Edition.FREE).keys.toList())
+        for (edition in Edition.entries - Edition.FREE) assertEquals(HOLIDAY_THEMES, holidayThemesFor(edition), "$edition")
+    }
+
+    @Test fun aLockedPackIsNotAppliedInFreeButStaysInTheSettings() {
+        val settings = AppSettings().withHoliday { it.copy(mode = HolidayMode.ALWAYS, pack = HolidayPack.GRAND_TRACE_KEYS) }
+        val now = LocalDate.of(2026, 6, 10).atStartOfDay()
+        assertNull(resolveHolidayLook(settings, now, holidayThemesFor(Edition.FREE)))
+        assertEquals(themeColors(settings.theme), effectiveThemeColors(settings, Edition.FREE))
+        assertEquals(HolidayPack.GRAND_TRACE_KEYS, resolveHolidayLook(settings, now, holidayThemesFor(Edition.PREMIUM))?.pack)
+        val first = settings.withHoliday { it.copy(pack = HolidayPack.GRAND_TRACE) }
+        assertEquals(HolidayPack.GRAND_TRACE, resolveHolidayLook(first, now, holidayThemesFor(Edition.FREE))?.pack)
+
+        // The Settings rows are then about the family's free look, with nothing on; every other choice is as stored.
+        val shown = settings.holiday.asUsedIn(Edition.FREE)
+        assertEquals(settings.holiday.copy(mode = HolidayMode.OFF, pack = HolidayPack.GRAND_TRACE), shown)
+        assertEquals(settings.holiday, settings.holiday.asUsedIn(Edition.UNLIMITED))
+        assertEquals(first.holiday, first.holiday.asUsedIn(Edition.FREE))
     }
 
     @Test fun noGameStudioOrPlaceBrandAppearsInALabelAKeywordOrAnEffect() {

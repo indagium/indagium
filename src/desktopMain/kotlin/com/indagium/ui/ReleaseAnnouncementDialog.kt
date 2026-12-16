@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.ui.holiday.HOLIDAY_THEMES
 import com.indagium.ui.holiday.PackCard
+import com.indagium.ui.holiday.availableIn
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.model.rememberMarkdownState
 
@@ -77,6 +78,7 @@ private fun NewHolidayThemesContent(state: AppState, release: ReleaseAnnouncemen
     val shape = RoundedCornerShape(8.dp)
     val selectedPack = state.releaseAnnouncementPreviewPack
     val selectedDark = state.releaseAnnouncementPreviewDark
+    val edition by state.editionService.current.collectAsState()
     Column(
         Modifier.width(HOLIDAY_DIALOG_WIDTH).heightIn(max = 600.dp).testTag(HOLIDAY_ANNOUNCEMENT_TAG)
             .background(colors.p, shape).border(1.dp, colors.br, shape).padding(20.dp),
@@ -108,7 +110,10 @@ private fun NewHolidayThemesContent(state: AppState, release: ReleaseAnnouncemen
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP)) {
                     listOf(false, true).forEach { dark ->
                         Box(Modifier.weight(1f)) {
-                            PackCard(theme, selected = selectedPack == theme.pack && selectedDark == dark, dark = dark) {
+                            PackCard(
+                                theme, selected = selectedPack == theme.pack && selectedDark == dark, dark = dark,
+                                locked = !theme.availableIn(edition),
+                            ) {
                                 state.previewAnnouncedTheme(theme.pack, dark)
                             }
                         }

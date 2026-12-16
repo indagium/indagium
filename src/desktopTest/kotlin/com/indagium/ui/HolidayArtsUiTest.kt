@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -33,10 +34,13 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import com.indagium.model.AppSettings
 import com.indagium.model.HolidayIntensity
+import com.indagium.model.HolidayLightness
 import com.indagium.model.HolidayMode
+import com.indagium.model.HolidayPack
 import com.indagium.model.HomeSectionId
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
@@ -59,6 +63,8 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
+import javax.imageio.ImageIO
+import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -154,6 +160,38 @@ class HolidayArtsUiTest {
         assertTrue((picture.right - picture.left).value in 225f..240f, "about 24% of the window width, less where the height limits it")
         assertTrue(picture.top >= strip.bottom && cat.top >= strip.bottom, "not over the tab bar or the toolbar")
     }
+
+    private fun keysWaterRunsLeft(lightness: HolidayLightness) {
+        val look = lookWith { it.copy(pack = HolidayPack.GRAND_TRACE_KEYS, lightness = lightness, animatePicture = false) }
+        app(look, width = 1400, height = 860) { Box(Modifier.fillMaxSize()) }
+        val image = rule.onRoot().captureToImage()
+        System.getenv("INDAGIUM_CAPTURE_ARTS")?.let { dir ->
+            ImageIO.write(image.toAwtImage(), "png", File(dir, "keys-${lightness.name.lowercase()}.png"))
+        }
+        val pixels = image.toPixelMap()
+        val density = rule.density.density
+        val box = rule.onNodeWithTag(HOLIDAY_NOTES_COMPANION_TAG).getBoundsInRoot()
+        assertEquals(240f, (box.right - box.left).value, 1.5f, "the figure keeps its size")
+        // A row of plain water, 20 dp over the window's bottom edge; x is counted from the figure's left edge.
+        val row = ((box.bottom.value - 20f) * density).toInt()
+        val edge = (box.left.value * density).toInt()
+
+        fun at(dp: Float) = pixels[edge + (dp * density).toInt(), row]
+
+        fun apart(a: Color, b: Color) = maxOf(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue))
+        val background = checkNotNull(look).colors.bg
+        assertTrue(apart(at(5f), background) > .1f, "water in the figure's box")
+        assertTrue(apart(at(-60f), at(5f)) < .02f, "as strong left of it")
+        assertTrue(apart(at(-236f), background) < .02f, "gone at its far end")
+        val steps = (-239..5).map { at(it.toFloat()) }.zipWithNext(::apart)
+        assertTrue(steps.max() < .02f, "no cut edge anywhere: ${steps.max()}")
+    }
+
+    @Test
+    fun theKeysWaterRunsPastTheManateesBoxAndFadesOut() = keysWaterRunsLeft(HolidayLightness.LIGHT)
+
+    @Test
+    fun theKeysWaterFadesOutInTheDarkLookToo() = keysWaterRunsLeft(HolidayLightness.DARK)
 
     @Test
     fun noArtWithoutAPackOrWhenItsSwitchIsOff() {

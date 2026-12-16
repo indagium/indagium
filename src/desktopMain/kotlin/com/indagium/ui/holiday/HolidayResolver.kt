@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.produceState
+import com.indagium.edition.Edition
 import com.indagium.model.AppSettings
 import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayLightness
@@ -147,8 +148,8 @@ internal fun resolveHolidayLook(settings: AppSettings, now: LocalDateTime, theme
 internal fun effectiveThemeColors(settings: AppSettings, today: LocalDate): ThemeColors =
     resolveHolidayLook(settings, today)?.colors ?: themeColors(settings.theme)
 
-internal fun effectiveThemeColors(settings: AppSettings): ThemeColors =
-    resolveHolidayLook(settings, LocalDateTime.now())?.colors ?: themeColors(settings.theme)
+internal fun effectiveThemeColors(settings: AppSettings, edition: Edition): ThemeColors =
+    resolveHolidayLook(settings, LocalDateTime.now(), holidayThemesFor(edition))?.colors ?: themeColors(settings.theme)
 
 /** [this] with [pack] added to (or removed from) the packs whose tabs use the user's own tab style ("My tab style"). */
 internal fun HolidaySettings.withOwnTabStyle(pack: HolidayPack, own: Boolean): HolidaySettings =

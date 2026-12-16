@@ -108,13 +108,19 @@ internal interface HolidayPicturePainter {
 /**
  * The figure in the bottom-right corner of the side column that holds the Notes tile: a [designWidthDp] x [designHeightDp] picture (most are
  * square, a theme may add something above or beside its figure). Like the filter picture it is a backdrop art the framework places and fades
- * behind covering cards (HolidayBackdropLayout.kt); the theme only draws it, inside that rectangle.
+ * behind covering cards (HolidayBackdropLayout.kt); the theme only draws it, inside that rectangle and, where [bleedStartDp] says so, left of it.
  */
 internal interface HolidayCompanionPainter {
     /** Shown in the Layout menu and Settings ("Black cat in the Notes corner"). */
     val label: String
     val designWidthDp: Float
     val designHeightDp: Float
+
+    /**
+     * How far past the left edge of its rectangle the figure draws (the Keys' water): it does not count for the figure's size or place. At most
+     * [designWidthDp], which keeps it off the filter picture at any window width.
+     */
+    val bleedStartDp: Float get() = 0f
 
     fun draw(scope: DrawScope, t: Float, dark: Boolean)
 }
@@ -129,6 +135,9 @@ internal enum class HolidayCategory(val label: String) {
 
     /** Made from the app author's own paintings (tulips, the coffee bear). */
     PAINTING("Painted"),
+
+    /** The Grand Trace Analyzer looks. */
+    GRAND_TRACE("Grand Trace"),
 }
 
 /** The themes of [themes] in [category] (all of them for null), in registry order. */
@@ -143,6 +152,9 @@ internal interface HolidayTheme {
 
     /** The filter group its card is shown under in Settings. Not persisted. */
     val category: HolidayCategory
+
+    /** Not available in the Free edition ([availableIn]); its card is shown there with a lock. */
+    val premium: Boolean get() = false
 
     /** The holiday it celebrates, for its card ("Halloween"). */
     val occasion: String

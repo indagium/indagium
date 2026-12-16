@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import com.indagium.edition.Edition
 import com.indagium.model.HolidayLightness
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
@@ -56,7 +57,7 @@ class ReleaseAnnouncementUiTest {
 
     @After fun close() { state.close(); directory.deleteRecursively() }
 
-    private fun show() {
+    private fun show(release: ReleaseAnnouncement = this.release) {
         state.maybeShowReleaseAnnouncementOnStartup(release)
         rule.setContent {
             val look = resolveHolidayLook(state.settingsForReleaseThemePreview(), PREVIEW_TIME)
@@ -127,6 +128,22 @@ class ReleaseAnnouncementUiTest {
             rule.onNodeWithContentDescription("$label, light").assertExists()
             rule.onNodeWithContentDescription("$label, dark").assertExists()
         }
+    }
+
+    @Test fun aThemeTheFreeEditionLacksIsAnnouncedLockedAndCannotBePreviewedOrUsed() {
+        state.editionService.setForDev(Edition.FREE)
+        show(release.copy(themes = listOf(HolidayPack.GRAND_TRACE, HolidayPack.GRAND_TRACE_KEYS)))
+        rule.onNodeWithText("Skip").performClick()
+        val locked = rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.GRAND_TRACE_KEYS, dark = true))
+        locked.assertIsNotEnabled().performClick()
+        rule.onNodeWithText("Use theme").assertIsNotEnabled()
+        state.previewAnnouncedTheme(HolidayPack.GRAND_TRACE_KEYS, dark = true)
+        assertNull(state.releaseAnnouncementPreviewPack)
+        rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.GRAND_TRACE, dark = true)).performClick()
+        rule.onNodeWithText("Current preview: Grand Trace Analyzer").assertExists()
+        val before = state.settings.holiday
+        rule.runOnIdle { state.finishHolidayAnnouncement(HolidayPack.GRAND_TRACE_KEYS) }
+        assertEquals(before, state.settings.holiday, "nor switched on from elsewhere")
     }
 
     @Test fun eachCardIsDrawnInItsOwnPaletteWhateverTheAppShows() {
