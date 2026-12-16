@@ -30,7 +30,7 @@ plugins {
 
 // MCP SDK 0.14.0 is built with Kotlin 2.3.21 (consumable by our 2.4.0 compiler) and Ktor 3.4.x;
 // it exposes the mcpStreamableHttp {} Ktor helper the older 0.8.x line lacked.
-val ktorVersion = "3.4.4"
+val ktorVersion = "3.6.2"
 
 // bytedeco/javacv 1.5.14 (com.indagium.video.VideoPlayerController) — FFmpeg natives ship inside
 // the jar (no user install) and decode phone recordings including HEVC/.mov/WebM. The inspected
@@ -740,10 +740,10 @@ kotlin {
                 // Native MCP server (ControlServer.kt): the app speaks MCP over Streamable HTTP
                 // so clients connect by URL with no Node bridge. The SDK's mcpStreamableHttp {}
                 // helper runs on Ktor (CIO engine); CORS lets browser-based MCP inspectors reach it.
-                implementation("io.modelcontextprotocol:kotlin-sdk-server:0.14.0")
+                implementation("io.modelcontextprotocol:kotlin-sdk-server:0.16.0")
                 // testing/tracker/SdkTrackerMcpClient.kt: the AI test suites' issue tracker is a user-configured remote
                 // MCP server reached over Streamable HTTP. Same SDK line as the server so one set of types is used.
-                implementation("io.modelcontextprotocol:kotlin-sdk-client:0.14.0")
+                implementation("io.modelcontextprotocol:kotlin-sdk-client:0.16.0")
                 // The MCP SDK also brings Ktor modules not named here; the BOM keeps all of them on one version.
                 implementation(project.dependencies.platform("io.ktor:ktor-bom:$ktorVersion"))
                 implementation("io.ktor:ktor-server-cio:$ktorVersion")
