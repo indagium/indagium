@@ -18,8 +18,8 @@ plugins {
     // metadata isn't consumable ~3 minor versions back. Compose Multiplatform 1.11.1 is the
     // matching pairing for Kotlin 2.4.0.
     kotlin("multiplatform") version "2.4.0"
-    id("org.jetbrains.compose") version "1.11.1"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.0"
+    id("org.jetbrains.compose") version "1.13.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
     id("io.gitlab.arturbosch.detekt") version "1.23.7"
     id("org.jlleitschuh.gradle.ktlint") version "12.1.2"
     // Kover 0.7.6 references KotlinJvmCompilation.compileKotlinTask, removed in the Kotlin 2.4.0
