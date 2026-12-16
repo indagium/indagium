@@ -57,6 +57,7 @@ footer { align-items:center; border-top:1px solid var(--line); display:flex; jus
 .ai-test-feature-nav { border-bottom:1px solid var(--line); border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:10px 24px; margin:-22px 0 28px; padding:16px 0; }
 .ai-test-feature-nav a { color:var(--green); font-family:var(--mono); font-size:.7rem; line-height:1.5; text-decoration:underline; text-decoration-color:transparent; text-underline-offset:3px; }
 .ai-test-feature-nav a:hover, .ai-test-feature-nav a:focus-visible { text-decoration-color:var(--green); }
+.feature-matrix + .section-lede { margin-top:32px; }
 .evidence-card { border-bottom:1px solid var(--line); padding:34px 40px 34px 0; }
 .evidence-card:nth-child(odd) { border-right:1px solid var(--line); padding-right:48px; }
 .evidence-card:nth-child(even) { padding-left:48px; }
