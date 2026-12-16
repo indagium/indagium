@@ -2269,6 +2269,11 @@ enum class HolidayPack {
     NEW_YEARS_EVE,
     PROGRAMMERS_DAY,
     RETRO,
+    GRAND_TRACE,
+    GRAND_TRACE_BAYSIDE,
+    GRAND_TRACE_KEYS,
+    GRAND_TRACE_PARK,
+    GRAND_TRACE_DUSK,
 }
 
 /** Whether a pack renders its light or dark palette; FOLLOW_PRESET takes the family of the user's own theme preset. */

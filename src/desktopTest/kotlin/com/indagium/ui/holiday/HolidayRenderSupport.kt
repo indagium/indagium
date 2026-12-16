@@ -27,6 +27,21 @@ import com.indagium.ui.holiday.retro.RETRO_TITLE
 import com.indagium.ui.holiday.snow.FIRST_SNOW_COMPANION
 import com.indagium.ui.holiday.snow.FIRST_SNOW_PICTURE
 import com.indagium.ui.holiday.snow.FIRST_SNOW_TITLE
+import com.indagium.ui.holiday.trace.TRACE_BAY_COMPANION
+import com.indagium.ui.holiday.trace.TRACE_BAY_PICTURE
+import com.indagium.ui.holiday.trace.TRACE_BAY_TITLE
+import com.indagium.ui.holiday.trace.TRACE_COAST_COMPANION
+import com.indagium.ui.holiday.trace.TRACE_COAST_PICTURE
+import com.indagium.ui.holiday.trace.TRACE_COAST_TITLE
+import com.indagium.ui.holiday.trace.TRACE_DUSK_COMPANION
+import com.indagium.ui.holiday.trace.TRACE_DUSK_PICTURE
+import com.indagium.ui.holiday.trace.TRACE_DUSK_TITLE
+import com.indagium.ui.holiday.trace.TRACE_KEYS_COMPANION
+import com.indagium.ui.holiday.trace.TRACE_KEYS_PICTURE
+import com.indagium.ui.holiday.trace.TRACE_KEYS_TITLE
+import com.indagium.ui.holiday.trace.TRACE_PARK_COMPANION
+import com.indagium.ui.holiday.trace.TRACE_PARK_PICTURE
+import com.indagium.ui.holiday.trace.TRACE_PARK_TITLE
 import com.indagium.ui.holiday.xmas.XMAS_COMPANION
 import com.indagium.ui.holiday.xmas.XMAS_PICTURE
 import com.indagium.ui.holiday.xmas.XMAS_TITLE
@@ -65,7 +80,7 @@ internal fun paintedPixels(image: ImageBitmap): Int {
     return n
 }
 
-/** The generated art of one of the six packs the layered painter serves. */
+/** The generated art of one of the packs the layered painter serves. */
 internal class GeneratedArt(
     val folder: String,
     val picture: List<HolidayArtLayer>,
@@ -80,6 +95,11 @@ internal val GENERATED_ARTS: List<GeneratedArt> = listOf(
     GeneratedArt("newyear", NEW_YEAR_PICTURE, NEW_YEAR_COMPANION, NEW_YEAR_TITLE),
     GeneratedArt("retro", RETRO_PICTURE, RETRO_COMPANION, RETRO_TITLE),
     GeneratedArt("devday", DEV_DAY_PICTURE, DEV_DAY_COMPANION, DEV_DAY_TITLE),
+    GeneratedArt("trace/coast", TRACE_COAST_PICTURE, TRACE_COAST_COMPANION, TRACE_COAST_TITLE),
+    GeneratedArt("trace/bay", TRACE_BAY_PICTURE, TRACE_BAY_COMPANION, TRACE_BAY_TITLE),
+    GeneratedArt("trace/keys", TRACE_KEYS_PICTURE, TRACE_KEYS_COMPANION, TRACE_KEYS_TITLE),
+    GeneratedArt("trace/park", TRACE_PARK_PICTURE, TRACE_PARK_COMPANION, TRACE_PARK_TITLE),
+    GeneratedArt("trace/dusk", TRACE_DUSK_PICTURE, TRACE_DUSK_COMPANION, TRACE_DUSK_TITLE),
 )
 
 /** Every layer of [this] art: picture, companion and both palettes of every title item. */

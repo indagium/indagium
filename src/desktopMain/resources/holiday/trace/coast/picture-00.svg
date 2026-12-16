@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><defs><linearGradient id="gt-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b1150" /><stop offset=".42" stop-color="#b8327a" /><stop offset=".72" stop-color="#ff7a59" /><stop offset="1" stop-color="#ffc46b" /></linearGradient><clipPath id="gt-card"><rect x="10" y="10" width="280" height="400" rx="18" /></clipPath></defs>
+            <g clip-path="url(#gt-card)"><rect x="10" y="10" width="280" height="400" fill="url(#gt-sky)" />
+              </g></svg>

@@ -13,6 +13,7 @@ import com.indagium.ui.holiday.xmas.XMAS_TITLE
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.svg.SVGDOM
 import java.io.File
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -146,6 +147,33 @@ class HolidaySvgLayersTest {
         assertTrue(start.first >= 195 && start.second > 260, "start begins at x: $start")
         assertTrue(middle.first < 195 && middle.second > 205, "middle straddles x: $middle")
         assertTrue(end.second <= 205 && end.first < 140, "end finishes at x: $end")
+    }
+
+    private fun assertNear(expected: Int, actual: Int, tolerance: Int, message: String) =
+        assertTrue(abs(expected - actual) <= tolerance, "$message: expected $expected, was $actual")
+
+    @Test fun letterSpacingSpreadsTheCharactersAndAnchorsOnTheSpacedWidth() {
+        fun inkRange(layer: HolidayArtLayer): Pair<Int, Int> {
+            val p = render(layer).toPixelMap()
+            val xs = (0 until 400).filter { x -> (0 until 100).any { y -> p[x, y].alpha > 0f } }
+            return xs.min() to xs.max()
+        }
+        val plain = inkRange(text("MMM", x = 20f))
+        assertEquals(plain, inkRange(text("MMM", x = 20f).copy(letterSpacing = 0f)), "0 changes nothing")
+        val spaced = inkRange(text("MMM", x = 20f).copy(letterSpacing = 10f))
+        assertEquals(plain.first, spaced.first, "the first character stays where the text starts")
+        // Two gaps of 10 between three characters: the last one ends 20 further on.
+        assertNear(plain.second + 20, spaced.second, 2, "every character after the first moves out by the spacing")
+        // The anchor works on the width with the spacing (the trailing one included): the middle of 3 x 10 more is 15 further left.
+        val plainMiddle = inkRange(text("MMM", x = 200f, anchor = HolidayTextAnchor.MIDDLE))
+        val spacedMiddle = inkRange(text("MMM", x = 200f, anchor = HolidayTextAnchor.MIDDLE).copy(letterSpacing = 10f))
+        assertNear(plainMiddle.first - 15, spacedMiddle.first, 2, "the spaced text is centred as a whole")
+        val spacedEnd = inkRange(text("MMM", x = 300f, anchor = HolidayTextAnchor.END).copy(letterSpacing = 10f))
+        val plainEnd = inkRange(text("MMM", x = 300f, anchor = HolidayTextAnchor.END))
+        assertNear(plainEnd.second - 10, spacedEnd.second, 2, "the text ends one spacing before the anchor, as a browser's trailing spacing does")
+        val gradient = HolidayTextGradient(0f, 0f, 1f, 0f, listOf(0f to Color.Blue, 1f to Color.Green))
+        assertTrue(paintedPixels(render(text("Ag", gradient = gradient, fill = null).copy(letterSpacing = 6f))) > 100, "a gradient fill spaces too")
+        assertTrue(paintedPixels(render(text("Ag", stroke = Color.Blue).copy(letterSpacing = 6f))) > paintedPixels(render(text("Ag").copy(letterSpacing = 6f))))
     }
 
     @Test fun aTextClipStaysPutWhileTheTextMoves() {

@@ -151,15 +151,18 @@ private fun DrawScope.drawNeonSign(neon: Color) {
 
 private data class BeerBubble(val x: Float, val phase: Float, val period: Float, val radius: Float)
 
-private class BeerBubbleField(private val bubbles: List<BeerBubble>, private val green: Boolean) : HolidayParticleField {
+/** How a rising bubble's ring is inked: its colour and the strength its fade-in and fade-out scales by, per palette. */
+internal class BubbleInk(val ring: (dark: Boolean) -> Color, val strength: (dark: Boolean) -> Float)
+
+private class BeerBubbleField(private val bubbles: List<BeerBubble>, private val ink: BubbleInk) : HolidayParticleField {
     override val count get() = bubbles.size
 
     override fun draw(scope: DrawScope, t: Float, widthDp: Float, heightDp: Float, dark: Boolean) = with(scope) {
         bubbles.forEach { bubble ->
             val u = t / bubble.period + bubble.phase
             val p = u - floor(u)
-            val alpha = minOf(1f, p * 8f, (1f - p) * 5f) * if (dark) .7f else .42f
-            val c = if (dark) Color(0xFFfff4dc) else if (green) Color(0xFF13792f) else Color(0xFFa8560a)
+            val alpha = minOf(1f, p * 8f, (1f - p) * 5f) * ink.strength(dark)
+            val c = ink.ring(dark)
             val center = Offset(bubble.x * widthDp + sin(p * 6f) * 5f, heightDp - p * minOf(heightDp, 540f))
             drawCircle(c.copy(alpha = alpha), bubble.radius, center, style = Stroke(1.2f))
             drawCircle(Color.White.copy(alpha = alpha * .55f), bubble.radius * .25f, center + Offset(-bubble.radius * .3f, -bubble.radius * .3f))
@@ -167,16 +170,33 @@ private class BeerBubbleField(private val bubbles: List<BeerBubble>, private val
     }
 }
 
-internal class BeerBubbles(override val id: String, private val green: Boolean) : HolidayParticleEffect {
+/**
+ * Bubbles of 4 to 10 dp rising over the window: [base] of them on Full, each taking [periodFrom] to [periodFrom] + 6 s for a rise, ringed in [ink].
+ * Beer time's own (30, from 7 s) and the Keys' (26, from 8 s) share it.
+ */
+internal open class RisingBubbles(
+    override val id: String,
+    private val base: Int,
+    private val periodFrom: Float,
+    private val ink: BubbleInk,
+) : HolidayParticleEffect {
     override val label = "Rising bubbles"
     override val noun = "bubbles"
     override val defaultOn = true
 
     override fun spawn(seed: Int, countScale: Float, speedScale: Float): HolidayParticleField {
-        if (speedScale <= 0f) return BeerBubbleField(emptyList(), green)
+        if (speedScale <= 0f) return BeerBubbleField(emptyList(), ink)
         val rng = Random(seed)
-        return BeerBubbleField(List((30 * countScale).roundToInt().coerceAtLeast(0)) {
-            BeerBubble(rng.nextFloat(), rng.nextFloat(), (7f + rng.nextFloat() * 6f) / speedScale, 2f + rng.nextFloat() * 3f)
-        }, green)
+        return BeerBubbleField(List((base * countScale).roundToInt().coerceAtLeast(0)) {
+            BeerBubble(rng.nextFloat(), rng.nextFloat(), (periodFrom + rng.nextFloat() * 6f) / speedScale, 2f + rng.nextFloat() * 3f)
+        }, ink)
     }
 }
+
+internal class BeerBubbles(id: String, green: Boolean) : RisingBubbles(
+    id, 30, 7f,
+    BubbleInk(
+        ring = { dark -> if (dark) Color(0xFFfff4dc) else if (green) Color(0xFF13792f) else Color(0xFFa8560a) },
+        strength = { dark -> if (dark) .7f else .42f },
+    ),
+)

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.indagium.model.TabStripPosition
 import com.indagium.ui.*
+import kotlin.math.round
 
 // The seasonal pack's tab: a rounded tab with ribs when idle and a panel card with an accent border when active (the theme may add an
 // ornament on the active one, HolidayTabOrnament). It replaces only what is drawn (shape, fill, border); the user's TabStripStyle, the tab's width maths
@@ -259,6 +260,25 @@ internal fun HolidayBlockDivider(blocks: HolidayDividerBlocks) {
             val density = this.density
             holidayDividerSegments(blocks, size.width / density).forEach {
                 drawRect(it.color, Offset(it.startDp * density, 0f), Size(it.widthDp * density, size.height))
+            }
+        },
+    )
+}
+
+/** The pixel rows of the band divider: band [index] of [count] in a divider [totalPx] tall, as (top, height); the bands tile it without gaps. */
+internal fun holidayDividerBandRow(index: Int, count: Int, totalPx: Float): Pair<Float, Float> {
+    val top = round(totalPx * index / count)
+    return top to round(totalPx * (index + 1) / count) - top
+}
+
+/** The theme's band divider ([HolidayDividerBands]): its colours stacked top to bottom, each an equal share of the height, across the full width. */
+@Composable
+internal fun HolidayBandDivider(bands: HolidayDividerBands) {
+    Box(
+        Modifier.fillMaxWidth().height(bands.heightDp.dp).drawBehind {
+            bands.colors.forEachIndexed { i, color ->
+                val (top, height) = holidayDividerBandRow(i, bands.colors.size, size.height)
+                drawRect(color, Offset(0f, top), Size(size.width, height))
             }
         },
     )

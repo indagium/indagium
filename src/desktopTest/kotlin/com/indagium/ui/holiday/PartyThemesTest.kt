@@ -29,14 +29,15 @@ class PartyThemesTest {
     private fun day(month: Int, dayOfMonth: Int, year: Int = 2026) = LocalDate.of(year, month, dayOfMonth)
 
     @Test fun areAppendedLastToTheEnumAndRegisteredWhereTheirDatesNeedThem() {
+        // The Grand Trace packs (TraceThemesTest) were appended after them.
         assertEquals(
             listOf(HolidayPack.NEW_YEARS_EVE, HolidayPack.PROGRAMMERS_DAY, HolidayPack.RETRO),
-            HolidayPack.entries.takeLast(3),
+            HolidayPack.entries.dropLast(5).takeLast(3),
         )
         val order = HOLIDAY_THEMES.keys.toList()
         assertTrue(order.indexOf(HolidayPack.NEW_YEARS_EVE) < order.indexOf(HolidayPack.FIRST_SNOW), "New Year's Eve wins the days it shares with First snow")
         assertTrue(order.indexOf(HolidayPack.NEW_YEARS_EVE) > order.indexOf(HolidayPack.COZY_CHRISTMAS))
-        assertEquals(HolidayPack.RETRO, order.last(), "Retro is registered last, in the Playful group after Ready prompt")
+        assertEquals(HolidayPack.RETRO, order.dropLast(5).last(), "Retro follows Ready prompt in the Playful group, then the Grand Trace packs")
         assertEquals("New Year's Eve", newYear.label)
         assertEquals("Programmers' Day", devDay.label)
         assertEquals("Retro", retro.label)

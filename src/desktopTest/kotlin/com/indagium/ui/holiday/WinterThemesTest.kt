@@ -239,7 +239,9 @@ class WinterThemesTest {
             assertNull(snow.activeTabWashAlpha(dark))
         }
         assertEquals(3f, classic.tabEdgeLineDp)
-        assertTrue(HOLIDAY_THEMES.values.filter { it !== classic }.all { it.tabEdgeLine(false, true) == null && it.tabEdgeLine(true, false) == null })
+        // The Grand Trace keys and dusk looks are the other two with an edge line (a gold or sand top line on the active tab).
+        val others = HOLIDAY_THEMES.values.filter { it !== classic && it.pack != HolidayPack.GRAND_TRACE_KEYS && it.pack != HolidayPack.GRAND_TRACE_DUSK }
+        assertTrue(others.all { it.tabEdgeLine(false, true) == null && it.tabEdgeLine(true, false) == null })
         assertEquals(CozyTheme.pack, cozy.pack)
         assertEquals(ClassicChristmasTheme.pack, classic.pack)
     }

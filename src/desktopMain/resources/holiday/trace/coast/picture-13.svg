@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><defs><linearGradient id="gt-hotel" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffd0e0" /><stop offset="1" stop-color="#f59ab9" /></linearGradient><clipPath id="gt-card"><rect x="10" y="10" width="280" height="400" rx="18" /></clipPath></defs>
+            <g clip-path="url(#gt-card)"><path d="M24 330V150h86v180z" fill="url(#gt-hotel)" />
+              </g><g clip-path="url(#gt-card)"><path d="M38 150v-16h58v16zM52 134v-14h30v14zM63 120v-18h8v18z" fill="#ffdbe7" />
+              </g><g clip-path="url(#gt-card)"><path d="M24 172h86M24 196h86M24 220h86M24 244h86M24 268h86M24 292h86" stroke="#2ec9b4" stroke-width="3" />
+              </g><g clip-path="url(#gt-card)"><g fill="#4a1d4e" opacity=".55"><path d="M34 178h10v12H34zM55 178h10v12H55zM76 178h10v12H76zM97 178h8v12h-8zM34 202h10v12H34zM55 202h10v12H55zM76 202h10v12H76zM97 202h8v12h-8zM34 226h10v12H34zM55 226h10v12H55zM76 226h10v12H76zM97 226h8v12h-8zM34 250h10v12H34zM55 250h10v12H55zM76 250h10v12H76zM97 250h8v12h-8zM34 274h10v12H34zM55 274h10v12H55zM76 274h10v12H76zM97 274h8v12h-8z" /></g>
+              </g><g clip-path="url(#gt-card)"><path d="M54 330v-26h26v26z" fill="#3a1638" />
+              </g><g clip-path="url(#gt-card)"><path d="M46 304h42" stroke="#ff5c9d" stroke-width="3" stroke-linecap="round" />
+              </g></svg>

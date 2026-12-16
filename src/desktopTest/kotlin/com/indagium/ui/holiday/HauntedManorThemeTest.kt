@@ -40,7 +40,8 @@ class HauntedManorThemeTest {
                 HolidayPack.PUMPKIN_PATCH, HolidayPack.HAUNTED_MANOR, HolidayPack.TRICK_OR_TREAT, HolidayPack.BEER_TIME_YELLOW,
                 HolidayPack.BEER_TIME_GREEN, HolidayPack.READY_PROMPT, HolidayPack.TULIPS, HolidayPack.COFFEE_BEAR,
                 HolidayPack.DIA_DE_MUERTOS, HolidayPack.THANKSGIVING, HolidayPack.PROGRAMMERS_DAY, HolidayPack.CLASSIC_CHRISTMAS, HolidayPack.COZY_CHRISTMAS,
-                HolidayPack.NEW_YEARS_EVE, HolidayPack.FIRST_SNOW, HolidayPack.RETRO,
+                HolidayPack.NEW_YEARS_EVE, HolidayPack.FIRST_SNOW, HolidayPack.RETRO, HolidayPack.GRAND_TRACE, HolidayPack.GRAND_TRACE_BAYSIDE,
+                HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
             ),
             HOLIDAY_THEMES.keys.toList(),
         )

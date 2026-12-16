@@ -32,7 +32,8 @@ internal sealed interface HolidayArtLayer {
      * root). [families] are the CSS font families in preference order ("monospace", "serif", "sans-serif" and "cursive" are generic).
      * The fill is [fill] or [gradient]; a [strokeWidth] > 0 strokes it in [stroke], under the fill when [strokeFirst] (paint-order stroke).
      * [clip] (rounded by [clipRadius]) is a clip the design puts on an ancestor group, in the art's root coordinates: it stays put while
-     * [anims] move the text (a scrolling terminal clipped to its screen). Null draws unclipped.
+     * [anims] move the text (a scrolling terminal clipped to its screen). Null draws unclipped. [letterSpacing] is CSS `letter-spacing` in px: every
+     * character's advance grows by it (the last one's too, as a browser's does), and the anchor works on the spaced width; 0 leaves the text as is.
      */
     data class Text(
         val text: String,
@@ -53,6 +54,7 @@ internal sealed interface HolidayArtLayer {
         override val anims: List<HolidayLayerAnim> = emptyList(),
         val clip: Rect? = null,
         val clipRadius: Float = 0f,
+        val letterSpacing: Float = 0f,
     ) : HolidayArtLayer
 }
 

@@ -52,6 +52,9 @@ internal data class HolidayDividerDashes(val dash: Color, val gap: Color, val da
  */
 internal data class HolidayDividerBlocks(val colors: List<Color>, val blockDp: Float, val heightDp: Float, val widthsDp: List<Float>? = null)
 
+/** A divider of full-width bands stacked top to bottom, each [colors] entry an equal share of the [heightDp] in all (the park's accent over moss). */
+internal data class HolidayDividerBands(val colors: List<Color>, val heightDp: Float)
+
 /** Optional pack-specific tab silhouette (for example, a tombstone with a rounded crown and a flat base). */
 internal fun interface HolidayTabShape {
     fun shape(position: TabStripPosition): Shape
@@ -212,6 +215,9 @@ internal interface HolidayTheme {
 
     /** Optional divider of repeating colour blocks under an open tile's header (ignored when colours, a gradient or dashes are given). */
     fun tileDividerBlocks(dark: Boolean): HolidayDividerBlocks? = null
+
+    /** Optional divider of full-width bands stacked under an open tile's header (ignored when colours, a gradient, dashes or blocks are given). */
+    fun tileDividerBands(dark: Boolean): HolidayDividerBands? = null
 
     /**
      * Optional wash on the active tab: the accent at this alpha at the tab's outer edge, fading to transparent over three quarters of its

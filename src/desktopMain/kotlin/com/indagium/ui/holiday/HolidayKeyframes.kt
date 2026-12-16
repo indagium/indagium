@@ -309,6 +309,30 @@ private val ANIM_TABLE: Map<String, AnimSpec> = mapOf(
     "s-scroll" to loop(9f, 0f, cssStepsEnd(SCROLL_STEPS), AnimProp.TY to track(0f to 0f, 1f to -SCROLL_DISTANCE)),
     "s-cursor" to CURSOR_BLINK,
     "s-cursorbar" to CURSOR_BLINK,
+    // The Grand Trace looks (holiday.css, `tg-*`): a boat's bob, geese crossing the picture, the wing flap of a flock, a fanned palm, drifting
+    // haze, the ticking tail of a gator, a rotor seen edge-on (hol-flapx at .12 s) and the lit sign (s-flicker; neonflick at 3.4 s).
+    // tg-bob: 0%,100% translateY(0) rotate(0); 50% translateY(2px) rotate(-3deg) (2.6 s).
+    "s-bob" to loop(
+        2.6f, 0f, CSS_EASE_IN_OUT,
+        AnimProp.TY to track(0f to 0f, .5f to 2f, 1f to 0f), AnimProp.ROTATE to track(0f to 0f, .5f to -3f, 1f to 0f),
+    ),
+    // tg-geese: translateX(-120px) to translateX(230px) over 16 s, linear.
+    "s-geese" to loop(16f, 0f, CSS_LINEAR, AnimProp.TX to track(0f to -120f, 1f to 230f)),
+    // tg-flapy: scaleY(1) to scaleY(.45), .45 s alternate.
+    "s-flapy" to swing(.45f, 0f, CSS_EASE_IN_OUT, AnimProp.SY to track(0f to 1f, 1f to .45f)),
+    "s-flicker" to loop(2.6f, 0f, CSS_LINEAR, AnimProp.OPACITY to Track(FLICKER_STOPS, FLICKER_VALUES)),
+    "neonflick" to loop(3.4f, 0f, CSS_LINEAR, AnimProp.OPACITY to Track(FLICKER_STOPS, FLICKER_VALUES)),
+    // hol-drift: translateX(-140px) to translateX(160px), 9 s alternate.
+    "s-drift" to swing(9f, 0f, CSS_EASE_IN_OUT, AnimProp.TX to track(0f to -140f, 1f to 160f)),
+    // tg-fan: rotate(-2.5deg) scale(.98) to rotate(2.5deg) scale(1.02), 2.8 s alternate.
+    "s-fan" to swing(
+        2.8f, 0f, CSS_EASE_IN_OUT,
+        AnimProp.ROTATE to track(0f to -2.5f, 1f to 2.5f), AnimProp.SCALE to track(0f to .98f, 1f to 1.02f),
+    ),
+    // s-tail: the s-wave keyframes at 1.4 s.
+    "s-tail" to swing(1.4f, 0f, CSS_EASE_IN_OUT, AnimProp.ROTATE to track(0f to -7f, 1f to 9f)),
+    // hol-flapx: scaleX(1) to scaleX(.3), .12 s linear alternate (a spinning rotor).
+    "rot" to swing(.12f, 0f, CSS_LINEAR, AnimProp.SX to track(0f to 1f, 1f to .3f)),
 )
 
 // The design's `.scn.still` rules: the animation is off (identity), except a burst shows at its .9 peak (full size) and a rising spark is

@@ -6623,6 +6623,24 @@ corners, monospace labels with `tabLabelPrefix` `~/ `, the blinking tab cursor (
 static CRT scanlines (a non-moving particle effect, like Ready prompt's). Retro has shooting stars, a neon car (`flightPosition`, shared with Santa's
 sleigh), VHS scanlines, `NeonGlow` (the active tab's ring, glow and cyan inner bar as a tab ornament) and a neon-to-cyan gradient tile rule.
 
+The five "Grand Trace Analyzer" looks (`GRAND_TRACE`, `_BAYSIDE`, `_KEYS`, `_PARK`, `_DUSK`; objects `TraceCoastTheme`, `TraceBayTheme`, `TraceKeysTheme`,
+`TraceParkTheme`, `TraceDuskTheme` over the abstract `TraceTheme`) share the package `ui/holiday/trace/`. They are Playful packs for any time of the year, chosen
+by hand and never Automatic (`supportsAutomatic = false`, `automaticAt` false), enum entries appended last and registered after Retro. Their art, icons and
+sprites (`Trace*ArtData.kt`, `Trace*Icons.kt`, `TraceSpriteData.kt`, SVG under `resources/holiday/trace/`) are the app author's own original drawings, generated
+from the design canvas; no game, studio or place brand appears in a label, keyword or source (`TraceThemesTest` checks). The flying vehicles and animals are
+sprites: `TraceSprite` (a layer list per palette), `SpriteLane` (period, start, height from the top or bottom edge, the shared `flightPosition`) and
+`SpriteFlights`, one `HolidayParticleEffect` per pack that crosses the window with the lanes it is given; a sprite keeps crossing under Calm and stops at speed 0.
+Other effects: floating cash (`TraceCash`), fireflies, fog banks (`TraceFog`, drifting and bottom-anchored), sweeping searchlights (`TraceSearchlights`, a faint
+light over the window) and the siren glow (`TraceSiren`) on the window's left and right edges. The two siren glows are off by default (`defaultOn = false`), and
+their pulse period is never under 1.6 s whatever the intensity (`sirenPeriodSec`), so no setting makes them flash at a photosensitive rate. Three effects were
+lifted out of their first packs so these can reuse them without a behaviour change: `LeafDrift` (Thanksgiving's leaves), `spawnGeese` (Thanksgiving's flock,
+also the Bayside pelicans) and `RisingBubbles` (Beer's bubbles, with a `BubbleInk`; also the Keys' bubbles). Three framework additions came with the packs:
+the keyframe classes `s-bob`, `s-geese`, `s-flapy`, `s-flicker`, `neonflick`, `s-drift`, `s-fan`, `s-tail` and `rot` in `HolidayKeyframes.kt`; `Text.letterSpacing`
+for `HolidayArtLayer.Text` (the anchor works on the spaced width); and `HolidayTheme.tileDividerBands` (`HolidayDividerBands`, drawn by `HolidayBandDivider`, a
+stack of full-width colour rows; the lowest priority of the tile rules, used by the park look). The Coast look draws its tab as `CoastTabShape` (the leading
+outer corner slanted, the other rounded) with a gradient line (`TraceEdgeLines`, a `HolidayTabOrnament`); Bayside and the park use the same ornament for their
+lines, and the Keys and Dusk looks use `tabEdgeLine`. A new pack is announced by `docs/releases/seasonal-themes.txt` with the first release after 1.10.1.
+
 A seasonal theme ("Pumpkin patch") re-skins the chrome for a date window: its own palette, tab shapes, a scene behind the tab strip, toolbar
 pictures, a picture under the filters, a companion in the Notes corner and window-wide effects. The user's own preset and tab style are never
 changed; the theme only overrides what the UI reads. Everything lives in `src/desktopMain/kotlin/com/indagium/ui/holiday/`, split three ways.

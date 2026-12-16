@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="30" viewBox="0 0 1600 30"><defs><linearGradient id="gtb-sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd36b" /><stop offset="1" stop-color="#ff5c9d" /></linearGradient><radialGradient id="gtb-glow"><stop offset=".25" stop-color="#ff8a5c" stop-opacity=".5" /><stop offset="1" stop-color="#ff8a5c" stop-opacity="0" /></radialGradient></defs>
+            <ellipse cx="1046" cy="24" rx="64" ry="26" fill="url(#gtb-glow)" />
+            <path d="M1028 26a18 18 0 0 1 36 0z" fill="url(#gtb-sun)" />
+            <path d="M1036 27.6h20M1041 29h10" stroke="#ffd36b" stroke-width="1" stroke-linecap="round" opacity=".8" />
+            <path d="M900 26V11h46v15z" fill="#ffb3cf" />
+            <path d="M911 11V7h24v4zM920 7V3h6v4z" fill="#ffb3cf" />
+            <path d="M900 15h46M900 20h46" stroke-width="1.4" stroke="#2ee6c9" />
+            <path d="M905 22.5h4M913 22.5h4M921 22.5h4M929 22.5h4M937 22.5h4M905 17.5h4M913 17.5h4M921 17.5h4M929 17.5h4M937 17.5h4" stroke-width="1.6" stroke="#4a1d4e" />
+            <path d="M952 26V13a6 6 0 0 1 6-6h24v19z" fill="#8ee8de" />
+            <path d="M952 13h30M952 17.5h30M952 22h30" stroke-width="1.2" stroke="#ffd9a8" />
+            <path d="M1086 26V13h48v13z" fill="#ffd9a8" />
+            <path d="M1102 13V5h16v8z" fill="#ffd9a8" />
+            <path d="M1107 5V2h6v3z" fill="#ffb3cf" />
+            <path d="M1090 17h40M1090 21.5h40" stroke-width="1.2" stroke="#ffb3cf" />
+            </svg>

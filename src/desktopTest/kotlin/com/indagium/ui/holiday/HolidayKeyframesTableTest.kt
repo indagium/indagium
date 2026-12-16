@@ -174,6 +174,62 @@ class HolidayKeyframesTableTest {
         }
     }
 
+    @Test fun theGrandTraceClassesFollowTheirKeyframes() {
+        // tg-bob: down 2 and tilted -3 degrees at the middle of 2.6 s, back to rest at the end.
+        frame("s-bob", 0f).let {
+            assertEquals(0f, it.translateY, .001f)
+            assertEquals(0f, it.rotateDeg, .001f)
+        }
+        frame("s-bob", 1.3f).let {
+            assertEquals(2f, it.translateY, .001f)
+            assertEquals(-3f, it.rotateDeg, .001f)
+        }
+        assertEquals(0f, frame("s-bob", 2.6f).translateY, .001f)
+        // tg-geese: -120 to 230 over 16 s, linear.
+        assertEquals(-120f, frame("s-geese", 0f).translateX, .001f)
+        assertEquals(55f, frame("s-geese", 8f).translateX, .001f)
+        assertEquals(-120f, frame("s-geese", 16f).translateX, .001f)
+        // tg-flapy: the wing's height 1 down to .45 and back, .45 s each way.
+        assertEquals(1f, frame("s-flapy", 0f).scaleY, .001f)
+        assertEquals(.45f, frame("s-flapy", .45f).scaleY, .001f)
+        assertEquals(1f, frame("s-flapy", .9f).scaleY, .001f)
+        assertEquals(1f, frame("s-flapy", .45f).scaleX, 0f)
+        // hol-drift: -140 to 160 over 9 s each way.
+        assertEquals(-140f, frame("s-drift", 0f).translateX, .001f)
+        assertEquals(10f, frame("s-drift", 4.5f).translateX, .001f)
+        assertEquals(160f, frame("s-drift", 9f).translateX, .001f)
+        // tg-fan: a turn of -2.5 to 2.5 degrees with the scale .98 to 1.02 (one scale for both axes), 2.8 s each way.
+        frame("s-fan", 0f).let {
+            assertEquals(-2.5f, it.rotateDeg, .001f)
+            assertEquals(.98f, it.scaleX, .001f)
+            assertEquals(.98f, it.scaleY, .001f)
+        }
+        frame("s-fan", 2.8f).let {
+            assertEquals(2.5f, it.rotateDeg, .001f)
+            assertEquals(1.02f, it.scaleX, .001f)
+        }
+        // s-tail: s-wave's -7 to 9 degrees at 1.4 s.
+        assertEquals(-7f, frame("s-tail", 0f).rotateDeg, .001f)
+        assertEquals(9f, frame("s-tail", 1.4f).rotateDeg, .001f)
+        // hol-flapx: a rotor edge-on, scaleX 1 to .3 in .12 s, linear.
+        assertEquals(1f, frame("rot", 0f).scaleX, .001f)
+        assertEquals(.65f, frame("rot", .06f).scaleX, .001f)
+        assertEquals(.3f, frame("rot", .12f).scaleX, .001f)
+        assertEquals(1f, frame("rot", .24f).scaleX, .001f)
+    }
+
+    @Test fun theLitSignsFlickerLikeTheCandleGlowAtTheirOwnRates() {
+        for (cls in listOf("s-flicker", "neonflick")) {
+            assertEquals(1f, frame(cls, 0f).opacity, .001f)
+            assertTrue((0..200).any { frame(cls, it * .02f).opacity < .8f }, "$cls dips to .78")
+            assertTrue((0..400).all { frame(cls, it * .02f).opacity >= .78f - .001f }, "$cls never goes darker")
+        }
+        // The same stops over 2.6 s and 3.4 s: the dip at 7 % of each.
+        assertEquals(.78f, frame("s-flicker", .07f * 2.6f).opacity, .001f)
+        assertEquals(.78f, frame("neonflick", .07f * 3.4f).opacity, .001f)
+        assertEquals(glowFlicker(1.1f), frame("s-flicker", 1.1f).opacity, .001f, "s-flicker is glowFlicker")
+    }
+
     @Test fun everyClassStaysFiniteAndInRange() {
         for (cls in HOLIDAY_ANIM_CLASSES) {
             for (i in 0..400) {

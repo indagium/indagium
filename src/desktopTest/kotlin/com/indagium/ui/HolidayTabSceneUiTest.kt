@@ -457,6 +457,93 @@ class HolidayTabSceneUiTest {
         assertTrue(!sameColour(pixelAt(centre(idle), idle.bottom.value - 2.5f), cyan), "and no bar")
     }
 
+    // The Grand Trace looks on a plain bar (no scene behind the tabs), so what shows in a cut corner is the tab cell's own colour.
+    private fun traceLook(pack: HolidayPack, lightness: HolidayLightness = HolidayLightness.DARK) =
+        look(pack) { it.copy(lightness = lightness, tabScene = false, animatePicture = false) }
+
+    @Test
+    fun theGrandTraceLooksRenderTheirChromeInBothPalettes() {
+        val packs = listOf(
+            HolidayPack.GRAND_TRACE, HolidayPack.GRAND_TRACE_BAYSIDE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
+        )
+        for (pack in packs) {
+            for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
+                if (::state.isInitialized) state.close()
+                setup(winterLook(pack, lightness)) { fit(it) }
+                rule.onNodeWithTag("tab-b").assertExists()
+                dump("${pack.name.lowercase()}-${lightness.name.lowercase()}")
+            }
+        }
+    }
+
+    @Test
+    fun theCoastTabIsCutOnASlantAtItsLeadingEndAndItsActiveLineRunsFromSunriseToTeal() {
+        val look = traceLook(HolidayPack.GRAND_TRACE)
+        setup(look)
+        val idle = rule.onNodeWithTag("tab-a").getUnclippedBoundsInRoot()
+        val active = rule.onNodeWithTag("tab-b").getUnclippedBoundsInRoot()
+        val bar = look.chrome.tabBg
+        // The slant runs from 7 dp in at the outer (top) edge to nothing at the bottom: the cell's own colour shows in the top-left corner,
+        // the tab at the bottom-left.
+        assertTrue(sameColour(pixelAt(active.left.value + 2f, active.top.value + 2.5f), bar), "the leading corner is cut away")
+        assertTrue(!sameColour(pixelAt(active.left.value + 2.5f, active.bottom.value - 3.5f), bar), "but the tab reaches its leading edge at the bottom")
+        val topEdge = pixelAt(active.left.value + 12f, active.top.value + .5f)
+        assertTrue(sameColour(topEdge, look.colors.ac), "and the top edge, an accent outline, starts past the slant")
+        // The line on the active tab: sunrise yellow at its start, teal at its end, none on an idle tab.
+        val y = active.bottom.value - 1.5f
+        val start = pixelAt(active.left.value + 3f, y)
+        val end = pixelAt(active.right.value - 3f, y)
+        assertTrue(start.red > .9f && start.green > .7f && start.blue < .55f, "sunrise at the start: $start")
+        assertTrue(end.red < .45f && end.green > .75f && end.blue > .6f, "teal at the end: $end")
+        val idleLine = pixelAt(idle.left.value + 3f, idle.bottom.value - 1.5f)
+        assertTrue(!(idleLine.red > .9f && idleLine.green > .7f && idleLine.blue < .55f), "no line on an idle tab: $idleLine")
+        // The line does not stick out of the slanted outline: just inside the cut, low down, it is the bar again.
+        val outside = pixelAt(active.left.value + 2f, active.top.value + 2.5f)
+        assertTrue(sameColour(outside, bar), "the line does not start up in the cut corner: $outside")
+    }
+
+    @Test
+    fun theCoastTabSlantsItsLeadingEndOnASideStripToo() {
+        val look = traceLook(HolidayPack.GRAND_TRACE)
+        setup(look) { it.updateSettings { s -> s.copy(tabStripPosition = TabStripPosition.LEFT) } }
+        val idle = rule.onNodeWithTag("tab-b").getUnclippedBoundsInRoot()
+        val bar = look.chrome.tabBg
+        // On a left strip the tab leads from its top and the outer edge is the left one: the cut corner is the top-left, 7 dp down the left edge.
+        assertTrue(sameColour(pixelAt(idle.left.value + 2f, idle.top.value + 2.5f), bar), "the leading corner is cut away")
+        assertTrue(!sameColour(pixelAt(idle.right.value - 2f, idle.top.value + 2.5f), bar), "and the tab reaches its leading edge at the content side")
+    }
+
+    @Test
+    fun theKeysAndDuskTabsGetTheirTopLinesAndTheParkAndBayTheirContentEdgeLines() {
+        // The colour of the active tab (b) or the idle one (a), 30% along it and [dy] dp from its top (or from its bottom when [dy] is negative).
+        fun at(tag: String, dy: Float): androidx.compose.ui.graphics.Color {
+            val b = rule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            return pixelAt(b.left.value + b.width.value * .3f, if (dy >= 0f) b.top.value + dy else b.bottom.value + dy)
+        }
+
+        val keys = traceLook(HolidayPack.GRAND_TRACE_KEYS)
+        setup(keys)
+        val sand = keys.theme.tabEdgeLine(true, true)!!
+        assertTrue(sameColour(at("tab-b", 2.8f), sand), "a sand line on the active tab's top")
+        assertTrue(sameColour(at("tab-b", -1.5f), keys.colors.ac), "over an accent underline")
+        assertTrue(!sameColour(at("tab-a", 2.8f), sand), "none on an idle tab")
+        tearDown()
+
+        val dusk = traceLook(HolidayPack.GRAND_TRACE_DUSK)
+        setup(dusk)
+        assertTrue(sameColour(at("tab-b", 2.8f), dusk.theme.tabEdgeLine(true, true)!!), "gold on the active tab's top")
+        tearDown()
+
+        val park = traceLook(HolidayPack.GRAND_TRACE_PARK)
+        setup(park)
+        assertTrue(sameColour(at("tab-b", -1.5f), park.colors.ac), "an accent line against the content")
+        assertTrue(sameColour(at("tab-b", -4f), androidx.compose.ui.graphics.Color(0xFF6f9a4a)), "and a moss one just inside it")
+        tearDown()
+
+        setup(traceLook(HolidayPack.GRAND_TRACE_BAYSIDE))
+        assertTrue(sameColour(at("tab-b", -1.5f), androidx.compose.ui.graphics.Color(0xFF8fe3cf)), "a mint line")
+    }
+
     private companion object {
         const val HOST_WIDTH = 1000
         const val HOST_HEIGHT = 640

@@ -1126,12 +1126,14 @@ Indagium uses the corresponding default while retaining the selected name.
 shape; choosing one of the five shapes there gives the toolbar its own. An existing setup whose toolbar
 already differed from its tiles keeps that look.
 
-Under **Appearance › Theme › Special themes**, you can choose **Ready prompt**, **Tulips**, **Coffee bear** or **Retro**
+Under **Appearance › Theme › Special themes**, you can choose **Ready prompt**, **Tulips**, **Coffee bear**, **Retro** or
+one of the five **Grand Trace Analyzer** looks (the sunset coast, **Bayside**, **Keys**, **State park** and **Violet dusk**)
 at any time. **Día de Muertos**, **Thanksgiving**, **Classic Christmas**, **Cozy Christmas** (both December 10 to 27),
 **First snow** (December 1 to January 7), **New Year's Eve** (December 28 to January 2) and **Programmers' Day**
 (September 12 to 14) also have automatic dates; when two are open, the one you selected wins, else the first in the list
-(Classic Christmas before Cozy Christmas, New Year's Eve before First snow). Retro never switches on by itself. Use **My tab style** in a pack's
-tab settings to keep your usual tabs while its other effects are active.
+(Classic Christmas before Cozy Christmas, New Year's Eve before First snow). Retro and the Grand Trace Analyzer looks never switch on by themselves. Two of those
+looks, the sunset coast and Violet dusk, can also pulse a siren glow on the window edges; it stays off until you switch it on
+under the theme's effects. Use **My tab style** in a pack's tab settings to keep your usual tabs while its other effects are active.
 
 Use the Settings search field to find a setting by name or task; results are grouped by page and show
 "Group › Page", and activating one jumps to its page and control. `⌘F` / `Ctrl+F` focuses the Settings

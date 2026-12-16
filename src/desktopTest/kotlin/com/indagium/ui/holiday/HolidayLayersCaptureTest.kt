@@ -14,7 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Proof renders of the six generated arts: with `INDAGIUM_CAPTURE_LAYERS=<dir>` every pack's picture, companion and title bar is written as a PNG
+ * Proof renders of the generated arts: with `INDAGIUM_CAPTURE_LAYERS=<dir>` every pack's picture, companion and title bar is written as a PNG
  * at 2x on a dark and on a light background (the still frame and an animated one). Without the variable the test does nothing.
  */
 class HolidayLayersCaptureTest {
@@ -53,9 +53,10 @@ class HolidayLayersCaptureTest {
         val dir = System.getenv("INDAGIUM_CAPTURE_LAYERS")?.takeIf { it.isNotBlank() }?.let(::File) ?: return
         dir.mkdirs()
         for (art in GENERATED_ARTS) {
-            ImageIO.write(sheet(art, HOLIDAY_STILL_TIME, true).toAwtImage(), "png", File(dir, "${art.folder}-still.png"))
-            ImageIO.write(sheet(art, 2.3f, false).toAwtImage(), "png", File(dir, "${art.folder}-t2.3.png"))
-            if (art.title.isNotEmpty()) ImageIO.write(title(art, 1600).toAwtImage(), "png", File(dir, "${art.folder}-title.png"))
+            val name = art.folder.replace('/', '-')
+            ImageIO.write(sheet(art, HOLIDAY_STILL_TIME, true).toAwtImage(), "png", File(dir, "$name-still.png"))
+            ImageIO.write(sheet(art, 2.3f, false).toAwtImage(), "png", File(dir, "$name-t2.3.png"))
+            if (art.title.isNotEmpty()) ImageIO.write(title(art, 1600).toAwtImage(), "png", File(dir, "$name-title.png"))
         }
         assertTrue(dir.listFiles().orEmpty().size >= GENERATED_ARTS.size * 2)
     }

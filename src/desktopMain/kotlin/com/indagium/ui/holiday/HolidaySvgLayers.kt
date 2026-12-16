@@ -188,6 +188,25 @@ internal fun holidayTypeface(families: List<String>, weight: Int, italic: Boolea
         manager.matchFamiliesStyle(holidayFontCandidates(families).toTypedArray(), style) ?: manager.legacyMakeTypeface("", style) ?: Typeface.makeEmpty()
     }
 
+private fun characters(text: String): List<String> = text.codePoints().toArray().map { String(Character.toChars(it)) }
+
+/** The width of [text] in [font] with CSS `letter-spacing` [letterSpacing]: the plain width at 0, else every character's advance plus the spacing. */
+internal fun holidayTextWidth(font: Font, text: String, letterSpacing: Float): Float =
+    if (letterSpacing == 0f) font.measureTextWidth(text) else characters(text).sumOf { (font.measureTextWidth(it) + letterSpacing).toDouble() }.toFloat()
+
+// The whole run at once, or (with letter-spacing) one character after another, each advancing by its own width and the spacing.
+private fun drawRun(canvas: Canvas, text: HolidayArtLayer.Text, x: Float, font: Font, paint: Paint) {
+    if (text.letterSpacing == 0f) {
+        canvas.drawString(text.text, x, text.y, font, paint)
+        return
+    }
+    var at = x
+    for (character in characters(text.text)) {
+        canvas.drawString(character, at, text.y, font, paint)
+        at += font.measureTextWidth(character) + text.letterSpacing
+    }
+}
+
 /** Draws a text layer at its baseline with the layer's anchor, fill or gradient, stroke and matrix; the caller has applied the animations and the alpha. */
 private fun drawText(canvas: Canvas, text: HolidayArtLayer.Text) {
     if (text.text.isEmpty()) return
@@ -196,7 +215,7 @@ private fun drawText(canvas: Canvas, text: HolidayArtLayer.Text) {
         canvas.concat(HolidayAffine.of(text.matrix).toMatrix33())
         Font(holidayTypeface(text.families, text.weight, text.italic), text.sizePx).use { font ->
             font.isSubpixel = true
-            val width = font.measureTextWidth(text.text)
+            val width = holidayTextWidth(font, text.text, text.letterSpacing)
             val x = when (text.anchor) {
                 HolidayTextAnchor.START -> text.x
                 HolidayTextAnchor.MIDDLE -> text.x - width / 2f
@@ -230,7 +249,7 @@ private fun fillText(canvas: Canvas, text: HolidayArtLayer.Text, font: Font, x: 
         } else if (fill != null) {
             paint.color = fill.toArgb()
         }
-        canvas.drawString(text.text, x, text.y, font, paint)
+        drawRun(canvas, text, x, font, paint)
     }
 }
 
@@ -242,7 +261,7 @@ private fun strokeText(canvas: Canvas, text: HolidayArtLayer.Text, font: Font, x
         paint.strokeWidth = text.strokeWidth
         paint.strokeJoin = PaintStrokeJoin.ROUND
         paint.color = stroke.toArgb()
-        canvas.drawString(text.text, x, text.y, font, paint)
+        drawRun(canvas, text, x, font, paint)
     }
 }
 

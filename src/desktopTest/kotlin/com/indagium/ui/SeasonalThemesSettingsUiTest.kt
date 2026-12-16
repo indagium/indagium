@@ -348,7 +348,10 @@ class SeasonalThemesSettingsUiTest {
         filter(HolidayCategory.FUN.label).performClick()
         rule.waitForIdle()
         assertEquals(
-            setOf(HolidayPack.BEER_TIME_YELLOW, HolidayPack.BEER_TIME_GREEN, HolidayPack.READY_PROMPT, HolidayPack.RETRO),
+            setOf(
+                HolidayPack.BEER_TIME_YELLOW, HolidayPack.BEER_TIME_GREEN, HolidayPack.READY_PROMPT, HolidayPack.RETRO, HolidayPack.GRAND_TRACE,
+                HolidayPack.GRAND_TRACE_BAYSIDE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
+            ),
             HOLIDAY_THEMES.keys.filter(shown).toSet(),
         )
 

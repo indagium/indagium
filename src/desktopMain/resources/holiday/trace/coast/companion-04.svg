@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><defs><linearGradient id="fl2-neck" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff8fb8" /><stop offset="1" stop-color="#ffb3cf" /></linearGradient><linearGradient id="fl2-lens" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a1f5c" /><stop offset=".55" stop-color="#ff5c9d" /><stop offset="1" stop-color="#ffb36b" /></linearGradient></defs>
+            <g><g><path d="M146 112C162 98 158 80 145 70C132 60 133 44 147 37" stroke="#e8558f" stroke-width="11" fill="none" stroke-linecap="round" />
+                </g></g><g><g><path d="M146 112C162 98 158 80 145 70C132 60 133 44 147 37" stroke="url(#fl2-neck)" stroke-width="8" fill="none" stroke-linecap="round" />
+                </g></g><g><g><path d="M152 102c5-8 4-16-2-22" stroke="#ffd0e0" stroke-width="2" fill="none" stroke-linecap="round" opacity=".8" />
+                </g></g><g><g><circle cx="152" cy="34" r="10.6" fill="#ffa6c6" />
+                </g></g><g><g><path d="M158 27C166 25 172.4 27 175.4 32C177.6 36 177.6 41 174.4 46.4C172.4 42 170.4 38.6 166 37.6C163 36.8 160 36.6 158 35.6Z" fill="#fff4e8" stroke="#2a1430" stroke-width=".8" stroke-linejoin="round" />
+                </g></g><g><g><path d="M174.4 46.4C177.6 41 177.6 36.4 175.8 33.4L171 37.8C172.4 40 173.6 43 174.4 46.4Z" fill="#1d1030" />
+                </g></g><g><g><path d="M158 27c2.4-.6 3.6-.4 4.6 0v8.6c-1.8-.2-3.4-.4-4.6-.9z" fill="#ff7aa8" />
+                </g></g><g><g><path d="M158 31.4c4 .6 8 1.6 12.6 4.4" stroke="#2a1430" stroke-width=".7" fill="none" opacity=".6" />
+                </g></g><g><g><path d="M157 28.6L138 27.4" stroke="#1d1030" stroke-width="2" stroke-linecap="round" />
+                </g></g><g><g><path d="M144.6 27.6h11.6c1.2 0 1.8.8 1.6 2l-.9 3.8c-.7 2.8-3.2 4-6 3.6-3.2-.4-5.6-2.8-6.6-5.6-.6-1.8-.4-3.8.3-3.8z" fill="url(#fl2-lens)" stroke="#1d1030" stroke-width="1.8" stroke-linejoin="round" />
+                </g></g><g><g><path d="M147.6 29.8l3.6 3.4" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" opacity=".85" />
+                </g></g></svg>

@@ -88,6 +88,38 @@ class HolidayLayerChromeTest {
         assertEquals(pixels.height, (3 * density).toInt())
     }
 
+    @Test fun bandRowsTileTheDividerWithoutGapsOrOverlap() {
+        for (count in 1..5) {
+            for (total in listOf(3f, 4f, 5f, 8f, 9f, 12f)) {
+                val rows = (0 until count).map { holidayDividerBandRow(it, count, total) }
+                assertEquals(0f, rows.first().first, "$count bands in $total px start at the top")
+                rows.zipWithNext { a, b -> assertEquals(a.first + a.second, b.first, "$count bands in $total px: no gap, no overlap") }
+                assertEquals(total, rows.last().let { it.first + it.second }, "and end at the bottom")
+                assertTrue(rows.all { it.second >= 0f })
+            }
+        }
+        assertEquals(listOf(0f to 2f, 2f to 2f), (0 until 2).map { holidayDividerBandRow(it, 2, 4f) }, "two bands of a 4 px divider are 2 px each")
+    }
+
+    @Test fun theBandDividerStacksItsColoursTopToBottomAcrossTheFullWidth() {
+        val bands = HolidayDividerBands(listOf(Color(0xFFB8571A), Color(0xFF3F6B35)), heightDp = 4f)
+        rule.setContent { Box(Modifier.width(50.dp).testTag("divider")) { HolidayBandDivider(bands) } }
+        val pixels = rule.onNodeWithTag("divider").captureToImage().toPixelMap()
+        val density = rule.density.density
+        assertEquals((4 * density).toInt(), pixels.height, "4 dp tall")
+        for (x in listOf(0, pixels.width / 2, pixels.width - 1)) {
+            assertEquals(bands.colors[0].toArgb(), pixels[x, 0].toArgb(), "the first colour on top at x=$x")
+            assertEquals(bands.colors[0].toArgb(), pixels[x, (2 * density).toInt() - 1].toArgb(), "to the middle")
+            assertEquals(bands.colors[1].toArgb(), pixels[x, (2 * density).toInt()].toArgb(), "the second under it at x=$x")
+            assertEquals(bands.colors[1].toArgb(), pixels[x, pixels.height - 1].toArgb(), "to the bottom")
+        }
+    }
+
+    @Test fun aThemeOffersNoBandsByDefault() {
+        assertEquals(null, FakeHolidayTheme.tileDividerBands(true))
+        assertEquals(null, PrefixTheme.tileDividerBands(false))
+    }
+
     private fun lookFor(theme: HolidayTheme, own: Boolean = false): HolidayLook {
         val owned = if (own) setOf(HolidayPack.PUMPKIN_PATCH) else emptySet()
         val settings = AppSettings().withHoliday { it.copy(mode = HolidayMode.ALWAYS, ownTabStylePacks = owned) }

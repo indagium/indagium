@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="420" viewBox="0 0 300 420"><defs><clipPath id="gt-card"><rect x="10" y="10" width="280" height="400" rx="18" /></clipPath></defs>
+            <g clip-path="url(#gt-card)"><path d="M10 322h280v88H10z" fill="#3a1f3f" />
+              </g><g clip-path="url(#gt-card)"><rect x="10" y="318" width="280" height="10" fill="#ffd6c2" />
+              </g><g clip-path="url(#gt-card)"><path d="M24 378h26M74 378h26M124 378h26M174 378h26M224 378h26M274 378h16" stroke="#ffe9a8" stroke-width="3" opacity=".75" />
+              </g><g clip-path="url(#gt-card)"><path d="M252 324c-3-42 1-92 14-134" stroke="#6a3442" stroke-width="7" fill="none" stroke-linecap="round" />
+              </g></svg>
