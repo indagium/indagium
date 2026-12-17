@@ -295,7 +295,7 @@ fun presentAnnotationLogLine(
         row?.profileProjectionPresent == true -> row.displayColumns
         entry.recordMetadata?.usesProfilePresentation == true -> entry.recordMetadata.displayColumns
         else -> null
-    }
+    }?.let { columns -> if (options.recordDetails) columns else columns.map { it.copy(value = messageHeader(it.value)) } }
     if (profileColumns != null) {
         val processName = annotationProcessName(row, options).takeIf { options.pidTid }
         val profileText = profileDisplayText(profileColumns, processName, includeProcessThread = options.pidTid)
@@ -313,9 +313,39 @@ fun presentAnnotationLogLine(
             add("${annotationProcessName(row, options) ?: entry.pid} ${entry.tid}")
         }
         add(entry.displayLevelAndComponent)
-        add(entry.msg)
+        add(if (options.recordDetails) entry.msg else messageHeader(entry.msg))
     }.joinToString("  ")
 }
+
+/**
+ * The header of a message: its first line, then how many lines follow (" (+2 lines)", as a folded log row says it). A message that
+ * is itself a JSON record has no header line of its own, so it is flattened and cut instead.
+ */
+internal fun messageHeader(text: String): String {
+    if (isJsonRecord(text)) {
+        val flat = text.trim().replace(LINE_BREAK_WITH_INDENT, " ")
+        return if (flat.length <= MAX_JSON_HEADER_CHARS) flat else flat.take(MAX_JSON_HEADER_CHARS) + " …"
+    }
+    val lines = text.trimEnd().lines()
+    return when (val following = lines.size - 1) {
+        0 -> text
+        1 -> "${lines.first()} (+1 line)"
+        else -> "${lines.first()} (+$following lines)"
+    }
+}
+
+private val LINE_BREAK_WITH_INDENT = Regex("\\s*[\\r\\n]\\s*")
+private const val MAX_JSON_HEADER_CHARS = 180
+
+/** Whether a note can leave something out of this row by showing only its header. */
+internal fun LogEntry.hasNestedDetails(): Boolean =
+    isJsonRecord(rawRecord) || msg.trimEnd().any { it == '\n' || it == '\r' } || isJsonRecord(msg)
+
+/** The JSON record a note prints under [row], or null when the row has none or the reference shows headers only. */
+internal fun AnnBlock.LogRef.recordDetailLines(row: LogEntry): List<String>? =
+    if (showsRecordDetails) recordExportLines(row.rawRecord) else null
+
+internal val AnnBlock.LogRef.showsRecordDetails: Boolean get() = presentation?.options?.recordDetails != false
 
 /** Compatibility renderer used only for transient legacy blocks before their open/restore
  * migration has resolved rows. New blocks always carry a presentation snapshot. */

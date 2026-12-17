@@ -1569,7 +1569,7 @@ private fun StringBuilder.appendLogRefBlock(
     }
     // A row that carries a JSON record is followed by the record, pretty-printed (capped; the rest is counted).
     rows.forEach { row ->
-        recordExportLines(row.rawRecord)?.let { appendJsonCodeBlock(settings.annotationLogBlockStyle, it) }
+        block.recordDetailLines(row)?.let { appendJsonCodeBlock(settings.annotationLogBlockStyle, it) }
     }
     appendLine()
     return if (settings.numberAnnotationBlocks) blockNumber + 1 else blockNumber

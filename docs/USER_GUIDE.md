@@ -682,6 +682,9 @@ all of them.
   notes**, **Copy value** and **Copy path**. Click, Shift-click, Cmd/Ctrl-click or drag across field lines to
   select several, then **Add selected fields to notes**: the note keeps those fields as a small tree under
   the row, and going back to the rows marks them again.
+- To note only the headers of messages that hold JSON or run over several lines, turn off **Details** next to
+  **Show** in the note editor, when you add the lines or later with **Edit**. The note, its preview and its exports
+  then leave out the nested part. Turn it on again to bring it back.
 - Closing a member tab keeps the note; reopening the file brings the tab back into it. Shared notes are
   saved with the session and auto-exported like any note, each to its own file.
 

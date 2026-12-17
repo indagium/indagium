@@ -64,6 +64,7 @@ import com.indagium.utils.logFormatProfileBundleJson
 import com.indagium.utils.logFormatProfileJson
 import com.indagium.utils.newId
 import com.indagium.utils.requiresSplitPrompt
+import com.indagium.utils.showsRecordDetails
 import com.indagium.utils.viewDefiningKey
 import com.indagium.utils.visibleEntries
 import kotlinx.serialization.json.Json
@@ -2764,7 +2765,7 @@ internal class IndagiumToolOperations(
         ) + block.recordFields.let { fields ->
             // Only a reference made from chosen fields of a JSON record has them; other blocks report exactly what they did.
             if (fields == null) emptyMap() else mapOf("recordFields" to fields.map { mapOf("path" to it.path, "json" to it.json) })
-        }
+        } + if (block.showsRecordDetails) emptyMap() else mapOf("recordDetails" to false)
         is AnnBlock.Image -> mapOf(
             "id" to block.id,
             "type" to "image",

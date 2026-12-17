@@ -505,6 +505,11 @@ sealed class AnnBlock {
         val processName: Boolean = false,
         /** Explicit checkbox choice to show all captured candidates, beyond names visible at capture. */
         val allProcessNameCandidates: Boolean = false,
+        /**
+         * Whether a row shows what it nests: the JSON record under it and every line of its message. False keeps only each
+         * message's header, in the note and in every export; the captured rows still hold the rest.
+         */
+        val recordDetails: Boolean = true,
     )
 
     data class LogRefRowPresentation(

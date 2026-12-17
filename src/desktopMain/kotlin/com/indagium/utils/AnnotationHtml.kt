@@ -158,7 +158,7 @@ private fun StringBuilder.appendLogRefHtml(
         appendLine(escapeHtml(maskText(presentAnnotationLogLine(block, row, tab, settings, context, allowProcessName = localSource))))
     }
     append("</code></pre>")
-    rows.forEach { row -> recordExportLines(row.rawRecord)?.let { appendJsonHtml(it, maskText) } }
+    rows.forEach { row -> block.recordDetailLines(row)?.let { appendJsonHtml(it, maskText) } }
     return num
 }
 

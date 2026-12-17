@@ -101,9 +101,10 @@ import com.indagium.utils.LogLinePresentationContext
 import com.indagium.utils.displayRecordPath
 import com.indagium.utils.logRefSourceLabel
 import com.indagium.utils.presentAnnotationLogLine
-import com.indagium.utils.recordExportLines
+import com.indagium.utils.recordDetailLines
 import com.indagium.utils.recordFieldTreeSource
 import com.indagium.utils.recordFieldsExportLines
+import com.indagium.utils.showsRecordDetails
 import com.indagium.utils.visibleEntries
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
@@ -993,6 +994,7 @@ internal fun AnnotationPanel(
                             rows = (block as? AnnBlock.LogRef)?.resolveRows(tab).orEmpty(),
                             fileLabel = (block as? AnnBlock.LogRef)?.sourceFilename ?: tab.filename,
                             initialPresentation = (block as? AnnBlock.LogRef)?.presentation,
+                            citesChosenFields = (block as? AnnBlock.LogRef)?.recordFields != null,
                             locked = notesLocked,
                             rewriteState = rewriteState,
                             sessionKey = "${tab.id}:${block.id}",
@@ -2392,7 +2394,7 @@ private fun RenderedMarkdownPreview(tab: LogTab, settings: AppSettings, mono: Fo
                                     )
                                 }
                             }
-                            rows.forEach { row -> recordExportLines(row.rawRecord)?.let { PreviewJsonBox(it, mono, tc) } }
+                            rows.forEach { row -> block.recordDetailLines(row)?.let { PreviewJsonBox(it, mono, tc) } }
                         }
                     }
                 }
@@ -3471,10 +3473,12 @@ internal fun logRefRecordTag(blockId: String, rowId: Int): String = "logref-reco
 
 /**
  * A whole-record reference's row, followed by the record's field tree when the row carries a JSON object or array: the same tree as
- * under a log row, top-level fields open and what they hold folded. A row of any other kind draws nothing here.
+ * under a log row, top-level fields open and what they hold folded. A row of any other kind, or of a headers-only reference, draws
+ * nothing here.
  */
 @Composable
 private fun LogRefRecordTree(block: AnnBlock.LogRef, row: LogEntry, mono: FontFamily) {
+    if (!block.showsRecordDetails) return
     val source = remember(row.rawRecord) { row.rawRecord?.takeIf(::isStructuredJsonRecord) } ?: return
     StructuredRecordBody(
         entryId = row.id,

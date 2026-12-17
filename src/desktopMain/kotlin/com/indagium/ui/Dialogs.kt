@@ -67,6 +67,7 @@ import androidx.compose.ui.zIndex
 import com.indagium.ai.CustomAiCommand
 import com.indagium.model.*
 import com.indagium.utils.MemoryShortfall
+import com.indagium.utils.hasNestedDetails
 import com.indagium.utils.presentAnnotationLogLine
 import java.io.File
 import java.util.UUID
@@ -372,6 +373,7 @@ internal fun AddAnnDialog(
     sessionKey: Any? = null,
     rewriteState: AppState? = null,
     initialPresentation: AnnBlock.LogRefPresentation? = null,
+    citesChosenFields: Boolean = false,
     onConfirm: (String, AnnBlock.LogRefPresentationOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -386,6 +388,7 @@ internal fun AddAnnDialog(
         rewriteState = rewriteState,
         locked = locked,
         initialPresentation = initialPresentation,
+        citesChosenFields = citesChosenFields,
         onPresentationConfirm = onConfirm,
         onConfirm = { text -> onConfirm(text, initialPresentation?.options ?: AnnBlock.LogRefPresentationOptions()) },
         onDismiss = onDismiss,
@@ -421,6 +424,8 @@ internal fun AnnotationMarkdownEditorDialog(
     locked: Boolean = false,
     rewriteState: AppState? = null,
     initialPresentation: AnnBlock.LogRefPresentation? = null,
+    /** The note cites chosen fields of a record, which are its details: the Details choice does not apply. */
+    citesChosenFields: Boolean = false,
     onDelete: (() -> Unit)? = null,
     onPresentationConfirm: ((String, AnnBlock.LogRefPresentationOptions) -> Unit)? = null,
     onConfirm: (String) -> Unit,
@@ -712,6 +717,7 @@ internal fun AnnotationMarkdownEditorDialog(
                         rows = rows,
                         summary = summary,
                         presentation = effectivePresentation,
+                        citesChosenFields = citesChosenFields,
                         expanded = evidenceExpanded,
                         onToggle = { evidenceExpanded = !evidenceExpanded },
                         mono = mono,
@@ -960,6 +966,7 @@ private fun NoteEvidencePanel(
     rows: List<LogEntry>,
     summary: EvidenceSummary,
     presentation: AnnBlock.LogRefPresentation?,
+    citesChosenFields: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     mono: FontFamily,
@@ -1015,6 +1022,7 @@ private fun NoteEvidencePanel(
                         LogLineDisplayChips(
                             rows = rows,
                             presentation = presentation,
+                            citesChosenFields = citesChosenFields,
                             editBlockedReason = editBlockedReason,
                             onChange = onOptionsChange,
                         )
@@ -1085,13 +1093,14 @@ private fun NoteEvidenceRow(row: LogEntry, mono: FontFamily, presentation: AnnBl
     }
 }
 
-/** "Show [Δt] [Row #] [PID/TID] [Process]" toggle chips that live in the evidence header, right
+/** "Show [Δt] [Row #] [PID/TID] [Process] [Details]" toggle chips that live in the evidence header, right
  *  next to the excerpt they change. Enable rules are the frozen-capture rules: a chip is only
  *  available when the captured data exists, and Process additionally needs PID/TID on. */
 @Composable
 private fun LogLineDisplayChips(
     rows: List<LogEntry>,
     presentation: AnnBlock.LogRefPresentation,
+    citesChosenFields: Boolean,
     editBlockedReason: String?,
     onChange: (AnnBlock.LogRefPresentationOptions) -> Unit,
 ) {
@@ -1103,6 +1112,7 @@ private fun LogLineDisplayChips(
     val canUseNames = canUsePidTid && presentation.rows.any {
         !it.displayedProcessName.isNullOrBlank() || !it.processNameCandidate.isNullOrBlank()
     }
+    val hasDetails = remember(rows, citesChosenFields) { !citesChosenFields && rows.any { it.hasNestedDetails() } }
     // Swallow taps in the gaps between chips (and on disabled chips, which consume nothing
     // themselves) so they never fall through to the header's expand/collapse click.
     Row(
@@ -1156,6 +1166,17 @@ private fun LogLineDisplayChips(
                 processName = next,
                 allProcessNameCandidates = if (next && !options.processName) true else options.allProcessNameCandidates,
             ))
+        }
+        // Only where there is something to leave out: most logs have one-line messages and no nested record.
+        if (hasDetails) {
+            MetadataChip(
+                label = "Details",
+                selected = options.recordDetails,
+                enabled = canEdit,
+                tooltip = editBlockedReason
+                    ?: if (options.recordDetails) "Turn off to keep only the message headers" else "Show the full messages and their JSON",
+                testTag = "annotation-metadata-details",
+            ) { onChange(options.copy(recordDetails = !options.recordDetails)) }
         }
     }
 }

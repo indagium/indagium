@@ -1223,7 +1223,8 @@ internal val MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
             "include Markdown caption, format, byte size, and video metadata but never image bytes. " +
             "A log block that cites rows of another tab (always the case in a shared note) also reports " +
             "sourceTabId, sourceFilename and sourceSectionId (the log section the rows were captured " +
-            "from), and recordFields (path and json) when it cites chosen fields of a JSON record. " +
+            "from), recordFields (path and json) when it cites chosen fields of a JSON record, and recordDetails=false " +
+            "when the note shows only the message headers. " +
             "`tabId` may be a shared note's hostId (from list_shared_notes). " +
             "Markdown supports headings, bold/italic/strikethrough, lists, quotes, links, and " +
             "inline/fenced code.",

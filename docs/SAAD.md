@@ -3272,7 +3272,9 @@ shared note removes its host.
 for a reference made from chosen fields of a JSON record, `recordFields` (each a path and its JSON, at most 64 KiB in all,
 `utils/RecordFields.kt`) plus `sourceRecordFingerprint`. Go to rows (`goToLogRefRows`, suspend) switches to the source tab and
 section and finds rows that moved by content, matching timestamp, message and tag and, where present, the record fingerprint;
-it returns `NeedsReopen` (the UI offers Reopen), `RowsNotFound` or `NoSource`.
+it returns `NeedsReopen` (the UI offers Reopen), `RowsNotFound` or `NoSource`. With the presentation option `recordDetails` off
+(the note editor's **Details** chip, shown when a row nests something) the note and every export print message headers only:
+`messageHeader` for the line, no JSON record under it. The captured rows stay whole, so the choice can be turned back on.
 
 **Persistence.** Hosts are saved as one `sharedNotes` key line before the `tabs` marker, each a full tab token whose field 22
 (`TAB_TOKEN_SHARED_NOTE_INDEX`) is the `SharedNoteInfo` token (`ui/SharedNoteCodec.kt`). The `LogRef` token appends, last and

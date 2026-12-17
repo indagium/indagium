@@ -1435,6 +1435,7 @@ fun App(
                         sessionKey = "${req.targetTabId}:new-note",
                         rewriteState = state,
                         initialPresentation = req.capture?.presentation,
+                        citesChosenFields = req.recordFields != null,
                         onConfirm = { caption, options ->
                             state.confirmAddAnn(req, caption, options)
                         },
