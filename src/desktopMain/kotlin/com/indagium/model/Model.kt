@@ -1730,8 +1730,11 @@ data class AppSettings(
     val suppressSupportPrompt: Boolean = false,
     val captureSettings: com.indagium.capture.CaptureSettings = com.indagium.capture.CaptureSettings(),
     val captureLogSource: com.indagium.capture.CaptureLogSource = com.indagium.capture.CaptureLogSource.LOGCAT,
+    // The DLT connection in use: the last one saved, picked from dltTargets or started.
     val dltCaptureHost: String = "localhost",
     val dltCapturePort: Int = com.indagium.capture.DEFAULT_DLT_TCP_PORT,
+    // Every saved DLT connection, in the order they were added. JSON form ONLY.
+    val dltTargets: List<com.indagium.capture.DltTarget> = emptyList(),
     val selectedScriptCaptureId: String? = null,
     val scriptCaptureConfigurations: List<com.indagium.capture.ScriptCaptureConfiguration> = emptyList(),
     val dltResetScript: com.indagium.capture.CaptureScript = com.indagium.capture.CaptureScript(),

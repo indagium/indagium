@@ -67,7 +67,8 @@ private fun scriptTarget(label: String, target: Map<String, Any?>, catalog: Stre
 }
 
 /**
- * `list_test_targets`: the DLT endpoint and the saved script capture, video and control configurations ([catalog]), as ids and names. The
+ * `list_test_targets`: the DLT connection in use (`dlt`), every saved DLT target (`dltTargets`) and the saved
+ * script capture, video and control configurations ([catalog]), as ids and names. The
  * connected Android [devices] come from the caller (adb is asked off the request thread there).
  */
 internal fun listTestTargetsMap(catalog: StreamTargetCatalog, devices: List<Map<String, Any?>>): Map<String, Any?> = mapOf(
@@ -75,6 +76,7 @@ internal fun listTestTargetsMap(catalog: StreamTargetCatalog, devices: List<Map<
     "dlt" to catalog.dltEndpoint?.let { endpoint ->
         mapOf("host" to endpoint.substringBeforeLast(':'), "port" to endpoint.substringAfterLast(':').toInt())
     },
+    "dltTargets" to catalog.dltTargets.map { mapOf("name" to it.name, "host" to it.host, "port" to it.port) },
     "scripts" to catalog.scripts.map { mapOf("configurationId" to it.id, "name" to it.name, "logProfile" to it.logProfileName) },
     "videos" to catalog.videos.map { mapOf("id" to it.id, "name" to it.name, "liveScreen" to it.liveScreen) },
     "controls" to catalog.controls.map { mapOf("id" to it.id, "name" to it.name) },

@@ -942,14 +942,17 @@ internal fun settingsFromJson(raw: String): AppSettings? = runCatching {
     val o = Json.parseToJsonElement(raw).jsonObject
     val editorCommandValue = o.stringOrNull("editorCommand").orEmpty()
     val home = o.homeLayoutSettingsFromJson()
+    val dltHost = o.stringOrNull("dltCaptureHost")?.takeIf(String::isNotBlank) ?: "localhost"
+    val dltPort = o.intOrDefault("dltCapturePort", com.indagium.capture.DEFAULT_DLT_TCP_PORT)
+        .takeIf { com.indagium.capture.isValidTcpPort(it) } ?: com.indagium.capture.DEFAULT_DLT_TCP_PORT
     AppSettings(
         captureSettings = o["capture"]?.let { com.indagium.capture.captureSettingsFromJson(it.toString()) }
             ?: com.indagium.capture.CaptureSettings(),
         captureLogSource = com.indagium.capture.CaptureLogSource.entries.firstOrNull { it.name == o.stringOrNull("captureLogSource") }
             ?: com.indagium.capture.CaptureLogSource.LOGCAT,
-        dltCaptureHost = o.stringOrNull("dltCaptureHost")?.takeIf(String::isNotBlank) ?: "localhost",
-        dltCapturePort = o.intOrDefault("dltCapturePort", com.indagium.capture.DEFAULT_DLT_TCP_PORT)
-            .takeIf { com.indagium.capture.isValidTcpPort(it) } ?: com.indagium.capture.DEFAULT_DLT_TCP_PORT,
+        dltCaptureHost = dltHost,
+        dltCapturePort = dltPort,
+        dltTargets = o.dltTargetsFromJson(dltHost, dltPort),
         selectedScriptCaptureId = o.stringOrNull("selectedScriptCaptureId"),
         scriptCaptureConfigurations = o["scriptCaptureConfigurations"].scriptCaptureConfigurationsFromJson(),
         dltResetScript = o["dltResetScript"].captureScriptFromJson(),

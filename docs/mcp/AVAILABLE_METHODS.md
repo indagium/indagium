@@ -590,7 +590,8 @@ per-call approval; a DLT lane reconnects for up to 120 s after it. Issues from s
 clip. The run file keeps the target's id and name only.
 
 - `list_test_targets` (no arguments, read-only) — what a lane can drive: `devices` (`serial`, `model`, `state`; with
-  `devicesError` when adb could not be asked), `dlt` (the saved endpoint `{ host, port }`, or null), `scripts`
+  `devicesError` when adb could not be asked), `dlt` (the connection in use `{ host, port }`, or null), `dltTargets` (every
+  saved DLT target: `name`, `host`, `port`), `scripts`
   (`configurationId`, `name`, `logProfile`), `videos` (`id`, `name`, `liveScreen`) and `controls` (`id`, `name`).
   `liveScreen` is true for MKV and false for MP4. Script paths, interpreters and parameter values are omitted.
 - `run_test_suite` (`suiteId`, `lanes`; optional `caseIds`, `repeat` 1/3/5, `caseToolCallLimit`

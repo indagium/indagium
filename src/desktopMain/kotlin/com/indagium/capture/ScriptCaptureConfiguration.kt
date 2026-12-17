@@ -34,6 +34,15 @@ data class ScriptControlConfiguration(
     val timeoutSeconds: Int = DEFAULT_SCRIPT_CONTROL_TIMEOUT_SECONDS,
 )
 
+/** A saved DLT daemon to connect to. [name] is optional; [label] is what lists show. */
+data class DltTarget(val id: String, val name: String = "", val host: String, val port: Int) {
+    val endpoint: String get() = "$host:$port"
+    val label: String get() = if (name.isBlank()) endpoint else "$name ($endpoint)"
+
+    /** Whether this is the daemon at [host]:[port]; host names are case-insensitive. */
+    fun isAt(host: String, port: Int?): Boolean = this.port == port && this.host.equals(host.trim(), ignoreCase = true)
+}
+
 internal data class CaptureScriptCommand(val argv: List<String>, val workingDirectory: File)
 
 internal data class CaptureResetAction(val target: String, val script: CaptureScript, val parameters: List<CaptureScriptParameter>)

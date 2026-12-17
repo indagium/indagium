@@ -816,7 +816,8 @@ container, the video exporter, the Compact transcoder and the export status fiel
 
 - *DLT TCP* (`capture/DltTcpCapture.kt`): connects to a DLT v1 daemon, decodes frames live, and writes them to
   `capture-dlt-<id>.dlt` with a storage header per frame. The header's seconds and microseconds are the host receive
-  time, which is the time base of every cut. Output kind `DECODED`.
+  time, which is the time base of every cut. Output kind `DECODED`. `AppSettings.dltTargets` holds the saved daemons
+  (`DltTarget`: id, optional name, host, port); `dltCaptureHost`/`dltCapturePort` stay the connection in use.
 - *Script log capture* (`capture/ScriptLogCapture.kt`, configured as `ScriptCaptureConfiguration`): runs a user script,
   copies its stdout to `capture-script-<id>.<ext>` (the extension comes from the log profile) and drains stderr for
   diagnostics. A dedicated reader timestamps stdout blocks and hands them to the recording thread through a bounded queue.
@@ -6542,10 +6543,10 @@ fails it. The next attempt or step starts on the new connection. If the marker i
 evidence: its log checks and reads report that instead of judging from an older offset (`StreamLaneLossSignalTest`). A script capture has no transport to retry: a log script that exits during the window
 ends the lane.
 
-**Run surfaces.** `StreamTargetCatalog` (`testing/run/StreamTargetCatalog.kt`) is the one list of the saved DLT endpoint, script
+**Run surfaces.** `StreamTargetCatalog` (`testing/run/StreamTargetCatalog.kt`) is the one list of the saved DLT targets, script
 captures and video and control scripts. The run dialog's picker, `validateRun` and the MCP tools all use it. `run_test_suite` takes a
 lane `target` (`{kind, host, port | configurationId, videoConfigurationId?, controlConfigurationId?}`) instead of `deviceSerial`, exactly
-one of the two (`debug/TestRunTargets.kt`). The read-only `list_test_targets` returns the devices, the endpoint and the
+one of the two (`debug/TestRunTargets.kt`). The read-only `list_test_targets` returns the devices, the DLT connection in use, the saved DLT targets and the
 configurations by id and name, with a `liveScreen` flag for each video (true for MKV, false for MP4). The dialog and
 `validateRun` share `streamCapabilityWarnings` for missing controls, missing live screens and complete-file logs.
 On a re-run, a target or script that is gone is not replaced by a default: the lane stays

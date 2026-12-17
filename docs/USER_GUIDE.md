@@ -1641,8 +1641,9 @@ or save as a file (**Copy**, **Save as…**), with a Troubleshooting page. This 
 **Choose the source.** In the launcher, open the **Capture source** list. It holds **Logcat**, **DLT** and one entry for every script
 configuration you added.
 
-- **DLT.** Enter the daemon's **Host** and **TCP port**, then **Start capture**. **Save connection** remembers them. Indagium connects to a
-  DLT v1 daemon, shows the frames live and saves them as a `.dlt` file. The time of each frame is the moment Indagium received it.
+- **DLT.** Enter the daemon's **Host** and **TCP port**, then **Start capture**. With several devices, **Save connection** adds each host and
+  port to the **Saved target** list, where you pick the one to connect to. **Edit…** names, changes or deletes the target you picked.
+  Saved targets are also offered as test-run lanes. Indagium connects to a DLT v1 daemon, shows the frames live and saves them as a `.dlt` file. The time of each frame is the moment Indagium received it.
 - **A script.** Choose **Add configuration…**. Give it a **Configuration name**, pick the **Capture script** (a `.sh`, `.py` or `.ps1`
   file, or any executable; for another runtime enter its executable in **Interpreter (optional)**), pick a **Log profile**, and
   add **Script parameters** if the script takes any. Each parameter with a value is passed as `--name=value`; an empty optional one is

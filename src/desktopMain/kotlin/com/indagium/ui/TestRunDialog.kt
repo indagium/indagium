@@ -250,10 +250,10 @@ internal data class TargetChoice(val label: String, val serial: String?, val str
         if (stream != null) draft.stream?.key() == stream.key() else serial != null && draft.deviceSerial == serial
 }
 
-/** The target picker's entries: the ready Android devices as before, then the saved DLT endpoint, then each script capture by name. */
+/** The target picker's entries: the ready Android devices as before, then the saved DLT targets, then each script capture by name. */
 internal fun targetChoices(devices: List<DeviceChoice>, streamTargets: StreamTargetCatalog): List<TargetChoice> =
     devices.map { TargetChoice(deviceChoiceLabel(it), it.serial, null) } +
-        streamTargets.targets().map { TargetChoice(it.label(), null, it) }
+        streamTargets.targets().map { TargetChoice(streamTargets.targetLabel(it), null, it) }
 
 /** A lane row with [choice] picked: a device clears any stream target, a stream target any device. */
 internal fun LaneDraft.withTarget(choice: TargetChoice): LaneDraft = copy(deviceSerial = choice.serial, stream = choice.stream)
@@ -410,7 +410,7 @@ private fun LaneRow(
             filled = true,
         )
         TestsDropdown(
-            selectedLabel = draft.stream?.label() ?: targets.firstOrNull { it.isSelectedBy(draft) }?.label
+            selectedLabel = draft.stream?.let(streamTargets::targetLabel) ?: targets.firstOrNull { it.isSelectedBy(draft) }?.label
                 ?: if (streamTargets.targets().isEmpty()) "Choose a device" else "Choose a device or target",
             options = targets,
             optionLabel = { it.label },

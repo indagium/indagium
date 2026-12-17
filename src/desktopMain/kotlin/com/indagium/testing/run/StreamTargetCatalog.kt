@@ -3,6 +3,7 @@ package com.indagium.testing.run
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.DltTarget
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
@@ -14,6 +15,8 @@ import com.indagium.testing.device.streamLaneLogKind
 import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.RunConfig
 import com.indagium.testing.model.StreamTargetKind
+import com.indagium.testing.model.key
+import com.indagium.testing.model.label
 import java.security.MessageDigest
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -39,7 +42,7 @@ internal data class NamedConfiguration(val id: String, val name: String, val vid
 }
 
 internal class StreamTargetCatalog(
-    /** The saved DLT endpoint as `host:port`, or null when none is set. */
+    /** The DLT connection in use as `host:port`, or null when none is set. */
     val dltEndpoint: String?,
     val scripts: List<ScriptTargetEntry>,
     val videos: List<NamedConfiguration>,
@@ -52,6 +55,8 @@ internal class StreamTargetCatalog(
      * later refuses a script changed since. Never shown anywhere.
      */
     val scriptFingerprints: Map<String, String> = emptyMap(),
+    /** Every saved DLT target. [dltEndpoint], the connection in use, may be one of them. */
+    val dltTargets: List<DltTarget> = emptyList(),
 ) {
     fun script(id: String?): ScriptTargetEntry? = scripts.firstOrNull { it.id == id }
 
@@ -74,8 +79,16 @@ internal class StreamTargetCatalog(
     /** The DLT target the saved endpoint names, with the launcher's current scripts, or null without a saved endpoint. */
     fun savedDltTarget(): LaneTarget.Stream? = dltEndpoint?.let { dltTarget(it) }
 
-    /** Every target the catalog offers, DLT first, each with the launcher's current video and control choices. */
-    fun targets(): List<LaneTarget.Stream> = listOfNotNull(savedDltTarget()) + scripts.mapNotNull { scriptTarget(it.id) }
+    /** Every target the catalog offers: the DLT connection in use, the other saved ones, then the scripts, each with the launcher's scripts. */
+    fun targets(): List<LaneTarget.Stream> =
+        (listOfNotNull(savedDltTarget()) + dltTargets.map { dltTarget(it.endpoint) }).distinctBy { it.key() } +
+            scripts.mapNotNull { scriptTarget(it.id) }
+
+    /** [LaneTarget.label], with the name the user gave a saved DLT target. */
+    fun targetLabel(target: LaneTarget.Stream): String {
+        val saved = dltTargets.firstOrNull { it.name.isNotBlank() && dltTarget(it.endpoint).key() == target.key() }
+        return if (saved == null) target.label() else "DLT · ${saved.label}"
+    }
 
     /** Whether [target] still exists: a script capture needs its configuration; a DLT endpoint is whatever was frozen. */
     fun contains(target: LaneTarget.Stream): Boolean = when (target.kind) {
@@ -107,6 +120,7 @@ internal fun streamTargetCatalog(settings: AppSettings, logProfile: (String) -> 
         defaultVideoId = settings.selectedScriptVideoId,
         defaultControlId = settings.selectedScriptControlId,
         scriptFingerprints = streamScriptFingerprints(settings),
+        dltTargets = settings.dltTargets,
     )
 }
 

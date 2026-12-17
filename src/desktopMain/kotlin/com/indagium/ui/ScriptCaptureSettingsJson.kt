@@ -4,9 +4,11 @@ import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.DEFAULT_SCRIPT_CONTROL_TIMEOUT_SECONDS
+import com.indagium.capture.DltTarget
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
+import com.indagium.capture.isValidTcpPort
 import com.indagium.model.AppSettings
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -22,12 +24,13 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-/** The capture keys of AppSettings.settingsJson(): recording settings, the source choice, the DLT endpoint and the scripts. */
+/** The capture keys of AppSettings.settingsJson(): recording settings, the source choice, the DLT connections and the scripts. */
 internal fun JsonObjectBuilder.putCaptureSettings(settings: AppSettings) {
     put("capture", Json.parseToJsonElement(com.indagium.capture.captureSettingsToJson(settings.captureSettings)))
     put("captureLogSource", settings.captureLogSource.name)
     put("dltCaptureHost", settings.dltCaptureHost)
     put("dltCapturePort", settings.dltCapturePort)
+    put("dltTargets", settings.dltTargets.toDltTargetsJson())
     settings.selectedScriptCaptureId?.let { put("selectedScriptCaptureId", it) }
     put("scriptCaptureConfigurations", settings.scriptCaptureConfigurations.toCaptureJson())
     put("dltResetScript", settings.dltResetScript.toCaptureJson())
@@ -36,6 +39,30 @@ internal fun JsonObjectBuilder.putCaptureSettings(settings: AppSettings) {
     settings.selectedScriptControlId?.let { put("selectedScriptControlId", it) }
     put("scriptControlConfigurations", settings.scriptControlConfigurations.toControlCaptureJson())
 }
+
+private fun List<DltTarget>.toDltTargetsJson(): JsonArray = buildJsonArray {
+    for (target in this@toDltTargetsJson) add(buildJsonObject {
+        put("id", target.id)
+        put("name", target.name)
+        put("host", target.host)
+        put("port", target.port)
+    })
+}
+
+/** The saved DLT targets. Settings from before the list existed keep their one saved connection as its first entry, unless it is the default. */
+internal fun JsonObject.dltTargetsFromJson(savedHost: String, savedPort: Int): List<DltTarget> {
+    val saved = this["dltTargets"] as? JsonArray
+        ?: return if (savedHost == DEFAULT_DLT_HOST) emptyList() else listOf(DltTarget("saved", host = savedHost, port = savedPort))
+    return saved.mapNotNull { value ->
+        val obj = value as? JsonObject ?: return@mapNotNull null
+        val id = obj.text("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        val host = obj.text("host").trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+        val port = (obj["port"] as? JsonPrimitive)?.intOrNull?.takeIf(::isValidTcpPort) ?: return@mapNotNull null
+        DltTarget(id, obj.text("name"), host, port)
+    }.distinctBy(DltTarget::id)
+}
+
+private const val DEFAULT_DLT_HOST = "localhost"
 
 internal fun CaptureScript.toCaptureJson(): JsonObject = buildJsonObject {
     put("path", path)

@@ -121,7 +121,8 @@ internal val TEST_RUN_MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     ),
     IndagiumToolDescriptor(
         "list_test_targets",
-        "What a test lane can drive: the connected Android devices (serial, model, state), the saved DLT endpoint (host, port), the saved " +
+        "What a test lane can drive: the connected Android devices (serial, model, state), the DLT connection in use (dlt: host, port), every " +
+            "saved DLT target (dltTargets: name, host, port), the saved " +
             "script capture configurations (configurationId, name, logProfile), videos (id, name, liveScreen) and controls (id, name). " +
             "Only MKV provides a live screen. MP4 records only. Script paths, commands and parameter values are omitted. Use in run_test_suite lanes: " +
             "deviceSerial for a device, or target { kind: dlt | script, ... } for a DLT or script capture.",

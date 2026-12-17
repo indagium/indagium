@@ -42,6 +42,7 @@ import com.indagium.capture.CaptureTimelineIndex.CapturePositionKind
 import com.indagium.capture.CaptureTimingResolver
 import com.indagium.capture.CaptureTools
 import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.DltTarget
 import com.indagium.capture.DltTcpCapture
 import com.indagium.capture.ImportedCaptureSnapshot
 import com.indagium.capture.NativeMediaSupport
@@ -6526,6 +6527,23 @@ class AppState(
             updateSettings { it.copy(dltCaptureHost = cleanHost, dltCapturePort = port) }
         }
     }
+
+    /** Adds [target] to the saved DLT targets, or replaces the one with its id, and makes it the connection in use. */
+    internal fun saveDltTarget(target: DltTarget) {
+        val clean = target.copy(name = target.name.trim(), host = target.host.trim())
+        if (clean.host.isEmpty() || !isValidTcpPort(clean.port)) return
+        updateSettings { current ->
+            val targets = current.dltTargets
+            current.copy(
+                dltCaptureHost = clean.host,
+                dltCapturePort = clean.port,
+                dltTargets = if (targets.any { it.id == clean.id }) targets.map { if (it.id == clean.id) clean else it } else targets + clean,
+            )
+        }
+    }
+
+    /** Removes a saved target; the connection in use keeps its host and port. */
+    internal fun deleteDltTarget(id: String) = updateSettings { it.copy(dltTargets = it.dltTargets.filterNot { target -> target.id == id }) }
 
     internal fun dltResetAction(host: String, port: Int, script: CaptureScript = settings.dltResetScript): CaptureResetAction? {
         if (script.path.isBlank() || host.isBlank() || !isValidTcpPort(port)) return null
