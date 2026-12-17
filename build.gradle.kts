@@ -840,6 +840,16 @@ compose.desktop {
             "-XX:MinHeapFreeRatio=10",
         )
 
+        // Packaged builds start as the Free edition (edition/Edition.kt). For a local or private
+        // build, -Pindagium.packagedEdition=unlimited (or premium, friends_family) bakes that
+        // edition into the launcher. Release builds never pass it, so they stay Free.
+        providers.gradleProperty("indagium.packagedEdition").orNull?.let { edition ->
+            require(edition.lowercase() in setOf("free", "premium", "friends_family", "unlimited")) {
+                "indagium.packagedEdition must be free, premium, friends_family or unlimited (was $edition)"
+            }
+            jvmArgs("-Dindagium.edition=${edition.lowercase()}")
+        }
+
         // Company TLS-inspection roots are often installed only in the Windows certificate store,
         // not in the bundled JRE's static cacerts file. Let the Windows installer trust the same
         // roots as the rest of the OS, including when UpdateChecker follows GitHub's asset redirect.
