@@ -330,23 +330,40 @@ private const val AUDIO_READ_AHEAD_TARGET_US = 250_000L
 // boundAudioCarryover silently dropped the OLDEST buffered PCM, which is exactly what made
 // everything after that gap play audibly ahead of the video it was recorded against.
 //
-// 500ms sits with margin on both sides: comfortably above AUDIO_READ_AHEAD_TARGET_US (250ms) so the
-// two thresholds can't thrash against each other (refill resumes once buffered audio drops back
-// under the target, long before it would need to stop again), and comfortably below
-// AUDIO_CARRYOVER_MAX_SECONDS (1s) so pendingAudioTail's cap stays a pure safety net that normal
-// playback never actually reaches — the tail only ever needs to hold the difference between this
-// ceiling and whatever the line itself is already holding (its own ~300ms target, via
-// AUDIO_BUFFER_TARGET_SECONDS/computeAudioLineBufferSizeBytes).
+// 500ms is comfortably above AUDIO_READ_AHEAD_TARGET_US (250ms), so the two thresholds can't thrash
+// against each other (refill resumes once buffered audio drops back under the target, long before it
+// would need to stop again). It governs only while the video queue still holds
+// VIDEO_RUNNING_DRY_US of pictures; below that AUDIO_READ_AHEAD_STARVED_STOP_US does.
 private const val AUDIO_READ_AHEAD_STOP_US = 500_000L
 
+// A phone recorder or a fragmented MP4 commonly writes a whole second of audio, then the same second
+// of video. Reaching those pictures means first reading all of that audio, so stopping at
+// AUDIO_READ_AHEAD_STOP_US left the video queue empty for ~650ms of every second: the picture froze,
+// then jumped. Once the queue is down to VIDEO_RUNNING_DRY_US, refill may therefore buffer audio up to
+// this higher ceiling. 1.5s covers FFmpeg's own limit (its MOV demuxer follows file order only while
+// the streams are within 1s of each other) and stays below AUDIO_CARRYOVER_MAX_SECONDS, so
+// pendingAudioTail's cap remains a safety net normal playback never reaches: no PCM is dropped, even
+// in a scrcpy capture's long video-only gap.
+private const val AUDIO_READ_AHEAD_STARVED_STOP_US = 1_500_000L
+
+// How little queued video counts as running dry. Enough pictures to cover decoding the audio chunk in
+// front of the next ones, and well under MAX_QUEUED_VIDEO_DURATION_US, so a healthy queue never
+// triggers the higher audio ceiling.
+private const val VIDEO_RUNNING_DRY_US = 200_000L
+
 /**
- * Whether a decoded audio packet is too far ahead of the live playback clock to enter the audio
- * line yet. Ordinary read-ahead still buffers up to the line's half-second safety horizon; a
- * larger timestamp discontinuity is held as one grabber-owned frame until video/clock playback
- * reaches it. This is pure so the sparse-audio guard can be tested without a platform mixer.
+ * Whether a decoded audio frame belongs so far past the audio already buffered that playing it now
+ * would be audibly early. [audioBufferedAheadUs] is the media time the line and its carry-over still
+ * hold, so [playbackClockUs] plus that is where the next contiguous frame belongs; only a real
+ * timestamp gap beyond it counts. Audio that merely leads its video in the file is contiguous and is
+ * never held back (holding it would stop refill before it reaches that video). A frame past a larger
+ * gap is kept as one grabber-owned frame until the clock gets closer. Pure, so the sparse-audio guard
+ * can be tested without a platform mixer.
  */
-internal fun audioFrameTooFarAhead(frameTimestampUs: Long, playbackClockUs: Long): Boolean =
-    frameTimestampUs > playbackClockUs && frameTimestampUs - playbackClockUs > AUDIO_READ_AHEAD_STOP_US
+internal fun audioFrameTooFarAhead(frameTimestampUs: Long, playbackClockUs: Long, audioBufferedAheadUs: Long): Boolean {
+    val leadUs = frameTimestampUs - playbackClockUs
+    return leadUs > 0L && leadUs - audioBufferedAheadUs > AUDIO_READ_AHEAD_STOP_US
+}
 
 // FFmpeg's atempo filter only accepts a tempo in [0.5, 2.0] per instance; anything outside is
 // reached by chaining stages (the stage tempi multiply). Rates below the lower bound are rounded to
@@ -404,13 +421,13 @@ private const val BYTE_MASK = 0xFF
 //
 // 300ms of line buffer is comfortably bigger than the write gaps waitUntilPresentationTime's pacing
 // sleeps create between audio writes (~33ms at 30fps, ~41ms at 24fps, MAX_WAIT_SLEEP_MS=20 between
-// checks) — see openAudioLine. 1s of carry-over is a last-resort safety valve for a device that has
+// checks) — see openAudioLine. 2s of carry-over is a last-resort safety valve for a device that has
 // stopped draining entirely (disconnected, or paused for a long stretch) — see writeAudio — sized
-// generously relative to the line buffer since normal playback is never expected to approach it.
+// above AUDIO_READ_AHEAD_STARVED_STOP_US, the most normal playback ever buffers.
 private const val AUDIO_BUFFER_TARGET_SECONDS = 0.3
 private const val AUDIO_BUFFER_MIN_BYTES = 8_192
 private const val AUDIO_BUFFER_MAX_BYTES = 1_048_576
-private const val AUDIO_CARRYOVER_MAX_SECONDS = 1.0
+private const val AUDIO_CARRYOVER_MAX_SECONDS = 2.0
 
 // SourceDataLine.open(format, bufferSize) documents bufferSize as a HINT — the platform mixer is
 // free to round it to a device-native chunk/period size, which is ordinarily off by a few bytes and
@@ -641,14 +658,13 @@ internal fun audioBufferedAheadUs(bufferedBytes: Long, sampleRate: Int, frameByt
  *
  * Below [AUDIO_READ_AHEAD_TARGET_US], audio need overrides the video queue's own state entirely (the
  * paragraph above) — refill keeps going even past the soft bound. At or above
- * [AUDIO_READ_AHEAD_STOP_US] (never the sentinel), the reverse override applies: refill stops
- * regardless of the video queue's own state, even an EMPTY one — seeing enough real audio already
- * buffered is reason enough on its own; the next video frame is simply later in the file and gets
- * grabbed as that audio drains (see [AUDIO_READ_AHEAD_STOP_US]'s own comment for why this exists —
- * a scrcpy capture's video-only stretch used to make refill grab audio all the way to the next video
- * frame, overflowing pendingAudioTail's carry-over and silently dropping old PCM). Between the two
- * thresholds, neither override applies and the plain video-only soft bound below governs, exactly as
- * it always has.
+ * [AUDIO_READ_AHEAD_STOP_US] (never the sentinel), the reverse override applies: refill stops, and the
+ * next video frame is grabbed as that audio drains. With less than [VIDEO_RUNNING_DRY_US] of video
+ * queued the ceiling is [AUDIO_READ_AHEAD_STARVED_STOP_US] instead, because the pictures the queue needs
+ * may sit behind up to a second of audio in the file. It still stops there even with an EMPTY queue: a
+ * scrcpy capture's video-only stretch used to make refill grab audio all the way to the next video
+ * frame, overflowing pendingAudioTail's carry-over and silently dropping old PCM. Between the target
+ * and the ceiling, neither override applies and the plain video-only soft bound below governs.
  *
  * See MAX_QUEUED_VIDEO_FRAMES/MAX_QUEUED_VIDEO_DURATION_US above for why the soft bound itself needs
  * both a count and a duration term. An empty queue with audio not yet at [AUDIO_READ_AHEAD_STOP_US]
@@ -662,7 +678,8 @@ internal fun audioBufferedAheadUs(bufferedBytes: Long, sampleRate: Int, frameByt
 internal fun shouldReadAhead(queuedFrameCount: Int, queuedDurationAheadUs: Long, audioBufferedAheadUs: Long): Boolean {
     if (queuedFrameCount >= HARD_MAX_QUEUED_VIDEO_FRAMES) return false
     if (audioBufferedAheadUs < AUDIO_READ_AHEAD_TARGET_US) return true
-    if (audioBufferedAheadUs != Long.MAX_VALUE && audioBufferedAheadUs >= AUDIO_READ_AHEAD_STOP_US) return false
+    val audioStopUs = if (queuedDurationAheadUs < VIDEO_RUNNING_DRY_US) AUDIO_READ_AHEAD_STARVED_STOP_US else AUDIO_READ_AHEAD_STOP_US
+    if (audioBufferedAheadUs != Long.MAX_VALUE && audioBufferedAheadUs >= audioStopUs) return false
     return queuedFrameCount < MAX_QUEUED_VIDEO_FRAMES && queuedDurationAheadUs < MAX_QUEUED_VIDEO_DURATION_US
 }
 
@@ -1315,7 +1332,7 @@ private class FfmpegVideoPlayerController(
     // audio while it catches back up. The decoder thread is the only reader/writer.
     private var minimumPlaybackTimestampUs = 0L
 
-    // True from the moment a seek is applied until the decoder has actually reached the requested
+    // True from the moment a seek (or the rewind after the opening picture) is applied until the decoder has actually reached the requested
     // position (refillReadAheadQueue grabbed its first frame >= minimumPlaybackTimestampUs, or the
     // grabber ran out / failed). While true the playback clock is frozen at timeline.positionUs
     // (see currentClockUs): grabber.setTimestamp() lands on an earlier keyframe and the catch-up
@@ -1326,7 +1343,7 @@ private class FfmpegVideoPlayerController(
     // only reader/writer.
     private var clockAnchorPending = false
 
-    // Set when applyPendingSeek leaves the grabber repositioned, consumed by the first refill grab.
+    // Set when applyPendingSeek or rewindToOpeningAudio leaves the grabber repositioned, consumed by the first refill grab.
     // setTimestamp() ends with frameGrabbed = true, so that first grab() just hands back the frame
     // left in the grabber's buffer — the seek preview's picture at/after the target — while the
     // demuxer may still sit back at the previous keyframe: setTimestamp() skips its forward catch-up
@@ -1574,10 +1591,24 @@ private class FfmpegVideoPlayerController(
     /** Plays a held-back future audio frame once the clock is close enough; false while it must keep waiting. */
     private fun releaseDeferredAudioFrame(): Boolean {
         val frame = deferredAudioFrame ?: return true
-        if (audioLine != null && audioFrameTooFarAhead(frame.timestamp, currentClockUs())) return false
+        if (audioLine != null && audioFrameTooFarAhead(frame.timestamp, currentClockUs(), currentAudioBufferedAheadUs())) return false
         deferredAudioFrame = null
-        if (frame.timestamp >= minimumPlaybackTimestampUs) presentAudioFrame(frame)
+        if (frame.timestamp < minimumPlaybackTimestampUs) return true
+        writeSilenceUntil(frame.timestamp)
+        presentAudioFrame(frame)
         return true
+    }
+
+    /** Fills what is left of the gap in front of a held-back frame at [timestampUs]. It is released up to
+     *  [AUDIO_READ_AHEAD_STOP_US] before its time, and everything after it would play that much early. */
+    private fun writeSilenceUntil(timestampUs: Long) {
+        val line = audioLine ?: return
+        if (audioTempoFailed) return
+        val gapUs = timestampUs - currentClockUs() - currentAudioBufferedAheadUs()
+        if (gapUs <= 0L) return
+        val gapFrames = (gapUs / rate.toDouble() * grabber.sampleRate / MICROS_PER_SECOND).toInt()
+        pendingAudioTail = boundAudioCarryover(pendingAudioTail + ByteArray(gapFrames * audioFrameBytes), audioCarryoverCapBytes)
+        flushPendingAudio(line)
     }
 
     /** Queues a video frame or writes an audio frame; false when refill must stop for now. */
@@ -1597,11 +1628,14 @@ private class FfmpegVideoPlayerController(
         // outlive this grab() the way a queued video Frame would. Data/subtitle frames have
         // nothing to do here.
         if (frame.samples.isNullOrEmpty() || frame.timestamp < minimumPlaybackTimestampUs) return true
-        if (audioLine != null && audioFrameTooFarAhead(frame.timestamp, currentClockUs())) {
+        if (audioLine != null && audioFrameTooFarAhead(frame.timestamp, currentClockUs(), currentAudioBufferedAheadUs())) {
             // Keep the grabber-owned buffer in place until its PTS is close enough to the
             // playback clock. Returning lets the queued video (or the clock-only gap path)
             // make progress without starting this future audio early.
             deferredAudioFrame = frame
+            // Nothing else is grabbed while this frame waits for the clock, so a clock still waiting for
+            // the decoder would wait forever: after a seek to before the first sound and picture of a file.
+            if (clockAnchorPending) anchorPlaybackClock()
             return false
         }
         presentAudioFrame(frame)
@@ -1639,7 +1673,7 @@ private class FfmpegVideoPlayerController(
             } else {
                 // Not exhausted — refillReadAheadQueue simply chose not to grab this pass, which
                 // now includes shouldReadAhead's audio-priority STOP (real audio already buffered
-                // past AUDIO_READ_AHEAD_STOP_US — see its KDoc): the next video frame is later in
+                // past AUDIO_READ_AHEAD_STARVED_STOP_US — see its KDoc): the next video frame is later in
                 // the file and gets grabbed once that audio has drained enough to need more. There is
                 // nothing to wait ON here (no queued frame's timestamp), so keep the slider moving
                 // with the real wall clock and poll again shortly instead of spinning this decodeStep
@@ -2025,6 +2059,8 @@ private class FfmpegVideoPlayerController(
         if (minimumTimestampUs != null) {
             if (closed || !isCurrentEpoch(epoch)) return
             if (!restoreGrabberToSeekTarget(minimumTimestampUs)) return
+        } else if (hasAudioStream) {
+            rewindToOpeningAudio(timestampUs)
         }
         if (image == null || closed || !isCurrentEpoch(epoch)) return
         if (preview.retainRequestedPosition) {
@@ -2032,6 +2068,21 @@ private class FfmpegVideoPlayerController(
         } else {
             publishFrame(image, timestampUs, epoch)
         }
+    }
+
+    /**
+     * Goes back to the start of the video after the opening picture at [openingTimestampUs]. Finding that picture skipped every
+     * audio packet stored before it, up to a whole second in a file whose audio leads its video. Playing on from there lost that
+     * sound, and held the picture still until the clock reached the first audio left. The state left behind is a seek's: the
+     * clock waits for the decoder, and nothing before the opening picture is played.
+     */
+    private fun rewindToOpeningAudio(openingTimestampUs: Long) {
+        val rewound = runCatching { grabber.seekToVideoStart() }
+            .onFailure { AppLogger.warn("video", "could not rewind to the opening audio", it) }
+        if (rewound.isFailure) return
+        minimumPlaybackTimestampUs = openingTimestampUs
+        clockAnchorPending = true
+        firstGrabAfterReposition = true
     }
 
     private fun restoreGrabberToSeekTarget(targetUs: Long): Boolean =

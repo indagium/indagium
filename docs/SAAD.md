@@ -3418,7 +3418,14 @@ Claude Code and Codex see just the lane's tools.
 `video/VideoPlayerController.kt` decodes with JavaCV's `FFmpegFrameGrabber` on a dedicated thread and
 plays audio through `javax.sound.sampled.SourceDataLine`. Frames are downscaled to a 1280 px long
 edge during decode, and a frame-drop policy discards frames more than 100 ms late, up to 15
-consecutive drops.
+consecutive drops. One thread reads both streams in file order, so a file that stores up to a second of
+audio before the matching video (common for phone recorders and fragmented MP4) needs that audio
+buffered to reach the pictures: refill stops at 500 ms of buffered audio while video is queued, but at
+1.5 s when under 200 ms of video is left (`shouldReadAhead`). An audio frame is held back only for a real
+timestamp gap after the audio already buffered (`audioFrameTooFarAhead`). What is left of that gap when the frame is released
+is written as silence, so later audio is not early. Finding the opening picture skips the audio stored before it, so the
+grabber then goes back (`rewindToOpeningAudio`). A seek to before a late-starting video's first picture lands on that picture
+(`seekOvershotVideoStart`), since `setTimestamp` alone ran on to the end of the file.
 
 The dependency choice is documented in `build.gradle.kts:27-33`: FFmpeg natives ship inside the jar
 (no user install) and decode phone recordings including HEVC/`.mov`/WebM. The player uses the

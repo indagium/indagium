@@ -1,6 +1,7 @@
 package com.indagium
 
 import com.indagium.video.audioBufferedAheadUs
+import com.indagium.video.audioFrameTooFarAhead
 import com.indagium.video.audioLineBufferClampWarning
 import com.indagium.video.queuedVideoDurationAheadUs
 import com.indagium.video.shouldDropLateFrame
@@ -10,6 +11,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+/** One AAC frame of 1024 samples at 44.1 kHz. */
+private const val AUDIO_PACKET_US = 23_220L
+private const val VIDEO_FRAME_US = 33_333L
+private const val CLOCK_STEP_US = 1_000L
+private const val MICROS_PER_SECOND = 1_000_000L
 
 /**
  * Exercises the pure decision points behind decode-ahead in video/VideoPlayerController.kt —
@@ -156,23 +163,75 @@ class VideoReadAheadQueueTest {
     // regardless of how much real audio it had already written — eventually overflowing
     // pendingAudioTail's carry-over cap and silently dropping old PCM, which is what made later
     // audio play ahead of its video. An EMPTY queue must now stop once real audio is buffered at or
-    // past the ceiling, not just read ahead unconditionally.
+    // past the starved ceiling (1.5s), not just read ahead unconditionally.
     @Test
     fun emptyQueueStopsReadingAheadOnceRealAudioIsBufferedAtOrPastTheStopCeiling() {
-        assertFalse(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = 500_000L))
-        assertFalse(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = 900_000L))
+        assertFalse(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = 1_500_000L))
+        assertFalse(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = 1_900_000L))
     }
 
     @Test
     fun emptyQueueStillReadsAheadWhileRealAudioIsJustBelowTheStopCeiling() {
-        assertTrue(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = 499_999L))
+        assertTrue(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = 1_499_999L))
     }
 
-    // The override applies regardless of the video queue's own state, not only when it's empty —
-    // audio already comfortably ahead is reason enough on its own to stop.
+    // While enough video is queued there is nothing to hurry for: the lower 500ms ceiling governs.
     @Test
-    fun theStopCeilingAlsoOverridesAPartiallyFilledQueueNotJustAnEmptyOne() {
-        assertFalse(shouldReadAhead(queuedFrameCount = 3, queuedDurationAheadUs = 50_000L, audioBufferedAheadUs = 600_000L))
+    fun aHealthyVideoQueueStopsAtTheLowerAudioCeiling() {
+        assertFalse(shouldReadAhead(queuedFrameCount = 6, queuedDurationAheadUs = 200_000L, audioBufferedAheadUs = 500_000L))
+        assertTrue(shouldReadAhead(queuedFrameCount = 6, queuedDurationAheadUs = 200_000L, audioBufferedAheadUs = 499_999L))
+    }
+
+    // A queue running dry may read through more audio to reach the pictures behind it in the file.
+    @Test
+    fun aVideoQueueRunningDryReadsPastTheLowerAudioCeiling() {
+        assertTrue(shouldReadAhead(queuedFrameCount = 3, queuedDurationAheadUs = 50_000L, audioBufferedAheadUs = 600_000L))
+        assertFalse(shouldReadAhead(queuedFrameCount = 3, queuedDurationAheadUs = 50_000L, audioBufferedAheadUs = 1_500_000L))
+    }
+
+    /**
+     * Plays [packets] (file order, true = video) through the real refill and deferral rules on a simulated clock and returns the
+     * longest time the picture was late. Reading a packet costs nothing here, so any lateness comes from the rules alone.
+     */
+    private fun worstVideoLatenessUs(packets: List<Pair<Boolean, Long>>): Long {
+        var next = 0
+        var audioEndUs = 0L
+        val queue = ArrayDeque<Long>()
+        var worst = 0L
+        var clock = 0L
+        val lastVideoUs = packets.last { it.first }.second
+        while (clock <= lastVideoUs) {
+            while (next < packets.size) {
+                val aheadUs = queuedVideoDurationAheadUs(clock, queue.lastOrNull() ?: 0L)
+                val audioUs = (audioEndUs - clock).coerceAtLeast(0L)
+                if (!shouldReadAhead(queue.size, aheadUs, audioUs)) break
+                val (isVideo, timestampUs) = packets[next]
+                if (!isVideo && audioFrameTooFarAhead(timestampUs, clock, audioUs)) break
+                if (isVideo) queue.addLast(timestampUs) else audioEndUs = timestampUs + AUDIO_PACKET_US
+                next++
+            }
+            while (queue.isNotEmpty() && queue.first() <= clock) worst = maxOf(worst, clock - queue.removeFirst())
+            clock += CLOCK_STEP_US
+        }
+        return worst
+    }
+
+    /** [seconds] of 30 fps video and AAC audio written in chunks of [chunkUs], each chunk's audio before its video. */
+    private fun audioFirstChunks(chunkUs: Long, seconds: Int): List<Pair<Boolean, Long>> {
+        val endUs = seconds * MICROS_PER_SECOND
+        val audio = generateSequence(0L) { it + AUDIO_PACKET_US }.takeWhile { it < endUs }.map { false to it }
+        val video = generateSequence(0L) { it + VIDEO_FRAME_US }.takeWhile { it < endUs }.map { true to it }
+        return (audio + video).sortedWith(compareBy({ it.second / chunkUs }, { it.first })).toList()
+    }
+
+    // The reported stutter: a phone clip with a second of audio in front of each second of video froze
+    // for ~650ms every second, because refill stopped before it had read through that audio.
+    @Test
+    fun videoStaysOnTimeWhenEachSecondOfAudioIsStoredBeforeItsVideo() {
+        for (chunkUs in listOf(250_000L, 500_000L, 1_000_000L)) {
+            val late = worstVideoLatenessUs(audioFirstChunks(chunkUs, seconds = 10))
+            assertTrue(late <= 2_000L, "chunks of $chunkUs us made the picture ${late / 1000} ms late")
+        }
     }
 
     // Long.MAX_VALUE means "no audio to wait on" (no stream, or muted by rate != 1x) — the new stop

@@ -32,7 +32,26 @@ internal fun clampSeekTargetToVideoStartUs(targetUs: Long, containerStartUs: Lon
  * other target are exactly as fast and as frame-accurate as before.
  */
 internal fun FFmpegFrameGrabber.seekToTimestampUs(targetUs: Long) {
-    setTimestamp(clampSeekTargetToVideoStartUs(targetUs, containerStartUs(), videoStreamStartUs()))
+    val containerStartUs = containerStartUs()
+    val videoStartUs = videoStreamStartUs()
+    setTimestamp(clampSeekTargetToVideoStartUs(targetUs, containerStartUs, videoStartUs))
+    if (seekOvershotVideoStart(targetUs, containerStartUs, videoStartUs, landedUs = timestamp)) seekToVideoStart()
+}
+
+/**
+ * Whether a seek that asked for a moment before the video's first picture ran past that picture. In a file whose video starts
+ * later than its audio, the demuxer cannot go back further than the first keyframe, so `setTimestamp` waits for a timestamp that
+ * never comes and stops 1000 grabs later, often at the end of the file: no picture was shown after a rewind to the start.
+ */
+internal fun seekOvershotVideoStart(targetUs: Long, containerStartUs: Long?, videoStartUs: Long?, landedUs: Long): Boolean {
+    if (videoStartUs == null) return false
+    return targetUs + (containerStartUs ?: 0L) < videoStartUs && landedUs > videoStartUs
+}
+
+/** Positions the grabber on the video's first picture, with the audio stored around it still to come. */
+internal fun FFmpegFrameGrabber.seekToVideoStart() {
+    val startUs = (videoStreamStartUs() ?: 0L) - (containerStartUs() ?: 0L)
+    setTimestamp(startUs.coerceAtLeast(0L))
 }
 
 private fun FFmpegFrameGrabber.containerStartUs(): Long? =

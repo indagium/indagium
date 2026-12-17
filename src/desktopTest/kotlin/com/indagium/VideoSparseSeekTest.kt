@@ -87,9 +87,15 @@ class VideoSparseSeekTest {
 
     @Test
     fun futureAudioIsDeferredOnlyBeyondTheExistingReadAheadHorizon() {
-        assertTrue(audioFrameTooFarAhead(frameTimestampUs = 2_000_001L, playbackClockUs = 1_500_000L))
-        assertFalse(audioFrameTooFarAhead(frameTimestampUs = 2_000_000L, playbackClockUs = 1_500_000L))
-        assertFalse(audioFrameTooFarAhead(frameTimestampUs = 1_400_000L, playbackClockUs = 1_500_000L))
+        assertTrue(audioFrameTooFarAhead(frameTimestampUs = 2_000_001L, playbackClockUs = 1_500_000L, audioBufferedAheadUs = 0L))
+        assertFalse(audioFrameTooFarAhead(frameTimestampUs = 2_000_000L, playbackClockUs = 1_500_000L, audioBufferedAheadUs = 0L))
+        assertFalse(audioFrameTooFarAhead(frameTimestampUs = 1_400_000L, playbackClockUs = 1_500_000L, audioBufferedAheadUs = 0L))
+    }
+
+    @Test
+    fun audioThatContinuesWhatIsBufferedIsNeverDeferredButAGapAfterItIs() {
+        assertFalse(audioFrameTooFarAhead(frameTimestampUs = 2_400_000L, playbackClockUs = 1_500_000L, audioBufferedAheadUs = 900_000L))
+        assertTrue(audioFrameTooFarAhead(frameTimestampUs = 2_900_001L, playbackClockUs = 1_500_000L, audioBufferedAheadUs = 900_000L))
     }
 
     // The recording below has one keyframe at 0 s, so after any seek JavaCV's setTimestamp (which

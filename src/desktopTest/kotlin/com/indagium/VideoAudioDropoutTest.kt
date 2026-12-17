@@ -94,10 +94,10 @@ class VideoAudioDropoutTest {
     // ── computeAudioCarryoverCapBytes / boundAudioCarryover ────────────
 
     @Test
-    fun carryoverCapTargetsRoughlyOneSecondOfAudio() {
+    fun carryoverCapTargetsRoughlyTwoSecondsOfAudio() {
         // 44.1kHz stereo 16-bit: bytesPerSecond = 176400.
         val cap = computeAudioCarryoverCapBytes(sampleRate = 44_100, channels = 2)
-        assertTrue(cap in 170_000..180_000, "expected roughly 1s of cap, got $cap bytes")
+        assertTrue(cap in 345_000..360_000, "expected roughly 2s of cap, got $cap bytes")
     }
 
     @Test
