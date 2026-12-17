@@ -374,6 +374,7 @@ internal fun AddAnnDialog(
     rewriteState: AppState? = null,
     initialPresentation: AnnBlock.LogRefPresentation? = null,
     citesChosenFields: Boolean = false,
+    offersSourceLine: Boolean = false,
     onConfirm: (String, AnnBlock.LogRefPresentationOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -389,6 +390,7 @@ internal fun AddAnnDialog(
         locked = locked,
         initialPresentation = initialPresentation,
         citesChosenFields = citesChosenFields,
+        offersSourceLine = offersSourceLine,
         onPresentationConfirm = onConfirm,
         onConfirm = { text -> onConfirm(text, initialPresentation?.options ?: AnnBlock.LogRefPresentationOptions()) },
         onDismiss = onDismiss,
@@ -426,6 +428,8 @@ internal fun AnnotationMarkdownEditorDialog(
     initialPresentation: AnnBlock.LogRefPresentation? = null,
     /** The note cites chosen fields of a record, which are its details: the Details choice does not apply. */
     citesChosenFields: Boolean = false,
+    /** The note names its source file and notes share one source line per run: offer to always print it on this note. */
+    offersSourceLine: Boolean = false,
     onDelete: (() -> Unit)? = null,
     onPresentationConfirm: ((String, AnnBlock.LogRefPresentationOptions) -> Unit)? = null,
     onConfirm: (String) -> Unit,
@@ -718,6 +722,7 @@ internal fun AnnotationMarkdownEditorDialog(
                         summary = summary,
                         presentation = effectivePresentation,
                         citesChosenFields = citesChosenFields,
+                        offersSourceLine = offersSourceLine,
                         expanded = evidenceExpanded,
                         onToggle = { evidenceExpanded = !evidenceExpanded },
                         mono = mono,
@@ -967,6 +972,7 @@ private fun NoteEvidencePanel(
     summary: EvidenceSummary,
     presentation: AnnBlock.LogRefPresentation?,
     citesChosenFields: Boolean,
+    offersSourceLine: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     mono: FontFamily,
@@ -1023,6 +1029,7 @@ private fun NoteEvidencePanel(
                             rows = rows,
                             presentation = presentation,
                             citesChosenFields = citesChosenFields,
+                            offersSourceLine = offersSourceLine,
                             editBlockedReason = editBlockedReason,
                             onChange = onOptionsChange,
                         )
@@ -1093,7 +1100,7 @@ private fun NoteEvidenceRow(row: LogEntry, mono: FontFamily, presentation: AnnBl
     }
 }
 
-/** "Show [Δt] [Row #] [PID/TID] [Process] [Details]" toggle chips that live in the evidence header, right
+/** "Show [Δt] [Row #] [PID/TID] [Process] [Details] [Source]" toggle chips that live in the evidence header, right
  *  next to the excerpt they change. Enable rules are the frozen-capture rules: a chip is only
  *  available when the captured data exists, and Process additionally needs PID/TID on. */
 @Composable
@@ -1101,6 +1108,7 @@ private fun LogLineDisplayChips(
     rows: List<LogEntry>,
     presentation: AnnBlock.LogRefPresentation,
     citesChosenFields: Boolean,
+    offersSourceLine: Boolean,
     editBlockedReason: String?,
     onChange: (AnnBlock.LogRefPresentationOptions) -> Unit,
 ) {
@@ -1177,6 +1185,20 @@ private fun LogLineDisplayChips(
                     ?: if (options.recordDetails) "Turn off to keep only the message headers" else "Show the full messages and their JSON",
                 testTag = "annotation-metadata-details",
             ) { onChange(options.copy(recordDetails = !options.recordDetails)) }
+        }
+        if (offersSourceLine) {
+            MetadataChip(
+                label = "Source",
+                selected = options.sourceLine,
+                enabled = canEdit,
+                tooltip = editBlockedReason
+                    ?: if (options.sourceLine) {
+                        "Print the file only when it differs from the note above"
+                    } else {
+                        "Always print the file on this note"
+                    },
+                testTag = "annotation-metadata-source",
+            ) { onChange(options.copy(sourceLine = !options.sourceLine)) }
         }
     }
 }

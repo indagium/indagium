@@ -26,6 +26,7 @@ internal object AnnotationLogRefPresentationCodec {
             ).b64()
         },
         presentation.options.recordDetails.toString(),
+        presentation.options.sourceLine.toString(),
     )
 
     fun decode(token: String): AnnBlock.LogRefPresentation? = runCatching {
@@ -39,6 +40,7 @@ internal object AnnotationLogRefPresentationCodec {
             allProcessNameCandidates = fields[4].toBoolean(),
             // Missing in notes saved before the choice existed, which always showed the details.
             recordDetails = fields.getOrNull(7)?.toBooleanStrictOrNull() ?: true,
+            sourceLine = fields.getOrNull(8)?.toBooleanStrictOrNull() ?: false,
         )
         val rows = fields[6].takeIf { it.isNotBlank() }?.split(";").orEmpty().mapNotNull { encodedRow ->
             val rowFields = runCatching { encodedRow.unb64().tokenFields() }.getOrNull() ?: return@mapNotNull null

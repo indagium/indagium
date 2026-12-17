@@ -3275,6 +3275,10 @@ section and finds rows that moved by content, matching timestamp, message and ta
 it returns `NeedsReopen` (the UI offers Reopen), `RowsNotFound` or `NoSource`. With the presentation option `recordDetails` off
 (the note editor's **Details** chip, shown when a row nests something) the note and every export print message headers only:
 `messageHeader` for the line, no JSON record under it. The captured rows stay whole, so the choice can be turned back on.
+Which references print their "From <file>" line is decided once per render by `logRefSourceLines`
+(`utils/LogRefSourceLabel.kt`), shared by the preview, `buildMd` and the HTML export: with `AppSettings.groupNoteSourceLines`
+(default on) a run of references from the same source prints it once, above the first, and the option `sourceLine` (the
+editor's **Source** chip) prints it on that reference too; off, every reference prints it after its caption, as before.
 
 **Persistence.** Hosts are saved as one `sharedNotes` key line before the `tabs` marker, each a full tab token whose field 22
 (`TAB_TOKEN_SHARED_NOTE_INDEX`) is the `SharedNoteInfo` token (`ui/SharedNoteCodec.kt`). The `LogRef` token appends, last and

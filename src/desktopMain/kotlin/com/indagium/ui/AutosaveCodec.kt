@@ -626,10 +626,7 @@ internal fun AppSettings.settingsJson(): String = buildJsonObject {
     )
     put("autoExportNotes", autoExportNotes)
     put("autoSaveFilters", autoSaveFilters)
-    put("annotationLogBlockStyle", annotationLogBlockStyle.name)
-    put("numberAnnotationBlocks", numberAnnotationBlocks)
-    put("renderAnnotationMarkdownInline", renderAnnotationMarkdownInline)
-    put("annotationPrefixLabel", annotationPrefixLabel)
+    putNoteWritingSettings(this@settingsJson)
     put("navScrollMargin", navScrollMargin)
     put("logRowWrapLimitChars", logRowWrapLimitChars)
     put("autoLogRowWrap", autoLogRowWrap)
@@ -989,6 +986,7 @@ internal fun settingsFromJson(raw: String): AppSettings? = runCatching {
         numberAnnotationBlocks = o.boolOrDefault("numberAnnotationBlocks", false),
         renderAnnotationMarkdownInline = o.boolOrDefault("renderAnnotationMarkdownInline", true),
         annotationPrefixLabel = o.stringOrNull("annotationPrefixLabel")?.takeIf { it.isNotBlank() } ?: "From",
+        groupNoteSourceLines = o.boolOrDefault("groupNoteSourceLines", true),
         navScrollMargin = o.intOrDefault("navScrollMargin", 5).coerceIn(0, 30),
         logRowWrapLimitChars = o.intOrDefault("logRowWrapLimitChars", DEFAULT_LOG_ROW_WRAP_LIMIT_CHARS)
             .coerceIn(MIN_LOG_ROW_WRAP_LIMIT_CHARS, MAX_LOG_ROW_WRAP_LIMIT_CHARS),

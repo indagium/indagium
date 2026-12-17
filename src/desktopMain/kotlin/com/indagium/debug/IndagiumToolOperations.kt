@@ -2765,7 +2765,8 @@ internal class IndagiumToolOperations(
         ) + block.recordFields.let { fields ->
             // Only a reference made from chosen fields of a JSON record has them; other blocks report exactly what they did.
             if (fields == null) emptyMap() else mapOf("recordFields" to fields.map { mapOf("path" to it.path, "json" to it.json) })
-        } + if (block.showsRecordDetails) emptyMap() else mapOf("recordDetails" to false)
+        } + (if (block.showsRecordDetails) emptyMap() else mapOf("recordDetails" to false)) +
+            if (block.presentation?.options?.sourceLine == true) mapOf("sourceLine" to true) else emptyMap()
         is AnnBlock.Image -> mapOf(
             "id" to block.id,
             "type" to "image",

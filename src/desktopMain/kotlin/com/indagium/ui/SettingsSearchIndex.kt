@@ -498,6 +498,11 @@ private fun exportAnnotations() = listOf(
         listOf("note", "label", "name", "from"),
     ),
     entry(
+        SettingsPage.CopyExport, "Group source lines",
+        COPY_GROUP_SOURCE_LINES_HINT,
+        listOf("note", "from", "file", "repeat", "shared", "source"),
+    ),
+    entry(
         SettingsPage.CopyExport, "Mask word on copy",
         COPY_MASK_HINT,
         listOf("redact", "privacy", "censor", "hide", "sensitive", "copy"),

@@ -100,6 +100,7 @@ import com.indagium.model.resolveRows
 import com.indagium.utils.LogLinePresentationContext
 import com.indagium.utils.displayRecordPath
 import com.indagium.utils.logRefSourceLabel
+import com.indagium.utils.logRefSourceLines
 import com.indagium.utils.presentAnnotationLogLine
 import com.indagium.utils.recordDetailLines
 import com.indagium.utils.recordFieldTreeSource
@@ -995,6 +996,7 @@ internal fun AnnotationPanel(
                             fileLabel = (block as? AnnBlock.LogRef)?.sourceFilename ?: tab.filename,
                             initialPresentation = (block as? AnnBlock.LogRef)?.presentation,
                             citesChosenFields = (block as? AnnBlock.LogRef)?.recordFields != null,
+                            offersSourceLine = settings.groupNoteSourceLines && (block as? AnnBlock.LogRef)?.sourceFilename != null,
                             locked = notesLocked,
                             rewriteState = rewriteState,
                             sessionKey = "${tab.id}:${block.id}",
@@ -2244,9 +2246,10 @@ private fun MdPreviewDialog(
 }
 
 @Composable
-private fun RenderedMarkdownPreview(tab: LogTab, settings: AppSettings, mono: FontFamily, tc: ThemeColors) {
+internal fun RenderedMarkdownPreview(tab: LogTab, settings: AppSettings, mono: FontFamily, tc: ThemeColors) {
     val label = settings.annotationPrefixLabel.trim().ifBlank { "From" }
     var blockNumber = 1
+    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (tab.annotations.prefix.isNotBlank()) {
             AnnotationMarkdownText(tab.annotations.prefix, tc)
@@ -2360,7 +2363,12 @@ private fun RenderedMarkdownPreview(tab: LogTab, settings: AppSettings, mono: Fo
                     val rows = block.resolveRows(tab)
                     val localSource = block.presentation == null && block.sourceTabId == null && rows.all { tab.hasSameRow(it) }
                     val context = if (block.presentation == null) rememberAnnotationLogLineContext(tab, settings, localSource) else null
+                    val sourceLine = sourceLines[block.id]?.let { "$label $it" }
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Grouped, the line heads its run of notes, so it goes above the first one.
+                        if (settings.groupNoteSourceLines && sourceLine != null) {
+                            AppText(sourceLine, color = tc.td, fontSize = 11.sp, fontFamily = mono)
+                        }
                         if (block.caption.isNotBlank() || settings.numberAnnotationBlocks) {
                             AnnotationMarkdownText(
                                 text = block.caption,
@@ -2368,8 +2376,8 @@ private fun RenderedMarkdownPreview(tab: LogTab, settings: AppSettings, mono: Fo
                                 numberPrefix = if (settings.numberAnnotationBlocks) "${blockNumber++}. " else null,
                             )
                         }
-                        logRefSourceLabel(block, tab.logSections)?.let { sourceLabel ->
-                            AppText("$label $sourceLabel", color = tc.td, fontSize = 11.sp, fontFamily = mono)
+                        if (!settings.groupNoteSourceLines && sourceLine != null) {
+                            AppText(sourceLine, color = tc.td, fontSize = 11.sp, fontFamily = mono)
                         }
                         val chosenFields = block.recordFields
                         if (chosenFields != null) {

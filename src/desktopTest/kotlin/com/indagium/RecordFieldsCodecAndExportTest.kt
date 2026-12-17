@@ -442,14 +442,16 @@ class RecordFieldsCodecAndExportTest {
     }
 
     @Test
-    fun chosenFieldsAreOneJsonObjectOfPathsAfterTheSourceLabel() {
-        val settings = AppSettings(annotationLogBlockStyle = AnnotationLogBlockStyle.JIRA_CLOUD)
+    fun chosenFieldsAreOneJsonObjectOfPathsUnderTheSourceLabel() {
+        val settings = AppSettings(annotationLogBlockStyle = AnnotationLogBlockStyle.JIRA_CLOUD, groupNoteSourceLines = false)
         val tab = tabWith(ref("r1", fields(), section = "Tethered Bluetooth / HCI", source = "j"))
 
         val markdown = buildMd(tab, settings)
 
-        val expectedBlock = "From Untitled.json · HCI\n```json\n{\n  \"metadata.bluetooth.accessory_address\": \"AA:BB:CC\",\n  \"id\": 7\n}\n```"
-        assertContains(markdown, expectedBlock)
+        val json = "```json\n{\n  \"metadata.bluetooth.accessory_address\": \"AA:BB:CC\",\n  \"id\": 7\n}\n```"
+        assertContains(markdown, "From Untitled.json · HCI\n$json")
+        // Grouped (the default), the source line heads the note instead, above its caption.
+        assertContains(buildMd(tab, settings.copy(groupNoteSourceLines = true)), "From Untitled.json · HCI\n\ncap | with bar\n\n$json")
         // The record's own row line is not repeated: the fields stand for it.
         assertFalse("message 1" in markdown)
     }

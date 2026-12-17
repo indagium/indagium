@@ -43,6 +43,7 @@ fun buildAnnotationsHtml(
     var blockNumber = 1
     var imageOrdinal = 0
     var diagramOrdinal = 0
+    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines)
     for (block in tab.annotations.blocks) {
         blockNumber = when (block) {
             is AnnBlock.Note -> {
@@ -55,7 +56,7 @@ fun buildAnnotationsHtml(
                         ?.let { annotationDiagramFileName(it, tab.annotations.frameStamp) },
                 )
             }
-            is AnnBlock.LogRef -> appendLogRefHtml(tab, block, settings, blockNumber, maskText, lineContext)
+            is AnnBlock.LogRef -> appendLogRefHtml(tab, block, settings, blockNumber, maskText, lineContext, sourceLines[block.id])
             is AnnBlock.Image -> {
                 imageOrdinal += 1
                 appendImageHtml(
@@ -135,15 +136,17 @@ private fun StringBuilder.appendLogRefHtml(
     blockNumber: Int,
     maskText: (String) -> String,
     lineContext: Lazy<LogLinePresentationContext>,
+    sourceLine: String?,
 ): Int {
     var num = blockNumber
+    val sourceHtml = sourceLine?.let { "<p><i>" + escapeHtml(maskText("From $it")) + "</i></p>" }
+    // Grouped, the line heads its run of notes, so it goes above the first one.
+    if (settings.groupNoteSourceLines) sourceHtml?.let(::append)
     if (block.caption.isNotBlank() || settings.numberAnnotationBlocks) {
         val prefix = if (settings.numberAnnotationBlocks) "${num++}. " else ""
         append(annotationMarkdownToHtml(prefix + maskText(block.caption)))
     }
-    logRefSourceLabel(block, tab.logSections)?.let { label ->
-        append("<p><i>").append(escapeHtml(maskText("From $label"))).append("</i></p>")
-    }
+    if (!settings.groupNoteSourceLines) sourceHtml?.let(::append)
     val rows = block.resolveRows(tab)
     block.recordFields?.let { fields ->
         appendJsonHtml(recordFieldsExportLines(fields), maskText)

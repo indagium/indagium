@@ -1436,6 +1436,8 @@ fun App(
                         rewriteState = state,
                         initialPresentation = req.capture?.presentation,
                         citesChosenFields = req.recordFields != null,
+                        offersSourceLine = state.settings.groupNoteSourceLines &&
+                            req.sourceTabId != req.targetTabId && req.sourceFilename != null,
                         onConfirm = { caption, options ->
                             state.confirmAddAnn(req, caption, options)
                         },

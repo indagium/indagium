@@ -59,6 +59,8 @@ internal const val COPY_ROW_NUMBER_HINT = "Only while the row-number gutter is v
 internal const val COPY_TIME_DELTA_HINT = "Only while the tab's Δt column is visible and the log view can calculate it."
 internal const val COPY_DIAGRAM_EXPORT_HINT =
     "Image works anywhere; Source keeps editable Mermaid or PlantUML text. Existing notes keep their own choice."
+internal const val COPY_GROUP_SOURCE_LINES_HINT =
+    "Notes in a row from the same log share one source line, above the first of them. Off: every note has its own."
 internal const val COPY_SOURCE_LINE_LABEL_HINT = "The word in front of the log name in a note's source line, for example “From app.log”."
 internal const val COPY_MASK_HINT = "Swap names, hosts or IDs for a replacement before they reach the clipboard."
 internal const val COPY_MASK_RULES_NOTE = "Rules replace case-sensitive whole words in the listed order when copying a note — " +
@@ -83,6 +85,7 @@ internal object NotesPageTags {
     const val MASK_ADD = "setting-mask-add-pair"
     const val DIAGRAM_EXPORT = "setting-diagram-export"
     const val PREFIX_FIELD = "setting-annotation-file-prefix"
+    const val GROUP_SOURCE_LINES = "setting-group-note-source-lines"
 }
 
 /** Settings › Notes & writing: how note blocks are written, then proofreading with its personal vocabulary. */
@@ -392,6 +395,15 @@ internal fun CopyExportSettingsSection(state: AppState, reclaimFocus: () -> Unit
                 Modifier.width(SETTINGS_FIELD_SHORT),
                 placeholder = "From",
                 testTag = NotesPageTags.PREFIX_FIELD,
+            )
+        }
+        SettingsRow("One source line per run", COPY_GROUP_SOURCE_LINES_HINT, anchor = "Group source lines") {
+            SettingsToggle(
+                checked = settings.groupNoteSourceLines,
+                label = "One source line per run",
+                onChange = { next -> state.updateSettings { it.copy(groupNoteSourceLines = next) } },
+                reclaimFocus = reclaimFocus,
+                testTag = NotesPageTags.GROUP_SOURCE_LINES,
             )
         }
     }

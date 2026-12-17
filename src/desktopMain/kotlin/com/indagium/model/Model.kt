@@ -510,6 +510,8 @@ sealed class AnnBlock {
          * message's header, in the note and in every export; the captured rows still hold the rest.
          */
         val recordDetails: Boolean = true,
+        /** Print this note's source line even inside a run of notes from the same file (see AppSettings.groupNoteSourceLines). */
+        val sourceLine: Boolean = false,
     )
 
     data class LogRefRowPresentation(
@@ -1557,6 +1559,9 @@ data class AppSettings(
     // with a default-on migration for existing settings snapshots.
     val renderAnnotationMarkdownInline: Boolean = true,
     val annotationPrefixLabel: String = "From",
+    // Neighbouring row references from the same file print one source line, above the first of them, instead of one each.
+    // JSON form ONLY.
+    val groupNoteSourceLines: Boolean = true,
     val navScrollMargin: Int = 5,
     val logRowWrapLimitChars: Int = 480,
     val autoLogRowWrap: Boolean = true,

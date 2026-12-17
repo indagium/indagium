@@ -685,6 +685,10 @@ all of them.
 - To note only the headers of messages that hold JSON or run over several lines, turn off **Details** next to
   **Show** in the note editor, when you add the lines or later with **Edit**. The note, its preview and its exports
   then leave out the nested part. Turn it on again to bring it back.
+- Notes in a row from the same file share one "From <file>" line, above the first of them; a note from another
+  file starts a new one, and text notes between them do not. To give one note its own line anyway, turn on
+  **Source** next to **Show** in its editor. To have the line on every note again, turn off **One source line per
+  run** in Settings › Copy & export.
 - Closing a member tab keeps the note; reopening the file brings the tab back into it. Shared notes are
   saved with the session and auto-exported like any note, each to its own file.
 

@@ -1522,6 +1522,22 @@ private fun computeItemsWithSlot(
 private fun sourcePrefixLabel(settings: AppSettings): String =
     settings.annotationPrefixLabel.trim().ifBlank { "From" }
 
+/** A reference's number, caption and source line. Grouped, the line heads its run of notes, so it goes above the first one. */
+private fun StringBuilder.appendLogRefHeading(settings: AppSettings, block: AnnBlock.LogRef, blockNumber: Int, sourceLine: String?) {
+    val sourceText = sourceLine?.let { "${sourcePrefixLabel(settings)} $it" }
+    if (settings.groupNoteSourceLines && sourceText != null) {
+        appendLine(sourceText)
+        if (block.caption.isNotBlank() || settings.numberAnnotationBlocks) appendLine()
+    }
+    if (settings.numberAnnotationBlocks) append("$blockNumber. ")
+    if (block.caption.isNotBlank()) {
+        appendLine(block.caption); appendLine()
+    } else if (settings.numberAnnotationBlocks) {
+        appendLine()
+    }
+    if (!settings.groupNoteSourceLines) sourceText?.let(::appendLine)
+}
+
 // Extracted out of buildMd() purely to keep that function's cyclomatic complexity under the
 // detekt gate — same behavior as when it was inlined in the AnnBlock.LogRef branch. Returns the
 // next block number (only advanced when numbering is on, mirroring the original inline
@@ -1532,14 +1548,9 @@ private fun StringBuilder.appendLogRefBlock(
     block: AnnBlock.LogRef,
     blockNumber: Int,
     lineContext: Lazy<LogLinePresentationContext>,
+    sourceLine: String?,
 ): Int {
-    if (settings.numberAnnotationBlocks) append("$blockNumber. ")
-    if (block.caption.isNotBlank()) {
-        appendLine(block.caption); appendLine()
-    } else if (settings.numberAnnotationBlocks) {
-        appendLine()
-    }
-    logRefSourceLabel(block, tab.logSections)?.let { appendLine("${sourcePrefixLabel(settings)} $it") }
+    appendLogRefHeading(settings, block, blockNumber, sourceLine)
     val rows = block.resolveRows(tab)
     // Chosen fields of a record are exported as one JSON object of path -> value instead of the record's row.
     block.recordFields?.let { fields ->
@@ -1665,6 +1676,7 @@ fun buildMd(
     // Counts diagram notes only, on its own sequence — see annotationDiagramFileName's doc for why
     // diagrams and screenshots don't share one ordinal.
     var diagramOrdinal = 0
+    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines)
     for (block in tab.annotations.blocks) {
         when (block) {
             is AnnBlock.Note -> {
@@ -1681,7 +1693,7 @@ fun buildMd(
                 }
             }
 
-            is AnnBlock.LogRef -> blockNumber = appendLogRefBlock(tab, settings, block, blockNumber, lineContext)
+            is AnnBlock.LogRef -> blockNumber = appendLogRefBlock(tab, settings, block, blockNumber, lineContext, sourceLines[block.id])
 
             is AnnBlock.Image -> {
                 imageOrdinal += 1
