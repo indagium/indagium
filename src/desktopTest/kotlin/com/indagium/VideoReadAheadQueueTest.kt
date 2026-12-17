@@ -3,6 +3,9 @@ package com.indagium
 import com.indagium.video.audioBufferedAheadUs
 import com.indagium.video.audioFrameTooFarAhead
 import com.indagium.video.audioLineBufferClampWarning
+import com.indagium.video.audioRoomAheadUs
+import com.indagium.video.computeAudioCarryoverCapBytes
+import com.indagium.video.computeAudioLineBufferSizeBytes
 import com.indagium.video.queuedVideoDurationAheadUs
 import com.indagium.video.shouldDropLateFrame
 import com.indagium.video.shouldReadAhead
@@ -187,6 +190,44 @@ class VideoReadAheadQueueTest {
     fun aVideoQueueRunningDryReadsPastTheLowerAudioCeiling() {
         assertTrue(shouldReadAhead(queuedFrameCount = 3, queuedDurationAheadUs = 50_000L, audioBufferedAheadUs = 600_000L))
         assertFalse(shouldReadAhead(queuedFrameCount = 3, queuedDurationAheadUs = 50_000L, audioBufferedAheadUs = 1_500_000L))
+    }
+
+    // 44.1 kHz stereo, the line and carry-over sized as the player sizes them.
+    private val lineBytes = computeAudioLineBufferSizeBytes(sampleRate = 44_100, channels = 2)
+    private val carryoverBytes = computeAudioCarryoverCapBytes(sampleRate = 44_100, channels = 2)
+
+    private fun roomAt(rate: Float): Long = audioRoomAheadUs(lineBytes, carryoverBytes, sampleRate = 44_100, frameBytes = 4, rate = rate)
+
+    // The bug: the starved 1.5s ceiling is media time. At 0.5x that is 3s of PCM, more than the line and
+    // carry-over hold (~2.3s), so refill kept grabbing and the carry-over dropped its oldest PCM.
+    @Test
+    fun belowNormalSpeedTheStarvedCeilingStaysWithinWhatTheLineAndCarryOverHold() {
+        val room = roomAt(.5f)
+        assertTrue(room < 1_500_000L, "0.5x holds less than the starved ceiling, got $room us")
+        assertFalse(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = room - 500_000L, audioRoomUs = room))
+        assertTrue(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = room - 500_001L, audioRoomUs = room))
+    }
+
+    // Wherever refill stops, one more gap of silence (at most AUDIO_READ_AHEAD_STOP_US) still fits in wall-clock PCM.
+    @Test
+    fun theStopPointLeavesRoomForOneGapAtEveryOfferedSpeed() {
+        listOf(.5f, 1f, 1.5f, 2f).forEach { rate ->
+            val room = roomAt(rate)
+            val stopUs = (250_000L..1_500_000L).first { !shouldReadAhead(0, 0L, it, room) }
+            val wallUs = ((stopUs + 500_000L) / rate).toLong()
+            assertTrue(wallUs * 44_100L * 4L / MICROS_PER_SECOND <= lineBytes + carryoverBytes, "at ${rate}x refill stops at $stopUs us")
+        }
+    }
+
+    // At 1x and faster the line and carry-over hold more than either ceiling, which then govern as before.
+    @Test
+    fun atNormalSpeedAndFasterTheCeilingsAreUnchanged() {
+        listOf(1f, 2f).forEach { rate ->
+            val room = roomAt(rate)
+            assertTrue(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = 1_499_999L, audioRoomUs = room))
+            assertFalse(shouldReadAhead(queuedFrameCount = 0, queuedDurationAheadUs = 0L, audioBufferedAheadUs = 1_500_000L, audioRoomUs = room))
+            assertFalse(shouldReadAhead(queuedFrameCount = 6, queuedDurationAheadUs = 200_000L, audioBufferedAheadUs = 500_000L, audioRoomUs = room))
+        }
     }
 
     /**

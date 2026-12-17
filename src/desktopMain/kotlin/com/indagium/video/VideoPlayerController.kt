@@ -343,7 +343,8 @@ private const val AUDIO_READ_AHEAD_STOP_US = 500_000L
 // this higher ceiling. 1.5s covers FFmpeg's own limit (its MOV demuxer follows file order only while
 // the streams are within 1s of each other) and stays below AUDIO_CARRYOVER_MAX_SECONDS, so
 // pendingAudioTail's cap remains a safety net normal playback never reaches: no PCM is dropped, even
-// in a scrcpy capture's long video-only gap.
+// in a scrcpy capture's long video-only gap. That holds at 1x; below it shouldReadAhead lowers both
+// ceilings to what the line and carry-over hold at the current rate (audioRoomAheadUs).
 private const val AUDIO_READ_AHEAD_STARVED_STOP_US = 1_500_000L
 
 // How little queued video counts as running dry. Enough pictures to cover decoding the audio chunk in
@@ -672,16 +673,41 @@ internal fun audioBufferedAheadUs(bufferedBytes: Long, sampleRate: Int, frameByt
  * what lets the very first frame after play()/seek() ever get queued at all — audio can't already be
  * buffered past the stop ceiling before any read-ahead has ever run.
  *
+ * Both ceilings are media time, but the line and its carry-over hold wall-clock PCM: below 1x the same
+ * media time takes 1/rate as many bytes (1.5s at 0.5x is 3s of PCM, more than the 2.3s they hold), and
+ * the overflow would drop the oldest PCM. [audioRoomUs] is what they hold at the current rate, in media
+ * time ([audioRoomAheadUs]); the ceiling stays [AUDIO_GAP_HEADROOM_US] under it, so one more grabbed
+ * frame or the silence in front of a held-back one still fits.
+ *
  * Pure and FFmpeg-free, like [shouldDropLateFrame], so the bound itself — not just its constants —
  * is unit testable without native video libraries or a real decode thread.
  */
-internal fun shouldReadAhead(queuedFrameCount: Int, queuedDurationAheadUs: Long, audioBufferedAheadUs: Long): Boolean {
+internal fun shouldReadAhead(
+    queuedFrameCount: Int,
+    queuedDurationAheadUs: Long,
+    audioBufferedAheadUs: Long,
+    audioRoomUs: Long = Long.MAX_VALUE,
+): Boolean {
     if (queuedFrameCount >= HARD_MAX_QUEUED_VIDEO_FRAMES) return false
     if (audioBufferedAheadUs < AUDIO_READ_AHEAD_TARGET_US) return true
-    val audioStopUs = if (queuedDurationAheadUs < VIDEO_RUNNING_DRY_US) AUDIO_READ_AHEAD_STARVED_STOP_US else AUDIO_READ_AHEAD_STOP_US
+    val ceilingUs = if (queuedDurationAheadUs < VIDEO_RUNNING_DRY_US) AUDIO_READ_AHEAD_STARVED_STOP_US else AUDIO_READ_AHEAD_STOP_US
+    val audioStopUs = minOf(ceilingUs, audioRoomUs - AUDIO_GAP_HEADROOM_US)
     if (audioBufferedAheadUs != Long.MAX_VALUE && audioBufferedAheadUs >= audioStopUs) return false
     return queuedFrameCount < MAX_QUEUED_VIDEO_FRAMES && queuedDurationAheadUs < MAX_QUEUED_VIDEO_DURATION_US
 }
+
+// Room [shouldReadAhead] keeps free under what the line and carry-over hold: the most silence
+// writeSilenceUntil puts in front of a held-back frame (it is released within AUDIO_READ_AHEAD_STOP_US
+// of the audio already buffered), which also covers the one frame grabbed after the last check.
+private const val AUDIO_GAP_HEADROOM_US = AUDIO_READ_AHEAD_STOP_US
+
+/**
+ * How much media time the audio line ([lineBufferBytes]) and the carry-over ([carryoverCapBytes]) hold
+ * together at playback [rate]: their wall-clock length times the rate, since the tempo filter stretches
+ * each second of media into 1/rate seconds of PCM.
+ */
+internal fun audioRoomAheadUs(lineBufferBytes: Int, carryoverCapBytes: Int, sampleRate: Int, frameBytes: Int, rate: Float): Long =
+    (audioBufferedAheadUs(lineBufferBytes.toLong() + carryoverCapBytes, sampleRate, frameBytes) * rate.toDouble()).toLong()
 
 /**
  * Whether [FfmpegVideoPlayerController.presentQueuedVideoFrame] finding the read-ahead queue empty
@@ -1600,14 +1626,22 @@ private class FfmpegVideoPlayerController(
     }
 
     /** Fills what is left of the gap in front of a held-back frame at [timestampUs]. It is released up to
-     *  [AUDIO_READ_AHEAD_STOP_US] before its time, and everything after it would play that much early. */
+     *  [AUDIO_READ_AHEAD_STOP_US] before its time, and everything after it would play that much early.
+     *  Only as much silence as the carry-over still has room for: overflowing it would drop the real
+     *  audio in front of the gap, which is worse than starting the frame a little early. */
     private fun writeSilenceUntil(timestampUs: Long) {
         val line = audioLine ?: return
         if (audioTempoFailed) return
         val gapUs = timestampUs - currentClockUs() - currentAudioBufferedAheadUs()
         if (gapUs <= 0L) return
-        val gapFrames = (gapUs / rate.toDouble() * grabber.sampleRate / MICROS_PER_SECOND).toInt()
-        pendingAudioTail = boundAudioCarryover(pendingAudioTail + ByteArray(gapFrames * audioFrameBytes), audioCarryoverCapBytes)
+        flushPendingAudio(line)
+        val gapBytes = (gapUs / rate.toDouble() * grabber.sampleRate / MICROS_PER_SECOND).toLong() * audioFrameBytes
+        val silenceBytes = alignToFrameBoundary(
+            gapBytes.coerceAtMost((audioCarryoverCapBytes - pendingAudioTail.size).toLong()).coerceAtLeast(0L).toInt(),
+            audioFrameBytes,
+        )
+        if (silenceBytes <= 0) return
+        pendingAudioTail += ByteArray(silenceBytes)
         flushPendingAudio(line)
     }
 
@@ -1645,7 +1679,15 @@ private class FfmpegVideoPlayerController(
     /** [shouldReadAhead]'s bound, except while the clock waits for the decoder: the clock is frozen
      *  then, so "ahead of the clock" means nothing and stopping the catch-up would wedge playback. */
     private fun mayReadAhead(): Boolean =
-        clockAnchorPending || shouldReadAhead(videoQueueCount(), videoQueueAheadUs(), currentAudioBufferedAheadUs())
+        clockAnchorPending || shouldReadAhead(videoQueueCount(), videoQueueAheadUs(), currentAudioBufferedAheadUs(), currentAudioRoomUs())
+
+    /** [audioRoomAheadUs] for the open line at the current rate; [Long.MAX_VALUE] whenever
+     *  [currentAudioBufferedAheadUs] reads as its no-audio sentinel. */
+    private fun currentAudioRoomUs(): Long {
+        if (!hasAudioStream || audioTempoFailed) return Long.MAX_VALUE
+        val line = audioLine ?: return Long.MAX_VALUE
+        return audioRoomAheadUs(line.bufferSize, audioCarryoverCapBytes, grabber.sampleRate, audioFrameBytes, rate)
+    }
 
     /** Starts the frozen clock once [frame] shows the decoder has reached the seek/play position.
      *  The first grab after a reposition is excluded — see [firstGrabAfterReposition]. */
