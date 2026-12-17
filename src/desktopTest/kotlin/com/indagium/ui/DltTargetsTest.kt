@@ -43,6 +43,23 @@ class DltTargetsTest {
         assertTrue(assertNotNull(settingsFromJson(emptied.settingsJson())).dltTargets.isEmpty(), "a deleted entry must not come back")
     }
 
+    // Only localhost:3490 is the default; localhost on another port is an `adb forward` the user saved.
+    @Test
+    fun anOldLocalhostConnectionOnAnotherPortIsKept() {
+        val forwarded = assertNotNull(settingsFromJson("""{"dltCaptureHost":"localhost","dltCapturePort":3491}"""))
+        assertEquals(listOf("localhost:3491"), forwarded.dltTargets.map { it.endpoint })
+        val defaultPort = assertNotNull(settingsFromJson("""{"dltCaptureHost":"LocalHost","dltCapturePort":3490}"""))
+        assertTrue(defaultPort.dltTargets.isEmpty(), "localhost:3490 in any case is the default")
+    }
+
+    // The capture tile matches host names in any case, and so must the test-run targets.
+    @Test
+    fun testRunsListATargetOnceWhateverTheCaseOfItsHost() {
+        val bench = DltTarget("c", "Bench", "localhost", 3490)
+        val catalog = streamTargetCatalog(AppSettings(dltCaptureHost = "Localhost", dltCapturePort = 3490, dltTargets = listOf(bench))) { null }
+        assertEquals(listOf("DLT · Bench (localhost:3490)"), catalog.targets().map(catalog::targetLabel))
+    }
+
     @Test
     fun unusableEntriesAreLeftOut() {
         val json = """{"dltTargets":[{"id":"a","host":"h","port":3490},{"id":"a","host":"dup","port":1},{"id":"b","host":" ","port":1},""" +

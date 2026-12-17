@@ -3,6 +3,7 @@ package com.indagium.ui
 import com.indagium.capture.CaptureScript
 import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureVideoContainer
+import com.indagium.capture.DEFAULT_DLT_TCP_PORT
 import com.indagium.capture.DEFAULT_SCRIPT_CONTROL_TIMEOUT_SECONDS
 import com.indagium.capture.DltTarget
 import com.indagium.capture.ScriptCaptureConfiguration
@@ -49,10 +50,14 @@ private fun List<DltTarget>.toDltTargetsJson(): JsonArray = buildJsonArray {
     })
 }
 
-/** The saved DLT targets. Settings from before the list existed keep their one saved connection as its first entry, unless it is the default. */
+/**
+ * The saved DLT targets. Settings from before the list existed keep their one saved connection as its first entry, unless it is the default
+ * localhost:3490; localhost on another port (an `adb forward`) is kept.
+ */
 internal fun JsonObject.dltTargetsFromJson(savedHost: String, savedPort: Int): List<DltTarget> {
+    val isDefault = savedHost.equals(DEFAULT_DLT_HOST, ignoreCase = true) && savedPort == DEFAULT_DLT_TCP_PORT
     val saved = this["dltTargets"] as? JsonArray
-        ?: return if (savedHost == DEFAULT_DLT_HOST) emptyList() else listOf(DltTarget("saved", host = savedHost, port = savedPort))
+        ?: return if (isDefault) emptyList() else listOf(DltTarget("saved", host = savedHost, port = savedPort))
     return saved.mapNotNull { value ->
         val obj = value as? JsonObject ?: return@mapNotNull null
         val id = obj.text("id").takeIf(String::isNotBlank) ?: return@mapNotNull null

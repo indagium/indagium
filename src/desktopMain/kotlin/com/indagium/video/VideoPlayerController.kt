@@ -710,6 +710,26 @@ internal fun audioRoomAheadUs(lineBufferBytes: Int, carryoverCapBytes: Int, samp
     (audioBufferedAheadUs(lineBufferBytes.toLong() + carryoverCapBytes, sampleRate, frameBytes) * rate.toDouble()).toLong()
 
 /**
+ * How many sample frames of silence fill a [gapUs] gap of media time at [sampleRate]. They are counted
+ * before the tempo filter, which stretches them to 1/[rate] as many, so no more are made than fit in
+ * [roomBytes] of PCM ([frameBytes] each) once stretched.
+ */
+internal fun gapSilenceFrames(gapUs: Long, sampleRate: Int, roomBytes: Int, frameBytes: Int, rate: Float): Int {
+    if (sampleRate <= 0 || frameBytes <= 0 || rate <= 0f) return 0
+    val gapFrames = gapUs * sampleRate / MICROS_PER_SECOND
+    val roomFrames = (roomBytes / frameBytes * rate.toDouble()).toLong()
+    return minOf(gapFrames, roomFrames).coerceAtLeast(0L).toInt()
+}
+
+/** [frames] sample frames of silence shaped like a grabbed audio frame: interleaved S16 for [channels] at [sampleRate]. */
+internal fun silentAudioFrame(frames: Int, channels: Int, sampleRate: Int, timestampUs: Long): Frame = Frame().apply {
+    this.sampleRate = sampleRate
+    audioChannels = channels
+    samples = arrayOf(ShortBuffer.wrap(ShortArray(frames * channels)))
+    timestamp = timestampUs
+}
+
+/**
  * Whether [FfmpegVideoPlayerController.presentQueuedVideoFrame] finding the read-ahead queue empty
  * with the grabber at clean end of stream ([grabberExhausted] && [videoQueueEmpty]) actually means
  * playback is over. It doesn't, on its own: a scrcpy capture sends no video packets while the screen
@@ -1628,21 +1648,19 @@ private class FfmpegVideoPlayerController(
     /** Fills what is left of the gap in front of a held-back frame at [timestampUs]. It is released up to
      *  [AUDIO_READ_AHEAD_STOP_US] before its time, and everything after it would play that much early.
      *  Only as much silence as the carry-over still has room for: overflowing it would drop the real
-     *  audio in front of the gap, which is worse than starting the frame a little early. */
+     *  audio in front of the gap, which is worse than starting the frame a little early. The silence
+     *  goes through [presentAudioFrame] like the audio on either side of it: away from 1x the tempo
+     *  filter still holds the end of the audio before the gap, and silence written past the filter
+     *  would play before it. */
     private fun writeSilenceUntil(timestampUs: Long) {
         val line = audioLine ?: return
         if (audioTempoFailed) return
         val gapUs = timestampUs - currentClockUs() - currentAudioBufferedAheadUs()
         if (gapUs <= 0L) return
         flushPendingAudio(line)
-        val gapBytes = (gapUs / rate.toDouble() * grabber.sampleRate / MICROS_PER_SECOND).toLong() * audioFrameBytes
-        val silenceBytes = alignToFrameBoundary(
-            gapBytes.coerceAtMost((audioCarryoverCapBytes - pendingAudioTail.size).toLong()).coerceAtLeast(0L).toInt(),
-            audioFrameBytes,
-        )
-        if (silenceBytes <= 0) return
-        pendingAudioTail += ByteArray(silenceBytes)
-        flushPendingAudio(line)
+        val frames = gapSilenceFrames(gapUs, grabber.sampleRate, audioCarryoverCapBytes - pendingAudioTail.size, audioFrameBytes, rate)
+        if (frames <= 0) return
+        presentAudioFrame(silentAudioFrame(frames, grabber.audioChannels, grabber.sampleRate, timestampUs - gapUs))
     }
 
     /** Queues a video frame or writes an audio frame; false when refill must stop for now. */
