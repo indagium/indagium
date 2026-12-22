@@ -10,6 +10,7 @@ import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGR24
 import org.bytedeco.javacv.FFmpegFrameRecorder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.DataOutputStream
 import java.io.InputStream
 import java.io.PipedInputStream
@@ -978,6 +979,117 @@ class EmbeddedDeviceSessionTest {
         } finally {
             producerStop.set(true)
             runCatching { pipeOut.close() }
+            session.close()
+        }
+    }
+
+    @org.junit.Test(timeout = 20_000)
+    fun startAfterCloseOpensNoDeviceConnection() {
+        val opens = AtomicInteger()
+        val transport = EmbeddedMirrorTransport { _, _ ->
+            opens.incrementAndGet()
+            fakeConnection(ByteArray(0))
+        }
+        val session = EmbeddedDeviceSession(transport, StreamingMkvWriter(tempFile()), elapsedMillis = { 0 }, maxReconnectAttempts = 0)
+        // Stop pressed while the capture is still starting: close() wins the race against start().
+        session.close()
+        try {
+            session.start("serial", MirrorStreamOptions())
+
+            assertTrue(session.isStopped, "a closed session must stay stopped")
+            assertEquals(EmbeddedMirrorState.DISCONNECTED, session.connectionSnapshot().state)
+            assertEquals(0, opens.get())
+        } finally {
+            session.close()
+        }
+    }
+
+    @org.junit.Test(timeout = 20_000)
+    fun microphoneThatOpensAfterTheSessionWasClosedIsReleased() {
+        val opening = CountDownLatch(1)
+        val opened = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val microphoneCloses = AtomicInteger()
+        val transport = EmbeddedMirrorTransport { _, _ ->
+            opens.incrementAndGet()
+            fakeConnection(ByteArray(0))
+        }
+        val session = EmbeddedDeviceSession(
+            transport,
+            StreamingMkvWriter(tempFile()),
+            elapsedMillis = { 0 },
+            maxReconnectAttempts = 0,
+            microphoneDeviceId = "test-microphone",
+            openMicrophone = { _, _ ->
+                opening.countDown()
+                opened.await(5, TimeUnit.SECONDS)
+                Closeable { microphoneCloses.incrementAndGet() }
+            },
+        )
+        val starter = thread(isDaemon = true) { session.start("serial", MirrorStreamOptions()) }
+        try {
+            assertTrue(opening.await(5, TimeUnit.SECONDS), "start() did not reach the microphone")
+            session.close()
+            opened.countDown()
+            starter.join(5_000)
+
+            assertFalse(starter.isAlive)
+            assertEquals(1, microphoneCloses.get(), "a microphone opened for a closed session must not stay open")
+            assertEquals(0, opens.get())
+        } finally {
+            opened.countDown()
+            session.close()
+        }
+    }
+
+    @org.junit.Test(timeout = 30_000)
+    fun stopWaitsForTheAudioPacketInProgressBeforeReleasingTheAudioDecoder() {
+        val packetStarted = CountDownLatch(1)
+        val releasePacket = CountDownLatch(1)
+        val releaseVideo = CountDownLatch(1)
+        val opusHead = "OpusHead".toByteArray()
+        val audio = intBytes(ScrcpyCodecIds.OPUS) +
+            longBytes(1L shl 62) + intBytes(opusHead.size) + opusHead +
+            longBytes(0L) + intBytes(1) + byteArrayOf(1)
+        val video = BlockingAfterPayloadInputStream(videoStream(32, 32, H264_FIXTURE.config, emptyList()), releaseVideo)
+        val transport = EmbeddedMirrorTransport { _, _ ->
+            object : EmbeddedMirrorConnection {
+                override val videoInput: InputStream = video
+                override val audioInput: InputStream = ByteArrayInputStream(audio)
+
+                override fun sendControl(bytes: ByteArray) = Unit
+
+                override fun close() { releaseVideo.countDown() }
+            }
+        }
+        val session = EmbeddedDeviceSession(transport, StreamingMkvWriter(tempFile()), elapsedMillis = { 0 }, maxReconnectAttempts = 0)
+        // A live-audio sink is called from inside the same section that decodes with the native audio
+        // decoder, so blocking it holds that section open.
+        session.attachLiveAudio(
+            object : LiveAudioSink {
+                override fun onAudioConfig(extradata: ByteArray) = Unit
+
+                override fun onAudioPacket(ptsUs: Long, data: ByteArray) {
+                    packetStarted.countDown()
+                    releasePacket.await(10, TimeUnit.SECONDS)
+                }
+
+                override fun close() = Unit
+            },
+        )
+        try {
+            session.start("serial", MirrorStreamOptions(audio = true))
+            assertTrue(packetStarted.await(5, TimeUnit.SECONDS), "no audio packet reached the pump")
+            val stopper = thread(isDaemon = true) { session.stop() }
+            stopper.join(1_000)
+            assertTrue(stopper.isAlive, "stop() must not release the audio decoder under a running audio packet")
+
+            releasePacket.countDown()
+            stopper.join(5_000)
+            assertFalse(stopper.isAlive)
+        } finally {
+            releasePacket.countDown()
+            releaseVideo.countDown()
             session.close()
         }
     }

@@ -437,7 +437,8 @@ jobs:
           if [ -n "$mimeinfo_file" ]; then
             cp packaging/linux/indagium-mimeinfo.xml "$mimeinfo_file"
           fi
-          dpkg-deb -b "$workdir" "$deb"
+          # Without the flag the unpacked files keep the CI user's uid and are installed owned by it.
+          dpkg-deb --root-owner-group -b "$workdir" "$deb"
           rm -rf "$workdir"
 
       # desktop-file-validate is exactly the tool that flags "declares MimeType but Exec takes no

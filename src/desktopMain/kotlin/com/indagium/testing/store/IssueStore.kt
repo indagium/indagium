@@ -9,6 +9,7 @@ import com.indagium.testing.model.IssueStatus
 import com.indagium.testing.model.isPendingCaptureArchive
 import com.indagium.testing.model.isSafeId
 import com.indagium.testing.model.newIssueId
+import com.indagium.utils.moveWithoutReplacing
 import com.indagium.utils.writeFileAtomically
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +19,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.CancellationException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -323,11 +323,7 @@ class IssueStore(
 
     private fun moveInto(source: File, target: File): Long {
         val size = source.length()
-        try {
-            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(source.toPath(), target.toPath())
-        }
+        moveWithoutReplacing(source.toPath(), target.toPath())
         return size
     }
 

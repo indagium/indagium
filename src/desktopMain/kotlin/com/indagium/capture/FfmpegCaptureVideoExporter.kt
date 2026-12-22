@@ -1,5 +1,6 @@
 package com.indagium.capture
 
+import com.indagium.utils.moveReplacingAtomically
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.configureCaptureMkvOpusDecoder
 import com.indagium.video.guardedFrameGrabber
@@ -57,9 +58,7 @@ import java.io.InterruptedIOException
 import java.nio.ByteBuffer
 import java.nio.ShortBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import kotlin.math.roundToInt
 
@@ -220,7 +219,7 @@ class FfmpegCaptureVideoExporter(
                     null,
                 )
             }
-            replaceDestination(staging, destination)
+            moveReplacingAtomically(staging.toPath(), destination.toPath())
             return clip
         } finally {
             staging.delete()
@@ -264,7 +263,7 @@ class FfmpegCaptureVideoExporter(
                 if (source.length() <= 0L) throw IOException("Capture video has no readable bytes: ${source.absolutePath}")
                 exportWindow(source, staging, requestedStartMs, requestedEndMs, mp4, covering)
             }
-            replaceDestination(staging, destination)
+            moveReplacingAtomically(staging.toPath(), destination.toPath())
             return clip
         } finally {
             staging.delete()
@@ -1872,18 +1871,5 @@ private fun ffmpegCheck(result: Int, operation: String) {
         throw IOException("Could not $operation: ${buffer.string}")
     } finally {
         buffer.close()
-    }
-}
-
-private fun replaceDestination(staging: File, destination: File) {
-    try {
-        Files.move(
-            staging.toPath(),
-            destination.toPath(),
-            StandardCopyOption.ATOMIC_MOVE,
-            StandardCopyOption.REPLACE_EXISTING,
-        )
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 }

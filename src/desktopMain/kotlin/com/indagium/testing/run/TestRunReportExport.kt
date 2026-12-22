@@ -4,6 +4,8 @@ import com.indagium.testing.model.TestRun
 import com.indagium.testing.store.MAX_RUN_FILE_BYTES
 import com.indagium.testing.store.TEST_RUN_FILE_NAME
 import com.indagium.testing.store.encodeRunFile
+import com.indagium.utils.moveReplacingAtomically
+import com.indagium.utils.moveWithoutReplacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,9 +19,6 @@ import kotlinx.serialization.json.jsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -131,15 +130,11 @@ internal suspend fun exportTestRunReport(
         }
         currentCoroutineContext().ensureActive()
         if (overwrite) {
-            try {
-                Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
+            moveReplacingAtomically(temp.toPath(), destination.toPath())
         } else {
-            // Same-directory moves are atomic on supported local file systems; omitting REPLACE_EXISTING
+            // Same-directory moves are atomic on supported local file systems; not replacing
             // also keeps a concurrently-created destination safe.
-            Files.move(temp.toPath(), destination.toPath())
+            moveWithoutReplacing(temp.toPath(), destination.toPath())
         }
         Result.success(TestRunReportExportResult(destination, destination.length(), files.size))
     } catch (cancelled: CancellationException) {

@@ -33,6 +33,7 @@ import com.indagium.testing.run.LANE_STOP_WAIT_MS
 import com.indagium.testing.run.LaneDeviceOpener
 import com.indagium.testing.run.LaneOpenRequest
 import com.indagium.testing.run.headlessCaptureSettings
+import com.indagium.utils.moveReplacingAtomically
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -51,8 +52,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -399,11 +398,7 @@ internal class AppLaneCapture(
         val destination = File(localRoot, CAPTURE_SESSION_FILE_NAME)
         val temporary = File(localRoot, "$CAPTURE_SESSION_FILE_NAME.tmp")
         temporary.writeText(sessionJson(snapshotSession), Charsets.UTF_8)
-        runCatching {
-            Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        }.getOrElse {
-            Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+        moveReplacingAtomically(temporary.toPath(), destination.toPath())
         if (final) borrowedEvidenceFrozen = true
         return localBoundary()
     }
@@ -427,11 +422,7 @@ internal class AppLaneCapture(
         val temporary = File(destination.parentFile, ".${destination.name}.tmp")
         try {
             temporary.writeText(content, Charsets.UTF_8)
-            runCatching {
-                Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            }.getOrElse {
-                Files.move(temporary.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
+            moveReplacingAtomically(temporary.toPath(), destination.toPath())
         } finally {
             temporary.delete()
         }

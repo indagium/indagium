@@ -11,6 +11,8 @@ import com.indagium.ui.annotationsToken
 import com.indagium.utils.CaptureZstd
 import com.indagium.utils.MAX_ARCHIVE_ENTRIES_SCANNED
 import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
+import com.indagium.utils.moveReplacingAtomically
+import com.indagium.utils.moveWithoutReplacing
 import com.indagium.utils.openLogTextReader
 import com.indagium.utils.parseLogcat
 import com.indagium.utils.parseLogcatLines
@@ -40,9 +42,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneOffset
@@ -1520,7 +1520,7 @@ object CaptureArchiveReader {
         }
     }
 
-    /** Atomically renames [temporary] to [finalDirectory]; if another process won the race, uses its directory. */
+    /** Atomically renames [temporary] (its sibling) to [finalDirectory]; if another process won the race, uses its directory. */
     private fun publishExtraction(
         temporary: File,
         finalDirectory: File,
@@ -1529,11 +1529,7 @@ object CaptureArchiveReader {
         scan: ZipEntryScan,
     ) {
         try {
-            try {
-                Files.move(temporary.toPath(), finalDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temporary.toPath(), finalDirectory.toPath())
-            }
+            moveWithoutReplacing(temporary.toPath(), finalDirectory.toPath())
         } catch (failure: IOException) {
             if (!CaptureExtractionCache.isReusable(finalDirectory, key, descriptor.assets(), scan.entrySizes.keys)) throw failure
             deleteTree(temporary)
@@ -3951,25 +3947,12 @@ private fun saturatingAdd(a: Long, b: Long): Long = if (Long.MAX_VALUE - a < b) 
 
 private fun publishWithoutOverwrite(temp: File, destination: File) {
     require(!destination.exists()) { "Capture destination already exists: $destination" }
-    try {
-        Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(temp.toPath(), destination.toPath())
-    }
+    moveWithoutReplacing(temp.toPath(), destination.toPath())
 }
 
 private fun publishReplacing(temp: File, destination: File) {
     destination.parentFile?.mkdirs()
-    try {
-        Files.move(
-            temp.toPath(),
-            destination.toPath(),
-            StandardCopyOption.ATOMIC_MOVE,
-            StandardCopyOption.REPLACE_EXISTING,
-        )
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(temp.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-    }
+    moveReplacingAtomically(temp.toPath(), destination.toPath())
 }
 
 private fun extractVerified(input: InputStream, target: File, asset: CaptureArchiveAsset, limit: Long) {

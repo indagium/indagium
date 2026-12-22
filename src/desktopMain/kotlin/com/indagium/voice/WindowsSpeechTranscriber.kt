@@ -32,7 +32,7 @@ class WindowsSpeechTranscriber : VoiceTranscriber {
                 process.destroyForcibly()
                 return VoiceTranscriptionResult.Failure("Windows Speech timed out. Try a shorter recording.")
             }
-            val output = process.inputStream.bufferedReader().readText().trim()
+            val output = process.inputStream.bufferedReader(Charsets.UTF_8).readText().trim()
             when {
                 process.exitValue() != 0 -> VoiceTranscriptionResult.Failure(
                     failureMessage(output, language),
@@ -75,26 +75,41 @@ class WindowsSpeechTranscriber : VoiceTranscriber {
             else -> output
         }
 
+        // Exact culture first, so `en-US` is not replaced by `en-GB`; then any recognizer of the same language
+        // (`de` is only ever installed as `de-DE`, `de-AT`, ...), preferring the system UI culture.
+        internal val SELECT_RECOGNIZER_FUNCTION = """
+function Select-IndagiumRecognizer(${'$'}installed, [string]${'$'}requested, [string]${'$'}uiCulture) {
+    ${'$'}exact = ${'$'}installed | Where-Object { ${'$'}_.Culture.Name -eq ${'$'}requested } | Select-Object -First 1
+    if (${'$'}null -ne ${'$'}exact) { return ${'$'}exact }
+    ${'$'}language = ${'$'}requested.Split('-')[0]
+    ${'$'}sameLanguage = @(${'$'}installed | Where-Object { ${'$'}_.Culture.Name.Split('-')[0] -eq ${'$'}language })
+    ${'$'}preferred = ${'$'}sameLanguage | Where-Object { ${'$'}_.Culture.Name -eq ${'$'}uiCulture } | Select-Object -First 1
+    if (${'$'}null -ne ${'$'}preferred) { return ${'$'}preferred }
+    return ${'$'}sameLanguage | Select-Object -First 1
+}
+"""
+
         // `$input` is only this process's stdin. SetInputToWaveStream makes System.Speech use the
         // installed local engine rather than any browser/search dictation service.
-        private val POWERSHELL_SCRIPT = """
+        // Single quotes only: Java does not escape a double quote inside a Windows process argument.
+        internal val POWERSHELL_SCRIPT = """
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding(${'$'}false) } catch { }
 Add-Type -AssemblyName System.Speech
 ${'$'}bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
 ${'$'}stream = New-Object System.IO.MemoryStream(,${'$'}bytes)
-${'$'}culture = [System.Globalization.CultureInfo]::GetCultureInfo(${ '$' }env:INDAGIUM_SPEECH_LOCALE)
-${'$'}recognizerInfo = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers() |
-    Where-Object { ${'$'}_.Culture.Name -eq ${'$'}culture.Name } |
-    Select-Object -First 1
-if (${ '$' }null -eq ${'$'}recognizerInfo) {
-    [Console]::Error.Write("INDAGIUM_SPEECH_LANGUAGE_UNAVAILABLE")
+$SELECT_RECOGNIZER_FUNCTION${'$'}installed = @([System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers())
+${'$'}uiCulture = [System.Globalization.CultureInfo]::CurrentUICulture.Name
+${'$'}recognizerInfo = Select-IndagiumRecognizer ${'$'}installed ${'$'}env:INDAGIUM_SPEECH_LOCALE ${'$'}uiCulture
+if (${'$'}null -eq ${'$'}recognizerInfo) {
+    [Console]::Error.Write('INDAGIUM_SPEECH_LANGUAGE_UNAVAILABLE')
     exit 2
 }
-${'$'}recognizer = New-Object System.Speech.Recognition.SpeechRecognitionEngine(${ '$' }recognizerInfo)
+${'$'}recognizer = New-Object System.Speech.Recognition.SpeechRecognitionEngine(${'$'}recognizerInfo)
 ${'$'}recognizer.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))
-${'$'}recognizer.SetInputToWaveStream(${ '$' }stream)
+${'$'}recognizer.SetInputToWaveStream(${'$'}stream)
 ${'$'}result = ${'$'}recognizer.Recognize()
-if (${ '$' }null -eq ${'$'}result) { exit 3 }
-[Console]::Out.Write(${ '$' }result.Text)
+if (${'$'}null -eq ${'$'}result) { exit 3 }
+[Console]::Out.Write(${'$'}result.Text)
 """
     }
 }

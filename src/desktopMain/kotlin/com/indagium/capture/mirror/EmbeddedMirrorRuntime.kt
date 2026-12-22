@@ -177,7 +177,6 @@ internal class EmbeddedMirrorRuntime(
     private val decoder: H264Decoder? = null,
     private val maxReconnectAttempts: Int = 3,
     private val reconnectDelay: Duration = Duration.ofMillis(250),
-    private val frameBuffer: LatestFrameBuffer = LatestFrameBuffer(),
     private val listener: (EmbeddedMirrorSnapshot) -> Unit = {},
     private val directDecoder: DirectH264Decoder? = null,
     private val onDirectFrame: ((MirrorFrameInfo) -> Unit)? = null,
@@ -260,8 +259,6 @@ internal class EmbeddedMirrorRuntime(
         runCatching { previousConnection?.close() }
         if (threadToJoin !== Thread.currentThread()) threadToJoin?.join(MIRROR_STOP_JOIN_MS)
     }
-
-    fun pollFrame(): MirrorFrame? = frameBuffer.pollLatest()
 
     /** A bounded, best-effort compressed video tap that leaves the live decoder and its transport untouched. */
     fun addVideoPacketListener(listener: (MirrorVideoPacket) -> Unit): Closeable {
@@ -415,7 +412,6 @@ internal class EmbeddedMirrorRuntime(
     override fun close() {
         synchronized(lock) { closed = true }
         stop()
-        frameBuffer.close()
         decoder?.close()
         directDecoder?.close()
     }
@@ -580,14 +576,14 @@ internal class EmbeddedMirrorRuntime(
             try {
                 requireNotNull(decoder).decode(composeFeed.input, codecId) { frame ->
                     if (isCurrent(runId)) {
-                        frameBuffer.offer(frame)
                         synchronized(lock) {
                             if (isCurrentLocked(runId)) {
+                                // The listener takes every frame, so only packets the feed discarded are lost.
                                 publishLocked(
                                     snapshotValue.copy(
                                         frame = frame,
                                         frameInfo = null,
-                                        droppedFrames = frameBuffer.droppedFrames(),
+                                        droppedFrames = composeFeed.droppedPackets,
                                     ),
                                 )
                             }
@@ -614,10 +610,9 @@ internal class EmbeddedMirrorRuntime(
         try {
             fallback.decode(composeFeed.input, codecId) { frame ->
                 if (isCurrent(runId)) {
-                    frameBuffer.offer(frame)
                     synchronized(lock) {
                         if (isCurrentLocked(runId)) {
-                            publishLocked(snapshotValue.copy(frame = frame, frameInfo = null, droppedFrames = frameBuffer.droppedFrames()))
+                            publishLocked(snapshotValue.copy(frame = frame, frameInfo = null, droppedFrames = composeFeed.droppedPackets))
                         }
                     }
                 }

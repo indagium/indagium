@@ -121,7 +121,8 @@ media-sources:
       if [ -n "$mimeinfo_file" ]; then
         cp packaging/linux/indagium-mimeinfo.xml "$mimeinfo_file"
       fi
-    - dpkg-deb -b "$workdir" "$deb"
+    # Without the flag the unpacked files keep the CI user's uid and are installed owned by it.
+    - dpkg-deb --root-owner-group -b "$workdir" "$deb"
     - finaldir=$(mktemp -d)
     - dpkg-deb -R "$deb" "$finaldir"
     - final_desktop_file=$(find "$finaldir/opt" -maxdepth 3 -type f -name '*.desktop')

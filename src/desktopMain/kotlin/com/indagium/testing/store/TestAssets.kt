@@ -1,6 +1,7 @@
 package com.indagium.testing.store
 
 import com.indagium.testing.model.isSafeId
+import com.indagium.utils.moveWithoutReplacing
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
@@ -129,7 +130,7 @@ private fun copyIntoAssetDir(rootDir: File, suiteId: String, source: File, copie
                 return StoreResult.Invalid("The suite's golden image folder is outside the assets directory.")
             }
             try {
-                Files.move(staged, target)
+                moveWithoutReplacing(staged, target)
                 stage = null
                 return StoreResult.Ok(name)
             } catch (_: FileAlreadyExistsException) {

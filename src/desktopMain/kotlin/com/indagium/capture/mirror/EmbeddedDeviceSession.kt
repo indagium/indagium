@@ -54,6 +54,9 @@ internal class EmbeddedDeviceSession(
     private val onVideoPacketWrittenHook: ((ptsUs: Long, keyFrame: Boolean) -> Unit)? = null,
     private val onAudioPacketWrittenHook: ((ptsUs: Long) -> Unit)? = null,
     private val microphoneDeviceId: String = MICROPHONE_OFF_ID,
+    // Test seam: production opens the real desktop input, which unit tests must never touch.
+    private val openMicrophone: (onPcm: (Long, ShortArray) -> Unit, onFailure: (Throwable) -> Unit) -> Closeable =
+        { onPcm, onFailure -> DesktopMicrophoneCapture.open(microphoneDeviceId, elapsedMillis, onPcm, onFailure, onDiagnostic) },
 ) : Closeable {
     private val lock = Any()
 
@@ -70,6 +73,10 @@ internal class EmbeddedDeviceSession(
     private val generation = AtomicLong(0)
     private var worker: Thread? = null
     private var stopping = false
+
+    // Set only by close(), under [lock]: the muxer is finalized then, so a start() that lost the race
+    // (stop pressed while the capture was still starting) must not open a device connection again.
+    private var closed = false
     private var currentConnection: EmbeddedMirrorConnection? = null
 
     @Volatile private var activeVideoCodecId = CaptureVideoCodec.H264.scrcpyId
@@ -138,7 +145,7 @@ internal class EmbeddedDeviceSession(
 
     @Volatile private var mixedAudio: TimelineOpusAudio? = null
 
-    @Volatile private var microphoneCapture: DesktopMicrophoneCapture? = null
+    @Volatile private var microphoneCapture: Closeable? = null
     private var deviceAudioDecoder: OpusPcmDecoder? = null
 
     // Smooths scrcpy's own jittery per-packet audio pts into sample-count-continuous chunk starts
@@ -217,6 +224,7 @@ internal class EmbeddedDeviceSession(
 
     fun start(deviceSerial: String, options: MirrorStreamOptions) {
         val (runId, retiredWorker, retiredConnection) = synchronized(lock) {
+            if (closed) return
             stopping = false
             audioRequestedFlag = options.audio
             activeVideoCodecId = options.videoCodec.scrcpyId
@@ -243,7 +251,7 @@ internal class EmbeddedDeviceSession(
             return
         }
         if (!isCurrent(runId)) return
-        startMicrophoneIfRequested()
+        startMicrophoneIfRequested(runId)
         synchronized(lock) {
             if (!stopping && generation.get() == runId) {
                 worker = thread(name = "embedded-recording-$deviceSerial", isDaemon = true) {
@@ -277,8 +285,12 @@ internal class EmbeddedDeviceSession(
         microphoneCapture = null
         runCatching { mixedAudio?.close() }
         mixedAudio = null
-        runCatching { deviceAudioDecoder?.close() }
-        deviceAudioDecoder = null
+        // The audio pump decodes with this native codec under [audioEpochLock]; freeing it unguarded
+        // could release it in the middle of a decode.
+        synchronized(audioEpochLock) {
+            runCatching { deviceAudioDecoder?.close() }
+            deviceAudioDecoder = null
+        }
     }
 
     /**
@@ -504,6 +516,7 @@ internal class EmbeddedDeviceSession(
     }
 
     override fun close() {
+        synchronized(lock) { closed = true }
         stop()
         // The trailer (cues, durations, final segment size) is what makes the MKV a normal seekable
         // file. A failure here used to vanish into runCatching; report it so a recording that did not
@@ -704,7 +717,7 @@ internal class EmbeddedDeviceSession(
         activeVideoCodecId = CaptureVideoCodec.H264.scrcpyId
         requestedAdvancedVideoCodec = false
         var mixerToClose: TimelineOpusAudio? = null
-        var microphoneToClose: DesktopMicrophoneCapture? = null
+        var microphoneToClose: Closeable? = null
         var audioDecoderToClose: OpusPcmDecoder? = null
         synchronized(audioEpochLock) {
             synchronized(lock) {
@@ -738,7 +751,7 @@ internal class EmbeddedDeviceSession(
             "${options.videoCodec.label} encoder could not start at the requested capture settings " +
                 "($reason); retrying with H.264 without changing size, frame rate, or bitrate.",
         )
-        if (mixerToClose != null && isCurrent(runId)) startMicrophoneIfRequested()
+        if (mixerToClose != null && isCurrent(runId)) startMicrophoneIfRequested(runId)
         return true
     }
 
@@ -967,7 +980,7 @@ internal class EmbeddedDeviceSession(
         // then fire it after releasing.
         var diagnosticToReport: String? = null
         var pipelineToClose: TimelineOpusAudio? = null
-        var captureToClose: DesktopMicrophoneCapture? = null
+        var captureToClose: Closeable? = null
         synchronized(lock) {
             if (muxerStarted) return
             muxer.start(
@@ -1059,7 +1072,7 @@ internal class EmbeddedDeviceSession(
             // don't silently drop video if it does) starts the muxer with empty extradata.
             var diagnosticToReport: String? = null
             var pipelineToClose: TimelineOpusAudio? = null
-            var captureToClose: DesktopMicrophoneCapture? = null
+            var captureToClose: Closeable? = null
             synchronized(lock) {
                 if (!muxerStarted) {
                     muxer.start(
@@ -1298,7 +1311,7 @@ internal class EmbeddedDeviceSession(
 
     /** Starts the optional host microphone before the Android stream so device permissions or a
      * missing input can be reported without interrupting independent log/video capture. */
-    private fun startMicrophoneIfRequested() {
+    private fun startMicrophoneIfRequested(runId: Long) {
         if (microphoneDeviceId == MICROPHONE_OFF_ID || mixedAudio != null || microphoneCapture != null) return
         val pipeline = try {
             TimelineOpusAudio(
@@ -1312,15 +1325,21 @@ internal class EmbeddedDeviceSession(
             return
         }
         try {
-            val capture = DesktopMicrophoneCapture.open(
-                deviceId = microphoneDeviceId,
-                elapsedMillis = elapsedMillis,
-                onPcm = pipeline::offerMicrophone,
-                onFailure = ::reportMicrophoneFailure,
-                onDiagnostic = onDiagnostic,
-            )
-            mixedAudio = pipeline
-            microphoneCapture = capture
+            val capture = openMicrophone(pipeline::offerMicrophone, ::reportMicrophoneFailure)
+            // Opening takes a while: a stop()/close() that ran meanwhile has already released what it
+            // saw, so publish only into a run that is still current, else the microphone stays open.
+            val accepted = synchronized(lock) {
+                val current = !stopping && generation.get() == runId
+                if (current) {
+                    mixedAudio = pipeline
+                    microphoneCapture = capture
+                }
+                current
+            }
+            if (!accepted) {
+                runCatching { capture.close() }
+                runCatching { pipeline.close() }
+            }
         } catch (failure: Throwable) {
             runCatching { pipeline.close() }
             reportMicrophoneFailure(failure)

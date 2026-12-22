@@ -2,13 +2,12 @@ package com.indagium.capture
 
 import com.indagium.model.LogEntry
 import com.indagium.model.VideoSource
+import com.indagium.utils.moveReplacingAtomically
 import com.indagium.utils.readTextShared
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.UUID
@@ -241,11 +240,7 @@ internal fun persistImportedCaptureSnapshotCursors(
             properties.store(output, "Imported capture snapshot cursors; source archive is immutable")
             output.fd.sync()
         }
-        try {
-            Files.move(temp.toPath(), source.checkpointFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temp.toPath(), source.checkpointFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+        moveReplacingAtomically(temp.toPath(), source.checkpointFile.toPath())
     } finally {
         temp.delete()
     }
@@ -420,11 +415,7 @@ private fun appendImportedBlockLine(
 
 private fun moveAtomically(source: File, destination: File) {
     destination.parentFile?.mkdirs()
-    try {
-        Files.move(source.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(source.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-    }
+    moveReplacingAtomically(source.toPath(), destination.toPath())
 }
 
 private data class LegacyImportedTiming(val segments: List<CaptureSyncSegment>, val uncertain: Boolean)

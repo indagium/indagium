@@ -29,6 +29,7 @@ import com.indagium.testing.model.recordingRefs
 import com.indagium.testing.model.withFreshIds
 import com.indagium.testing.model.withoutRecordingRef
 import com.indagium.testing.model.withoutRecordingRefs
+import com.indagium.utils.moveWithoutReplacing
 import com.indagium.utils.writeFileAtomically
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +38,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.UUID
@@ -82,7 +82,7 @@ class TestLibraryStore(
     /** Where the removal of a deleted case's or suite's stored recordings runs; tests pass an inline runner. */
     private val cleanup: (() -> Unit) -> Unit = RecordingCleanup::run,
     /** A narrow seam for testing recovery when a corrupt library file cannot be moved aside. */
-    private val backupCorruptLibrary: (File, File) -> Unit = { original, backup -> Files.move(original.toPath(), backup.toPath()) },
+    private val backupCorruptLibrary: (File, File) -> Unit = { original, backup -> moveWithoutReplacing(original.toPath(), backup.toPath()) },
 ) {
     /** The recordings stored beside this library's golden screenshots (see [RecordingEvidenceFiles]). */
     val evidence = RecordingEvidenceFiles(rootDir)
@@ -169,11 +169,7 @@ class TestLibraryStore(
                 if (Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                     return StoreResult.Invalid("Could not duplicate suite assets: the destination asset folder already exists.")
                 }
-                try {
-                    Files.move(stage.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-                } catch (_: AtomicMoveNotSupportedException) {
-                    Files.move(stage.toPath(), target.toPath())
-                }
+                moveWithoutReplacing(stage.toPath(), target.toPath())
                 assetsPublished = true
             }
             val applied = synchronized(lock) {

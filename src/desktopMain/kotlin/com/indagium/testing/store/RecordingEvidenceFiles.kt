@@ -1,18 +1,17 @@
 package com.indagium.testing.store
 
 import com.indagium.testing.model.isSafeId
+import com.indagium.utils.moveWithoutReplacing
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
-import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -79,11 +78,11 @@ class RecordingEvidenceFiles(private val rootDir: File) {
     fun publish(suiteId: String, recordingId: String, staging: File): Boolean {
         val target = recordingDir(suiteId, recordingId) ?: return false
         val old = if (target.exists()) File(target.parentFile, "$STAGING_PREFIX${target.name}-old").also { deleteTree(it) } else null
-        if (old != null) moveDir(target, old)
+        if (old != null) moveWithoutReplacing(target.toPath(), old.toPath())
         try {
-            moveDir(staging, target)
+            moveWithoutReplacing(staging.toPath(), target.toPath())
         } catch (failure: IOException) {
-            if (old != null) runCatching { moveDir(old, target) }
+            if (old != null) runCatching { moveWithoutReplacing(old.toPath(), target.toPath()) }
             throw failure
         }
         old?.let(::deleteTree)
@@ -162,7 +161,7 @@ class RecordingEvidenceFiles(private val rootDir: File) {
             if (to.exists()) continue
             runCatching {
                 Files.createDirectories(toDir.toPath())
-                moveDir(from, to)
+                moveWithoutReplacing(from.toPath(), to.toPath())
             }
         }
     }
@@ -201,14 +200,6 @@ const val MAX_RECORDING_FILE_BYTES = 64L * 1024L * 1024L
 
 private fun JsonObject.stringOrNull(key: String): String? =
     (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
-
-private fun moveDir(source: File, target: File) {
-    try {
-        Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(source.toPath(), target.toPath())
-    }
-}
 
 /** The total size in bytes of the regular files under [root] (symbolic links are not followed); 0 when it cannot be read. */
 internal fun treeSize(root: File): Long {

@@ -2,6 +2,7 @@
 
 package com.indagium.voice
 
+import com.indagium.utils.moveReplacingAtomically
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -16,8 +17,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 data class VoiceModelDescriptor(
@@ -239,11 +238,7 @@ class VoiceModelInstaller(
             partial.delete()
             downloader.download(model, partial, onProgress)
             require(isExpectedModel(partial)) { "Downloaded voice model did not pass integrity verification" }
-            try {
-                Files.move(partial.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                Files.move(partial.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
+            moveReplacingAtomically(partial.toPath(), destination.toPath())
             publish(true)
             VoiceModelInstallResult.Installed(destination)
         } catch (error: Exception) {

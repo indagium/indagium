@@ -1,6 +1,7 @@
 package com.indagium.update
 
 import com.indagium.generated.BuildInfo
+import com.indagium.utils.moveReplacingAtomically
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
@@ -24,9 +25,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import kotlin.coroutines.coroutineContext
 
 /** GitHub repo backing the in-app "Check for updates" flow (releases API + asset downloads). */
@@ -140,7 +138,7 @@ class UpdateChecker private constructor(private val client: Lazy<HttpClient>) {
      * [com.indagium.utils.writeFileAtomically]'s temp-file-then-atomic-move shape (that helper is
      * text-Writer only, so this duplicates rather than reuses it). The temp file lives in
      * [destination]'s own parent directory (not a shared temp dir) so the final move stays on one
-     * filesystem and [moveAtomicallyIfPossible]'s atomic-rename path actually applies.
+     * filesystem and [moveReplacingAtomically]'s atomic-rename path actually applies.
      * [onProgress] is called after every chunk with the running byte count and the response's
      * Content-Length as the total, falling back to [ReleaseAsset.size] when that header is missing
      * or non-positive.
@@ -177,7 +175,7 @@ class UpdateChecker private constructor(private val client: Lazy<HttpClient>) {
                     }
                 }
             }
-            moveAtomicallyIfPossible(tmp, destination)
+            moveReplacingAtomically(tmp.toPath(), destination.toPath())
             moved = true
         } finally {
             if (!moved) tmp.delete()
@@ -197,14 +195,6 @@ private fun JsonElement.toReleaseAssetOrNull(): ReleaseAsset? {
     val url = obj["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: return null
     val size = obj["size"]?.jsonPrimitive?.longOrNull ?: 0L
     return ReleaseAsset(name, url, size)
-}
-
-private fun moveAtomicallyIfPossible(tmp: File, destination: File) {
-    try {
-        Files.move(tmp.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(tmp.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
-    }
 }
 
 /**

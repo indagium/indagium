@@ -1,9 +1,8 @@
 package com.indagium.capture
 
+import com.indagium.utils.moveReplacingAtomically
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /*
  * The video a Compact (.ind) export ships, shared by the Logcat exporter (CaptureArchive.kt) and the stream exporter
@@ -68,7 +67,7 @@ internal fun chooseCompactVideo(
         return CompactVideoChoice(entryNameOf(work, stagedVideo), stagedVideo, CompactVideoOutcome.KEPT_ORIGINAL_NOT_SMALLER)
     }
     if (stagedVideo.canonicalFile != compactVideo.canonicalFile) stagedVideo.delete()
-    Files.move(compactStaging.toPath(), compactVideo.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    moveReplacingAtomically(compactStaging.toPath(), compactVideo.toPath())
     val outcome = if (passthrough) CompactVideoOutcome.PASSTHROUGH_AV1 else CompactVideoOutcome.ENCODED_AV1
     return CompactVideoChoice(compactEntryName, compactVideo, outcome)
 }

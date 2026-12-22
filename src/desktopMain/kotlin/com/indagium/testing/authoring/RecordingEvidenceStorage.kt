@@ -9,11 +9,11 @@ import com.indagium.testing.store.RECORDING_VIDEO_DIR_NAME
 import com.indagium.testing.store.RecordingEvidenceFiles
 import com.indagium.testing.store.StoreResult
 import com.indagium.testing.store.readBoundedTestAsset
+import com.indagium.utils.moveReplacingAtomically
 import com.indagium.utils.writeFileAtomically
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 // Saving and reading the evidence of an applied recording. Saving builds the whole recording folder in a staging folder next to the final
@@ -183,11 +183,7 @@ private fun writeBytesAtomically(target: File, bytes: ByteArray) {
     val temporary = File(target.parentFile, ".${target.name}.tmp-${System.nanoTime()}")
     try {
         temporary.writeBytes(bytes)
-        try {
-            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-            Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+        moveReplacingAtomically(temporary.toPath(), target.toPath())
     } finally {
         temporary.delete()
     }

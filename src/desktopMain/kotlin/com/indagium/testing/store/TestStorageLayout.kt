@@ -1,5 +1,6 @@
 package com.indagium.testing.store
 
+import com.indagium.utils.moveWithoutReplacing
 import java.io.File
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
@@ -120,7 +121,8 @@ private class TreeMover(private val moved: MutableList<String>, private val kept
 
     private fun relocate(source: Path, target: Path) {
         try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE)
+            // Atomic only: a rename that cannot be atomic (another file system) is copied and verified below.
+            moveWithoutReplacing(source, target) { from, to -> Files.move(from, to, StandardCopyOption.ATOMIC_MOVE) }
         } catch (_: AtomicMoveNotSupportedException) {
             copyThenDelete(source, target)
         }

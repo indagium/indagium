@@ -5,6 +5,7 @@ import com.indagium.capture.mirror.EmbeddedDeviceSession
 import com.indagium.capture.mirror.EmbeddedMirrorTransport
 import com.indagium.capture.mirror.MirrorStreamOptions
 import com.indagium.debug.AppLogger
+import com.indagium.utils.moveReplacingAtomically
 import com.indagium.utils.readTextShared
 import com.indagium.utils.writeFileAtomically
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -862,20 +863,7 @@ class CaptureRecorder internal constructor(
                 }
                 writer.freeze()
             }
-            try {
-                java.nio.file.Files.move(
-                    temporaryIndex.toPath(),
-                    session.blockIndexFile.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                )
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                java.nio.file.Files.move(
-                    temporaryIndex.toPath(),
-                    session.blockIndexFile.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                )
-            }
+            moveReplacingAtomically(temporaryIndex.toPath(), session.blockIndexFile.toPath())
             val recoveredBlocks = CaptureBlockIndex.read(
                 session.blockIndexFile,
                 session.logFile,

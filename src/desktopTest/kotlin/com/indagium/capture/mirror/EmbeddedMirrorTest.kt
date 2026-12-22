@@ -562,6 +562,76 @@ class EmbeddedMirrorTest {
     }
 
     @Test
+    fun composeMirrorCountsOnlyThePacketsItReallyDiscarded() {
+        // Two delta packets ahead of any key frame can never be decoded: those are real drops. The
+        // decoded frames all reach the listener, so none of them may count.
+        val stream = ByteArrayOutputStream().also { bytes ->
+            DataOutputStream(bytes).apply {
+                writeInt(ScrcpyCodecIds.H264)
+                repeat(2) { index ->
+                    writeLong(index.toLong())
+                    writeInt(2)
+                    write(byteArrayOf(0x41, 1))
+                }
+            }
+        }.toByteArray()
+        val decoder = object : H264Decoder {
+            override fun decode(input: InputStream, onFrame: (MirrorFrame) -> Unit) {
+                input.readBytes()
+                repeat(5) { onFrame(frame(it)) }
+            }
+        }
+        val runtime = EmbeddedMirrorRuntime(finiteTransport(stream), decoder, maxReconnectAttempts = 0)
+        try {
+            runtime.start("serial")
+            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+
+            assertEquals(4, runtime.snapshot().frame?.pixelsArgb?.single())
+            assertEquals(2L, runtime.snapshot().droppedFrames)
+        } finally {
+            runtime.close()
+        }
+    }
+
+    @Test
+    fun composeFallbackReportsNoDropsWhenEveryDecodedFrameIsDelivered() {
+        val header = ByteArrayOutputStream().also { DataOutputStream(it).writeInt(ScrcpyCodecIds.H264) }.toByteArray()
+        val fallback = object : H264Decoder {
+            override fun decode(input: InputStream, onFrame: (MirrorFrame) -> Unit) {
+                input.readBytes()
+                repeat(5) { onFrame(frame(it)) }
+            }
+        }
+        val runtime = EmbeddedMirrorRuntime(
+            transport = finiteTransport(header),
+            directDecoder = DirectH264Decoder { _, _ -> error("simulated native renderer failure") },
+            onDirectFrame = {},
+            directFallbackDecoder = fallback,
+            maxReconnectAttempts = 0,
+        )
+        try {
+            runtime.start("serial")
+            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+
+            assertEquals(4, runtime.snapshot().frame?.pixelsArgb?.single())
+            assertEquals(0L, runtime.snapshot().droppedFrames)
+        } finally {
+            runtime.close()
+        }
+    }
+
+    private fun finiteTransport(video: ByteArray) = EmbeddedMirrorTransport { _, _ ->
+        object : EmbeddedMirrorConnection {
+            override val videoInput: InputStream = ByteArrayInputStream(video)
+            override val audioInput: InputStream? = null
+
+            override fun sendControl(bytes: ByteArray) = Unit
+
+            override fun close() = Unit
+        }
+    }
+
+    @Test
     fun stoppingBlockedNativePacketWaitDoesNotTriggerComposeFallback() {
         val packetWaitStarted = CountDownLatch(1)
         val fallbackCalls = AtomicInteger()
