@@ -9,6 +9,7 @@ import com.indagium.model.SearchScope
 import com.indagium.utils.CancellationCheck
 import com.indagium.utils.RegexEvaluationContext
 import com.indagium.utils.computeSearchMatches
+import com.indagium.utils.parseLogcatLines
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -44,6 +45,26 @@ class LogSearchTest {
         assertContentEquals(intArrayOf(1, 2), result.matchIds)
         assertFalse(result.invalidPattern)
         assertFalse(result.timedOut)
+    }
+
+    @Test
+    fun findsTimestampInBracketedLogcatTag() {
+        val tag = "[schedu][0x3ac1767e][18:50:55.795484] qca6174"
+        val message = "[3427:I:SME] disassoc from peer"
+        val entries = parseLogcatLines(
+            sequenceOf(
+                "01-01 00:00:55.377  3427  3427 I $tag: $message",
+                "01-01 00:00:55.377  3427  3427 I\u000C$tag: $message",
+                "01-01 00:00:55.377 +0000 3427 3427 I $tag: $message",
+                "00:00:55.377 I/$tag: $message",
+            ),
+        )
+
+        assertEquals(List(4) { tag }, entries.map { it.tag })
+        assertEquals(List(4) { message }, entries.map { it.msg })
+        val items = entries.map { LogItem.Row(it, indent = 0) }
+        val result = computeSearchMatches(items, "18:50:55.795", caseSensitive = false, RegexEvaluationContext())
+        assertContentEquals(intArrayOf(1, 2, 3, 4), result.matchIds)
     }
 
     @Test

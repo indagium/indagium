@@ -103,6 +103,7 @@ fun parseLogcatLines(lines: Sequence<String>, startId: Int = 1): List<LogEntry> 
 // alternative (ReturnCount's guard-clause-style limit counts every one of those).
 private fun matchThreadtimeWithOffset(line: String, id: Int, intern: (String) -> String): LogEntry? {
     val m = RE_THREADTIME_WITH_OFFSET.matchEntire(line) ?: return null
+    val (tag, message) = splitLogcatTagAndMessage(line, m, tagGroup = 6)
     val dateAndTime = m.groupValues[1]
     val monthDayPrefixed = dateAndTime.length > DATE_PREFIX_LENGTH && dateAndTime[2] == '-'
     val ts = if (monthDayPrefixed) {
@@ -113,7 +114,7 @@ private fun matchThreadtimeWithOffset(line: String, id: Int, intern: (String) ->
     // "MM-DD ..." or the year-qualified "YYYY-MM-DD..." — the year itself is deliberately dropped.
     val day = if (monthDayPrefixed) dayOfYearOf(dateAndTime, 0, 3) else dayOfYearOf(dateAndTime, 5, 8)
     return LogEntry(
-        id, ts, androidLogLevelFrom(m.groupValues[5][0]), intern(m.groupValues[6].trim()), m.groupValues[7],
+        id, ts, androidLogLevelFrom(m.groupValues[5][0]), intern(tag.trim()), message,
         pid = m.groupValues[3].toIntOrNull() ?: 0,
         tid = m.groupValues[4].toIntOrNull() ?: 0,
         dayOfYear = day,
@@ -122,9 +123,10 @@ private fun matchThreadtimeWithOffset(line: String, id: Int, intern: (String) ->
 
 private fun matchThreadtime(line: String, id: Int, intern: (String) -> String): LogEntry? {
     val m = RE_THREADTIME.matchEntire(line) ?: return null
+    val (tag, message) = splitLogcatTagAndMessage(line, m, tagGroup = 5)
     return LogEntry(
         id, stripDatePrefix(m.groupValues[1]),
-        androidLogLevelFrom(m.groupValues[4][0]), intern(m.groupValues[5].trim()), m.groupValues[6],
+        androidLogLevelFrom(m.groupValues[4][0]), intern(tag.trim()), message,
         pid = m.groupValues[2].toIntOrNull() ?: 0,
         tid = m.groupValues[3].toIntOrNull() ?: 0,
         dayOfYear = dayOfYearOf(m.groupValues[1], 0, 3),
@@ -143,7 +145,8 @@ private fun matchTime(line: String, id: Int, intern: (String) -> String): LogEnt
 
 private fun matchBare(line: String, id: Int, intern: (String) -> String): LogEntry? {
     val m = RE_BARE.matchEntire(line) ?: return null
-    return LogEntry(id, m.groupValues[1], androidLogLevelFrom(m.groupValues[2][0]), intern(m.groupValues[3].trim()), m.groupValues[4])
+    val (tag, message) = splitLogcatTagAndMessage(line, m, tagGroup = 3)
+    return LogEntry(id, m.groupValues[1], androidLogLevelFrom(m.groupValues[2][0]), intern(tag.trim()), message)
 }
 
 private fun matchBrief(line: String, id: Int, intern: (String) -> String): LogEntry? {
@@ -152,6 +155,32 @@ private fun matchBrief(line: String, id: Int, intern: (String) -> String): LogEn
         id, "", androidLogLevelFrom(m.groupValues[1][0]), intern(m.groupValues[2].trim()), m.groupValues[4],
         pid = m.groupValues[3].toIntOrNull() ?: 0,
     )
+}
+
+private fun splitLogcatTagAndMessage(line: String, match: MatchResult, tagGroup: Int): Pair<String, String> {
+    val tag = checkNotNull(match.groups[tagGroup])
+    val delimiter = logcatTagDelimiter(line, tag.range.first)
+    if (delimiter == tag.range.last + 1) return tag.value to match.groupValues[tagGroup + 1]
+    return line.substring(tag.range.first, delimiter) to line.substring(delimiter + 1).trimStart()
+}
+
+// Vendor tags can contain bracketed fields such as [18:50:55.795484]. Only a colon
+// outside those fields separates the tag from the message. Keep the first-colon
+// split as a fallback for tags with an unmatched opening bracket.
+private fun logcatTagDelimiter(line: String, tagStart: Int): Int {
+    var bracketDepth = 0
+    var firstColon = -1
+    for (index in tagStart until line.length) {
+        when (line[index]) {
+            '[' -> bracketDepth++
+            ']' -> if (bracketDepth > 0) bracketDepth--
+            ':' -> {
+                if (bracketDepth == 0) return index
+                if (firstColon == -1) firstColon = index
+            }
+        }
+    }
+    return firstColon
 }
 
 private fun parseStructuredLogcatLine(
@@ -278,7 +307,7 @@ private fun parseThreadtimeFast(line: String): ThreadtimeParts? {
     while (p < n && line[p].isSeparator()) p++
     if (p == beforeTag) return null
     val tagStart = p
-    val colon = line.indexOf(':', tagStart)
+    val colon = logcatTagDelimiter(line, tagStart)
     if (colon <= tagStart) return null
     val tag = line.substring(tagStart, colon).trim()
     if (tag.isEmpty()) return null
