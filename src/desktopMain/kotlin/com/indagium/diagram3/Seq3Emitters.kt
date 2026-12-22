@@ -238,7 +238,11 @@ private fun expandMessage(
     lifelineIndex: Map<String, Int>,
     labelStyle: Seq3MessageLabelStyle = Seq3MessageLabelStyle.FREE_TEXT,
 ): List<Seq3Emission> {
-    val fromIdx = lifelineIndex[message.fromLifelineId] ?: return emptyList()
+    // The canvas's own rule (layoutSeq3): a message with a hidden endpoint is not shown at all. The importer carries it over,
+    // see seq3ShownInSource.
+    val fromIdx = lifelineIndex[message.fromLifelineId]
+        ?.takeIf { message.toLifelineId == null || message.toLifelineId in lifelineIndex }
+        ?: return emptyList()
     val occurrences = message.occurrences.filter { it.visibility == Seq3Visibility.VISIBLE }
     if (message.occurrences.isNotEmpty() && occurrences.isEmpty()) return emptyList()
     if (message.kind == Seq3Kind.NOTE) {
@@ -1341,6 +1345,45 @@ private fun StringBuilder.appendMermaidEmission(
         }
     }
 }
+
+// ── What the text shows ──────────────────────────────────────────────────────────────────────
+
+/**
+ * [document] reduced to what its source text shows (the same in both dialects). Text can only speak about this part, so the
+ * importer parses against it and then puts the rest back (Seq3SourceHidden.kt). Lifelines are all kept, hidden ones included.
+ */
+internal fun seq3ShownInSource(document: Seq3Document): Seq3Document {
+    val plan = planEmissions(document)
+    val rows = emittedRows(plan)
+    val messageIds = rows.mapTo(HashSet()) { it.messageId }
+    val visibleLifelines = document.lifelines.filter { it.visibility == Seq3Visibility.VISIBLE }.sortedBy { it.ordinal }
+    val fragmentIds = normalizedBrackets(document.fragments.filter { it.visibility == Seq3Visibility.VISIBLE }, plan)
+        .mapTo(HashSet()) { it.fragment.id }
+    val stateIds = stateInvariantLinesByAnchor(document, plan).values.flatten().mapTo(HashSet()) { it.invariantId }
+    val barIds = activationMaps(document, plan, visibleLifelines).activateAt.values.flatten().mapNotNullTo(HashSet()) { it.manualId }
+    val shown = document.copy(
+        messages = document.messages.filter { it.id in messageIds },
+        fragments = document.fragments.filter { it.id in fragmentIds }.map { fragment ->
+            fragment.copy(
+                messageIds = fragment.messageIds.filter { it in messageIds },
+                occurrenceRefs = fragment.occurrenceRefs.filter { it.messageId in messageIds },
+                elseOperands = fragment.elseOperands.filter { it.startsAtMessageId in messageIds },
+            )
+        },
+        notes = document.notes
+            .filter { it.visibility == Seq3Visibility.VISIBLE && noteAnchorIndex(it, plan) != null }
+            .map { note -> note.copy(messageIds = note.messageIds.filter { it in messageIds }) },
+        delays = document.delays.filter { it.visibility == Seq3Visibility.VISIBLE && delayAnchorIndex(it, plan) != null },
+        stateInvariants = document.stateInvariants.filter { it.id in stateIds },
+        manualActivations = document.manualActivations.filter { it.id in barIds },
+        rowOrder = document.rowOrder.filter { it.messageId in messageIds },
+    )
+    // An untimestamped row is placed between its list neighbours, which may just have been removed: pin the order the text has.
+    return if (emittedRows(planEmissions(shown)) == rows) shown else shown.copy(rowOrder = rows)
+}
+
+private fun emittedRows(plan: Seq3EmissionPlan): List<Seq3RowRef> =
+    plan.emissions.map { Seq3RowRef(it.messageId, it.occurrenceEntryId) }.distinct()
 
 // ── Mermaid ──────────────────────────────────────────────────────────────────────────────────
 

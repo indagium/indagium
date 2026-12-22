@@ -768,6 +768,9 @@ private fun AiProviderControls(
     }
 }
 
+// A picker's option list scrolls beyond this, so a long one never pushes its own popup's controls out of the window.
+private val AI_PICKER_LIST_MAX_HEIGHT = 240.dp
+
 // Same dropdown treatment as AiModelDropdown/CrashCategoryDropdown, for choosing which provider
 // profile is active - consistent with "model choosing" now that both use the same interaction.
 // Also reused by the Settings dialog's AI providers section so profile switching looks and
@@ -814,22 +817,28 @@ internal fun AiProviderDropdown(
                         .padding(4.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    profiles.forEach { item ->
-                        val active = item.id == selected.id
-                        HoverBox(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
-                            baseBg = if (active) tc.abg else Color.Transparent,
-                            onClick = { open = false; onSelect(item.id); onInteraction() },
-                        ) {
-                            AppText(
-                                item.displayName,
-                                color = if (active) tc.ac else tc.tx,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
+                    ScrollColumnWithBar(
+                        Modifier.fillMaxWidth().heightIn(max = AI_PICKER_LIST_MAX_HEIGHT),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        showBarOnlyWhenScrollable = true,
+                    ) {
+                        profiles.forEach { item ->
+                            val active = item.id == selected.id
+                            HoverBox(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
+                                baseBg = if (active) tc.abg else Color.Transparent,
+                                onClick = { open = false; onSelect(item.id); onInteraction() },
+                            ) {
+                                AppText(
+                                    item.displayName,
+                                    color = if (active) tc.ac else tc.tx,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -951,22 +960,29 @@ internal fun AiModelDropdown(
                     }
                     when (discovery) {
                         is ModelDiscoveryResult.Available -> if (discovery.models.isNotEmpty()) {
-                            discovery.models.forEach { item ->
-                                val active = item.id == model
-                                HoverBox(
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
-                                    baseBg = if (active) tc.abg else Color.Transparent,
-                                    onClick = { open = false; onPickModel(item.id); onInteraction() },
-                                ) {
-                                    AppText(
-                                        item.displayName,
-                                        color = if (active) tc.ac else tc.tx,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    )
+                            // Only the list scrolls: "Find models" above and the manual entry below stay reachable.
+                            ScrollColumnWithBar(
+                                Modifier.fillMaxWidth().heightIn(max = AI_PICKER_LIST_MAX_HEIGHT),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                showBarOnlyWhenScrollable = true,
+                            ) {
+                                discovery.models.forEach { item ->
+                                    val active = item.id == model
+                                    HoverBox(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
+                                        baseBg = if (active) tc.abg else Color.Transparent,
+                                        onClick = { open = false; onPickModel(item.id); onInteraction() },
+                                    ) {
+                                        AppText(
+                                            item.displayName,
+                                            color = if (active) tc.ac else tc.tx,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        )
+                                    }
                                 }
                             }
                         } else {

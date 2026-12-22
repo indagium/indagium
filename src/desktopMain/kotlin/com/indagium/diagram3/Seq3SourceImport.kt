@@ -92,12 +92,31 @@ private val RESERVED_SOURCE_LIFELINE_IDS = setOf(
  * it preserved semantics when it did not.  Every non-comment statement must be one our emitter
  * writes.  Marked rows retain their evidence; unmarked arrows become authored/evidence-free rows.
  */
-@Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
 fun importSeq3Source(
     source: String,
     dialect: Seq3Dialect,
     existing: Seq3Document,
     sourceOwnsVisibleLifelines: Boolean = false,
+): Seq3SourceImportResult {
+    // The text never showed what a hidden lifeline (or a hidden row) keeps off the canvas, so it cannot delete or retarget it.
+    val shown = seq3ShownInSource(existing)
+    if (shown == existing && existing.lifelines.none { it.visibility == Seq3Visibility.HIDDEN }) {
+        return importShownSource(source, dialect, existing, sourceOwnsVisibleLifelines)
+    }
+    val imported = importShownSource(source, dialect, shown, sourceOwnsVisibleLifelines)
+    return if (imported is Seq3SourceImportResult.Success) {
+        restoreUnshownSource(imported, existing, shown, dialect, sourceOwnsVisibleLifelines)
+    } else {
+        imported
+    }
+}
+
+@Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
+private fun importShownSource(
+    source: String,
+    dialect: Seq3Dialect,
+    existing: Seq3Document,
+    sourceOwnsVisibleLifelines: Boolean,
 ): Seq3SourceImportResult {
     val lines = source.replace("\r\n", "\n").replace('\r', '\n').split('\n')
     val errors = mutableListOf<Seq3SourceDiagnostic>()

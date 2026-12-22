@@ -1135,6 +1135,10 @@ interface VideoPlayerController {
      *  also the mechanism that lets rate > 1 actually play faster (see `shouldDropLateFrame`). */
     fun setRate(rate: Float)
 
+    /** The speed last asked for with [setRate]; the UI shows this rather than a copy of its own, which a recreated surface would lose.
+     *  The default is for test doubles and controllers that cannot play. */
+    val playbackRate: Float get() = 1f
+
     /** Sets the linear gain in [0, 1]. Does not change [isMuted]. */
     fun setVolume(volume: Float)
 
@@ -1274,6 +1278,7 @@ private class FfmpegVideoPlayerController(
     private var errorState by mutableStateOf<String?>(null)
     private var volumeState by mutableStateOf(1f)
     private var isMutedState by mutableStateOf(false)
+    private var playbackRateState by mutableStateOf(1f)
     private var sourceRotationDegreesState by mutableStateOf(0)
 
     // FFmpeg opens and decodes on [decodeThread], while Compose reads these fields during a UI
@@ -1296,6 +1301,7 @@ private class FfmpegVideoPlayerController(
     override val isPlaying: Boolean get() = isPlayingState
     override val volume: Float get() = volumeState
     override val isMuted: Boolean get() = isMutedState
+    override val playbackRate: Float get() = playbackRateState
     override val error: String? get() = errorState
     override val displayRotationDegrees: Int get() = sourceRotationDegreesState
 
@@ -1503,7 +1509,9 @@ private class FfmpegVideoPlayerController(
     }
 
     override fun setRate(rate: Float) {
-        pendingRate = rate.coerceIn(MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE)
+        val clamped = rate.coerceIn(MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE)
+        publishUiState { playbackRateState = clamped }
+        pendingRate = clamped
         wakeDecoder()
     }
 

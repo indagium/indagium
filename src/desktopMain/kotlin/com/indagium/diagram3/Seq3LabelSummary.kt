@@ -258,8 +258,7 @@ internal fun seq3ElapsedByEntryId(document: Seq3Document): Map<Int, Long> =
  *  already imports `utils.deltaMillis`, and Seq3DelaySuggest.kt imports `utils.elapsedMillisOfDay`,
  *  despite `utils` depending on `com.indagium.model`); `utils` just doesn't have a public formatter
  *  with this exact clamped-to-non-negative `HH:MM:SS.mmm` shape — `formatElapsedAsClock` wraps
- *  modulo 24h instead of clamping, and `LogMerge`'s `TIME_FORMATTER` is a *parser*, private, and
- *  pattern-based rather than hand-rolled. Null only when neither is available — a brief/RAW row
+ *  modulo 24h instead of clamping. Null only when neither is available — a brief/RAW row
  *  with no parseable `ts` and no manual override. */
 internal fun seq3DisplayTimestamp(rawTimestamp: String, timestampMillis: Long?): String? {
     val trimmed = rawTimestamp.trim()

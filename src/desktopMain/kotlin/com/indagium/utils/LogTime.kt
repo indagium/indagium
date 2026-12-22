@@ -20,7 +20,7 @@ private const val SECONDS_PER_HOUR = 3600
 // A negative delta this large can only be a midnight rollover (00:00:00 wrapping back from
 // 23:59:59), not a genuine backwards time jump — real backwards jumps (out-of-order merges, clock
 // adjustments) are always much smaller than half a day in practice. Matches the same heuristic and
-// the same accepted limitation documented on LogMerge.parseLogTimeOfDay: LogEntry.ts never carries
+// the same accepted limitation documented in LogMerge.kt: LogEntry.ts never carries
 // a date (LogParser strips the MM-DD prefix into LogEntry.dayOfYear instead), so a rollover can only
 // be resolved exactly where both sides carry a date — see the date-aware overloads below.
 private const val ROLLOVER_THRESHOLD_MS = 12 * MILLIS_PER_HOUR
@@ -28,11 +28,10 @@ private const val ROLLOVER_THRESHOLD_MS = 12 * MILLIS_PER_HOUR
 private fun Char.isAsciiDigit(): Boolean = this in '0'..'9'
 
 // Hand-rolled ASCII scan over LogEntry.ts's "HH:MM:SS" + optional ".<digits>" shape, in the spirit
-// of LogParser.kt's parseThreadtimeFast — not LogMerge.kt's parseLogTimeOfDay, which is
-// exception-driven via `runCatching { LocalTime.parse(...) }` and strict about exactly 3 fraction
-// digits. This runs on every visible row on every recomposition (LogViewer.kt's LazyColumn row
-// lambda), so it needs to be allocation-free and tolerant of the `\.\d+` (any digit count) the
-// parser regexes actually accept — see LogParserTest for 1/3/6-digit fixtures this must also parse.
+// of LogParser.kt's parseThreadtimeFast, rather than an exception-driven `LocalTime.parse`. This runs
+// on every visible row on every recomposition (LogViewer.kt's LazyColumn row lambda), so it needs to
+// be allocation-free and tolerant of the `\.\d+` (any digit count) the parser regexes actually
+// accept — see LogParserTest for 1/3/6-digit fixtures this must also parse.
 @Suppress("ReturnCount")
 fun parseMillisOfDay(ts: String): Long {
     val n = ts.length

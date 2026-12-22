@@ -1,13 +1,8 @@
 package com.indagium.utils
 
 import com.indagium.model.LogEntry
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 data class MergeSourceFile(val tag: String, val entries: List<LogEntry>)
-
-private val TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
-private const val NANOS_PER_MILLISECOND = 1_000_000L
 
 // LogEntry.ts never carries a date: LogParser strips the MM-DD prefix during parsing for
 // threadtime/time formats (see LogParserTest — ts is asserted as bare "HH:mm:ss.SSS"), and
@@ -17,7 +12,8 @@ private const val NANOS_PER_MILLISECOND = 1_000_000L
 // short window on one day) and explicitly not correct across a midnight rollover or when sources
 // are from different days — an accepted limitation, in the same spirit as the plan's own punt on
 // cross-year/clock-skew correctness.
-fun parseLogTimeOfDay(ts: String): LocalTime? = runCatching { LocalTime.parse(ts, TIME_FORMATTER) }.getOrNull()
+// Any number of fraction digits counts; beyond milliseconds they are dropped, so rows of the same millisecond stay in source order.
+private fun mergeMillisOfDay(ts: String): Long? = parseMillisOfDay(ts).takeIf { it != TS_UNKNOWN }
 
 // Concatenates every source's entries, sorts by time-of-day, and re-assigns id sequentially
 // (LogTab.rmap and every id-based lookup — sequences, stack-trace groups, selection — assume ids
@@ -57,7 +53,7 @@ private fun mergeTimeValue(entry: LogEntry, sourceClockId: String?): Long? {
         (entry.recordMetadata?.usesProfilePresentation == true && entry.recordMetadata.usesLegacyClockSemantics.not())
     if (profileClockSemantics) {
         return parsed?.epochMillis ?: parsed?.localWallMillis ?: parsed?.relativeMillis
-            ?: parsed?.localTime?.let(::parseLogTimeOfDay)?.toNanoOfDay()?.div(NANOS_PER_MILLISECOND)
+            ?: parsed?.localTime?.let(::mergeMillisOfDay)
     }
-    return parseLogTimeOfDay(entry.ts)?.toNanoOfDay()?.div(NANOS_PER_MILLISECOND)
+    return mergeMillisOfDay(entry.ts)
 }

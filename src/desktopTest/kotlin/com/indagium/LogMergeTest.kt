@@ -92,4 +92,50 @@ class LogMergeTest {
 
         assertNull(entry.sourceTag)
     }
+
+    @Test
+    fun timesWithAnyNumberOfFractionDigitsInterleave() {
+        listOf("", ".5", ".500", ".500000", ".500000000").forEach { fraction ->
+            val main = MergeSourceFile(
+                "main",
+                listOf(
+                    LogEntry(1, "10:00:00$fraction", LogLevel.I, "App", "a"),
+                    LogEntry(2, "10:00:02$fraction", LogLevel.I, "App", "c"),
+                ),
+            )
+            val system = MergeSourceFile(
+                "system",
+                listOf(
+                    LogEntry(1, "10:00:01$fraction", LogLevel.I, "Sys", "b"),
+                    LogEntry(2, "10:00:03$fraction", LogLevel.I, "Sys", "d"),
+                ),
+            )
+
+            assertEquals(listOf("a", "b", "c", "d"), mergeLogs(listOf(main, system)).map { it.msg }, "fraction '$fraction'")
+        }
+    }
+
+    @Test
+    fun sourcesWithDifferentPrecisionInterleaveAndShareAMillisecondInSourceOrder() {
+        val micro = MergeSourceFile(
+            "micro",
+            listOf(
+                LogEntry(1, "10:00:00.200900", LogLevel.I, "App", "same ms, first source"),
+                LogEntry(2, "10:00:00.400000", LogLevel.I, "App", "last"),
+            ),
+        )
+        val milli = MergeSourceFile(
+            "milli",
+            listOf(
+                LogEntry(1, "10:00:00.100", LogLevel.I, "Sys", "first"),
+                LogEntry(2, "10:00:00.200", LogLevel.I, "Sys", "same ms, second source"),
+                LogEntry(3, "10:00:00.3", LogLevel.I, "Sys", "one digit"),
+            ),
+        )
+
+        assertEquals(
+            listOf("first", "same ms, first source", "same ms, second source", "one digit", "last"),
+            mergeLogs(listOf(micro, milli)).map { it.msg },
+        )
+    }
 }

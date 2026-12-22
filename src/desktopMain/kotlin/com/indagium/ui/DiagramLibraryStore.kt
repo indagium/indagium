@@ -1,5 +1,6 @@
 package com.indagium.ui
 
+import com.indagium.debug.AppLogger
 import com.indagium.diagram3.DiagramExportMode
 import com.indagium.diagram3.MAX_SEQ3_HEADER_CHARS
 import com.indagium.diagram3.ParsedSeq3
@@ -9,8 +10,12 @@ import com.indagium.diagram3.Seq3Range
 import com.indagium.diagram3.encodeSeq3Note
 import com.indagium.diagram3.parseSeq3Note
 import com.indagium.diagram3.seq3NoteWithinBounds
+import com.indagium.utils.moveWithoutReplacing
 import com.indagium.utils.writeFileAtomically
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
@@ -237,14 +242,41 @@ sealed interface DiagramSaveRejection {
 class DiagramSaveRejectedException(val rejection: DiagramSaveRejection) :
     IllegalStateException("Diagram save rejected: $rejection")
 
+/** What reading the library file gave. */
+private sealed interface DiskLibrary {
+    data class Loaded(val items: Map<String, DiagramLibraryItem>) : DiskLibrary
+
+    /** Not a library this build can read: damaged, too large or another version. */
+    data object Unreadable : DiskLibrary
+
+    /** Reading itself failed, so nothing is known about the content. */
+    data class ReadFailed(val cause: Throwable) : DiskLibrary
+}
+
 /**
  * Small, corruption-tolerant app-data store for saved sequence diagrams.  It deliberately uses a
  * line format: a damaged item or attachment is ignored in isolation, while unaffected records
- * remain accessible.  Writes replace the complete file atomically.
+ * remain accessible.  Writes replace the complete file atomically.  A file that cannot be read as a
+ * whole is never overwritten: see [settleDisk].
  */
-class DiagramLibraryStore(private val file: File = File(DesktopStorage.appDataDir(), DIAGRAM_LIBRARY_MAGIC)) {
+class DiagramLibraryStore(
+    private val file: File = File(DesktopStorage.appDataDir(), DIAGRAM_LIBRARY_MAGIC),
+    /** Seams for testing read and recovery failures. */
+    private val openFile: (File) -> InputStream = { it.inputStream() },
+    private val moveAside: (File, File) -> Unit = { from, to -> moveWithoutReplacing(from.toPath(), to.toPath()) },
+) {
     private val lock = Any()
-    private var items: MutableMap<String, DiagramLibraryItem> = loadRecords().toMutableMap()
+
+    /** True while what is on disk has not been taken into [items], so writing would lose it. Guarded by [writeLock] after init. */
+    private var diskPending = false
+    private var items: MutableMap<String, DiagramLibraryItem> = when (val disk = readDisk()) {
+        is DiskLibrary.Loaded -> LinkedHashMap(disk.items)
+        else -> {
+            diskPending = true
+            AppLogger.error("diagram3", "Diagram library could not be read; it is left in place until something is saved")
+            LinkedHashMap()
+        }
+    }
 
     // W3: separate from [lock] on purpose, mirroring AutosaveScheduler's schedulingLock/writerLock
     // split (docs/SAAD.md §12.4/§12.5) — [lock] is held only long enough to compute and publish the
@@ -306,6 +338,7 @@ class DiagramLibraryStore(private val file: File = File(DesktopStorage.appDataDi
     }
 
     fun save(item: DiagramLibraryItem): DiagramLibraryItem {
+        settleDisk().getOrThrow()
         // W3: only the in-memory publish needs [lock]; [persist] re-reads `items` itself once it
         // actually holds [writeLock] rather than being handed a value captured here — see that
         // function's own doc for why that distinction is the whole race-safety argument.
@@ -418,7 +451,7 @@ class DiagramLibraryStore(private val file: File = File(DesktopStorage.appDataDi
     /** Non-throwing counterpart to [save] — see [DiagramSaveRejection]'s own doc for why this exists
      *  alongside (not instead of) the throwing API. */
     fun trySave(item: DiagramLibraryItem): Result<DiagramLibraryItem> =
-        synchronized(lock) { tryPublishLocked(item) }.persistOnSuccess()
+        settleDisk().mapCatching { synchronized(lock) { tryPublishLocked(item) }.getOrThrow() }.persistOnSuccess()
 
     private fun tryPublishLocked(item: DiagramLibraryItem): Result<DiagramLibraryItem> {
         val rejection = rejectionFor(item, isNew = item.id !in items)
@@ -567,6 +600,7 @@ class DiagramLibraryStore(private val file: File = File(DesktopStorage.appDataDi
      */
     private fun persist() {
         writeLock.withLock {
+            settleDisk().getOrThrow()
             val snapshot = synchronized(lock) { items }
             writeFileAtomically(file) { writer ->
                 writer.appendLine(DIAGRAM_LIBRARY_MAGIC)
@@ -653,49 +687,90 @@ class DiagramLibraryStore(private val file: File = File(DesktopStorage.appDataDi
         return ((utf8Bytes + 2L) / 3L) * 4L
     }
 
-    private fun loadRecords(): Map<String, DiagramLibraryItem> {
-        if (!file.isFile) return emptyMap()
-        if (file.length() !in 1..MAX_DIAGRAM_LIBRARY_FILE_BYTES) return emptyMap()
+    /**
+     * Makes the file safe to replace, before anything is published or written. A file that could not be read at start is read
+     * again: a readable one is merged in, an unreadable one is moved aside under a new name, and when neither works the save
+     * fails. Never call with the caller's state lock held (it touches the disk).
+     */
+    private fun settleDisk(): Result<Unit> = writeLock.withLock {
+        runCatching {
+            if (!diskPending) return@runCatching
+            when (val disk = readDisk()) {
+                is DiskLibrary.Loaded -> synchronized(lock) { items = LinkedHashMap(disk.items).apply { putAll(items) } }
+                DiskLibrary.Unreadable -> keepAside()
+                is DiskLibrary.ReadFailed -> throw IOException(
+                    "The diagram library file could not be read, so it was not overwritten. Check ${file.absolutePath}.",
+                    disk.cause,
+                )
+            }
+            diskPending = false
+        }
+    }
 
+    private fun keepAside() {
+        val stamp = "${file.name}.corrupt-${System.currentTimeMillis()}"
+        val aside = generateSequence(1) { it + 1 }
+            .map { File(file.absoluteFile.parentFile, if (it == 1) stamp else "$stamp-$it") }
+            .first { !it.exists() }
+        runCatching { moveAside(file, aside) }.onFailure {
+            throw IOException(
+                "The diagram library file is unreadable and could not be moved aside, so it was not overwritten. " +
+                    "Check ${file.absolutePath}.",
+                it,
+            )
+        }
+        AppLogger.error("diagram3", "Unreadable diagram library kept as ${aside.name}")
+    }
+
+    private fun readDisk(): DiskLibrary {
+        if (Files.notExists(file.toPath())) return DiskLibrary.Loaded(emptyMap())
+        if (file.isFile && file.length() == 0L) return DiskLibrary.Loaded(emptyMap())
+        if (file.length() > MAX_DIAGRAM_LIBRARY_FILE_BYTES) return DiskLibrary.Unreadable
+        return runCatching { parseRecords() }.fold(
+            onSuccess = { records -> records?.let(DiskLibrary::Loaded) ?: DiskLibrary.Unreadable },
+            onFailure = { DiskLibrary.ReadFailed(it) },
+        )
+    }
+
+    /** Null when the file is not a library of this version. */
+    private fun parseRecords(): Map<String, DiagramLibraryItem>? {
         val loaded = linkedMapOf<String, DiagramLibraryItem>()
         val pendingAttachments = mutableMapOf<String, MutableList<DiagramLibraryAttachment>>()
         var magicSeen = false
         var version: Int? = null
         var attachmentCount = 0
-        runCatching {
-            forEachBoundedLine { line ->
-                if (!magicSeen) {
-                    magicSeen = line == DIAGRAM_LIBRARY_MAGIC
-                    return@forEachBoundedLine magicSeen
-                }
-                val fields = line.split('\t', limit = MAX_RECORD_FIELDS)
-                when (fields.firstOrNull()) {
-                    "version" -> version = fields.getOrNull(1)?.toIntOrNull()
-                    "item" -> if (loaded.size < MAX_DIAGRAM_LIBRARY_ITEMS) {
-                        runCatching { parseItem(fields) }.getOrNull()?.let { loaded[it.id] = it }
-                    }
-
-                    "attachment" -> parseAttachment(fields)?.let { (id, attachment) ->
-                        val attachments = pendingAttachments.getOrPut(id, ::mutableListOf)
-                        if (attachmentCount < MAX_DIAGRAM_LIBRARY_ATTACHMENTS &&
-                            attachments.size < MAX_DIAGRAM_LIBRARY_ATTACHMENTS_PER_ITEM
-                        ) {
-                            attachments += attachment
-                            attachmentCount++
-                        }
-                    }
-                }
-                true
+        forEachBoundedLine { line ->
+            if (!magicSeen) {
+                magicSeen = line == DIAGRAM_LIBRARY_MAGIC
+                return@forEachBoundedLine magicSeen
             }
+            val fields = line.split('\t', limit = MAX_RECORD_FIELDS)
+            when (fields.firstOrNull()) {
+                "version" -> version = fields.getOrNull(1)?.toIntOrNull()
+                "item" -> if (loaded.size < MAX_DIAGRAM_LIBRARY_ITEMS) {
+                    runCatching { parseItem(fields) }.getOrNull()?.let { loaded[it.id] = it }
+                }
+
+                "attachment" -> parseAttachment(fields)?.let { (id, attachment) ->
+                    val attachments = pendingAttachments.getOrPut(id, ::mutableListOf)
+                    if (attachmentCount < MAX_DIAGRAM_LIBRARY_ATTACHMENTS &&
+                        attachments.size < MAX_DIAGRAM_LIBRARY_ATTACHMENTS_PER_ITEM
+                    ) {
+                        attachments += attachment
+                        attachmentCount++
+                    }
+                }
+            }
+            true
         }
-        if (!magicSeen || version != DIAGRAM_LIBRARY_VERSION) return emptyMap()
+        if (!magicSeen || version != DIAGRAM_LIBRARY_VERSION) return null
         return loaded.mapValues { (id, item) -> item.copy(attachments = pendingAttachments[id].orEmpty()) }
     }
 
     /** Streams the file without ever constructing an oversized line or an unbounded line list.
      * Returning false from [onLine] stops early (used when the magic header is invalid). */
     private fun forEachBoundedLine(onLine: (String) -> Boolean) {
-        file.inputStream().buffered().reader(Charsets.UTF_8).use { reader ->
+        openFile(file).buffered().reader(Charsets.UTF_8).use { reader ->
             val line = StringBuilder()
             var lineTooLong = false
             var lineCount = 0

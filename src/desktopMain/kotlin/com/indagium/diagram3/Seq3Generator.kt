@@ -1475,7 +1475,7 @@ private fun seq3VisibleCanvasOccurrenceRows(
 /** Materializes the old shared chronology as stable row refs. All stored evidence rows are
  *  included, even when a message is currently collapsed or hidden, so a later visibility/repeat
  *  edit can reveal rows at their original relative position. */
-private fun seq3DefaultRowOrder(document: Seq3Document): List<Seq3RowRef> {
+internal fun seq3DefaultRowOrder(document: Seq3Document): List<Seq3RowRef> {
     val rows = document.messages.flatMap { message ->
         val occurrenceRows = message.occurrences.map { Seq3RowRef(message.id, it.entryId) }
         val visibleCount = message.occurrences.count { it.visibility == Seq3Visibility.VISIBLE }

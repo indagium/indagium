@@ -533,12 +533,6 @@ internal fun VideoPanel(
     modifier: Modifier = Modifier,
 ) {
     val tc = tc()
-    // Session-only, per-tab: VideoPlayerController exposes no rate GETTER (setRate is fire-and-
-    // forget — see its own doc comment on the wall-clock-fallback limitation), so this is purely
-    // which preset pill reads as "active." Revisiting a tab after switching away resets the shown
-    // selection to 1x even if the controller's actual rate is still whatever was last set — a minor
-    // cosmetic gap, not a functional one (the controller keeps playing at its real rate regardless).
-    var selectedRate by remember(tab.id) { mutableStateOf(1f) }
     val followState = videoFollowState(state, tab, controller)
 
     Column(modifier.fillMaxSize().background(tc.p)) {
@@ -571,8 +565,6 @@ internal fun VideoPanel(
             attachment = attachment,
             controller = controller,
             followState = followState,
-            selectedRate = selectedRate,
-            onRateSelected = { rate -> selectedRate = rate; controller.setRate(rate) },
         )
     }
 }
@@ -586,7 +578,6 @@ private fun VideoPlayerWindow(
     onReturnToSidebar: () -> Unit,
 ) {
     val tc = tc()
-    var selectedRate by remember(tab.id) { mutableStateOf(1f) }
     Window(
         onCloseRequest = onReturnToSidebar,
         title = "Video — ${tab.filename}",
@@ -624,8 +615,6 @@ private fun VideoPlayerWindow(
                 attachment = attachment,
                 controller = controller,
                 followState = followState,
-                selectedRate = selectedRate,
-                onRateSelected = { rate -> selectedRate = rate; controller.setRate(rate) },
             )
         }
     }
@@ -638,8 +627,6 @@ private fun ColumnScope.VideoPlayerContents(
     attachment: VideoAttachment,
     controller: VideoPlayerController,
     followState: VideoFollowState,
-    selectedRate: Float,
-    onRateSelected: (Float) -> Unit,
 ) {
     val (followLogs, mapping, targetLogId) = followState
     val followTarget = followState.navigateLogId.takeIf { followLogs }
@@ -682,8 +669,8 @@ private fun ColumnScope.VideoPlayerContents(
         targetLogId = targetLogId,
         navigateLogId = followState.navigateLogId,
         rotationDegrees = rotationDegrees,
-        selectedRate = selectedRate,
-        onRateSelected = onRateSelected,
+        selectedRate = controller.playbackRate,
+        onRateSelected = controller::setRate,
         onRotateClockwise = { state.rotateVideoClockwise(tab.id) },
     )
 }
