@@ -583,7 +583,8 @@ class JudgeEvidenceUpFrontTest {
         val factory = ClaudeCodeProcessFactory { command: List<String>, _: Path? ->
             commands += command
             ScriptedClaudeProcess(sink) {
-                val config = kotlinx.serialization.json.Json.parseToJsonElement(command[command.indexOf("--mcp-config") + 1]).jsonObject
+                val configText = java.io.File(command[command.indexOf("--mcp-config") + 1]).readText()
+                val config = kotlinx.serialization.json.Json.parseToJsonElement(configText).jsonObject
                 val server = config.getValue("mcpServers").jsonObject.getValue("indagium").jsonObject
                 val token = server.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content.removePrefix("Bearer ")
                 val mcp = FakeAgentMcp(server.getValue("url").jsonPrimitive.content, token)

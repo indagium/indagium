@@ -2,12 +2,10 @@ package com.indagium.debug
 
 import com.indagium.testing.model.IssueDestination
 import com.indagium.testing.model.IssueRecord
-import com.indagium.testing.model.IssueSeverity
 import com.indagium.testing.model.IssueStatus
 import com.indagium.testing.store.issueToJson
 import com.indagium.ui.AppState
 import com.indagium.ui.IssueActionResult
-import com.indagium.ui.IssueOverrides
 import com.indagium.ui.collectIssueBugreport
 import com.indagium.ui.createIssueFromStep
 import com.indagium.ui.deleteIssue
@@ -50,17 +48,6 @@ internal class IssueToolOperations(private val appState: AppState) {
 
     private fun errorMap(message: String): Map<String, Any?> = mapOf("error" to message)
 
-    private fun overridesOf(source: ToolArgs): IssueOverrides = IssueOverrides(
-        title = source.string("title"),
-        severity = source.enum("severity", IssueSeverity.entries),
-        labels = source.strings("labels"),
-        stepsToReproduce = source.strings("stepsToReproduce"),
-        expected = source.string("expected"),
-        actual = source.string("actual"),
-        judgeNotes = source.string("judgeNotes"),
-        linkToCase = source.bool("linkToCase"),
-    )
-
     private fun IssueRecord.toMap(): Map<String, Any?> = issueToJson(this).toPlainMap() + ("folder" to appState.issueStore.issueDir(id).absolutePath)
 
     private fun IssueActionResult.Done.toMap(extra: Map<String, Any?> = emptyMap()): Map<String, Any?> = buildMap {
@@ -90,7 +77,7 @@ internal class IssueToolOperations(private val appState: AppState) {
 
     private suspend fun createFromStep(a: ToolArgs): Map<String, Any?> {
         val destination = a.enum("destination", IssueDestination.entries) ?: IssueDestination.LOCAL
-        val overrides = a.map["overrides"]?.asObject("overrides")?.let { overridesOf(ToolArgs(it)) } ?: IssueOverrides()
+        val overrides = issueOverridesArgument(a)
         return appState.createIssueFromStep(
             runId = a.requiredString("runId"),
             laneId = a.requiredString("laneId"),
@@ -142,7 +129,7 @@ internal class IssueToolOperations(private val appState: AppState) {
 
     private suspend fun update(a: ToolArgs): Map<String, Any?> {
         val issueId = a.requiredString("issueId")
-        return when (val result = appState.updateIssueFields(issueId, overridesOf(a))) {
+        return when (val result = appState.updateIssueFields(issueId, issueOverridesOf(a))) {
             is IssueActionResult.Done -> result.toMap(mapOf("issue" to result.record.toMap()))
             else -> result.toAnswer()
         }

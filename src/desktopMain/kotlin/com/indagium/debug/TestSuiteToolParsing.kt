@@ -144,7 +144,11 @@ internal fun parseStepScript(args: ToolArgs, base: TestStep, label: String): Scr
     if (!args.hasKey("script")) return base.script
     val raw = args.map["script"] ?: return null
     val where = "$label.script"
-    val item = raw.asObject(where)
+    // `script` has no declared shape, so a quoted exit code arrives as text.
+    val item = raw.asObject(where).let { fields ->
+        val exitCode = (fields["exitCode"] as? String)?.trim()?.toLongOrNull()
+        if (exitCode == null) fields else fields + ("exitCode" to exitCode)
+    }
     val unknown = item.keys - SCRIPT_CALL_FIELDS
     if (unknown.isNotEmpty()) toolArgError("$where has unknown field(s): ${unknown.sorted().joinToString(", ")}.")
     requireFieldTypes(item, where, strings = setOf("scriptId", "stdoutContains"), numbers = setOf("exitCode"), objects = setOf("args"))

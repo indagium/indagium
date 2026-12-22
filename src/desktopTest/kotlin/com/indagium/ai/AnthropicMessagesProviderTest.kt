@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
@@ -387,6 +388,102 @@ class AnthropicMessagesProviderTest {
             ),
             events,
         )
+    }
+
+    /** What a model id gets: the thinking shape when a level is picked, and whether `temperature` may be sent when none is. */
+    private data class ModelCase(val model: String, val thinking: String?, val temperatureWithoutEffort: Boolean)
+
+    @Test
+    fun thinkingShapeTemperatureAndHeadroomFollowTheModelVersion() {
+        val cases = listOf(
+            ModelCase("claude-3-5-sonnet-latest", null, true),
+            ModelCase("claude-3-7-sonnet-20250219", "enabled", true),
+            ModelCase("claude-opus-4-20250514", "enabled", true),
+            ModelCase("claude-sonnet-4-5-20250929", "enabled", true),
+            ModelCase("claude-opus-4-5@20251101", "enabled", true),
+            ModelCase("claude-haiku-4-5", "enabled", true),
+            ModelCase("claude-opus-4-6", "adaptive", true),
+            ModelCase("claude-sonnet-4-6", "adaptive", true),
+            ModelCase("claude-opus-4-7", "adaptive", false),
+            ModelCase("claude-opus-4-8", "adaptive", false),
+            ModelCase("claude-sonnet-5", "adaptive", false),
+            ModelCase("claude-haiku-5-5", "adaptive", false),
+            ModelCase("claude-fable-5-2", "adaptive", false),
+            ModelCase("claude-mythos-5-2", "adaptive", false),
+            ModelCase("anthropic.claude-opus-5-5", "adaptive", false),
+            ModelCase("claude-newfamily-1", "adaptive", false),
+            ModelCase("claude-instant-1.2", null, true),
+            ModelCase("claude-2.1", null, true),
+            ModelCase("some-local-model", null, true),
+        )
+        cases.forEach { case ->
+            val picked = payloadFor(request().copy(model = case.model, reasoningEffort = "high", temperature = 0.2, maxTokens = null))
+            val thinking = picked["thinking"]?.jsonObject
+            assertEquals(case.thinking, thinking?.get("type")?.jsonPrimitive?.content, case.model)
+            assertEquals(if (case.thinking == "enabled") 24576 else null, thinking?.get("budget_tokens")?.jsonPrimitive?.int, case.model)
+            assertEquals(if (case.thinking == "adaptive") "summarized" else null, thinking?.get("display")?.jsonPrimitive?.content, case.model)
+            val effort = picked["output_config"]?.jsonObject?.get("effort")?.jsonPrimitive?.content
+            assertEquals(if (case.thinking == "adaptive") "high" else null, effort, case.model)
+            assertEquals(case.thinking == null && case.temperatureWithoutEffort, "temperature" in picked, case.model)
+            assertEquals(if (case.thinking == null) 4096 else 24576 + 4096, picked["max_tokens"]!!.jsonPrimitive.int, case.model)
+
+            val unpicked = payloadFor(request().copy(model = case.model, temperature = 0.2, maxTokens = null))
+            assertEquals(null, unpicked["thinking"], case.model)
+            assertEquals(null, unpicked["output_config"], case.model)
+            assertEquals(case.temperatureWithoutEffort, "temperature" in unpicked, case.model)
+            assertEquals(if (case.thinking == "adaptive") 12288 + 4096 else 4096, unpicked["max_tokens"]!!.jsonPrimitive.int, case.model)
+        }
+    }
+
+    @Test
+    fun xhighIsSentOnlyFromVersion47AndALargerCallerLimitIsKept() {
+        fun effortFor(model: String, effort: String) = payloadFor(request().copy(model = model, reasoningEffort = effort))
+            .get("output_config")!!.jsonObject["effort"]!!.jsonPrimitive.content
+
+        assertEquals("high", effortFor("claude-opus-4-6", "xhigh"))
+        assertEquals("xhigh", effortFor("claude-opus-4-7", "xhigh"))
+        assertEquals("max", effortFor("claude-sonnet-4-6", "max"))
+        val large = payloadFor(request().copy(model = "claude-sonnet-5", reasoningEffort = "low", maxTokens = 100_000))
+        assertEquals(100_000, large["max_tokens"]!!.jsonPrimitive.int)
+    }
+
+    @Test
+    fun keepsASignedThinkingBlockWithNoTextAndReplaysItInOrder() = runBlocking {
+        val events = provider(
+            sse(
+                """
+                content_block_start {"index":0,"content_block":{"type":"thinking","thinking":""}}
+                content_block_delta {"index":0,"delta":{"type":"signature_delta","signature":"sig-empty"}}
+                content_block_stop {"index":0}
+                content_block_start {"index":1,"content_block":{"type":"redacted_thinking","data":"opaque"}}
+                content_block_stop {"index":1}
+                content_block_start {"index":2,"content_block":{"type":"thinking","thinking":""}}
+                content_block_stop {"index":2}
+                message_stop {}
+                """.trimIndent(),
+            ),
+        ).use { it.streamChat(request()).toList() }
+
+        val blocks = events.filterIsInstance<LlmStreamEvent.ReasoningComplete>().map { it.block }
+        assertEquals(listOf(LlmReasoning(thinking = "", signature = "sig-empty"), LlmReasoning(redactedData = "opaque")), blocks)
+
+        val turn = LlmMessage(LlmRole.ASSISTANT, reasoning = blocks, toolCalls = listOf(LlmToolCall("call-1", "lookup_source", "{}")))
+        val replayed = payloadFor(request().copy(model = "claude-sonnet-5", messages = listOf(LlmMessage(LlmRole.USER, "Hi"), turn)))
+            .get("messages")!!.jsonArray[1].jsonObject["content"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("thinking", "redacted_thinking", "tool_use"), replayed.map { it["type"]!!.jsonPrimitive.content })
+        assertEquals("", replayed[0]["thinking"]!!.jsonPrimitive.content)
+        assertEquals("sig-empty", replayed[0]["signature"]!!.jsonPrimitive.content)
+        assertEquals("opaque", replayed[1]["data"]!!.jsonPrimitive.content)
+    }
+
+    private fun payloadFor(request: LlmRequest): JsonObject = runBlocking {
+        var captured: HttpRequestData? = null
+        val client = HttpClient(MockEngine { outgoing ->
+            captured = outgoing
+            respond(sse("message_stop {}"), HttpStatusCode.OK, headersOf("Content-Type", "text/event-stream"))
+        }) { expectSuccess = false }
+        AnthropicMessagesProvider(baseUrl = "http://provider.test/v1", httpClient = client).use { it.streamChat(request).toList() }
+        Json.parseToJsonElement((requireNotNull(captured).body as TextContent).text).jsonObject
     }
 
     @Test

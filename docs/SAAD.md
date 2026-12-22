@@ -3414,7 +3414,8 @@ lives in the user's own CLI installation.
 `ManagedMcpServerLease` starts a *second* `ControlServer` on port 0 (OS-assigned) with a run-scoped
 bearer token registered in `ManagedMcpRunRegistry`. Codex receives the token via the
 `INDAGIUM_MCP_TOKEN` environment variable — deliberately not on the command line, where it would be
-visible in `ps`. Claude Code receives it in an `Authorization` header inside its `--mcp-config` JSON.
+visible in `ps`. Claude Code reads it from an `Authorization` header in an owner-only temporary file whose
+path is given to `--mcp-config` (`ai/ClaudeCodeMcpConfigFile.kt`, deleted when the run ends).
 The lease is revoked when the run ends. An AI test-run lane (or judge, or issue-filing job) passes its
 own gateway to `ManagedMcpServerLease.start` (`ai/ManagedMcpServerLease.kt:26`), and the run is then
 served an `AiToolExecutionCoordinator` over *that* gateway only (`ai/ManagedMcpRunRegistry.kt:36`), so
@@ -4071,11 +4072,11 @@ Keys are cleared on profile delete and on `AppState.close()`. They are lost on r
 
 | Control | Implementation |
 |---|---|
-| Claude Code built-in tools disabled | Launched with `--tools ""`, `--strict-mcp-config`, `--permission-mode bypassPermissions` (`ai/ClaudeCodeClient.kt:339-343`) — the agent can reach *only* the managed MCP endpoint |
+| Claude Code built-in tools disabled | Launched with `--tools ""`, `--strict-mcp-config`, `--permission-mode bypassPermissions` (`ClaudeCodeClient.buildCommand`) — the agent can reach *only* the managed MCP endpoint |
 | Codex user MCP servers disabled | Generated config disables servers from `~/.codex/config.toml` per launch |
 | Codex sandbox | `approvalPolicy = "never"`, `sandbox = "read-only"`, `ephemeral = true` |
 | Fresh workspace | Each run gets a temp directory, deleted afterwards |
-| Token off the command line | Passed via `INDAGIUM_MCP_TOKEN` env var, not argv where `ps` would show it |
+| Token and prompt off the command line | `ps` shows argv to every user. Codex gets the token in the `INDAGIUM_MCP_TOKEN` env var; Claude Code gets it in an owner-only config file and its prompt on stdin |
 | Elicitation filtering | Only `indagium`-server elicitations and MCP tool-call approvals are accepted; everything else is declined |
 | stderr redaction | `ProcessDiagnosticTail` strips `bearer …` and `api_key|token|secret|password|authorization = …` before any diagnostic surface can show it |
 
@@ -4410,7 +4411,7 @@ Concrete recipes for the five changes most likely to be needed.
 3. If the tool touches files or tab lifecycle, add it to `CONFIRMATION_REQUIRED_TOOLS`
    (`debug/IndagiumToolGateway.kt:92`). If an *external* client could use it to run commands or send
    data off the computer, also add it to `PER_CALL_APPROVAL_MCP_TOOLS` (`debug/ExternalToolApproval.kt:22`)
-   with a `describePerCallApproval` branch (§26.9.2).
+   with a `perCallApproval` branch (§26.9.2).
 4. If it should be tab-scoped for AI runs, add it to `TAB_SCOPED_TOOL_NAMES`
    (`ai/AiToolExecutionCoordinator.kt:256`) so the pinned `tabId` is injected.
 5. Optionally add a REST route to `REST_ROUTES` (`debug/ControlServer.kt:1696`).
@@ -5456,7 +5457,7 @@ cannot gets the text evidence plus a request to fetch the images with `get_step_
 |------|-----------------------|
 | Anthropic, OpenAI-compatible, OpenAI API | `AiAgentRunner.start(images)` puts them on the first USER `LlmMessage`: image content blocks (Anthropic) or `image_url` data URLs (OpenAI). The providers already serialized user-role images. |
 | Codex | `CodexAppServerClient.startTurn(localImagePaths)` adds `{type:"localImage", path}` input items after the text item. The files are written to the run's temporary workspace (`writeAttachedImages`), which is deleted when the run ends. The `UserInput` variants in `codex app-server generate-json-schema` (checked against codex-cli 0.162) are `text`, `image` (`url` or `fileId`), `localImage` (`path`), `audio`, `localAudio`, `skill` and `mention`; `localImage` was chosen because it needs no URL form. If the files cannot be written, `AgentSegmentRequest.promptWithoutImages` is sent instead (the fetch wording). |
-| Claude Code | With images the CLI runs with `--input-format stream-json` and no prompt argument; `ClaudeCodeClient` writes one `{"type":"user","message":{"role":"user","content":[text, base64 image blocks]}}` line to the process's stdin (`ClaudeCodeProcess.stdin`) and closes it. Without images the prompt argument is unchanged. |
+| Claude Code | With images the CLI runs with `--input-format stream-json` and no prompt argument; `ClaudeCodeClient` writes one `{"type":"user","message":{"role":"user","content":[text, base64 image blocks]}}` line to the process's stdin (`ClaudeCodeProcess.stdin`) and closes it. Without images the prompt is written to stdin as plain text; it is never an argument. |
 
 **Timing.** `AiRun` stamps every event with its own clock at the moment `emit` takes it in
 (`AiRun.timedHistory`), and `TranscriptTail` writes each line with that stamp, so `judge.jsonl` (and a lane's
@@ -5634,9 +5635,11 @@ There are two audiences, with two gates:
   devices and every script a run may execute, or the tracker, profile, issue and every attachment the
   agent can read — and waits up to 5 minutes (`DEVICE_AI_APPROVAL_TIMEOUT_MS`,
   `ui/AppState.kt:3010`). **Approval is per call and never remembered for the session**, because each
-  call may run a different command or send different data. A call the tool would refuse anyway
-  (unknown script, invalid arguments, no tracker configured) skips the dialog and the tool reports the
-  error, so the user is never asked about something that cannot run. `test_lane_tool_call` asks only
+  call may run a different command or send different data. `perCallApproval` answers `Ask`, `Refused` or
+  `NotNeeded`, and reads the arguments with the same parsers as the tool (`debug/PerCallToolArguments.kt`),
+  so the dialog and the tool cannot read one call differently. A call that cannot be described (unknown
+  script, invalid arguments, no tracker configured) is refused with the reason and the tool does not run,
+  so the user is never asked about something that cannot run and nothing runs unasked. `test_lane_tool_call` asks only
   for a *script* tool; a built-in lane tool needs no approval, since the run itself was approved.
   `create_issue_from_step` asks only for destination `tracker`.
 
@@ -5714,9 +5717,9 @@ reachable by any prompt-injected lane agent, which is why the default permission
 |---|---|
 | **A check kind** | Add a case to the sealed `StepCheck` (`testing/model/TestModel.kt:113`); update `withFreshId` (`TestModelRules.kt`), the codec's encode/decode (`testing/store/TestLibraryCodec.kt`) and `CHECK_TYPE_NAMES`/parsing in `debug/TestSuiteToolParsing.kt` + the schema in `TestSuiteToolCatalog.kt`; evaluate it in `DeterministicChecks.evaluate` (deterministic) or route it to the judge via `judgeChecksOf` (`testing/run/JudgeEvidence.kt`); add the editor row in `ui/TestsSteps.kt`. The `when` expressions over `StepCheck` are exhaustive, so the compiler lists what is missing |
 | **A lane tool** | Add a `LaneTool` to the matching group in `testing/run/TestAgentTools.kt` (`screenTools` / `inputTools` / `logTools`); add its name to `RESERVED_SCRIPT_TOOL_NAMES` (`testing/model/TestModelRules.kt:26`) so a script cannot shadow it, and to the `test_lane_tool_call` description. Return device/script text through `untrustedData`, and wrap the handler in `guarded`. If it must not spend the case budget, add it to `LANE_FREE_TOOL_NAMES`. Tests: `TestAgentToolsTest` |
-| **An issue destination** | Add a value to `IssueDestination` (`testing/model/IssueModel.kt`); handle it in `ui/IssueActions.kt`'s delivery switch and record the outcome with `recordDelivery`; extend the `destination` enum in `IssueToolCatalog.kt`. If the destination sends data off the computer, add it to `sendsToExternalService` (`debug/IndagiumToolGateway.kt:114`) **and** to the `previewOf` switch in `debug/ExternalTrackerApproval.kt` so a per-call approval is shown |
+| **An issue destination** | Add a value to `IssueDestination` (`testing/model/IssueModel.kt`); handle it in `ui/IssueActions.kt`'s delivery switch and record the outcome with `recordDelivery`; extend the `destination` enum in `IssueToolCatalog.kt`. If the destination sends data off the computer, add it to `sendsToExternalService` (`debug/IndagiumToolGateway.kt:114`) **and** to `trackerSendApproval` in `debug/ExternalTrackerApproval.kt` so a per-call approval is shown |
 | **An edition** | Add a value to `Edition` and map it to an `EditionLimits` in `Edition.limits` (`edition/Edition.kt:22`); a new *kind* of limit means a new `LimitOperation`/`LimitKind` branch in `testing/limits/TestLimits.kt` and a `when` arm in `decide`, so every caller picks it up. The `set_edition` enum follows `Edition.entries` automatically |
-| **An MCP tool** | Follow §22.1; additionally put the descriptor in the right catalogue file, the handler in the matching `*Operations.kt` (suspend if it waits), a `CONFIRMATION_REQUIRED_TOOLS` entry for anything destructive, and a `PER_CALL_APPROVAL_MCP_TOOLS` entry (with a `describePerCallApproval` branch) for anything an external client could use to run commands or send data off the computer |
+| **An MCP tool** | Follow §22.1; additionally put the descriptor in the right catalogue file, the handler in the matching `*Operations.kt` (suspend if it waits), a `CONFIRMATION_REQUIRED_TOOLS` entry for anything destructive, and a `PER_CALL_APPROVAL_MCP_TOOLS` entry (with a `perCallApproval` branch) for anything an external client could use to run commands or send data off the computer |
 | **A secret backend** | Implement `SecretStore`, send the secret on stdin only, and select it in `platformSecretStore` (`security/SecretStore.kt`). Add a command-shape test to `SecretStoreCommandTest` asserting the secret is absent from argv |
 
 ### 26.11 Known risks and limitations

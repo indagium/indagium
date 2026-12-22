@@ -72,7 +72,8 @@ class AnthropicMessagesProvider(
                     val model = entry as? JsonObject ?: return@mapNotNull null
                     val id = model["id"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
                     val displayName = model["display_name"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank) ?: id
-                    LlmModel(id, displayName, if (supportsExtendedThinking(id)) THINKING_EFFORTS else emptyList())
+                    val thinks = anthropicModelSupport(id).thinking != AnthropicThinking.NONE
+                    LlmModel(id, displayName, if (thinks) THINKING_EFFORTS else emptyList())
                 }
                 .orEmpty()
             if (models.isEmpty()) ModelDiscoveryResult.Unavailable("Anthropic returned no models.")
@@ -297,20 +298,32 @@ class AnthropicMessagesProvider(
 
     private fun LlmRequest.toAnthropicJson(): JsonObject = buildJsonObject {
         put("model", model)
-        val thinkingBudget = reasoningEffort
-            ?.takeIf { it.isNotBlank() && supportsExtendedThinking(model) }
-            ?.let(::thinkingBudgetFor)
-        // The thinking budget is drawn from max_tokens, so leave room for a visible answer on top.
-        put("max_tokens", (maxTokens ?: DEFAULT_MAX_TOKENS).let { if (thinkingBudget != null) it.coerceAtLeast(thinkingBudget + DEFAULT_MAX_TOKENS) else it })
+        val support = anthropicModelSupport(model)
+        val effort = reasoningEffort?.takeIf { it.isNotBlank() && support.thinking != AnthropicThinking.NONE }?.lowercase()
+        // Thinking is drawn from max_tokens, so leave room for a visible answer on top. An adaptive model may think even
+        // when no level was picked.
+        val thinkingRoom = when {
+            effort != null -> thinkingBudgetFor(effort)
+            support.thinking == AnthropicThinking.ADAPTIVE -> THINKING_BUDGET_MEDIUM
+            else -> null
+        }
+        put("max_tokens", (maxTokens ?: DEFAULT_MAX_TOKENS).let { if (thinkingRoom != null) it.coerceAtLeast(thinkingRoom + DEFAULT_MAX_TOKENS) else it })
         put("stream", true)
-        if (thinkingBudget != null) {
-            put("thinking", buildJsonObject {
-                put("type", "enabled")
-                put("budget_tokens", thinkingBudget)
-            })
+        when {
             // Extended thinking requires the model's default temperature; a custom value is rejected.
-        } else {
-            temperature?.let { put("temperature", it) }
+            effort != null && support.thinking == AnthropicThinking.BUDGET -> put("thinking", buildJsonObject {
+                put("type", "enabled")
+                put("budget_tokens", thinkingBudgetFor(effort))
+            })
+            effort != null -> {
+                put("thinking", buildJsonObject {
+                    put("type", "adaptive")
+                    // The default on newer models is "omitted", which returns no reasoning text.
+                    put("display", "summarized")
+                })
+                put("output_config", buildJsonObject { put("effort", adaptiveEffort(effort, support)) })
+            }
+            !support.sinceVersion47 -> temperature?.let { put("temperature", it) }
         }
 
         messages.filter { it.role == LlmRole.SYSTEM }
@@ -430,13 +443,16 @@ class AnthropicMessagesProvider(
         }
     }
 
-    private fun supportsExtendedThinking(model: String): Boolean =
-        model.contains("claude-3-7") || THINKING_MODEL_REGEX.containsMatchIn(model)
-
-    private fun thinkingBudgetFor(effort: String): Int = when (effort.lowercase()) {
+    private fun thinkingBudgetFor(effort: String): Int = when (effort) {
         "low" -> THINKING_BUDGET_LOW
-        "high" -> THINKING_BUDGET_HIGH
+        "high", "xhigh", "max" -> THINKING_BUDGET_HIGH
         else -> THINKING_BUDGET_MEDIUM // medium, and any unrecognized level, use a balanced budget
+    }
+
+    private fun adaptiveEffort(effort: String, support: AnthropicModelSupport): String = when (effort) {
+        "low", "medium", "high", "max" -> effort
+        "xhigh" -> if (support.sinceVersion47) effort else "high"
+        else -> "medium"
     }
 
     private data class StreamState(
@@ -457,8 +473,10 @@ class AnthropicMessagesProvider(
         fun completeOrNull(): LlmReasoning? {
             if (redactedData != null) return LlmReasoning(redactedData = redactedData)
             val text = thinking.toString()
-            if (text.isBlank()) return null
-            return LlmReasoning(thinking = text, signature = signature.toString().takeIf(String::isNotBlank))
+            val signed = signature.toString().takeIf(String::isNotBlank)
+            // A signed block with no text (display "omitted") must still be replayed unchanged, or the next tool turn is rejected.
+            if (text.isBlank() && signed == null) return null
+            return LlmReasoning(thinking = text, signature = signed)
         }
     }
 
@@ -486,21 +504,9 @@ class AnthropicMessagesProvider(
         // Bounds how much of a failed Messages response body is echoed into the error event.
         const val MAX_ERROR_BODY_CHARS = 1_000
 
-        // Reasoning levels offered for thinking-capable models, mapped to token budgets in
-        // thinkingBudgetFor. Anthropic exposes no per-model effort list, so this is a fixed set.
+        // Reasoning levels offered for thinking-capable models (see thinkingBudgetFor and adaptiveEffort). Anthropic exposes
+        // no per-model effort list, so this is a fixed set.
         val THINKING_EFFORTS = STANDARD_REASONING_EFFORTS
-
-        // Extended thinking is available on Claude 3.7 (matched by the explicit contains() check
-        // in supportsExtendedThinking below, since its version number sits before the family name:
-        // "claude-3-7-sonnet") and on every family/major-version-4-or-later model since ("claude-
-        // opus-4", "claude-sonnet-4-5", "claude-opus-4-8", "claude-sonnet-5", "claude-fable-5", ...).
-        // (QUAL-3) The old "claude-(opus|sonnet|haiku)-4" pattern only matched major version 4
-        // exactly, so it silently stopped matching as soon as a "claude-sonnet-5"-shaped id showed
-        // up from listModels. Matching >=4 (single digit 4-9, or two-plus digits for a future
-        // double-digit major) plus any family name errs toward "supports thinking" for a newer
-        // model, which is safe: the effort param is only ever sent when the user picks a reasoning
-        // level, and Anthropic is the one returning these ids from listModels in the first place.
-        val THINKING_MODEL_REGEX = Regex("claude-(opus|sonnet|haiku|fable)-([4-9]|\\d{2,})")
         val json = Json { ignoreUnknownKeys = true }
     }
 }

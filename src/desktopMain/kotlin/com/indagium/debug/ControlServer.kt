@@ -574,7 +574,7 @@ class ControlServer(
 
     /**
      * Runs a tool of [PER_CALL_APPROVAL_MCP_TOOLS] for an external client only after the user allowed this exact call.
-     * A call the tool would refuse anyway (no dialog content) goes straight to the tool, which runs nothing.
+     * A call that cannot be described for the dialog is refused without running the tool (see [PerCallApproval]).
      */
     private suspend fun executeExternalPerCallApprovedTool(
         name: String,
@@ -612,11 +612,13 @@ class ControlServer(
                 withContext(approval) { toolGateway.executeSuspending(name, arguments) }
             }
         }
-        val details = describePerCallApproval(appState, name, arguments, client)
-            ?: return runCatching { toolGateway.executeSuspending(name, arguments) }
+        return when (val approval = perCallApproval(appState, name, arguments, client)) {
+            is PerCallApproval.Refused -> mapOf("error" to approval.message)
+            PerCallApproval.NotNeeded -> runCatching { toolGateway.executeSuspending(name, arguments) }
                 .getOrElse { e -> mapOf("error" to (e.message ?: e.toString())) }
-        return appState.executeExternalApprovedAction(sessionId, client, details) {
-            toolGateway.executeSuspending(name, arguments)
+            is PerCallApproval.Ask -> appState.executeExternalApprovedAction(sessionId, client, approval.details) {
+                toolGateway.executeSuspending(name, arguments)
+            }
         }
     }
 

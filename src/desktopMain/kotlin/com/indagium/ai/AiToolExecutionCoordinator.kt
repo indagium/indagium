@@ -32,7 +32,7 @@ internal class AiToolExecutionCoordinator(
     }
 
     suspend fun execute(run: AiRun, call: LlmToolCall): AiToolExecutionResult {
-        val arguments = parseArguments(call.argumentsJson)
+        val arguments = parseArguments(call.name, call.argumentsJson)
             ?: return rejectMalformedArguments(run, call)
         return execute(run, call, arguments)
     }
@@ -231,19 +231,28 @@ internal class AiToolExecutionCoordinator(
         return result
     }
 
-    private fun parseArguments(rawArguments: String): Map<String, Any?>? = try {
-        json.parseToJsonElement(rawArguments).jsonObject.toKotlinMap()
+    private fun parseArguments(toolName: String, rawArguments: String): Map<String, Any?>? = try {
+        val declared = toolGateway.tools.firstOrNull { it.name == toolName }?.schema?.properties
+        json.parseToJsonElement(rawArguments).jsonObject.toKotlinMap(declared)
     } catch (_: Exception) {
         null
     }
 
-    private fun JsonObject.toKotlinMap(): Map<String, Any?> = entries.associate { (key, value) -> key to value.toKotlinValue() }
+    private fun JsonObject.toKotlinMap(declared: JsonObject?): Map<String, Any?> =
+        entries.associate { (key, value) -> key to value.toKotlinValue(declared?.get(key) as? JsonObject) }
 
-    private fun JsonElement.toKotlinValue(): Any? = when (this) {
+    private fun JsonElement.toKotlinValue(declared: JsonObject?): Any? = when (this) {
         JsonNull -> null
-        is JsonObject -> toKotlinMap()
-        is JsonArray -> map { it.toKotlinValue() }
-        is JsonPrimitive -> booleanOrNull ?: doubleOrNull ?: content
+        is JsonObject -> toKotlinMap(declared?.get("properties") as? JsonObject)
+        is JsonArray -> map { it.toKotlinValue(declared?.get("items") as? JsonObject) }
+        is JsonPrimitive -> if (isString) quotedValue(declared) else booleanOrNull ?: doubleOrNull ?: content
+    }
+
+    /** A quoted value stays text ("404", "true", "1e5") unless the tool declares a number or boolean there: some models quote those. */
+    private fun JsonPrimitive.quotedValue(declared: JsonObject?): Any = when ((declared?.get("type") as? JsonPrimitive)?.content) {
+        "integer", "number" -> doubleOrNull?.takeIf { it.isFinite() } ?: content
+        "boolean" -> booleanOrNull ?: content
+        else -> content
     }
 
     private fun confirmationDescription(toolName: String): String = when (toolName) {

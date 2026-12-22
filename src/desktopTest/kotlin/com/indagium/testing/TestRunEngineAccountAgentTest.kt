@@ -25,6 +25,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -180,7 +181,7 @@ class TestRunEngineAccountAgentTest {
         }
 
     private fun mcpConfigOf(command: List<String>): Pair<String, String> {
-        val json = Json.parseToJsonElement(command[command.indexOf("--mcp-config") + 1]).jsonObject
+        val json = Json.parseToJsonElement(File(command[command.indexOf("--mcp-config") + 1]).readText()).jsonObject
         val server = json.getValue("mcpServers").jsonObject.getValue("indagium").jsonObject
         val token = server.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content.removePrefix("Bearer ")
         return server.getValue("url").jsonPrimitive.content to token
@@ -191,9 +192,10 @@ class TestRunEngineAccountAgentTest {
         val profile = AiProviderProfile("claude-lane", "Claude Code", "", "", kind = AiProviderKind.CLAUDE_CODE_ACCOUNT)
         val commands = CopyOnWriteArrayList<List<String>>()
         val toolLists = CopyOnWriteArrayList<String>()
+        val written = ByteArrayOutputStream()
         val factory = ClaudeCodeProcessFactory { command: List<String>, _: Path? ->
             commands += command
-            ScriptedClaudeProcess {
+            ScriptedClaudeProcess(written) {
                 val (url, token) = mcpConfigOf(command)
                 val mcp = FakeAgentMcp(url, token)
                 mcp.start()
@@ -213,7 +215,7 @@ class TestRunEngineAccountAgentTest {
         assertEquals("Everything is fine", run.caseResult("Via Claude").steps.single().observation)
 
         val command = commands.single()
-        val prompt = command.last()
+        val prompt = written.toString(Charsets.UTF_8)
         val globalOnly = "list_tabs"
         assertTrue(prompt.contains("Current step 1 of 1"), prompt)
         assertTrue(prompt.contains("QA tester"), "the lane system prompt is part of the request:\n$prompt")

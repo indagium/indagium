@@ -26,7 +26,6 @@ import com.indagium.testing.run.ManualDecision
 import com.indagium.testing.run.ManualResolveResult
 import com.indagium.testing.run.PauseDecision
 import com.indagium.testing.run.StartRunResult
-import com.indagium.testing.run.TestRunReportFormat
 import com.indagium.testing.run.availableRunArtifactPaths
 import com.indagium.testing.run.compareTestRuns
 import com.indagium.testing.run.streamTargetCatalog
@@ -172,7 +171,7 @@ internal class TestRunToolOperations(private val appState: AppState) {
         }
         val evidence = a.map["evidence"]?.asObject("evidence")
         val defaults = EvidenceFlags()
-        val videoHint = if (evidence?.get("video") != null) evidence.flag("video", defaults.video) else null
+        val videoHint = if (evidence?.get("video") != null) evidenceFlag(evidence, "video", defaults.video) else null
         val capture = parseRunCapture(a.map["capture"], appState.settings.captureSettings, videoHint)
         return RunConfig(
             suiteId = a.requiredString("suiteId"),
@@ -182,9 +181,9 @@ internal class TestRunToolOperations(private val appState: AppState) {
             caseToolCallLimit = a.int("caseToolCallLimit") ?: DEFAULT_CASE_TOOL_CALL_LIMIT,
             evidence = EvidenceFlags(
                 video = capture.recordVideo,
-                screenshots = evidence.flag("screenshots", defaults.screenshots),
-                logcat = evidence.flag("logcat", defaults.logcat),
-                transcript = evidence.flag("transcript", defaults.transcript),
+                screenshots = evidenceFlag(evidence, "screenshots", defaults.screenshots),
+                logcat = evidenceFlag(evidence, "logcat", defaults.logcat),
+                transcript = evidenceFlag(evidence, "transcript", defaults.transcript),
             ),
             judgeProfileId = a.string("judgeProfileId")?.trim()?.takeIf { it.isNotEmpty() },
             judgeMode = judgeModeOf(a),
@@ -261,12 +260,6 @@ internal class TestRunToolOperations(private val appState: AppState) {
     private fun judgeModeOf(a: ToolArgs): String {
         val raw = a.string("judgeMode")?.trim()?.takeIf { it.isNotEmpty() } ?: return JudgeMode.OFF.wire
         return JudgeMode.parse(raw)?.wire ?: toolArgError("judgeMode must be one of ${JudgeMode.entries.joinToString(", ") { it.wire }}.")
-    }
-
-    private fun Map<String, Any?>?.flag(key: String, default: Boolean): Boolean = when (val v = this?.get(key)) {
-        null -> default
-        is Boolean -> v
-        else -> toolArgError("evidence.$key must be true or false.")
     }
 
     // ── Reading ──────────────────────────────────────────────────────
@@ -618,18 +611,13 @@ internal class TestRunToolOperations(private val appState: AppState) {
     }
 
     private suspend fun exportReport(a: ToolArgs): Map<String, Any?> {
-        val format = when (a.requiredString("format").lowercase()) {
-            "json" -> TestRunReportFormat.JSON
-            "markdown" -> TestRunReportFormat.MARKDOWN
-            "evidence_zip" -> TestRunReportFormat.EVIDENCE_ZIP
-            else -> toolArgError("format must be json, markdown, or evidence_zip.")
-        }
+        val request = reportExportArguments(a)
         val result = appState.exportTestRunReport(
-            runId = a.requiredString("runId"),
-            destination = a.requiredString("path"),
-            format = format,
-            evidencePaths = a.strings("evidencePaths") ?: emptyList(),
-            overwrite = a.bool("overwrite") ?: false,
+            runId = request.runId,
+            destination = request.path,
+            format = request.format,
+            evidencePaths = request.evidencePaths,
+            overwrite = request.overwrite,
         )
         return result.fold(
             onSuccess = { mapOf("path" to it.file.absolutePath, "bytes" to it.bytes, "evidenceFiles" to it.evidenceFiles) },
@@ -641,4 +629,12 @@ internal class TestRunToolOperations(private val appState: AppState) {
         val arguments = a.map["arguments"]?.asObject("arguments") ?: emptyMap()
         return coordinator.laneToolCall(a.requiredString("runId"), a.requiredString("laneId"), a.requiredString("tool"), arguments)
     }
+}
+
+/** One boolean of the `evidence` object of a run. */
+internal fun evidenceFlag(evidence: Map<String, Any?>?, key: String, default: Boolean): Boolean = when (val v = evidence?.get(key)) {
+    null -> default
+    is Boolean -> v
+    // `evidence` has no declared shape, so a quoted boolean arrives as text.
+    else -> (v as? String)?.toBooleanStrictOrNull() ?: toolArgError("evidence.$key must be true or false.")
 }

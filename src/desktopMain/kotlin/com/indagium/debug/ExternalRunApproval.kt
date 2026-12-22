@@ -32,8 +32,9 @@ import com.indagium.ui.ExternalActionDetails
 
 // What the user is shown before an EXTERNAL MCP client may start a test run or run a script of an external lane. The
 // dialog names the suite, the cases, every lane with its device and every script the run may execute (with its
-// command), so "Allow" is an informed yes. A call the tool would refuse anyway returns null: nothing runs and the tool
-// reports the error itself, so the user is not asked about it.
+// command), so "Allow" is an informed yes. For a run start, a call the tool would refuse anyway has no card: no run is
+// started and the tool reports the error itself, so the user is not asked about it. A lane tool call that cannot be
+// described is refused without reaching the lane.
 
 private const val MAX_SCRIPTS_SHOWN = 12
 private const val MAX_SCRIPT_COMMAND_CHARS = 300
@@ -168,12 +169,36 @@ private fun streamScriptsText(settings: AppSettings, target: LaneTarget.Stream):
     return " (${video ?: "no video script"}, ${control ?: "no control script"})"
 }
 
+private class RunCardOptions(
+    val repeat: Int,
+    val openLaneTabs: Boolean,
+    val judgeProfileId: String?,
+    val judgeMode: String,
+    val videoHint: Boolean?,
+)
+
+/** The options the run card shows, read as the tool reads them; null for a value it would refuse, so no run can start. */
+private fun runCardOptions(arguments: Map<String, Any?>): RunCardOptions? = try {
+    val args = ToolArgs(arguments)
+    val evidence = arguments["evidence"]?.asObject("evidence")
+    RunCardOptions(
+        repeat = args.int("repeat") ?: 1,
+        openLaneTabs = args.bool("openLaneTabs") ?: true,
+        judgeProfileId = args.string("judgeProfileId")?.trim(),
+        judgeMode = args.string("judgeMode")?.trim().orEmpty(),
+        videoHint = if (evidence?.get("video") != null) evidenceFlag(evidence, "video", false) else null,
+    )
+} catch (_: ToolArgException) {
+    null
+}
+
 internal fun describeRunSuiteCall(
     appState: AppState,
     arguments: Map<String, Any?>,
     clientName: String,
     settings: AppSettings = appState.settings,
 ): ExternalActionDetails? {
+    val options = runCardOptions(arguments) ?: return null
     val library = appState.testLibrary
     val suite = (arguments["suiteId"] as? String)?.let(library::suite) ?: return null
     val laneItems = (arguments["lanes"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
@@ -194,11 +219,11 @@ internal fun describeRunSuiteCall(
     val casesText = if (chosen == null) "All ${suite.cases.size} case(s)" else "${caseNames.size} of ${suite.cases.size} case(s)"
     val shownCases = caseNames.take(MAX_CASE_NAMES_SHOWN).joinToString(", ") + if (caseNames.size > MAX_CASE_NAMES_SHOWN) ", …" else ""
     val judge = judgeLine(
-        appState, arguments["judgeProfileId"] as? String, (arguments["judgeMode"] as? String).orEmpty(),
+        appState, options.judgeProfileId, options.judgeMode,
         arguments["judgeModel"] as? String, arguments["judgeReasoningEffort"] as? String, settings,
     )
-    val capture = runCatching { parseRunCapture(arguments["capture"], settings.captureSettings) }.getOrNull()
-    val recording = recordingFields(capture, targets, arguments["openLaneTabs"] as? Boolean ?: true)
+    val capture = runCatching { parseRunCapture(arguments["capture"], settings.captureSettings, options.videoHint) }.getOrNull()
+    val recording = recordingFields(capture, targets, options.openLaneTabs)
     return ExternalActionDetails(
         title = "Start a test run?",
         summary = "$clientName wants to run the test suite \"${suite.name}\". The run drives the devices below and may run the scripts listed.",
@@ -206,7 +231,7 @@ internal fun describeRunSuiteCall(
             "Suite" to suite.name,
             "Cases" to "$casesText: $shownCases",
             "Lanes" to laneLines.joinToString("\n"),
-            "Repeat" to ((arguments["repeat"] as? Number)?.toInt() ?: 1).toString(),
+            "Repeat" to options.repeat.toString(),
             judge?.let { "Judge" to it },
         ) + recording + listOf(
             "Scripts that may run" to scriptLines(library, suite, streamCaptureScriptLines(settings, targets)),
@@ -325,63 +350,62 @@ internal suspend fun describeRerunFailedCall(
     ) to config
 }
 
-/**
- * The script tool a `test_lane_tool_call` names and the key of the lane's target (the serial for Android, which scripts get as DEVICE),
- * or null for a built-in tool or an unknown run or lane.
- */
-private fun laneScriptTarget(appState: AppState, arguments: Map<String, Any?>): Pair<TestScript, String>? {
-    val tool = (arguments["tool"] as? String)?.trim().orEmpty()
-    if (tool.isEmpty() || tool in RESERVED_SCRIPT_TOOL_NAMES) return null
-    val run = (arguments["runId"] as? String)?.let(appState.testRunCoordinator::run) ?: return null
-    val script = run.scripts.firstOrNull { it.toolName == tool } ?: return null
-    val serial = (arguments["laneId"] as? String)?.let { run.lane(it)?.config?.targetKey } ?: return null
-    return script to serial
-}
-
-/** The call's `arguments` validated against [script]'s parameters, or null when the tool would refuse them anyway. */
-private fun laneScriptArguments(script: TestScript, arguments: Map<String, Any?>): Map<String, String>? {
-    val rawArgs = when (val given = arguments["arguments"]) {
-        null -> emptyMap()
-        is Map<*, *> -> given.entries.associate { (key, value) -> key.toString() to value }
-        else -> return null
-    }
+/** The call's `arguments` validated against [script]'s parameters; throws [ToolArgException] with the reason the tool would refuse them for. */
+private fun laneScriptArguments(script: TestScript, rawArgs: Map<String, Any?>): Map<String, String> {
     val converted = try {
         scriptArgsFromToolValues(rawArgs)
-    } catch (_: IllegalArgumentException) {
-        return null
+    } catch (invalid: IllegalArgumentException) {
+        toolArgError(invalid.message ?: "Invalid arguments.")
     }
-    return (validateScriptArgs(script, converted) as? ScriptArgsResult.Valid)?.values
+    return when (val checked = validateScriptArgs(script, converted)) {
+        is ScriptArgsResult.Valid -> checked.values
+        is ScriptArgsResult.Invalid -> toolArgError(checked.message)
+    }
 }
 
-internal fun describeLaneToolCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
+/** `test_lane_tool_call`: a script of the run or the target reset is approved per call; a built-in lane tool is not. */
+@Suppress("ReturnCount") // Each refusal names its own reason.
+internal fun laneToolApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val rawArgs = a.map["arguments"]?.asObject("arguments") ?: emptyMap()
+    val runId = a.requiredString("runId")
+    val laneId = a.requiredString("laneId")
+    // The lane gateway looks the name up exactly as sent, so it is not trimmed here either.
+    val tool = a.requiredString("tool")
+    val run = appState.testRunCoordinator.run(runId) ?: return refusedCall("Run '$runId' is not running in this session.")
+    val lane = run.lane(laneId) ?: return refusedCall("Run '$runId' has no lane '$laneId'.")
     // On a DLT or script lane the name is always the built-in reset; on an Android lane it can only be a script of that name.
-    if ((arguments["tool"] as? String)?.trim() == STREAM_RESET_TOOL_NAME) describeLaneResetCall(appState, arguments, clientName)?.let { return it }
-    val (script, serial) = laneScriptTarget(appState, arguments) ?: return null
-    val values = laneScriptArguments(script, arguments) ?: return null
-    return ExternalActionDetails(
-        title = "Run a script in a test run?",
-        summary = "$clientName wants to run the script \"${script.toolName}\" on the external lane of a test run. It runs once, with exactly this command.",
-        fields = listOf(
-            "Script" to script.toolName,
-            "Runs on" to
-                if (script.target == ScriptTarget.ADB_SHELL) {
-                    "Android device $serial (inside the device, through adb shell)"
-                } else {
-                    "This computer (DEVICE=$serial)"
-                },
-            "Command" to script.commandTemplate.clip(MAX_COMMAND_CHARS),
-            "Arguments" to argumentLines(values),
+    val stream = lane.config.target as? LaneTarget.Stream
+    if (tool == STREAM_RESET_TOOL_NAME && stream != null) return laneResetApproval(stream, clientName)
+    if (tool in RESERVED_SCRIPT_TOOL_NAMES) return PerCallApproval.NotNeeded
+    // Only a script of the run can run a command; any other name is a built-in tool or unknown to the lane.
+    val script = run.scripts.firstOrNull { it.toolName == tool } ?: return PerCallApproval.NotNeeded
+    val serial = lane.config.targetKey
+    val values = laneScriptArguments(script, rawArgs)
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Run a script in a test run?",
+            summary = "$clientName wants to run the script \"${script.toolName}\" on the external lane of a test run. " +
+                "It runs once, with exactly this command.",
+            fields = listOf(
+                "Script" to script.toolName,
+                "Runs on" to
+                    if (script.target == ScriptTarget.ADB_SHELL) {
+                        "Android device $serial (inside the device, through adb shell)"
+                    } else {
+                        "This computer (DEVICE=$serial)"
+                    },
+                "Command" to script.commandTemplate.clip(MAX_COMMAND_CHARS),
+                "Arguments" to argumentLines(values),
+            ),
+            allowLabel = "Run once",
+            declinedMessage = DECLINED_LANE_SCRIPT_MESSAGE,
         ),
-        allowLabel = "Run once",
-        declinedMessage = DECLINED_LANE_SCRIPT_MESSAGE,
     )
 }
 
 /** `reset_target` on an external lane of a DLT or script target: it may restart the target, so it is approved per call like an ASK script. */
-private fun describeLaneResetCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val run = (arguments["runId"] as? String)?.let(appState.testRunCoordinator::run) ?: return null
-    val target = (arguments["laneId"] as? String)?.let { run.lane(it)?.config?.target } as? LaneTarget.Stream ?: return null
-    return ExternalActionDetails(
+private fun laneResetApproval(target: LaneTarget.Stream, clientName: String): PerCallApproval = PerCallApproval.Ask(
+    ExternalActionDetails(
         title = "Reset a test target?",
         summary = "$clientName wants to run the reset script of the target of an external test lane. It runs once and may restart or reboot the target; " +
             "the lane's recording keeps running.",
@@ -391,5 +415,5 @@ private fun describeLaneResetCall(appState: AppState, arguments: Map<String, Any
         ),
         allowLabel = "Reset once",
         declinedMessage = DECLINED_LANE_RESET_MESSAGE,
-    )
-}
+    ),
+)

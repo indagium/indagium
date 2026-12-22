@@ -1534,27 +1534,27 @@ internal class IndagiumToolOperations(
         val textColor = parseHighlighterColor(fields, "textColor", index)
         val target = parseHighlighterTarget(fields, index)
         val kloggStyle = if (fields.containsKey("kloggStyle")) {
-            fields.bool("kloggStyle") ?: false
+            fields.anyBool("kloggStyle") ?: false
         } else {
             textColor != null
         }
         return Highlighter(
             id = fields.str("id")?.takeIf { it.isNotBlank() } ?: "${newId("hl")}_$index",
             pattern = pattern,
-            regex = fields.bool("regex") ?: false,
+            regex = fields.anyBool("regex") ?: false,
             color = color,
-            on = fields.bool("enabled") ?: true,
-            wholeLine = fields.bool("wholeLine") ?: false,
+            on = fields.anyBool("enabled") ?: true,
+            wholeLine = fields.anyBool("wholeLine") ?: false,
             target = target,
             tag = fields.str("tag")?.takeIf { it.isNotBlank() },
-            caseSensitive = fields.bool("caseSensitive") ?: false,
+            caseSensitive = fields.anyBool("caseSensitive") ?: false,
             textColor = textColor,
             kloggStyle = kloggStyle,
-            backgroundEnabled = fields.bool("backgroundEnabled") ?: true,
+            backgroundEnabled = fields.anyBool("backgroundEnabled") ?: true,
             fontFamily = fields.str("fontFamily")?.takeIf { it.isNotBlank() },
-            bold = fields.bool("bold"),
-            italic = fields.bool("italic"),
-            captureGroupsOnly = fields.bool("captureGroupsOnly") ?: false,
+            bold = fields.anyBool("bold"),
+            italic = fields.anyBool("italic"),
+            captureGroupsOnly = fields.anyBool("captureGroupsOnly") ?: false,
             colorVariance = fields.anyInt("colorVariance")?.coerceIn(0, 100) ?: 0,
         )
     }

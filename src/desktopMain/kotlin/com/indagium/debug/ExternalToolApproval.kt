@@ -14,11 +14,16 @@ import com.indagium.testing.script.validateScriptArgs
 import com.indagium.testing.store.StoreResult
 import com.indagium.ui.AppState
 import com.indagium.ui.ExternalActionDetails
+import com.indagium.ui.LIBRARY_READ_ONLY_MESSAGE
+import com.indagium.ui.SUITE_READ_ONLY_MESSAGE
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Collections
 
 private const val APPROVAL_INSTRUCTION_PREVIEW_CHARS = 180
+private const val NO_SESSION_MESSAGE = "That recording session is no longer active."
+private const val NO_TARGET_MESSAGE = "The recording target is no longer available."
 
 // Tools an EXTERNAL MCP client may call only after the user approved that exact call. CONFIRMATION_REQUIRED gates just
 // Indagium's own AI panel; an external client holding the control token would otherwise run any command a script
@@ -44,87 +49,128 @@ internal val PER_CALL_APPROVAL_MCP_TOOLS: Set<String> = setOf(
 /** The per-call approved tools that start a test run: each is bound to the capture scripts its card showed (ApprovedStreamScripts). */
 internal val RUN_STARTING_MCP_TOOLS: Set<String> = setOf("run_test_suite", "rerun_test_step", "rerun_failed_test_cases")
 
-/** The approval dialog content for [toolName], or null when the call would be refused or needs no approval of its own. */
-internal suspend fun describePerCallApproval(appState: AppState, toolName: String, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? =
+/** What a per-call approved tool call needs before it may run. A call that could not be read is [Refused], never run unasked. */
+internal sealed interface PerCallApproval {
+    /** Ask the user; [details] shows what the call will do. */
+    data class Ask(val details: ExternalActionDetails) : PerCallApproval
+
+    /** The call is not run; [message] is the error the client gets. */
+    data class Refused(val message: String) : PerCallApproval
+
+    /** This exact call was read and needs no yes: a provider on this computer, a local issue, a built-in lane tool, a script exported as text. */
+    data object NotNeeded : PerCallApproval
+}
+
+internal fun refusedCall(message: String): PerCallApproval = PerCallApproval.Refused(message)
+
+private fun notFound(kind: String, id: String) = refusedCall("${kind.replaceFirstChar { it.uppercase() }} '$id' not found.")
+
+/**
+ * Decides what [toolName] with [arguments] needs. The arguments are read with [ToolArgs] and the parsers the tools themselves
+ * use (PerCallToolArguments.kt), so the dialog and the tool cannot read the same call differently.
+ */
+@Suppress("CyclomaticComplexMethod") // One branch per tool of PER_CALL_APPROVAL_MCP_TOOLS.
+internal suspend fun perCallApproval(appState: AppState, toolName: String, arguments: Map<String, Any?>, clientName: String): PerCallApproval = try {
+    val a = ToolArgs(arguments)
     when (toolName) {
-        "try_test_script" -> describeTryScriptCall(appState, arguments, clientName)
-        "run_test_suite" -> describeRunSuiteCall(appState, arguments, clientName)
-        "rerun_test_step" -> describeRerunStepCall(appState, arguments, clientName)?.first
-        "rerun_failed_test_cases" -> describeRerunFailedCall(appState, arguments, clientName)?.first
-        "draft_test_steps" -> describeDraftStepCall(appState, arguments, clientName)
-        "improve_test_case" -> describeImproveCaseCall(appState, arguments, clientName)
-        "rewrite_test_recording" -> describeRewriteRecordingCall(appState, arguments, clientName)
-        "import_test_script" -> describeScriptImportCall(arguments, clientName)
-        "export_test_script" -> describeScriptExportCall(appState, arguments, clientName)
-        "start_test_recording" -> describeRecordingStartCall(appState, arguments, clientName)
-        "reopen_test_recording" -> describeRecordingReopenCall(appState, arguments, clientName)
-        "apply_test_recording" -> describeRecordingApplyCall(appState, arguments, clientName)
-        "export_test_run_report" -> describeReportExportCall(arguments, clientName)
-        "collect_android_bugreport" -> describeBugreportCall(appState, arguments, clientName)
-        "export_issue_step_clip" -> describeIssueClipCall(appState, arguments, clientName)
-        "test_lane_tool_call" -> describeLaneToolCall(appState, arguments, clientName)
-        "create_issue_from_step", "send_issue_to_tracker" -> describeTrackerSendCall(appState, toolName, arguments, clientName)
-        else -> null
+        "try_test_script" -> tryScriptApproval(appState, arguments, clientName)
+        in RUN_STARTING_MCP_TOOLS -> describeRunStartCall(appState, toolName, arguments, clientName).details?.let { PerCallApproval.Ask(it) }
+            ?: refusedCall("This test run cannot be started.")
+        "draft_test_steps" -> draftStepApproval(appState, a, clientName)
+        "improve_test_case" -> improveCaseApproval(appState, a, clientName)
+        "rewrite_test_recording" -> rewriteRecordingApproval(appState, a, clientName)
+        "import_test_script" -> scriptImportApproval(a, clientName)
+        "export_test_script" -> scriptExportApproval(appState, a, clientName)
+        "start_test_recording" -> recordingStartApproval(appState, a, clientName)
+        "reopen_test_recording" -> recordingReopenApproval(appState, a, clientName)
+        "apply_test_recording" -> recordingApplyApproval(appState, a, clientName)
+        "export_test_run_report" -> reportExportApproval(a, clientName)
+        "collect_android_bugreport" -> bugreportApproval(appState, a, clientName)
+        "export_issue_step_clip" -> issueClipApproval(appState, a, clientName)
+        "test_lane_tool_call" -> laneToolApproval(appState, a, clientName)
+        "create_issue_from_step", "send_issue_to_tracker" -> trackerSendApproval(appState, toolName, a, clientName)
+        else -> refusedCall("$toolName cannot be described for approval, so it was not run.")
+    }
+} catch (invalid: ToolArgException) {
+    refusedCall(invalid.message ?: "Invalid arguments.")
+}
+
+/** The approval dialog content for [toolName], or null when the call is refused or needs no dialog (see [perCallApproval]). */
+internal suspend fun describePerCallApproval(appState: AppState, toolName: String, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? =
+    (perCallApproval(appState, toolName, arguments, clientName) as? PerCallApproval.Ask)?.details
+
+private fun tryScriptApproval(appState: AppState, arguments: Map<String, Any?>, clientName: String): PerCallApproval =
+    when (val prepared = prepareTryScriptCall(appState, arguments, clientName)) {
+        is TryScriptPreparation.Ready -> PerCallApproval.Ask(prepared.details)
+        is TryScriptPreparation.Invalid -> refusedCall(prepared.message)
     }
 
-@Suppress("ReturnCount") // Fail-closed argument checks each return an actionable refusal.
-private fun describeDraftStepCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val profileId = arguments["profileId"] as? String ?: return null
-    val profile = appState.settings.aiProviderProfiles.firstOrNull { it.id == profileId } ?: return null
-    val suiteId = arguments["suiteId"] as? String ?: return null
-    val caseId = arguments["caseId"] as? String ?: return null
-    val suite = appState.testLibrary.suite(suiteId) ?: return null
-    val testCase = suite.cases.firstOrNull { it.id == caseId } ?: return null
-    val instruction = (arguments["instruction"] as? String)?.takeIf(String::isNotBlank) ?: return null
-    val endpointHost = remoteDestination(profile) ?: return null
-    val model = (arguments["model"] as? String)?.takeIf(String::isNotBlank)
-    return ExternalActionDetails(
-        title = "Send test context to an AI provider?",
-        summary =
-            "$clientName wants to draft steps for '${testCase.name}'. The provider receives the request and bounded suite/case context; " +
-                "it returns a preview only and does not edit the library or control a device.",
-        fields = listOfNotNull(
-            "Provider" to "${profile.displayName} · ${profile.kind.label}",
-            model?.let { "Model" to it },
-            "Destination" to endpointHost,
-            "Suite and case context" to "${suite.name} / ${testCase.name}",
-            "Draft request" to instruction.clip(APPROVAL_INSTRUCTION_PREVIEW_CHARS),
-            "Changes" to "Preview only; applying edited steps requires a separate action",
+private fun providerProfile(appState: AppState, profileId: String) = appState.settings.aiProviderProfiles.firstOrNull { it.id == profileId }
+
+private const val UNKNOWN_PROFILE_MESSAGE = "Provider profile was not found."
+
+@Suppress("ReturnCount") // Each refusal names its own reason.
+private fun draftStepApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val suiteId = a.requiredString("suiteId")
+    val caseId = a.requiredString("caseId")
+    val profileId = a.requiredString("profileId")
+    val instruction = a.requiredString("instruction")
+    val model = a.string("model")?.takeIf(String::isNotBlank)
+    val profile = providerProfile(appState, profileId) ?: return refusedCall(UNKNOWN_PROFILE_MESSAGE)
+    val suite = appState.testLibrary.suite(suiteId) ?: return notFound("suite", suiteId)
+    val testCase = suite.cases.firstOrNull { it.id == caseId } ?: return notFound("case", caseId)
+    val endpointHost = remoteDestination(profile) ?: return PerCallApproval.NotNeeded
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Send test context to an AI provider?",
+            summary =
+                "$clientName wants to draft steps for '${testCase.name}'. The provider receives the request and bounded suite/case context; " +
+                    "it returns a preview only and does not edit the library or control a device.",
+            fields = listOfNotNull(
+                "Provider" to "${profile.displayName} · ${profile.kind.label}",
+                model?.let { "Model" to it },
+                "Destination" to endpointHost,
+                "Suite and case context" to "${suite.name} / ${testCase.name}",
+                "Draft request" to instruction.clip(APPROVAL_INSTRUCTION_PREVIEW_CHARS),
+                "Changes" to "Preview only; applying edited steps requires a separate action",
+            ),
+            allowLabel = "Generate preview",
+            declinedMessage = "The user declined to send this test context to the configured provider; no draft was generated.",
         ),
-        allowLabel = "Generate preview",
-        declinedMessage = "The user declined to send this test context to the configured provider; no draft was generated.",
     )
 }
 
-@Suppress("ReturnCount") // Fail-closed argument checks each return an actionable refusal.
-private fun describeImproveCaseCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val profileId = arguments["profileId"] as? String ?: return null
-    val profile = appState.settings.aiProviderProfiles.firstOrNull { it.id == profileId } ?: return null
-    val caseId = arguments["caseId"] as? String ?: return null
-    val location = appState.testLibrary.findCase(caseId) ?: return null
-    val destination = remoteDestination(profile) ?: return null
-    val model = (arguments["model"] as? String)?.takeIf(String::isNotBlank)
-    val runId = (arguments["runId"] as? String)?.takeIf(String::isNotBlank)
-    val note = (arguments["note"] as? String)?.takeIf(String::isNotBlank)
-    return ExternalActionDetails(
-        title = "Send a test case and its run evidence to an AI provider?",
-        summary =
-            "$clientName wants to improve the wording of the steps of '${location.case.name}'. The provider receives the steps, the suite " +
-                "and case text, the golden screenshots and, from the latest run of the case (or the run it names), each step's status, " +
-                "screenshots and the judge's verdict, reasoning and suggested fix; it returns a preview only and does not edit the library " +
-                "or control a device.",
-        fields = listOfNotNull(
-            "Provider" to "${profile.displayName} · ${profile.kind.label}",
-            model?.let { "Model" to it },
-            "Destination" to destination,
-            "Suite and case" to "${location.suite.name} / ${location.case.name}",
-            "Steps" to "${location.case.steps.size} saved step(s)",
-            "Run evidence" to (runId ?: "The case's latest finished run, if any"),
-            note?.let { "Request" to it.clip(APPROVAL_INSTRUCTION_PREVIEW_CHARS) },
-            "Changes" to "Preview only; applying the accepted steps requires a separate action",
+@Suppress("ReturnCount") // Each refusal names its own reason.
+private fun improveCaseApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val caseId = a.requiredString("caseId")
+    val profileId = a.requiredString("profileId")
+    val note = a.string("note")?.takeIf(String::isNotBlank)
+    val model = a.string("model")?.takeIf(String::isNotBlank)
+    val runId = a.string("runId")?.takeIf(String::isNotBlank)
+    val profile = providerProfile(appState, profileId) ?: return refusedCall(UNKNOWN_PROFILE_MESSAGE)
+    val location = appState.testLibrary.findCase(caseId) ?: return notFound("case", caseId)
+    val destination = remoteDestination(profile) ?: return PerCallApproval.NotNeeded
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Send a test case and its run evidence to an AI provider?",
+            summary =
+                "$clientName wants to improve the wording of the steps of '${location.case.name}'. The provider receives the steps, the suite " +
+                    "and case text, the golden screenshots and, from the latest run of the case (or the run it names), each step's status, " +
+                    "screenshots and the judge's verdict, reasoning and suggested fix; it returns a preview only and does not edit the library " +
+                    "or control a device.",
+            fields = listOfNotNull(
+                "Provider" to "${profile.displayName} · ${profile.kind.label}",
+                model?.let { "Model" to it },
+                "Destination" to destination,
+                "Suite and case" to "${location.suite.name} / ${location.case.name}",
+                "Steps" to "${location.case.steps.size} saved step(s)",
+                "Run evidence" to (runId ?: "The case's latest finished run, if any"),
+                note?.let { "Request" to it.clip(APPROVAL_INSTRUCTION_PREVIEW_CHARS) },
+                "Changes" to "Preview only; applying the accepted steps requires a separate action",
+            ),
+            allowLabel = "Generate preview",
+            declinedMessage = "The user declined to send this test case to the configured provider; no improvement was generated.",
         ),
-        allowLabel = "Generate preview",
-        declinedMessage = "The user declined to send this test case to the configured provider; no improvement was generated.",
     )
 }
 
@@ -138,228 +184,280 @@ private fun remoteDestination(profile: com.indagium.model.AiProviderProfile): St
     return endpointHost.takeIf { !profile.kind.usesHttpEndpoint || !isLoopbackHost(endpointHost) }
 }
 
-@Suppress("ReturnCount") // Fail-closed argument checks each return an actionable refusal.
-private fun describeRewriteRecordingCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val profileId = arguments["profileId"] as? String ?: return null
-    val profile = appState.settings.aiProviderProfiles.firstOrNull { it.id == profileId } ?: return null
-    val sessionId = arguments["sessionId"] as? String ?: return null
-    val snapshot = (appState.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value ?: return null
-    if (snapshot.active || snapshot.pendingSnapshots != 0 || appState.isTestStepRecordingApplying(sessionId)) return null
-    val target = appState.testStepRecordingTarget ?: return null
-    val suite = appState.testLibrary.suite(target.first) ?: return null
-    val testCase = suite.cases.firstOrNull { it.id == target.second } ?: return null
-    val destination = remoteDestination(profile) ?: return null
+@Suppress("ReturnCount") // Each refusal names its own reason.
+private fun rewriteRecordingApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val sessionId = a.requiredString("sessionId")
+    val profileId = a.requiredString("profileId")
+    val requestedModel = a.string("model")?.takeIf(String::isNotBlank)
+    val profile = providerProfile(appState, profileId) ?: return refusedCall(UNKNOWN_PROFILE_MESSAGE)
+    val snapshot = (appState.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value ?: return refusedCall(NO_SESSION_MESSAGE)
+    if (snapshot.active || snapshot.pendingSnapshots != 0) return refusedCall("Stop the recording and wait for its screen snapshots before rewriting it.")
+    if (appState.isTestStepRecordingApplying(sessionId)) return refusedCall("This recording is already being applied.")
+    val target = appState.testStepRecordingTarget ?: return refusedCall(NO_TARGET_MESSAGE)
+    val suite = appState.testLibrary.suite(target.first) ?: return notFound("suite", target.first)
+    val testCase = suite.cases.firstOrNull { it.id == target.second } ?: return notFound("case", target.second)
+    val destination = remoteDestination(profile) ?: return PerCallApproval.NotNeeded
     val recorded = (snapshot.rawSteps ?: snapshot.steps).filterNot { it.id in snapshot.excludedSourceInputIds }
-    val model = (arguments["model"] as? String)?.takeIf(String::isNotBlank) ?: profile.model
-    return ExternalActionDetails(
-        title = "Send a recording to an AI provider?",
-        summary =
-            "$clientName wants to rewrite the recording for '${testCase.name}' as readable steps. The provider receives the recorded inputs, " +
-                "screen elements and text, typed text (passwords are hidden) and screenshots from the device; it returns a preview " +
-                "only and does not edit the library or control a device.",
-        fields = listOf(
-            "Provider" to "${profile.displayName} · ${profile.kind.label}",
-            "Model" to model,
-            "Destination" to destination,
-            "Suite and case context" to "${suite.name} / ${testCase.name}",
-            "Recorded inputs" to "${recorded.size} input(s) with their screenshots and screen text",
-            "Changes" to "Replaces the recording's rows for review; applying them to the case is a separate action",
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Send a recording to an AI provider?",
+            summary =
+                "$clientName wants to rewrite the recording for '${testCase.name}' as readable steps. The provider receives the recorded inputs, " +
+                    "screen elements and text, typed text (passwords are hidden) and screenshots from the device; it returns a preview " +
+                    "only and does not edit the library or control a device.",
+            fields = listOf(
+                "Provider" to "${profile.displayName} · ${profile.kind.label}",
+                "Model" to (requestedModel ?: profile.model),
+                "Destination" to destination,
+                "Suite and case context" to "${suite.name} / ${testCase.name}",
+                "Recorded inputs" to "${recorded.size} input(s) with their screenshots and screen text",
+                "Changes" to "Replaces the recording's rows for review; applying them to the case is a separate action",
+            ),
+            allowLabel = "Rewrite recording",
+            declinedMessage = "The user declined to send this recording to the configured provider; it was not rewritten.",
         ),
-        allowLabel = "Rewrite recording",
-        declinedMessage = "The user declined to send this recording to the configured provider; it was not rewritten.",
     )
 }
 
-private suspend fun describeScriptImportCall(arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val path = arguments["path"] as? String
-    val text = arguments["text"] as? String
-    if ((path == null) == (text == null)) return null
-    val source = if (path != null) {
-        val file = runCatching { java.io.File(path) }.getOrNull() ?: return null
-        if (!file.isAbsolute) return null
-        withContext(Dispatchers.IO) {
-            if (!file.isFile || file.length() !in 1..MAX_TEST_SCRIPT_FILE_BYTES.toLong()) null else "${file.name} (${file.length()} bytes)"
-        } ?: return null
+@Suppress("ReturnCount") // Each refusal names its own reason.
+private suspend fun scriptImportApproval(a: ToolArgs, clientName: String): PerCallApproval {
+    val path = a.string("path")
+    val text = a.string("text")
+    if ((path == null) == (text == null)) return refusedCall("Send exactly one of path or text.")
+    val definition = if (path != null) {
+        val file = absoluteToolFile(path)
+        val bytes = withContext(Dispatchers.IO) { if (file.isFile) file.length() else null }
+            ?: return refusedCall("Could not read script JSON: ${file.name} is not a file.")
+        if (bytes !in 1..MAX_TEST_SCRIPT_FILE_BYTES.toLong()) {
+            return refusedCall("Could not read script JSON: ${file.name} is empty or larger than 2 MiB.")
+        }
+        "${file.name} ($bytes bytes)"
     } else {
-        if (text.isNullOrBlank() || text.toByteArray(Charsets.UTF_8).size > MAX_TEST_SCRIPT_FILE_BYTES) return null
+        if (text.isNullOrBlank() || text.toByteArray(Charsets.UTF_8).size > MAX_TEST_SCRIPT_FILE_BYTES) {
+            return refusedCall("Script JSON is empty or larger than 2 MiB.")
+        }
         "inline JSON (${text.length} characters)"
     }
-    return ExternalActionDetails(
-        title = "Import a test script?",
-        summary = "$clientName wants to read a versioned script definition into the current test library. Import does not run the script.",
-        fields = listOf(
-            "Source" to (path ?: source),
-            "Definition" to source,
-            "Effect" to "Adds one script after validation; no device or shell command is run",
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Import a test script?",
+            summary = "$clientName wants to read a versioned script definition into the current test library. Import does not run the script.",
+            fields = listOf(
+                "Source" to (path ?: definition),
+                "Definition" to definition,
+                "Effect" to "Adds one script after validation; no device or shell command is run",
+            ),
+            allowLabel = "Import script",
+            declinedMessage = "The user declined to import the script; the library was not changed.",
         ),
-        allowLabel = "Import script",
-        declinedMessage = "The user declined to import the script; the library was not changed.",
     )
 }
 
-@Suppress("ReturnCount") // Destination validation returns specific approval guidance for each malformed shape.
-private fun describeScriptExportCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val id = arguments["scriptId"] as? String ?: return null
-    val script = appState.testLibrary.script(id) ?: return null
-    val path = arguments["path"] as? String ?: return null
-    val destination = runCatching { java.io.File(path) }.getOrNull() ?: return null
-    if (!destination.isAbsolute) return null
-    val overwrite = arguments["overwrite"] == true
-    if (destination.exists() && !overwrite) return null
-    return ExternalActionDetails(
-        title = "Export a test script?",
-        summary = "$clientName wants to write '${script.toolName}' as a versioned JSON file.",
-        fields = listOf("Script" to script.toolName, "Destination" to destination.absolutePath, "Replace existing file" to if (overwrite) "Yes" else "No"),
-        allowLabel = "Export script",
-        declinedMessage = "The user declined to export the script; no file was written.",
+/** Where a write to [file] really lands, when links or ".." make that differ from the path the caller sent. */
+private suspend fun resolvedPathField(file: File): Pair<String, String>? = withContext(Dispatchers.IO) {
+    val resolved = runCatching { file.canonicalPath }.getOrNull()
+    resolved?.takeIf { it != file.absolutePath }?.let { "Resolves to" to it }
+}
+
+@Suppress("ReturnCount") // Each refusal names its own reason.
+private suspend fun scriptExportApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val id = a.requiredString("scriptId")
+    val script = appState.testLibrary.script(id) ?: return notFound("script", id)
+    // Without a path the tool writes nothing and returns the JSON.
+    val path = a.string("path") ?: return PerCallApproval.NotNeeded
+    val destination = absoluteToolFile(path)
+    val overwrite = a.bool("overwrite") == true
+    if (destination.exists() && !overwrite) return refusedCall("$path already exists; send overwrite=true to replace it.")
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Export a test script?",
+            summary = "$clientName wants to write '${script.toolName}' as a versioned JSON file.",
+            fields = listOfNotNull(
+                "Script" to script.toolName,
+                "Destination" to destination.absolutePath,
+                resolvedPathField(destination),
+                "Replace existing file" to if (overwrite) "Yes" else "No",
+            ),
+            allowLabel = "Export script",
+            declinedMessage = "The user declined to export the script; no file was written.",
+        ),
     )
 }
 
-@Suppress("ReturnCount") // Device/session preflight remains explicit and fail-closed.
-private fun describeRecordingStartCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val serial = (arguments["deviceSerial"] as? String)?.takeIf(String::isNotBlank) ?: return null
-    val suiteId = arguments["suiteId"] as? String ?: return null
-    val caseId = arguments["caseId"] as? String ?: return null
-    val suite = appState.testLibrary.suite(suiteId) ?: return null
-    val targetCase = suite.cases.firstOrNull { it.id == caseId } ?: return null
-    if (suite.readOnly || appState.testLibrary.readOnly) return null
-    when (decide(appState.testLibrary, LimitOperation.EditCase(suiteId, caseId), appState.editionService.limits())) {
-        is LimitDecision.Refused -> return null
-        else -> Unit
-    }
-    return ExternalActionDetails(
-        title = "Observe test input from a live mirror?",
-        summary =
-            "$clientName wants to start or reuse a capture and connect its embedded mirror on $serial, then record accepted user input " +
-                "for '${suite.name} / ${targetCase.name}'. Recording observes actions; it does not inject input or drive the device.",
-        fields = listOf(
-            "Source device" to serial,
-            "Target case" to targetCase.name,
-            "Capture" to "The app's configured local log/video capture plus ordered actions and bounded screen context",
+/** Why the case [caseId] of suite [suiteId] cannot be edited, or null when it can. */
+@Suppress("ReturnCount") // Each refusal names its own reason.
+private fun caseEditRefusal(appState: AppState, suiteId: String, caseId: String): PerCallApproval? {
+    val library = appState.testLibrary
+    val suite = library.suite(suiteId) ?: return notFound("suite", suiteId)
+    if (suite.cases.none { it.id == caseId }) return notFound("case", caseId)
+    if (library.readOnly) return refusedCall(LIBRARY_READ_ONLY_MESSAGE)
+    if (suite.readOnly) return refusedCall(SUITE_READ_ONLY_MESSAGE)
+    val decision = decide(library, LimitOperation.EditCase(suiteId, caseId), appState.editionService.limits())
+    return (decision as? LimitDecision.Refused)?.let { refusedCall(it.message) }
+}
+
+private fun recordingStartApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val suiteId = a.requiredString("suiteId")
+    val caseId = a.requiredString("caseId")
+    val serial = a.requiredString("deviceSerial")
+    caseEditRefusal(appState, suiteId, caseId)?.let { return it }
+    val suite = appState.testLibrary.suite(suiteId) ?: return notFound("suite", suiteId)
+    val targetCase = suite.cases.firstOrNull { it.id == caseId } ?: return notFound("case", caseId)
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Observe test input from a live mirror?",
+            summary =
+                "$clientName wants to start or reuse a capture and connect its embedded mirror on $serial, then record accepted user input " +
+                    "for '${suite.name} / ${targetCase.name}'. Recording observes actions; it does not inject input or drive the device.",
+            fields = listOf(
+                "Source device" to serial,
+                "Target case" to targetCase.name,
+                "Capture" to "The app's configured local log/video capture plus ordered actions and bounded screen context",
+            ),
+            allowLabel = "Start recording",
+            declinedMessage = "The user declined to observe mirror input; recording did not start.",
         ),
-        allowLabel = "Start recording",
-        declinedMessage = "The user declined to observe mirror input; recording did not start.",
     )
 }
 
 /** Reopening a saved recording reads its stored screenshots, screen text and video back into a review the client can then read; it needs no device. */
-@Suppress("ReturnCount") // Fail-closed argument checks each return an actionable refusal.
-private fun describeRecordingReopenCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val caseId = arguments["caseId"] as? String ?: return null
-    val location = appState.testLibrary.findCase(caseId) ?: return null
-    if (location.suite.readOnly || appState.testLibrary.readOnly) return null
-    when (decide(appState.testLibrary, LimitOperation.EditCase(location.suite.id, caseId), appState.editionService.limits())) {
-        is LimitDecision.Refused -> return null
-        else -> Unit
-    }
-    return ExternalActionDetails(
-        title = "Reopen a saved recording?",
-        summary =
-            "$clientName wants to reopen the recording evidence saved for '${location.suite.name} / ${location.case.name}' as a review. " +
-                "Its stored screenshots, screen text and video become readable through the recording tools; no device is used and nothing is " +
-                "changed until the steps are applied.",
-        fields = listOf(
-            "Target case" to location.case.name,
-            "Recording" to ((arguments["recordingId"] as? String)?.takeIf(String::isNotBlank) ?: "The case's only stored recording"),
+private fun recordingReopenApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val caseId = a.requiredString("caseId")
+    val recordingId = a.string("recordingId")
+    val location = appState.testLibrary.findCase(caseId) ?: return notFound("case", caseId)
+    caseEditRefusal(appState, location.suite.id, caseId)?.let { return it }
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Reopen a saved recording?",
+            summary =
+                "$clientName wants to reopen the recording evidence saved for '${location.suite.name} / ${location.case.name}' as a review. " +
+                    "Its stored screenshots, screen text and video become readable through the recording tools; no device is used and nothing is " +
+                    "changed until the steps are applied.",
+            fields = listOf(
+                "Target case" to location.case.name,
+                "Recording" to (recordingId ?: "The case's only stored recording"),
+            ),
+            allowLabel = "Reopen recording",
+            declinedMessage = "The user declined to reopen the saved recording.",
         ),
-        allowLabel = "Reopen recording",
-        declinedMessage = "The user declined to reopen the saved recording.",
     )
 }
 
 @Suppress("CyclomaticComplexMethod", "ReturnCount") // Validate the whole reviewed snapshot before confirmation.
-private fun describeRecordingApplyCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val sessionId = arguments["sessionId"] as? String ?: return null
-    val snapshot = (appState.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value ?: return null
-    if (snapshot.active || snapshot.pendingSnapshots != 0) return null
-    val target = appState.testStepRecordingTarget ?: return null
-    val suite = appState.testLibrary.suite(target.first) ?: return null
-    val targetCase = suite.cases.firstOrNull { it.id == target.second } ?: return null
-    if (suite.readOnly || appState.testLibrary.readOnly || appState.isTestStepRecordingApplying(sessionId)) return null
-    when (decide(appState.testLibrary, LimitOperation.EditCase(suite.id, targetCase.id), appState.editionService.limits())) {
-        is LimitDecision.Refused -> return null
-        else -> Unit
+private fun recordingApplyApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val request = recordingApplyArguments(a)
+    val sessionId = request.sessionId
+    val snapshot = (appState.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value ?: return refusedCall(NO_SESSION_MESSAGE)
+    if (snapshot.active) return refusedCall("Stop recording before applying its draft.")
+    if (snapshot.pendingSnapshots != 0) return refusedCall("Wait for captured screen snapshots to finish before applying.")
+    val target = appState.testStepRecordingTarget ?: return refusedCall(NO_TARGET_MESSAGE)
+    if (appState.isTestStepRecordingApplying(sessionId)) return refusedCall("This recording is already being applied.")
+    caseEditRefusal(appState, target.first, target.second)?.let { return it }
+    val suite = appState.testLibrary.suite(target.first) ?: return notFound("suite", target.first)
+    val targetCase = suite.cases.firstOrNull { it.id == target.second } ?: return notFound("case", target.second)
+    val rows = request.rows
+    if (rows.size != snapshot.steps.size || (request.rowIds != null && request.rowIds != snapshot.steps.map { it.id })) {
+        return refusedCall("Stop recording and send one edited action/result pair and eligible after-image choices in the original row order.")
     }
-    val rows = arguments["steps"] as? List<*> ?: return null
-    if (rows.size != snapshot.steps.size || rows.any { it !is Map<*, *> }) return null
-    val rowMaps = rows.map { it as Map<*, *> }
-    if (rowMaps.any { it["action"] !is String || it["expected"] !is String }) return null
-    if (rowMaps.any { it.containsKey("id") } && rowMaps.mapNotNull { it["id"] as? String } != snapshot.steps.map { it.id }) return null
     val screenshotIds = snapshot.steps.filter { it.screenshotJpeg != null }.map { it.id }.toSet()
-    if (rowMaps.any { it["useScreenshotAsExpected"] == true && it["id"] !in screenshotIds }) return null
-    val actions = rowMaps.map { it["action"] as String }
-    val usingImages = rows.count { row -> (row as? Map<*, *>)?.get("useScreenshotAsExpected") == true }
-    return ExternalActionDetails(
-        title = "Apply reviewed recording steps?",
-        summary = "$clientName wants to add ${rows.size} edited step(s) to '${suite.name} / ${targetCase.name}'.",
-        fields = listOf(
-            "Actions" to actions.take(8).joinToString("\n").ifBlank { "(none)" }.let { if (actions.size > 8) "$it\n+ ${actions.size - 8} more" else it },
-            "Expected screenshot choices" to "$usingImages reviewed input-time image(s)",
-            "Library change" to if (snapshot.reopened != null) {
-                "Replaces the steps this saved recording made (or inserts new ones when insertAsNew is true); no device action is performed"
-            } else {
-                "Adds steps at the requested position; no device action is performed"
-            },
+    if (!screenshotIds.containsAll(request.expectedScreenshotIds)) {
+        return refusedCall("Only an eligible settled after image can be selected as an expected screenshot.")
+    }
+    val actions = rows.map { it.first }
+    val libraryChange = when {
+        snapshot.reopened == null -> "Adds steps at the requested position; no device action is performed"
+        request.insertAsNew -> "Inserts new steps and keeps the ones this saved recording made; no device action is performed"
+        else -> "Replaces the steps this saved recording made; no device action is performed"
+    }
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Apply reviewed recording steps?",
+            summary = "$clientName wants to add ${rows.size} edited step(s) to '${suite.name} / ${targetCase.name}'.",
+            fields = listOfNotNull(
+                "Actions" to
+                    actions.take(8).joinToString("\n").ifBlank { "(none)" }.let { if (actions.size > 8) "$it\n+ ${actions.size - 8} more" else it },
+                "Expected screenshot choices" to "${request.expectedScreenshotIds.size} reviewed input-time image(s)",
+                if (request.asReplay) "Performed by" to "REPLAY: the recorded input is injected, no AI" else null,
+                "Library change" to libraryChange,
+            ),
+            allowLabel = "Apply reviewed steps",
+            declinedMessage = "The user declined to apply the recording; the test library was not changed.",
         ),
-        allowLabel = "Apply reviewed steps",
-        declinedMessage = "The user declined to apply the recording; the test library was not changed.",
     )
 }
 
-private fun describeReportExportCall(arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val runId = (arguments["runId"] as? String)?.takeIf(String::isNotBlank) ?: return null
-    val path = (arguments["path"] as? String)?.takeIf(String::isNotBlank) ?: return null
-    val format = (arguments["format"] as? String)?.takeIf(String::isNotBlank) ?: return null
-    val evidence = (arguments["evidencePaths"] as? List<*>)?.filterIsInstance<String>().orEmpty()
-    val overwrite = arguments["overwrite"] == true
-    return ExternalActionDetails(
-        title = "Export a test run report?",
-        summary = "$clientName wants to write a local $format report for run $runId.",
-        fields = listOf(
-            "Destination" to path,
-            "Selected evidence" to if (evidence.isEmpty()) {
-                "None"
-            } else {
-                evidence.take(8).joinToString("\n") + if (evidence.size > 8) "\n+ ${evidence.size - 8} more" else ""
-            },
-            "Replace existing file" to if (overwrite) "Yes" else "No",
+private suspend fun reportExportApproval(a: ToolArgs, clientName: String): PerCallApproval {
+    val request = reportExportArguments(a)
+    // The same File the export makes of the path, so a relative one shows where it would really be written.
+    val destination = File(request.path)
+    if (destination.exists() && !request.overwrite) {
+        return refusedCall("${destination.path} already exists; confirm overwrite before replacing it.")
+    }
+    val evidence = request.evidencePaths
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Export a test run report?",
+            summary = "$clientName wants to write a local ${request.format.name.lowercase()} report for run ${request.runId}.",
+            fields = listOfNotNull(
+                "Destination" to destination.absolutePath,
+                resolvedPathField(destination.absoluteFile),
+                "Selected evidence" to if (evidence.isEmpty()) {
+                    "None"
+                } else {
+                    evidence.take(8).joinToString("\n") + if (evidence.size > 8) "\n+ ${evidence.size - 8} more" else ""
+                },
+                "Replace existing file" to if (request.overwrite) "Yes" else "No",
+            ),
+            allowLabel = "Export file",
+            declinedMessage = "The user declined to export the report; no file was written.",
         ),
-        allowLabel = "Export file",
-        declinedMessage = "The user declined to export the report; no file was written.",
     )
 }
 
-private suspend fun describeBugreportCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val issueId = arguments["issueId"] as? String ?: return null
-    val issue = withContext(Dispatchers.IO) { appState.issueStore.load(issueId) } ?: return null
-    if (issue.readOnly) return null
-    val serial = issue.draft.environment.deviceSerial.takeIf(String::isNotBlank) ?: return null
-    return ExternalActionDetails(
-        title = "Collect an Android bugreport?",
-        summary = "$clientName wants to collect diagnostics from the source Android device and add them to issue '${issue.draft.title}'.",
-        fields = listOf("Device" to serial, "Time limit" to "Five minutes", "Attachment" to "Added unchecked; selection remains yours"),
-        allowLabel = "Collect bugreport",
-        declinedMessage = "The user declined bugreport collection; the device was not queried.",
+private const val READ_ONLY_ISSUE_MESSAGE = "This issue was saved by a newer version and is read-only here."
+
+@Suppress("ReturnCount") // Each refusal names its own reason.
+private suspend fun bugreportApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val issueId = a.requiredString("issueId")
+    val issue = withContext(Dispatchers.IO) { appState.issueStore.load(issueId) } ?: return refusedCall("Issue '$issueId' was not found.")
+    if (issue.readOnly) return refusedCall(READ_ONLY_ISSUE_MESSAGE)
+    if (issue.draft.environment.target.isNotBlank()) return refusedCall("Bug reports need an Android device.")
+    val serial = issue.draft.environment.deviceSerial.takeIf(String::isNotBlank)
+        ?: return refusedCall("This issue has no source Android device serial.")
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Collect an Android bugreport?",
+            summary = "$clientName wants to collect diagnostics from the source Android device and add them to issue '${issue.draft.title}'.",
+            fields = listOf("Device" to serial, "Time limit" to "Five minutes", "Attachment" to "Added unchecked; selection remains yours"),
+            allowLabel = "Collect bugreport",
+            declinedMessage = "The user declined bugreport collection; the device was not queried.",
+        ),
     )
 }
 
-private suspend fun describeIssueClipCall(appState: AppState, arguments: Map<String, Any?>, clientName: String): ExternalActionDetails? {
-    val issueId = arguments["issueId"] as? String ?: return null
-    val issue = withContext(Dispatchers.IO) { appState.issueStore.load(issueId) } ?: return null
-    if (issue.readOnly) return null
-    val run = appState.testRunCoordinator.loadRun(issue.source.runId) ?: return null
-    val step = run.stepResult(issue.source.laneId, issue.source.caseId, issue.source.iteration, issue.source.stepId) ?: return null
+@Suppress("ReturnCount") // Each refusal names its own reason.
+private suspend fun issueClipApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
+    val issueId = a.requiredString("issueId")
+    val startMs = a.long("startMs")
+    val endMs = a.long("endMs")
+    val issue = withContext(Dispatchers.IO) { appState.issueStore.load(issueId) } ?: return refusedCall("Issue '$issueId' was not found.")
+    if (issue.readOnly) return refusedCall(READ_ONLY_ISSUE_MESSAGE)
+    val run = appState.testRunCoordinator.loadRun(issue.source.runId) ?: return refusedCall("Run '${issue.source.runId}' was not found.")
+    val step = run.stepResult(issue.source.laneId, issue.source.caseId, issue.source.iteration, issue.source.stepId)
+        ?: return refusedCall("The issue's step has no saved run result.")
     val requested = listOfNotNull(
-        arguments["startMs"]?.toString()?.let { "Requested start" to "$it ms" },
-        arguments["endMs"]?.toString()?.let { "Requested end" to "$it ms" },
+        startMs?.let { "Requested start" to "$it ms" },
+        endMs?.let { "Requested end" to "$it ms" },
     )
-    return ExternalActionDetails(
-        title = "Export a step video clip?",
-        summary = "$clientName wants to save evidence for '${issue.draft.title}' from the source lane recording.",
-        fields = listOf("Failed step" to step.action, "Default bounds" to "Five seconds before and after, clamped to recording coverage") + requested +
-            listOf("Original recording" to "Kept unchanged", "Issue attachment" to "Added to the selectable checklist"),
-        allowLabel = "Export clip",
-        declinedMessage = "The user declined to export a video clip; no file was written.",
+    return PerCallApproval.Ask(
+        ExternalActionDetails(
+            title = "Export a step video clip?",
+            summary = "$clientName wants to save evidence for '${issue.draft.title}' from the source lane recording.",
+            fields = listOf("Failed step" to step.action, "Default bounds" to "Five seconds before and after, clamped to recording coverage") +
+                requested + listOf("Original recording" to "Kept unchanged", "Issue attachment" to "Added to the selectable checklist"),
+            allowLabel = "Export clip",
+            declinedMessage = "The user declined to export a video clip; no file was written.",
+        ),
     )
 }
 

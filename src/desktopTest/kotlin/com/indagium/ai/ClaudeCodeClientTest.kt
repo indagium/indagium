@@ -10,11 +10,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -34,14 +37,16 @@ class ClaudeCodeClientTest {
             maxTurns = 3,
         )
 
-        val command = ClaudeCodeClient.buildCommand(request, executable = "/opt/claude")
+        val configPath = Path.of("mcp.json")
+        val command = ClaudeCodeClient.buildCommand(request, configPath, executable = "/opt/claude")
         assertEquals("/opt/claude", command.first())
         assertTrue(command.containsAll(listOf("--print", "--output-format", "stream-json")))
         assertTrue(command.containsAll(listOf("--verbose", "--include-partial-messages", "--mcp-config")))
         assertTrue(command.containsAll(listOf("--model", "sonnet", "--max-turns", "3", "--resume", "session-1")))
-        assertEquals(request.prompt, command.last())
+        assertEquals(configPath.toString(), command[command.indexOf("--mcp-config") + 1])
+        assertTrue(command.none { "test-token" in it || request.prompt in it }, command.toString())
 
-        val config = Json.parseToJsonElement(command[command.indexOf("--mcp-config") + 1]).jsonObject
+        val config = Json.parseToJsonElement(ClaudeCodeClient.generateMcpConfig(request.mcpServers)).jsonObject
         val openLog = config["mcpServers"]!!.jsonObject["openlog"]!!.jsonObject
         assertEquals("http", openLog["type"]!!.jsonPrimitive.content)
         assertEquals("http://127.0.0.1:43123/mcp", openLog["url"]!!.jsonPrimitive.content)
@@ -53,7 +58,7 @@ class ClaudeCodeClientTest {
         // Without these, Claude Code defaults to interactive per-tool approval, which it cannot
         // satisfy in --print mode - it then answers in prose asking the user to grant permissions
         // instead of calling any tool at all.
-        val command = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "hi"))
+        val command = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "hi"), Path.of("mcp.json"))
 
         assertTrue("--strict-mcp-config" in command)
         val toolsIndex = command.indexOf("--tools")
@@ -66,15 +71,16 @@ class ClaudeCodeClientTest {
 
     @Test
     fun aRequestWithImagesReadsItsPromptFromStreamJsonInputInsteadOfAnArgument() {
-        val withImages = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "Judge the step", images = listOf(LlmImage("c2NyZWVu", "image/jpeg"))))
+        val request = ClaudeCodeRequest(prompt = "Judge the step", images = listOf(LlmImage("c2NyZWVu", "image/jpeg")))
+        val withImages = ClaudeCodeClient.buildCommand(request, Path.of("mcp.json"))
         val index = withImages.indexOf("--input-format")
         assertTrue(index >= 0 && withImages[index + 1] == "stream-json", withImages.toString())
         assertTrue("Judge the step" !in withImages, "the prompt travels on standard input: $withImages")
         assertTrue("--print" in withImages && "--output-format" in withImages)
 
-        val plain = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "Judge the step"))
+        val plain = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "Judge the step"), Path.of("mcp.json"))
         assertTrue("--input-format" !in plain)
-        assertEquals("Judge the step", plain.last(), "without images the prompt argument is as it always was")
+        assertTrue("Judge the step" !in plain, "without images the prompt travels on standard input too: $plain")
     }
 
     @Test
@@ -113,26 +119,89 @@ class ClaudeCodeClientTest {
     }
 
     @Test
-    fun aRequestWithoutImagesNeverTouchesStandardInput() = runBlocking {
+    fun aRequestWithoutImagesWritesThePlainPromptToStandardInputAndClosesIt() = runBlocking {
         val process = InputCapturingProcess("""{"type":"result","subtype":"success","result":"Done","session_id":"s1"}""")
+        val factory = FakeFactory(process)
 
-        ClaudeCodeClient(FakeFactory(process)).stream(ClaudeCodeRequest("Hello")).toList()
+        ClaudeCodeClient(factory).stream(ClaudeCodeRequest("-n is not a flag here")).toList()
 
-        assertEquals("", process.written())
-        assertEquals(1L, process.inputClosed.count, "the input was not closed by the client")
+        assertEquals("-n is not a flag here", process.written())
+        assertTrue(process.inputClosed.await(2, TimeUnit.SECONDS))
+        assertTrue("-n is not a flag here" !in requireNotNull(factory.command))
     }
 
     @Test
+    fun theTokenTravelsInAnOwnerOnlyFileThatIsDeletedWhenTheProcessEnds() = runBlocking {
+        var seen: String? = null
+        var permissions: Set<PosixFilePermission>? = null
+        var config: Path? = null
+        val factory = ClaudeCodeProcessFactory { command, _ ->
+            assertTrue(command.none { "secret-token" in it }, command.toString())
+            val path = Path.of(command[command.indexOf("--mcp-config") + 1])
+            config = path
+            seen = Files.readString(path)
+            if ("posix" in path.fileSystem.supportedFileAttributeViews()) permissions = Files.getPosixFilePermissions(path)
+            InputCapturingProcess("""{"type":"result","subtype":"success","result":"Done","session_id":"s1"}""")
+        }
+
+        ClaudeCodeClient(factory).stream(tokenRequest()).toList()
+
+        assertTrue("Bearer secret-token" in requireNotNull(seen))
+        permissions?.let { assertEquals(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), it) }
+        assertFalse(Files.exists(requireNotNull(config)))
+    }
+
+    @Test
+    fun theConfigFileIsDeletedWhenTheProcessCannotBeStartedAndWhenTheRunIsCancelled() = runBlocking {
+        val configs = mutableListOf<Path>()
+        val failing = ClaudeCodeProcessFactory { command, _ ->
+            configs.add(Path.of(command[command.indexOf("--mcp-config") + 1]))
+            throw ClaudeCodeBinaryNotFoundException("claude")
+        }
+        val blocking = BlockingFakeProcess(
+            "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"first\"}}}",
+        )
+        val cancelled = ClaudeCodeProcessFactory { command, _ ->
+            configs.add(Path.of(command[command.indexOf("--mcp-config") + 1]))
+            blocking
+        }
+
+        ClaudeCodeClient(failing).stream(tokenRequest()).toList()
+        withTimeout(2_000) { ClaudeCodeClient(cancelled).stream(tokenRequest()).take(1).toList() }
+
+        assertEquals(2, configs.size)
+        assertTrue(configs.none { Files.exists(it) }, configs.toString())
+    }
+
+    @Test
+    fun aProcessThatExitsWithoutReadingItsInputIsReportedWithItsOwnMessage() = runBlocking {
+        val process = object : FakeProcess("", stderrText = "unknown option", exitCode = 1) {
+            override val stdin: java.io.OutputStream = object : java.io.OutputStream() {
+                override fun write(b: Int): Unit = throw java.io.IOException("Broken pipe")
+            }
+        }
+
+        val events = ClaudeCodeClient(FakeFactory(process)).stream(ClaudeCodeRequest("Hello")).toList()
+
+        assertEquals("unknown option", assertIs<ClaudeCodeEvent.Error>(events.single()).message)
+    }
+
+    private fun tokenRequest() = ClaudeCodeRequest(
+        prompt = "Explain",
+        mcpServers = mapOf("indagium" to ClaudeCodeMcpServer("http://127.0.0.1:1/mcp", mapOf("Authorization" to "Bearer secret-token"))),
+    )
+
+    @Test
     fun buildCommandAddsEffortFlagOnlyWhenPresent() {
-        val withEffort = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "hi", effort = "high"))
+        val withEffort = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "hi", effort = "high"), Path.of("mcp.json"))
         val effortIndex = withEffort.indexOf("--effort")
         assertTrue(effortIndex >= 0)
         assertEquals("high", withEffort[effortIndex + 1])
 
-        val withoutEffort = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "hi", effort = null))
+        val withoutEffort = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "hi", effort = null), Path.of("mcp.json"))
         assertTrue("--effort" !in withoutEffort)
 
-        val blankEffort = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "hi", effort = "  "))
+        val blankEffort = ClaudeCodeClient.buildCommand(ClaudeCodeRequest(prompt = "hi", effort = "  "), Path.of("mcp.json"))
         assertTrue("--effort" !in blankEffort)
     }
 

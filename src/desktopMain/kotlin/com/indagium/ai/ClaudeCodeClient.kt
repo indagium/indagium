@@ -35,7 +35,7 @@ interface ClaudeCodeProcess {
     val stderr: InputStream
     val isAlive: Boolean
 
-    /** The process's standard input; null for a process that takes none. Only a request with images writes to it (see [ClaudeCodeRequest.images]). */
+    /** The process's standard input, which the prompt is written to; null for a process that takes none. */
     val stdin: OutputStream? get() = null
 
     fun waitFor(): Int
@@ -71,9 +71,9 @@ data class ClaudeCodeRequest(
     val workingDirectory: Path? = null,
     val effort: String? = null,
     /**
-     * Images that travel with [prompt]. The CLI takes them only as content blocks of a stream-json user message, so with images
-     * the prompt is not a command-line argument: the process is started with `--input-format stream-json` and the one user
-     * message is written to its standard input, which is then closed. Without images the prompt argument is unchanged.
+     * Images that travel with [prompt]. The prompt always goes to the process's standard input, which is then closed. The CLI
+     * takes images only as content blocks of a stream-json user message, so with images the process is started with
+     * `--input-format stream-json` and that one message is written; without them the input is the plain prompt text.
      */
     val images: List<LlmImage> = emptyList(),
 )
@@ -243,11 +243,19 @@ class ClaudeCodeClient(
     private val executable: String = "claude",
 ) {
     fun stream(request: ClaudeCodeRequest): Flow<ClaudeCodeEvent> = channelFlow {
+        val mcpConfig = try {
+            writeClaudeCodeMcpConfigFile(generateMcpConfig(request.mcpServers))
+        } catch (error: IOException) {
+            trySend(ClaudeCodeEvent.Error(ClaudeCodeErrorKind.ProcessStart, "Unable to write the Claude Code configuration: ${error.message}"))
+            return@channelFlow
+        }
         val process = try {
-            processFactory.start(buildCommand(request, executable), request.workingDirectory)
+            processFactory.start(buildCommand(request, mcpConfig, executable), request.workingDirectory)
         } catch (cancelled: CancellationException) {
+            deleteClaudeCodeMcpConfigFile(mcpConfig)
             throw cancelled
         } catch (error: Exception) {
+            deleteClaudeCodeMcpConfigFile(mcpConfig)
             trySend(
                 ClaudeCodeEvent.Error(
                     kind = if (error.isBinaryNotFound()) ClaudeCodeErrorKind.BinaryNotFound else ClaudeCodeErrorKind.ProcessStart,
@@ -260,9 +268,8 @@ class ClaudeCodeClient(
         val stderr = async(Dispatchers.IO) {
             runCatching { process.stderr.bufferedReader().use { it.readText() } }.getOrDefault("")
         }
-        if (request.images.isNotEmpty()) {
-            launch(Dispatchers.IO) { sendUserMessage(process, request)?.let { trySend(it) } }
-        }
+        // Off the reader: a large prompt can fill the input pipe while the process is already writing output.
+        val inputFailure = async(Dispatchers.IO) { sendPrompt(process, request) }
         val parser = ClaudeCodeStreamParser()
         val reader = launch(Dispatchers.IO) {
             var finalSeen = false
@@ -285,7 +292,8 @@ class ClaudeCodeClient(
 
                 val stderrText = stderr.await().trim()
                 if (!finalSeen && !errorSeen) {
-                    val message = stderrText.ifBlank { "Claude Code ended without a final result." }
+                    // What the process says about its own exit comes before the broken input pipe that exit leaves behind.
+                    val message = stderrText.ifBlank { inputFailure.await() ?: "Claude Code ended without a final result." }
                     trySend(
                         ClaudeCodeEvent.Error(
                             kind = ClaudeCodeErrorKind.Process,
@@ -317,29 +325,31 @@ class ClaudeCodeClient(
                 )
             } finally {
                 if (process.isAlive) process.destroy()
+                deleteClaudeCodeMcpConfigFile(mcpConfig)
                 stderr.cancel()
                 close()
             }
         }
         awaitClose {
             if (process.isAlive) process.destroyForcibly()
+            deleteClaudeCodeMcpConfigFile(mcpConfig)
             stderr.cancel()
             reader.cancel()
         }
     }
 
-    /** Writes the stream-json user message of [request] to the process and closes its input; the event to report when that fails. */
+    /** Writes the prompt of [request] to the process and closes its input; why that failed, or null. */
     @Suppress("TooGenericExceptionCaught") // A process that dies or refuses its input is reported as one Claude Code error, whatever the cause.
-    private fun sendUserMessage(process: ClaudeCodeProcess, request: ClaudeCodeRequest): ClaudeCodeEvent.Error? {
-        val input = process.stdin
-            ?: return ClaudeCodeEvent.Error(ClaudeCodeErrorKind.ProcessStart, "Claude Code was started without an input to send the images to.")
+    private fun sendPrompt(process: ClaudeCodeProcess, request: ClaudeCodeRequest): String? {
+        val input = process.stdin ?: return "Claude Code was started without an input to send the request to."
+        val text = if (request.images.isEmpty()) request.prompt else userMessageLine(request.prompt, request.images)
         return try {
-            input.use { it.write(userMessageLine(request.prompt, request.images).toByteArray(Charsets.UTF_8)) }
+            input.use { it.write(text.toByteArray(Charsets.UTF_8)) }
             null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            ClaudeCodeEvent.Error(ClaudeCodeErrorKind.Process, "Could not send the request to Claude Code: ${error.message ?: error::class.simpleName}.")
+            "Could not send the request to Claude Code: ${error.message ?: error::class.simpleName}."
         }
     }
 
@@ -371,7 +381,8 @@ class ClaudeCodeClient(
             })
         }.toString() + "\n"
 
-        fun buildCommand(request: ClaudeCodeRequest, executable: String = "claude"): List<String> = buildList {
+        /** The command line carries neither the prompt (standard input) nor the server's token (the file [mcpConfig]). */
+        fun buildCommand(request: ClaudeCodeRequest, mcpConfig: Path, executable: String = "claude"): List<String> = buildList {
             add(executable)
             add("--print")
             add("--output-format")
@@ -398,17 +409,13 @@ class ClaudeCodeClient(
             add("--permission-mode")
             add("bypassPermissions")
             add("--mcp-config")
-            add(generateMcpConfig(request.mcpServers))
+            add(mcpConfig.toString())
             request.model?.takeIf { it.isNotBlank() }?.let { addAll(listOf("--model", it)) }
             request.effort?.takeIf { it.isNotBlank() }?.let { addAll(listOf("--effort", it)) }
             request.maxTurns?.let { addAll(listOf("--max-turns", it.toString())) }
             request.sessionId?.takeIf { it.isNotBlank() }?.let { addAll(listOf("--resume", it)) }
-            if (request.images.isEmpty()) {
-                add(request.prompt)
-            } else {
-                // The prompt and the images go to standard input as one stream-json user message (see ClaudeCodeRequest.images).
-                addAll(listOf("--input-format", "stream-json"))
-            }
+            // With images, standard input is one stream-json user message rather than plain text (see ClaudeCodeRequest.images).
+            if (request.images.isNotEmpty()) addAll(listOf("--input-format", "stream-json"))
         }
 
         fun generateMcpConfig(servers: Map<String, ClaudeCodeMcpServer>): String = buildJsonObject {

@@ -54,6 +54,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 
 private const val MAX_PASTED_LOG_CHARS = 100_000
 
@@ -129,34 +131,20 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             }
         },
         "apply_test_recording" to suspendTool { a ->
-            val rows = a.objects("steps") ?: toolArgError("steps is required.")
-            val pairs = rows.mapIndexed { index, row ->
-                val action = row["action"] as? String ?: toolArgError("steps[$index].action must be a string.")
-                val expected = row["expected"] as? String ?: toolArgError("steps[$index].expected must be a string.")
-                action to expected
-            }
-            val expectedScreens = rows.mapIndexedNotNull { index, row ->
-                if (row["useScreenshotAsExpected"] != true) null
-                else (row["id"] as? String ?: toolArgError("steps[$index].id is required when using its captured image as an expected screenshot."))
-            }.toSet()
-            val rowIds = rows.mapNotNull { it["id"] as? String }.takeIf { ids -> ids.size == rows.size }
-            if (rows.any { it.containsKey("id") } && rowIds == null) {
-                toolArgError("If any steps[].id is sent, send the correct id for every row in its original order.")
-            }
-            val optionalOverrides = recordingOptionalOverrides(rows)
+            val request = recordingApplyArguments(a)
             appState.applyTestStepRecording(
-                a.requiredString("sessionId"),
-                pairs,
-                a.int("index"),
-                expectedScreens,
-                rowIds,
-                optionalOverrides,
-                insertAsNew = a.bool("insertAsNew") == true,
-                asReplay = a.bool("asReplay") == true,
-                replayRowIds = a.strings("replayRowIds").orEmpty().toSet(),
+                request.sessionId,
+                request.rows,
+                request.index,
+                request.expectedScreenshotIds,
+                request.rowIds,
+                request.optionalOverrides,
+                insertAsNew = request.insertAsNew,
+                asReplay = request.asReplay,
+                replayRowIds = request.replayRowIds,
             ).toResult { inserted ->
                 mapOf(
-                    "sessionId" to a.requiredString("sessionId"),
+                    "sessionId" to request.sessionId,
                     "steps" to inserted.map(::stepResult),
                     "stepIds" to inserted.map { it.id },
                 )
@@ -278,7 +266,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val path = a.string("path")
         val text = a.string("text")
         if ((path == null) == (text == null)) toolArgError("Send exactly one of path or text.")
-        val result = if (path != null) appState.importTestSuiteFromFile(absoluteFile(path)) else appState.importTestSuite(text.orEmpty())
+        val result = if (path != null) appState.importTestSuiteFromFile(absoluteToolFile(path)) else appState.importTestSuite(text.orEmpty())
         return result.toResult { suiteResult(it) }
     }
 
@@ -301,7 +289,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             }
         }
         if (library.suite(id) == null) return notFoundMap("suite", id)
-        val destination = absoluteFile(path)
+        val destination = absoluteToolFile(path)
         if (destination.exists() && a.bool("overwrite") != true) {
             return errorMap("$path already exists; send overwrite=true to replace it.")
         }
@@ -895,26 +883,6 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         library.scripts,
     )
 
-    /** Optional semantics are an atomic row edit: callers send both fields and stable row ids together. */
-    private fun recordingOptionalOverrides(rows: List<Map<String, Any?>>): Map<String, Pair<Boolean, String?>> {
-        if (rows.none { it.containsKey("optional") || it.containsKey("condition") }) return emptyMap()
-        return rows.mapIndexedNotNull { index, row ->
-            if (!row.containsKey("optional") && !row.containsKey("condition")) return@mapIndexedNotNull null
-            val rowId = row["id"] as? String ?: toolArgError("steps[$index].id is required when editing optional semantics.")
-            val optional = row["optional"] as? Boolean
-                ?: toolArgError("steps[$index].optional must be a boolean when editing optional semantics.")
-            val rawCondition = row["condition"]
-            val condition = when (rawCondition) {
-                null -> null
-                is String -> rawCondition.trim().takeIf(String::isNotEmpty)
-                else -> toolArgError("steps[$index].condition must be a string or null.")
-            }
-            if (optional && condition == null) toolArgError("steps[$index].condition is required for an optional step.")
-            if (!optional && condition != null) toolArgError("Clear steps[$index].condition when optional is false.")
-            rowId to (optional to condition)
-        }.toMap()
-    }
-
     private fun recordingImageMap(row: RecordedTestStep, image: com.indagium.testing.authoring.RecordingPreviewImage): Map<String, Any?> = buildMap {
         put("imageBase64", java.util.Base64.getEncoder().encodeToString(image.jpeg))
         put("mimeType", "image/jpeg")
@@ -948,7 +916,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val text = a.string("text")
         if ((path == null) == (text == null)) toolArgError("Send exactly one of path or text.")
         val source = if (path != null) withContext(Dispatchers.IO) {
-            runCatching { readTestScriptEnvelope(absoluteFile(path)) }
+            runCatching { readTestScriptEnvelope(absoluteToolFile(path)) }
         } else Result.success(text.orEmpty())
         val payload = source.getOrElse { return errorMap("Could not read script JSON: ${it.message}") }
         return appState.importTestScriptEnvelope(payload).toResult { scriptMap(it) }
@@ -961,9 +929,16 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             else -> return exported.toResult { mapOf("text" to it) }
         }
         val path = a.string("path") ?: return mapOf("scriptId" to id, "format" to "indagium-test-script", "text" to text)
-        val destination = absoluteFile(path)
-        if (destination.exists() && a.bool("overwrite") != true) return errorMap("$path already exists; send overwrite=true to replace it.")
-        val written = withContext(Dispatchers.IO) { runCatching { writeTestScriptEnvelope(destination, text, overwrite = true) } }
+        val destination = absoluteToolFile(path)
+        val overwrite = a.bool("overwrite") == true
+        val alreadyExists = "$path already exists; send overwrite=true to replace it."
+        if (destination.exists() && !overwrite) return errorMap(alreadyExists)
+        val written = withContext(Dispatchers.IO) {
+            runCatching {
+                if (overwrite) writeTestScriptEnvelope(destination, text, overwrite = true) else writeNewScriptFile(destination, text)
+            }
+        }
+        if (written.exceptionOrNull() is FileAlreadyExistsException) return errorMap(alreadyExists)
         return written.fold(
             { mapOf("scriptId" to id, "path" to destination.absolutePath, "bytes" to it) },
             { errorMap("Could not export script JSON: ${it.message}") },
@@ -1134,12 +1109,6 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    private fun absoluteFile(path: String): File {
-        val file = File(path)
-        if (path.isBlank() || !file.isAbsolute) toolArgError("path must be an absolute file path.")
-        return file
-    }
-
     /** Hooks and checks may point at scripts or shared steps that do not exist (yet); the save still succeeds. */
     private fun referenceWarnings(lib: TestLibrary, hooks: List<HookItem>, checks: List<StepCheck>): List<String> {
         val scriptIds = hooks.filterIsInstance<HookItem.Script>().map { it.scriptId } +
@@ -1147,5 +1116,20 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val missingScripts = scriptIds.filter { lib.script(it) == null }.distinct()
         val missingShared = hooks.filterIsInstance<HookItem.Shared>().map { it.sharedStepId }.filter { lib.sharedStep(it) == null }.distinct()
         return missingScripts.map { "References unknown script '$it'." } + missingShared.map { "References unknown shared step '$it'." }
+    }
+}
+
+/**
+ * Writes a script file that must not replace one. The name is claimed atomically, so a file that appeared after the
+ * existence check (and after an approval dialog said nothing is replaced) is left alone.
+ */
+private fun writeNewScriptFile(destination: File, text: String): Long {
+    destination.absoluteFile.parentFile?.let { require(it.isDirectory || it.mkdirs()) { "Could not create ${it.path}." } }
+    Files.createFile(destination.toPath())
+    var written = false
+    try {
+        return writeTestScriptEnvelope(destination, text, overwrite = true).also { written = true }
+    } finally {
+        if (!written) destination.delete()
     }
 }
