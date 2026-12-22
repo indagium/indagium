@@ -3,10 +3,10 @@ package com.indagium.ui
 import androidx.compose.ui.graphics.Color
 import com.indagium.model.ErrorHighlightStyle
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /** JSON-only app settings representation; tab tokens use the append-only positional representation below. */
@@ -58,6 +58,6 @@ internal fun String.errorHighlightStyleFromToken(): ErrorHighlightStyle? = runCa
     )
 }.getOrNull()
 
-private fun JsonObject.errorStyleString(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+private fun JsonObject.errorStyleString(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-private fun JsonObject.errorStyleBoolean(key: String): Boolean? = this[key]?.jsonPrimitive?.booleanOrNull
+private fun JsonObject.errorStyleBoolean(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull

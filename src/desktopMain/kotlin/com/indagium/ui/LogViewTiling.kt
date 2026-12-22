@@ -481,7 +481,7 @@ internal fun TileScope<LogViewSectionId>.NotesTile(
         defaultFormat = state.settings.annotationCopyFormat,
         feedback = copyFeedback,
         locked = LocalNotesEditLocked.current,
-        recentNotes = state.recentNotesForTab(note),
+        recentNotes = state.recentNotesForTabInUi(note),
         recentMenuOpen = state.recentNotesMenuOpen,
         activeNotePath = state.activeNoteFilePath(note),
         onToggleMd = { state.toggleMd(noteId) },

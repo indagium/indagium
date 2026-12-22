@@ -89,7 +89,7 @@ internal fun SettingsDialog(
             selectedPage = it
             state.requestedSettingsPage = null
         }
-        state.refreshArchiveCacheInfo()
+        state.refreshStorageSizeInfoInBackground()
     }
     var aiProviderGuard by remember { mutableStateOf<SettingsDraftGuard?>(null) }
     var logFormatGuard by remember { mutableStateOf<SettingsDraftGuard?>(null) }

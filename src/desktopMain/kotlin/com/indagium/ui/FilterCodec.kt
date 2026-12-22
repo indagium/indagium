@@ -15,10 +15,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 // Extracted from AppState (Task 12 slice 4a, mechanical — no behavior change): the pure
@@ -135,14 +135,27 @@ internal fun readFilterImportText(file: File): String {
 }
 
 internal fun decodeFilters(json: String): Result<List<SavedFilter>> = runCatching {
-    val root = Json.parseToJsonElement(json)
-    val arrayJson = when (root) {
-        is JsonArray -> json
-        is JsonObject -> root["filters"]?.jsonArray?.toString() ?: "[]"
-        else -> "[]"
+    when (val root = Json.parseToJsonElement(json)) {
+        is JsonArray -> savedFiltersFromJson(root)
+        is JsonObject -> root["filters"]?.jsonArray?.let(::savedFiltersFromJson).orEmpty()
+        else -> emptyList()
     }
-    val entries = arrayJson.jsonObjectArray().getOrThrow()
-    entries.mapNotNull { obj ->
+}
+
+// A value of the wrong type (a number, null, a nested object) reads as absent: it costs that field or entry, not the import.
+private fun JsonObject.stringField(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+private fun JsonObject.literalField(key: String): Boolean? = (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+
+private fun JsonObject.booleanField(key: String): Boolean = literalField(key) == true
+
+private fun JsonObject.stringArrayField(key: String): List<String> =
+    (this[key] as? JsonArray)?.mapNotNull { element -> (element as? JsonPrimitive)?.takeIf { it.isString }?.content }.orEmpty()
+
+private fun savedFiltersFromJson(array: JsonArray): List<SavedFilter> {
+    val entries = array.filterIsInstance<JsonObject>()
+    require(array.isEmpty() || entries.isNotEmpty()) { "No filters in this file." }
+    return entries.mapNotNull { obj ->
         val name = obj.stringField("name") ?: return@mapNotNull null
         val id = obj.stringField("id")?.takeIf { it.isNotBlank() } ?: "sf${System.currentTimeMillis()}_${name.hashCode()}"
         val levels =
@@ -155,7 +168,7 @@ internal fun decodeFilters(json: String): Result<List<SavedFilter>> = runCatchin
         val excludeTags = obj.stringArrayField("excludeTags").toSet()
         val kwText = obj.stringField("kwText") ?: ""
         val kwRegex = obj.booleanField("kwRegex")
-        val kwHighlightEnabled = obj["kwHighlightEnabled"] != false
+        val kwHighlightEnabled = obj.literalField("kwHighlightEnabled") != false
         val kwHighlightColor = obj.stringField("kwHighlightColor")
             ?.toULongOrNull()
             ?.let(::Color)
@@ -163,7 +176,7 @@ internal fun decodeFilters(json: String): Result<List<SavedFilter>> = runCatchin
         val excludeKw = obj.stringField("excludeKw") ?: ""
         val excludeKwRegex = obj.booleanField("excludeKwRegex")
         val highlighters = obj.stringArrayField("highlighters").mapNotNull { it.highlighterFromToken() }
-        val seqOn = obj["seqOn"] != false
+        val seqOn = obj.literalField("seqOn") != false
         val kwInTag = obj.stringField("kwInTag") ?: ""
         val kwInTagRegex = obj.booleanField("kwInTagRegex")
         val pkgPrefixes = obj.stringArrayField("pkgPrefixes").toSet()
@@ -190,11 +203,11 @@ internal fun decodeFilterLibrary(json: String): Result<DecodedFilterLibrary> = r
         return@runCatching DecodedFilterLibrary(decodeFilters(json).getOrThrow())
     }
     val obj = element.jsonObject
-    val filters = obj["filters"]?.jsonArray?.let { decodeFilters(it.toString()).getOrThrow() } ?: emptyList()
-    val folders = obj["folders"]?.jsonArray.orEmpty().mapNotNull { folderElement ->
-        val folder = folderElement.jsonObject
-        val id = folder["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        val name = folder["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+    val filters = obj["filters"]?.jsonArray?.let(::savedFiltersFromJson).orEmpty()
+    val folders = (obj["folders"] as? JsonArray).orEmpty().mapNotNull { folderElement ->
+        val folder = folderElement as? JsonObject ?: return@mapNotNull null
+        val id = (folder["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        val name = (folder["name"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         if (id != null && name != null) SavedFilterFolder(id, name) else null
     }
     val customColors = (obj["highlighterCustomColors"] as? JsonArray)

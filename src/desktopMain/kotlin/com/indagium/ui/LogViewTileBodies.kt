@@ -36,7 +36,7 @@ internal fun BoundAnnotationPanel(
         tab = note,
         settings = state.settings,
         rewriteState = state,
-        recentNotes = state.recentNotesForTab(note),
+        recentNotes = state.recentNotesForTabInUi(note),
         recentNotesMenuOpen = state.recentNotesMenuOpen,
         activeNotePath = state.activeNoteFilePath(note),
         onToggleMd = { state.toggleMd(noteId) },

@@ -3371,14 +3371,22 @@ class AppState(
     }
 
     fun addAiProviderProfile(): AiProviderProfile {
-        val profiles = normalizeAiProviderProfiles(settings.aiProviderProfiles)
-        val profile = (profiles.firstOrNull { it.selected } ?: profiles.first()).copy(
-            id = UUID.randomUUID().toString(),
-            displayName = "Provider ${profiles.size + 1}",
-            selected = true,
-        )
-        updateSettings { it.copy(aiProviderProfiles = normalizeAiProviderProfiles(profiles + profile)) }
-        return profile
+        lateinit var added: AiProviderProfile
+        updateSettings { current ->
+            val profiles = normalizeAiProviderProfiles(current.aiProviderProfiles)
+            added = (profiles.firstOrNull { it.selected } ?: profiles.first()).copy(
+                id = UUID.randomUUID().toString(),
+                displayName = "Provider ${profiles.size + 1}",
+                selected = true,
+            )
+            current.copy(aiProviderProfiles = normalizeAiProviderProfiles(profiles + added))
+        }
+        return added
+    }
+
+    private fun replaceAiProviderProfile(updated: AiProviderProfile) = updateSettings { current ->
+        val profiles = normalizeAiProviderProfiles(current.aiProviderProfiles)
+        current.copy(aiProviderProfiles = normalizeAiProviderProfiles(profiles.map { if (it.id == updated.id) updated else it }))
     }
 
     /**
@@ -3401,33 +3409,31 @@ class AppState(
             if (current.baseUrl.trim() != profile.baseUrl.trim() &&
                 validation.problem == com.indagium.ai.AiProviderUrlProblem.REMOTE_DISCLOSURE_REQUIRED
             ) {
-                updateSettings {
-                    it.copy(aiProviderProfiles = normalizeAiProviderProfiles(profiles.map {
-                        if (it.id == updated.id) updated else it
-                    }))
-                }
+                replaceAiProviderProfile(updated)
             }
             return validation.problem!!.message
         }
-        updateSettings {
-            it.copy(aiProviderProfiles = normalizeAiProviderProfiles(profiles.map {
-                if (it.id == updated.id) updated else it
-            }))
-        }
+        replaceAiProviderProfile(updated)
         return null
     }
 
     fun selectAiProviderProfile(profileId: String) {
         val profiles = normalizeAiProviderProfiles(settings.aiProviderProfiles)
         if (profiles.none { it.id == profileId }) return
-        updateSettings { it.copy(aiProviderProfiles = profiles.map { it.copy(selected = it.id == profileId) }) }
+        updateSettings { current ->
+            val latest = normalizeAiProviderProfiles(current.aiProviderProfiles)
+            current.copy(aiProviderProfiles = latest.map { it.copy(selected = it.id == profileId) })
+        }
     }
 
     fun removeAiProviderProfile(profileId: String): Boolean {
         val profiles = normalizeAiProviderProfiles(settings.aiProviderProfiles)
         if (profiles.size <= 1 || profiles.none { it.id == profileId }) return false
         aiProviderApiKeys.remove(profileId)
-        updateSettings { it.copy(aiProviderProfiles = normalizeAiProviderProfiles(profiles.filterNot { it.id == profileId })) }
+        updateSettings { current ->
+            val latest = normalizeAiProviderProfiles(current.aiProviderProfiles)
+            current.copy(aiProviderProfiles = normalizeAiProviderProfiles(latest.filterNot { it.id == profileId }))
+        }
         return true
     }
 
@@ -9695,24 +9701,37 @@ class AppState(
     internal fun updateSettingsWithBackgroundSave(transform: (AppSettings) -> AppSettings) = applySettings(transform, backgroundSave = true)
 
     private fun applySettings(transform: (AppSettings) -> AppSettings, backgroundSave: Boolean) {
-        val prev = settings
-        val next = transform(settings).let { value ->
-            value.copy(
-                inactiveTabUnloadMinutes = value.inactiveTabUnloadMinutes.coerceIn(0, MAX_INACTIVE_TAB_UNLOAD_MINUTES),
-            )
-        }
-        if (settings == next) return
-        settings = next
-        if (next.syncSplitPanelSelectionAndScroll != prev.syncSplitPanelSelectionAndScroll) {
-            splitSyncRevision += 1L
+        // UI, MCP and capture threads all change settings: read, transform and write are one step, so
+        // no change is lost. The follow-ups (and the autosave) run after the lock is released.
+        val (prev, next) = synchronized(stateLock) {
+            val prev = settings
+            val next = transform(prev).let { value ->
+                value.copy(
+                    inactiveTabUnloadMinutes = value.inactiveTabUnloadMinutes.coerceIn(0, MAX_INACTIVE_TAB_UNLOAD_MINUTES),
+                )
+            }
+            if (prev == next) return
+            settings = next
+            if (next.syncSplitPanelSelectionAndScroll != prev.syncSplitPanelSelectionAndScroll) {
+                splitSyncRevision += 1L
+            }
+            prev to next
         }
         // searchScopeBehavior deliberately has no hook here: it decides what the NEXT Find open
         // does and never rewrites Find sessions that are already open.
         if (next.theme != prev.theme || next.holiday != prev.holiday) recomputeTidMapColorsForThemeChange()
-        if (next.customIssueRules != prev.customIssueRules) recomputeIssueAnalysis(next.customIssueRules)
+        // The current rules, not this call's: a later change may already have replaced them.
+        if (next.customIssueRules != prev.customIssueRules) recomputeIssueAnalysis(settings.customIssueRules)
         if (testFolderSettingsChanged(prev, next)) reconcileTestStorage()
         if (backgroundSave) autosaveInBackground() else autosaveNow()
     }
+
+    /** [updateSettings] without the follow-ups and the immediate save, for a value nothing else reacts to. */
+    internal fun editSettings(transform: (AppSettings) -> AppSettings) {
+        synchronized(stateLock) { settings = transform(settings) }
+    }
+
+    private fun rememberSaveDialogDir(directory: String) = editSettings { it.copy(lastSaveDialogDir = directory) }
 
     internal fun availableLogFormatProfiles(): List<LogFormatProfile> =
         BUILTIN_LOG_FORMAT_PROFILES + settings.customLogFormatProfiles
@@ -12213,10 +12232,7 @@ class AppState(
     /** Merge confirmed imported palette colors after existing entries, canonicalized and capped. */
     private fun mergeImportedHighlighterCustomColors(imported: List<String>) {
         if (imported.isEmpty()) return
-        val merged = normalizeHighlighterCustomColors(settings.highlighterCustomColors + imported)
-        if (merged != settings.highlighterCustomColors) {
-            updateSettings { it.copy(highlighterCustomColors = merged) }
-        }
+        updateSettings { it.copy(highlighterCustomColors = normalizeHighlighterCustomColors(it.highlighterCustomColors + imported)) }
     }
 
     /** Maps imported folder ids onto this library by folder name, adding non-conflicting folders. */
@@ -17422,7 +17438,7 @@ class AppState(
         }
         // Remembers where the user last split TO without silently changing the configured
         // "Analysis artifacts folder" — see AppSettings.lastSaveDialogDir's own doc.
-        settings = settings.copy(lastSaveDialogDir = destinationDir.absolutePath)
+        rememberSaveDialogDir(destinationDir.absolutePath)
         beginLoading("Splitting logs...")
         ioScope.launch {
             val openedTabIds = mutableListOf<String>()
@@ -18154,7 +18170,7 @@ class AppState(
         }
         val path = dlg.file ?: return
         val dir = dlg.directory ?: return
-        settings = settings.copy(lastSaveDialogDir = dir)
+        rememberSaveDialogDir(dir)
         val saved = File(dir, path)
         // Pin only when this manual save actually landed where auto-export writes too (which,
         // starting from the effective analysis folder above, is virtually always the case unless
@@ -18213,7 +18229,7 @@ class AppState(
         }
         if (images.isEmpty() && imageDiagramCount == 0) return
         val dir = pickDirectory("Export Frames", initialSaveDialogDir()) ?: return
-        settings = settings.copy(lastSaveDialogDir = dir.absolutePath)
+        rememberSaveDialogDir(dir.absolutePath)
         // The folder name comes from the tab's name, which a shared note lets the user type freely: sanitize it and refuse
         // anything that would land outside the chosen folder.
         val framesDir = annotationFramesDirIn(dir, t.filename)
@@ -18250,7 +18266,7 @@ class AppState(
         }
         val path = dlg.file ?: return
         val dir = dlg.directory ?: return
-        settings = settings.copy(lastSaveDialogDir = dir)
+        rememberSaveDialogDir(dir)
         val saved = File(dir, path)
         exportFilteredAfterLoad(tabId, saved, csv = false)
     }
@@ -18264,7 +18280,7 @@ class AppState(
         }
         val path = dlg.file ?: return
         val dir = dlg.directory ?: return
-        settings = settings.copy(lastSaveDialogDir = dir)
+        rememberSaveDialogDir(dir)
         val saved = File(dir, path)
         exportFilteredAfterLoad(tabId, saved, csv = true)
     }
@@ -18446,8 +18462,7 @@ class AppState(
         val current = tab(tabId) ?: return
         val sourcePath = current.sourcePath ?: return
         if (!canAutoLoadOwnNotes(current)) return
-        val match = noteFileCandidateFiles(current.filename, sourcePath)
-            .filter { it.exists() }
+        val match = existingNoteFileCandidates(current.filename, sourcePath)
             .filterNot(::isAutoLoadExcludedNote)
             .filter { it.name.lowercase() !in reservedNoteTargetNames(exceptNoteId = current.id) }
             .filter { readSourceFingerprint(it) == SourceFingerprint.Recorded(sourcePath) && noteProfileMatches(it, current) }
@@ -19247,7 +19262,7 @@ class AppState(
         }
         val path = dlg.file ?: return
         val dir = dlg.directory ?: return
-        settings = settings.copy(lastSaveDialogDir = dir)
+        rememberSaveDialogDir(dir)
         val target = File(dir, path)
         ioScope.launch {
             runCatching {
@@ -19295,16 +19310,16 @@ class AppState(
             listOf(base) + (2 until MAX_NOTE_TARGET_SUFFIX).map { suffix -> "${stem}_$suffix.md" }
         }.distinct()
 
-    // The [noteFileCandidateNames] set, materialized as actual Files across every directory notes
-    // get saved to or read from. Only for call sites that need to actually enumerate candidate FILES
-    // on disk — the once-per-tab-open auto-load step (autoLoadOwnNotesIfAny) and the recentNotes
-    // pre-warm (rememberAutoExportedNoteFor) below. recentNotesForTab is called far more often
-    // (every AnnotationPanel recomposition, not just on open — see its own comment) and matches by
-    // regex predicate against the already-small recentNotes list instead, precisely to avoid paying
-    // to materialize ~2000 candidate strings on every recomposition.
-    private fun noteFileCandidateFiles(filename: String, sourcePath: String? = null): List<File> {
+    // The existing files of the [noteFileCandidateNames] set, across every directory notes get saved
+    // to or read from. Only for call sites that need to actually enumerate candidate FILES on disk —
+    // the once-per-tab-open auto-load step (autoLoadOwnNotesIfAny) and the recentNotes pre-warm
+    // (rememberAutoExportedNoteFor) below. recentNotesForTab is called far more often (every
+    // AnnotationPanel recomposition, not just on open — see its own comment) and matches by regex
+    // predicate against the already-small recentNotes list instead. Each directory is listed once:
+    // the candidates number in the thousands and these calls run while a file is opening.
+    private fun existingNoteFileCandidates(filename: String, sourcePath: String? = null): List<File> {
         val names = noteFileCandidateNames(filename, sourcePath)
-        return noteLookupDirs().flatMap { dir -> names.map { name -> File(dir, name) } }
+        return noteLookupDirs().flatMap { dir -> existingNoteFiles(dir, names) }
     }
 
     // Two tabs can share a bare filename while being entirely different files (different
@@ -19333,7 +19348,17 @@ class AppState(
     //     other). The user explicitly chose to hide these entirely rather than show them as
     //     "unverified": only a fingerprint that POSITIVELY matches tab.sourcePath is enough to list
     //     the note as belonging to this tab.
-    fun recentNotesForTab(tab: LogTab): List<String> {
+    fun recentNotesForTab(tab: LogTab): List<String> = recentNotesForTab(tab, ::readSourceFingerprint)
+
+    /**
+     * [recentNotesForTab] for composition: the recorded owners come from [noteOwners], so no note file is
+     * read on the calling thread. A note not read yet appears once its read has finished.
+     */
+    internal fun recentNotesForTabInUi(tab: LogTab): List<String> = recentNotesForTab(tab, noteOwners::get)
+
+    private val noteOwners by lazy { NoteOwnerCache(ioScope, ::readSourceFingerprint) }
+
+    private fun recentNotesForTab(tab: LogTab, fingerprintOf: (File) -> SourceFingerprint?): List<String> {
         val namePatterns = noteNamesForFilename(tab.filename, tab.sourcePath).map { base ->
             Regex("^${Regex.escape(base.removeSuffix(".md"))}(_\\d+)?\\.md$")
         }
@@ -19342,7 +19367,7 @@ class AppState(
             val f = File(path)
             if (namePatterns.none { it.matches(f.name) }) return@filter false
             if (sourcePath == null) return@filter true
-            (readSourceFingerprint(f) as? SourceFingerprint.Recorded)?.path == sourcePath
+            (fingerprintOf(f) as? SourceFingerprint.Recorded)?.path == sourcePath
         }
     }
 
@@ -19386,8 +19411,7 @@ class AppState(
     // own comment) — so treat it the same way resolveNoteTarget does, as a possible conflict rather
     // than a free pass.
     private fun rememberAutoExportedNoteFor(filename: String, sourcePath: String? = null) {
-        noteFileCandidateFiles(filename, sourcePath)
-            .filter { it.exists() }
+        existingNoteFileCandidates(filename, sourcePath)
             .filter { candidate ->
                 if (sourcePath == null) return@filter true
                 when (val fp = readSourceFingerprint(candidate)) {
@@ -19421,7 +19445,11 @@ class AppState(
     }
 
     fun toggleRecentNotesMenu() {
-        if (!recentNotesMenuOpen) pruneMissingRecentNotes()
+        if (!recentNotesMenuOpen) {
+            pruneMissingRecentNotes()
+            // An unreadable note can become readable without its time or size changing (a granted permission).
+            noteOwners.expire { it == SourceFingerprint.Unreadable }
+        }
         recentNotesMenuOpen = !recentNotesMenuOpen
     }
 
@@ -19664,7 +19692,7 @@ class AppState(
     // never-committed mutation that triggered the prompt, not merely re-arming the gate.
 
     /** "Overwrite": pin to the name that was about to be overwritten, then let the write proceed. */
-    fun confirmNoteOverwrite() {
+    fun confirmNoteOverwrite(): Unit = synchronized(stateLock) {
         val pending = pendingNoteOverwrite ?: return
         // This is the FILE-conflict dialog's own "Overwrite" — the hand-edit dialog
         // (PendingNoteOverwrite.handEdit != null) has its own "Overwrite" wired to
@@ -19673,15 +19701,14 @@ class AppState(
         // button set for that case, so nothing should call this one while it's up.
         if (pending.handEdit != null) return
         pendingNoteOverwrite = null
-        // Commits pending.pendingTab, NOT tab(pending.tabId) — the edit that triggered this prompt
-        // was never applied to the live tab (see upAnn/PendingNoteOverwrite), so the live tab is
-        // still whatever it looked like BEFORE that edit. pendingTab already carries it, plus any
-        // further edits folded in while the prompt was open. Setting the pin inside the SAME upAnn
-        // call (not after) matters exactly like it does for loadAnnotationsFrom: upAnn re-resolves
-        // and auto-exports immediately, and resolveNoteTarget checks the pin first, so this one call
-        // both records the decision, lands the stashed edit(s), and performs the write the gate had
-        // held back — no separate unpinned export sneaks out first.
-        upAnn(pending.tabId) { pending.pendingTab.copy(noteTargetName = pending.targetName) }
+        // The edit that triggered this prompt was never applied to the live tab (see
+        // upAnn/PendingNoteOverwrite): pendingTab carries it, plus any further edits folded in while
+        // the prompt was open. Only its note fields are taken — the rest of that snapshot is stale.
+        // Setting the pin inside the SAME upAnn call (not after) matters exactly like it does for
+        // loadAnnotationsFrom: upAnn re-resolves and auto-exports immediately, and resolveNoteTarget
+        // checks the pin first, so this one call records the decision, lands the stashed edit(s), and
+        // performs the write the gate had held back — no separate unpinned export sneaks out first.
+        upAnn(pending.tabId) { it.withNoteFieldsFrom(pending.pendingTab).copy(noteTargetName = pending.targetName) }
     }
 
     /** "Open existing notes": load the file the tab was about to overwrite instead, discarding the unsaved edit that triggered the prompt. */
@@ -19720,9 +19747,8 @@ class AppState(
         if (pending.handEdit != null) return
         pendingNoteOverwrite = null
         val newName = freeNoteTargetName(pending.targetName)
-        // Same reasoning as confirmNoteOverwrite: commit pending.pendingTab, the snapshot that
-        // actually carries the edit(s) this prompt held back, not the still-unedited live tab.
-        upAnn(pending.tabId) { pending.pendingTab.copy(noteTargetName = newName) }
+        // Same reasoning as confirmNoteOverwrite.
+        upAnn(pending.tabId) { it.withNoteFieldsFrom(pending.pendingTab).copy(noteTargetName = newName) }
     }
 
     // WP14: the hand-edit dialog's own two resolutions (PendingNoteOverwrite.handEdit != null —
@@ -19855,8 +19881,8 @@ class AppState(
     // note visibly appeared in the Notes panel (and so, reasonably, looked already-saved) the
     // instant the "Existing notes found" prompt rendered, before the user had picked an option.
     // Four cases, checked in order:
-    //  1. A prompt is ALREADY up for THIS tab: `fn` is applied to the still-pending snapshot
-    //     (pendingForThisTab.pendingTab), not the stale committed tab, and the result replaces it.
+    //  1. A prompt is ALREADY up for THIS tab: `fn` is applied to the live tab carrying the
+    //     still-pending note fields, not to the committed note, and the result replaces the snapshot.
     //     This is what makes a second keystroke, or a second MCP call, arriving before the modal is
     //     dismissed safe — it folds into the pending edit instead of being lost or applied against
     //     out-of-date state.
@@ -19917,7 +19943,7 @@ class AppState(
             // written expecting anything to be stashed there). An unrelated edit arriving on this
             // same tab while that prompt is up therefore just commits normally, like any other tab.
             val pendingForThisTab = pendingNoteOverwrite?.takeIf { it.tabId == tabId && it.handEdit == null }
-            val current = pendingForThisTab?.pendingTab ?: live
+            val current = pendingForThisTab?.let { live.withNoteFieldsFrom(it.pendingTab) } ?: live
             val next = fn(current).pruneUnusedPrivateCitationSources()
             if (pendingForThisTab != null) {
                 pendingNoteOverwrite = pendingForThisTab.copy(pendingTab = next)
@@ -20025,8 +20051,11 @@ class AppState(
             return mapOf("ok" to false, "error" to "source folder is not a directory: ${canonical.path}")
         }
         val canonicalPath = canonical.path
-        val next = (settings.sourceFolders + canonicalPath).distinct()
-        updateSettings { it.copy(sourceFolders = next) }
+        var next = emptyList<String>()
+        updateSettings {
+            next = (it.sourceFolders + canonicalPath).distinct()
+            it.copy(sourceFolders = next)
+        }
         return mapOf("ok" to true, "folder" to canonicalPath, "folders" to next)
     }
 
@@ -20084,8 +20113,10 @@ class AppState(
 
     fun assignSourceLogConfigurations(folder: String, ids: List<String>) {
         val path = canonicalSourcePath(folder)
-        val valid = ids.distinct().filter { id -> settings.sourceLogConfigurations.any { it.id == id } }
-        updateSettings { it.copy(sourceFolderConfigurationIds = it.sourceFolderConfigurationIds + (path to valid)) }
+        updateSettings { current ->
+            val valid = ids.distinct().filter { id -> current.sourceLogConfigurations.any { it.id == id } }
+            current.copy(sourceFolderConfigurationIds = current.sourceFolderConfigurationIds + (path to valid))
+        }
     }
 
     // Plain (non-directory) file picker for a folder's optional README path — same FileDialog
@@ -20737,31 +20768,76 @@ class AppState(
         refreshStorageSizeInfo()
     }
 
+    /** [refreshStorageSizeInfo] for the UI thread: the recursive walks run on [ioScope]. */
+    internal fun refreshStorageSizeInfoInBackground() {
+        ioScope.launch { refreshStorageSizeInfo() }
+    }
+
     fun clearArchiveCache() {
-        archiveCacheDir.listFiles().orEmpty().forEach { file -> runCatching { file.deleteRecursively() } }
+        // A size walk started before or during the delete must not publish what it saw.
+        discardRunningStorageSizeWalks()
+        clearUnusedArchiveData()
         notesDir.listFiles().orEmpty().forEach { file -> runCatching { file.deleteRecursively() } }
+        discardRunningStorageSizeWalks()
         pruneMissingRecentNotes()
         refreshStorageSizeInfo()
     }
 
+    private fun discardRunningStorageSizeWalks() {
+        synchronized(storageSizeLock) { storageSizeGeneration++ }
+    }
+
+    /** Deletes everything in the archive cache that no open tab, capture session or load still reads. */
+    private fun clearUnusedArchiveData() {
+        archiveCacheDir.listFiles().orEmpty().forEach { entry ->
+            runCatching {
+                when (entry.name) {
+                    "captures" -> clearUnusedCaptureExtractions(entry)
+                    "videos" -> pruneUnreferencedArchiveVideos(archiveCacheDir, referencedArchiveVideoFileNames())
+                    "imported-snapshot-index" -> {
+                        val open = importedCaptureSnapshots.values.mapTo(HashSet()) { it.identity }
+                        entry.listFiles().orEmpty().filterNot { it.name in open }.forEach { it.deleteRecursively() }
+                    }
+                    // A restore in progress is parsing its copy: only old leftovers go.
+                    "capture-log-restore" -> com.indagium.capture.CaptureExtractionCache.sweepRestoreLogLeftovers(entry)
+                    else -> entry.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    /** The startup sweep's "in use" test ([sweepCaptureExtractionCache]) with no age, grace or size rule. */
+    private fun clearUnusedCaptureExtractions(capturesDir: File) {
+        com.indagium.capture.CaptureExtractionCache.sweep(
+            capturesDir,
+            maxUnusedMs = Long.MIN_VALUE,
+            budgetBytes = Long.MAX_VALUE,
+            graceMs = Long.MIN_VALUE,
+            isReferenced = ::capturePathsReferenceDirectory,
+        )
+        capturesDir.listFiles().orEmpty().filter { it.isFile }.forEach { it.delete() }
+    }
+
+    /** UI entry: opens the confirmation at once; the size figures follow. */
     fun requestClearCache() {
-        refreshArchiveCacheInfo()
         cacheClearConfirmOpen = true
+        refreshStorageSizeInfoInBackground()
     }
 
     fun cancelClearCache() {
         cacheClearConfirmOpen = false
     }
 
+    /** UI entry: [clearArchiveCache] off the UI thread. */
     fun confirmClearCache() {
         cacheClearConfirmOpen = false
-        clearArchiveCache()
+        ioScope.launch { clearArchiveCache() }
     }
 
     fun requestResetAppData() {
         resetAppDataError = null
-        refreshStorageSizeInfo()
         resetAppDataConfirmOpen = true
+        refreshStorageSizeInfoInBackground()
     }
 
     fun cancelResetAppData() {
@@ -21566,8 +21642,7 @@ class AppState(
         // (File.totalFileSize()) — on ioScope so a large archive-cache/notes tree can't add to
         // startup latency before first frame. appDataSizeBytes is mutableStateOf, so this is
         // snapshot-safe to publish from off the UI thread like every other ioScope write in this
-        // file. The Settings-triggered path (requestClearCache -> refreshArchiveCacheInfo) stays
-        // synchronous — that one is already user-initiated from an explicit click, not startup.
+        // file. The Settings-triggered paths do the same (refreshStorageSizeInfoInBackground).
         ioScope.launch { refreshStorageSizeInfo() }
         if (restoreOnCreate) ioScope.launch { sweepCaptureExtractionCache() }
         loadPersistedSourceIndex()

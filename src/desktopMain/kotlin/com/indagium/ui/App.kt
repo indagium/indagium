@@ -2773,7 +2773,7 @@ fun App(
                         AppText("Clear temporary data?", color = tc2.tx, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
                         AppText(
-                            "Deletes cached archive data and app-managed notes. Keeps settings, the current " +
+                            "Deletes cached archive data that no open tab uses, and app-managed notes. Keeps settings, the current " +
                                 "session/autosave, saved filters, source and case indexes, diagnostics, and " +
                                 "integration data. It does not reset Indagium.",
                             // Must-read text: secondary, never the dim colour, and never cut at a line count.

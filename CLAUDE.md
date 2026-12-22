@@ -162,7 +162,7 @@ File → LogParser.parseLogcat()  ──→  List<LogEntry>          (sequential
 
 ### Two invariants worth knowing before editing
 
-- **`stateLock`.** Every read-modify-write of `AppState.tabs` goes through `synchronized(stateLock)`. `upTab`/`upFlt`/`upAnn` already do this; new mutators must too. `AutosaveScheduler`'s locks must never be held together with it.
+- **`stateLock`.** Every read-modify-write of `AppState.tabs` goes through `synchronized(stateLock)`. `upTab`/`upFlt`/`upAnn` already do this; new mutators must too. `AppState.settings` follows the same rule: change it with `updateSettings`/`editSettings`, never `settings = settings.copy(...)`, and build the new value inside the transform. `AutosaveScheduler`'s locks must never be held together with it.
 - **Append-last token versioning.** Autosave token records are positional, `|`-joined, decoded with `getOrNull`. A new field goes at the **end** of the token; inserting one in the middle breaks every existing autosave. The legacy positional *settings* decoder is frozen by `AutosaveGoldenV1Test` — new settings go into the JSON form only.
 
 ### AppState

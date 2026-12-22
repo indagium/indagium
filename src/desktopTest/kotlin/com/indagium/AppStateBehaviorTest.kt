@@ -3119,9 +3119,12 @@ class AppStateBehaviorTest {
 
         state.confirmClearCache()
         assertFalse(state.cacheClearConfirmOpen)
-        // Clearing temporary data intentionally leaves other app data (including the autosave it refreshes).
-        val recursiveAppDataSize = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        assertEquals(recursiveAppDataSize, state.appDataSizeBytes)
+        // The delete runs in the background. Clearing temporary data intentionally leaves other app data
+        // (including the autosave it refreshes).
+        waitUntil {
+            state.temporaryDataSizeBytes == 0L &&
+                state.appDataSizeBytes == dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }
         assertTrue(state.appDataSizeBytes > 0L)
         assertTrue(archiveCacheDir.listFiles().orEmpty().isEmpty())
         assertTrue(notesDir.listFiles().orEmpty().isEmpty())

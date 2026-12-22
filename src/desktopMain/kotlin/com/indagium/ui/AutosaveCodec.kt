@@ -24,7 +24,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
@@ -59,7 +58,7 @@ private const val TAB_TOKEN_HELD_FILTER_INDEX = 25
 private const val TAB_TOKEN_NOTE_CLOSED_SOURCES_INDEX = 26
 private const val TAB_TOKEN_SOURCE_INSTANCE_INDEX = 27
 
-// ── JSON helpers (small reader for exported filter files) ─────────────
+// ── JSON helpers (writer half of exported filter files) ───────────────
 internal fun String.jsonStr(): String = buildString {
     append('"')
     this@jsonStr.forEach { ch ->
@@ -74,176 +73,6 @@ internal fun String.jsonStr(): String = buildString {
         }
     }
     append('"')
-}
-
-internal fun Map<String, Any?>.stringField(key: String): String? = this[key] as? String
-
-internal fun Map<String, Any?>.booleanField(key: String): Boolean = this[key] == true
-
-internal fun Map<String, Any?>.stringArrayField(key: String): List<String> =
-    (this[key] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-
-internal fun String.jsonObjectArray(): Result<List<Map<String, Any?>>> =
-    runCatching { JsonReader(this).readObjectArray() }
-
-private class JsonReader(private val text: String) {
-    private var pos = 0
-
-    fun readObjectArray(): List<Map<String, Any?>> {
-        skipWs()
-        expect('[')
-        val objects = mutableListOf<Map<String, Any?>>()
-        skipWs()
-        if (peek() == ']') {
-            pos += 1
-            return objects
-        }
-        while (true) {
-            objects += readObject()
-            skipWs()
-            when (peek()) {
-                ',' -> {
-                    pos += 1
-                    skipWs()
-                }
-
-                ']' -> {
-                    pos += 1
-                    return objects
-                }
-
-                else -> error("Expected ',' or ']' at $pos")
-            }
-        }
-    }
-
-    private fun readObject(): Map<String, Any?> {
-        expect('{')
-        val map = linkedMapOf<String, Any?>()
-        skipWs()
-        if (peek() == '}') {
-            pos += 1
-            return map
-        }
-        while (true) {
-            val key = readString()
-            skipWs()
-            expect(':')
-            skipWs()
-            map[key] = readValue()
-            skipWs()
-            when (peek()) {
-                ',' -> {
-                    pos += 1
-                    skipWs()
-                }
-
-                '}' -> {
-                    pos += 1
-                    return map
-                }
-
-                else -> error("Expected ',' or '}' at $pos")
-            }
-        }
-    }
-
-    private fun readValue(): Any? = when (peek()) {
-        '"' -> readString()
-        '[' -> readStringArray()
-        't' -> {
-            expectText("true")
-            true
-        }
-
-        'f' -> {
-            expectText("false")
-            false
-        }
-
-        else -> error("Unsupported JSON value at $pos")
-    }
-
-    private fun readStringArray(): List<String> {
-        expect('[')
-        val values = mutableListOf<String>()
-        skipWs()
-        if (peek() == ']') {
-            pos += 1
-            return values
-        }
-        while (true) {
-            values += readString()
-            skipWs()
-            when (peek()) {
-                ',' -> {
-                    pos += 1
-                    skipWs()
-                }
-
-                ']' -> {
-                    pos += 1
-                    return values
-                }
-
-                else -> error("Expected ',' or ']' at $pos")
-            }
-        }
-    }
-
-    private fun readString(): String {
-        expect('"')
-        val out = StringBuilder()
-        while (pos < text.length) {
-            val ch = text[pos++]
-            when (ch) {
-                '"' -> return out.toString()
-                '\\' -> {
-                    val esc = text.getOrNull(pos++) ?: error("Dangling escape at $pos")
-                    out.append(
-                        when (esc) {
-                            '"' -> '"'
-                            '\\' -> '\\'
-                            '/' -> '/'
-                            'b' -> '\b'
-                            'n' -> '\n'
-                            'r' -> '\r'
-                            't' -> '\t'
-                            'u' -> readUnicode()
-                            else -> error("Unsupported escape \\$esc at $pos")
-                        },
-                    )
-                }
-
-                else -> out.append(ch)
-            }
-        }
-        error("Unterminated string")
-    }
-
-    private fun readUnicode(): Char {
-        if (pos + 4 > text.length) error("Short unicode escape at $pos")
-        val hex = text.substring(pos, pos + 4)
-        pos += 4
-        return hex.toInt(16).toChar()
-    }
-
-    private fun expect(ch: Char) {
-        skipWs()
-        if (peek() != ch) error("Expected '$ch' at $pos")
-        pos += 1
-    }
-
-    private fun expectText(value: String) {
-        if (!text.startsWith(value, pos)) error("Expected '$value' at $pos")
-        pos += value.length
-    }
-
-    private fun peek(): Char = text.getOrNull(pos) ?: error("Unexpected end of JSON")
-
-    private fun skipWs() {
-        while (pos < text.length && text[pos].isWhitespace()) pos += 1
-    }
 }
 
 internal fun SequenceDef.sequenceToken(): String =
@@ -812,22 +641,26 @@ private fun customIssueRulesJson(rules: List<CustomIssueRule>) = buildJsonArray 
     }
 }
 
-private fun JsonObject.stringOrNull(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+// Never JsonElement.jsonPrimitive here: it throws on an object or array, which would fail the whole settings decode
+// and reset every setting. A wrong-typed key reads as absent, so only that key takes its default.
+private fun JsonObject.primitive(key: String): JsonPrimitive? = this[key] as? JsonPrimitive
+
+private fun JsonObject.stringOrNull(key: String): String? = primitive(key)?.contentOrNull
 
 private fun JsonObject.boolOrDefault(key: String, default: Boolean): Boolean =
-    this[key]?.jsonPrimitive?.booleanOrNull ?: default
+    primitive(key)?.booleanOrNull ?: default
 
 // Distinct from boolOrDefault above: null here specifically means "key absent (or unparseable)",
 // as opposed to "present and false" — needed by ctrlFTarget's migration below, where those two
 // cases must be told apart rather than collapsed into one default.
-private fun JsonObject.boolOrNull(key: String): Boolean? = this[key]?.jsonPrimitive?.booleanOrNull
+private fun JsonObject.boolOrNull(key: String): Boolean? = primitive(key)?.booleanOrNull
 
-private fun JsonObject.intOrDefault(key: String, default: Int): Int = this[key]?.jsonPrimitive?.intOrNull ?: default
+private fun JsonObject.intOrDefault(key: String, default: Int): Int = primitive(key)?.intOrNull ?: default
 
-private fun JsonObject.longOrDefault(key: String, default: Long): Long = this[key]?.jsonPrimitive?.longOrNull ?: default
+private fun JsonObject.longOrDefault(key: String, default: Long): Long = primitive(key)?.longOrNull ?: default
 
 private fun JsonObject.stringArray(key: String): List<String> =
-    (this[key] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+    (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
 
 private fun JsonObject.sourceFolderInfoFromJson(key: String): Map<String, SourceFolderInfo> =
     (this[key] as? JsonObject)?.entries?.mapNotNull { (path, value) ->
@@ -846,7 +679,7 @@ private fun JsonObject.wrapperRuleFromJson(): SourceWrapperRule? {
         methodName = methodName,
         tagArgumentIndex = intOrDefault("tagArgumentIndex", 0),
         messageArgumentIndex = intOrDefault("messageArgumentIndex", 1),
-        throwableArgumentIndex = this["throwableArgumentIndex"]?.jsonPrimitive?.intOrNull,
+        throwableArgumentIndex = primitive("throwableArgumentIndex")?.intOrNull,
     )
 }
 
@@ -862,7 +695,7 @@ private fun JsonObject.sourceLogConfigurationsFromJson(key: String): List<Source
 
 private fun JsonObject.sourceFolderConfigurationIdsFromJson(key: String): Map<String, List<String>> =
     (this[key] as? JsonObject)?.entries?.mapNotNull { (path, value) ->
-        val ids = (value as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+        val ids = (value as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
         if (ids.isEmpty()) null else path to ids
     }?.toMap() ?: emptyMap()
 
@@ -930,9 +763,9 @@ private fun JsonObject.customIssueRulesFromJson(key: String): List<CustomIssueRu
 // lookup is by name with an explicit default matching AppSettings' own default — a missing key
 // (old cache predating a field, or a hand-edited file) falls back to that field's default rather
 // than misreading a neighboring field's value, which is exactly what positional decoding couldn't
-// guarantee. Never throws: a malformed document (or an unexpected element type via jsonPrimitive's
-// cast) is caught by the outer runCatching and reported as a hard failure (null), same contract as
-// settingsFromToken() above.
+// guarantee. A wrong-typed value takes its own field's default (see primitive()). Never throws: a
+// malformed document is caught by the outer runCatching and reported as a hard failure (null), same
+// contract as settingsFromToken() above.
 // Length grows with AppSettings itself: one keyed lookup per field, nothing to extract.
 @Suppress("CyclomaticComplexMethod", "LongMethod")
 internal fun settingsFromJson(raw: String): AppSettings? = runCatching {

@@ -135,7 +135,7 @@ internal class ControlServerManager(
                         // A session/environment request never owns the persisted toggle, even if
                         // settings happen to say enabled for some separate saved configuration.
                         if (request.source == RuntimeSource.PERSISTED && appState.settings.mcpControlEnabled) {
-                            appState.settings = appState.settings.copy(mcpControlEnabled = false)
+                            appState.editSettings { it.copy(mcpControlEnabled = false) }
                             appState.autosaveNow()
                         }
                     }
@@ -167,7 +167,7 @@ internal class ControlServerManager(
         val clamped = port.coerceIn(MIN_PORT, MAX_PORT)
         synchronized(lifecycleLock) {
             if (appState.settings.mcpControlEnabled != enabled || appState.settings.mcpControlPort != clamped) {
-                appState.settings = appState.settings.copy(mcpControlEnabled = enabled, mcpControlPort = clamped)
+                appState.editSettings { it.copy(mcpControlEnabled = enabled, mcpControlPort = clamped) }
                 appState.autosaveNow()
             }
             if (enabled) {
@@ -198,7 +198,7 @@ internal class ControlServerManager(
     fun setMcpAllowBrowserClients(enabled: Boolean) {
         synchronized(lifecycleLock) {
             if (appState.settings.mcpAllowBrowserClients != enabled) {
-                appState.settings = appState.settings.copy(mcpAllowBrowserClients = enabled)
+                appState.editSettings { it.copy(mcpAllowBrowserClients = enabled) }
                 appState.autosaveNow()
             }
             restartDesiredLocked()

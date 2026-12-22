@@ -5,10 +5,10 @@ import com.indagium.model.AiProviderProfile
 import com.indagium.model.AppSettings
 import com.indagium.model.WorkflowAiSelection
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /** Stable keys keep selectors in one authoring workflow independent from every other workflow. */
@@ -112,6 +112,6 @@ internal fun JsonObject.workflowAiSelectionsFromJson(): Map<String, WorkflowAiSe
         )
     }?.toMap().orEmpty()
 
-private fun JsonObject.workflowStringOrNull(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+private fun JsonObject.workflowStringOrNull(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-private fun JsonObject.workflowBoolean(key: String, default: Boolean): Boolean = this[key]?.jsonPrimitive?.booleanOrNull ?: default
+private fun JsonObject.workflowBoolean(key: String, default: Boolean): Boolean = (this[key] as? JsonPrimitive)?.booleanOrNull ?: default

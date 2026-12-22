@@ -9,9 +9,9 @@ import com.indagium.model.MAX_CAPTURE_MIRROR_LAYOUTS
 import com.indagium.model.MAX_CAPTURE_MIRROR_SPLIT
 import com.indagium.model.MIN_CAPTURE_MIRROR_SPLIT
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 // Remembered capture mirror layout (AppSettings.captureMirrorLayouts / lastCaptureMirrorLayout):
@@ -63,9 +63,9 @@ internal fun captureMirrorLayoutsJson(layouts: Map<String, CaptureMirrorLayout>)
 }
 
 internal fun JsonObject.captureMirrorLayoutFromJson(): CaptureMirrorLayout {
-    fun dimension(key: String): Float? = this[key]?.jsonPrimitive?.floatOrNull
+    fun dimension(key: String): Float? = (this[key] as? JsonPrimitive)?.floatOrNull
         ?.takeIf { it in MIN_DETACHED_MIRROR_DIMENSION..MAX_DETACHED_MIRROR_DIMENSION }
-    val split = this["videoSplit"]?.jsonPrimitive?.floatOrNull?.takeIf { it.isFinite() }
+    val split = (this["videoSplit"] as? JsonPrimitive)?.floatOrNull?.takeIf { it.isFinite() }
         ?: DEFAULT_CAPTURE_MIRROR_SPLIT
     return CaptureMirrorLayout(
         videoSplit = split.coerceIn(MIN_CAPTURE_MIRROR_SPLIT, MAX_CAPTURE_MIRROR_SPLIT),
