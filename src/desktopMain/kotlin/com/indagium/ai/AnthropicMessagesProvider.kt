@@ -326,15 +326,16 @@ class AnthropicMessagesProvider(
             !support.sinceVersion47 -> temperature?.let { put("temperature", it) }
         }
 
-        messages.filter { it.role == LlmRole.SYSTEM }
+        // Only what precedes the first message is the system prompt. It has to stay the same for the whole conversation: newer
+        // models reject thinking blocks replayed after `system` changed. Later system text goes out with the next question.
+        val leadingSystem = messages.takeWhile { it.role == LlmRole.SYSTEM }
+        leadingSystem
             .mapNotNull { it.content?.takeIf(String::isNotBlank) }
             .joinToString("\n\n")
             .takeIf(String::isNotBlank)
             ?.let { put("system", it) }
 
-        put("messages", buildJsonArray {
-            messages.filter { it.role != LlmRole.SYSTEM }.forEach { add(it.toAnthropicMessage()) }
-        })
+        put("messages", messages.drop(leadingSystem.size).toAnthropicMessages())
         if (tools.isNotEmpty()) {
             put("tools", buildJsonArray {
                 tools.forEach { tool ->
@@ -348,41 +349,37 @@ class AnthropicMessagesProvider(
         }
     }
 
-    private fun LlmMessage.toAnthropicMessage(): JsonObject = buildJsonObject {
+    private fun List<LlmMessage>.toAnthropicMessages() = buildJsonArray {
+        val instructions = mutableListOf<String>()
+        this@toAnthropicMessages.forEach { message ->
+            if (message.role == LlmRole.SYSTEM) {
+                message.content?.takeIf(String::isNotBlank)?.let { instructions += it }
+            } else {
+                val carried = if (message.role == LlmRole.USER) instructions.toList().also { instructions.clear() } else emptyList()
+                add(message.toAnthropicMessage(carried))
+            }
+        }
+    }
+
+    /** [instructions] are app instructions that go out in front of a user message, each as its own text block. */
+    private fun LlmMessage.toAnthropicMessage(instructions: List<String>): JsonObject = buildJsonObject {
         when (role) {
             LlmRole.USER -> {
                 put("role", "user")
-                if (images.isEmpty()) {
+                if (images.isEmpty() && instructions.isEmpty()) {
                     put("content", content ?: "")
                 } else {
-                    put("content", anthropicTextAndImages(content, images))
+                    put("content", anthropicTextAndImages(instructions + listOfNotNull(content), images))
                 }
             }
 
             LlmRole.ASSISTANT -> {
                 put("role", "assistant")
-                if (toolCalls.isEmpty() && reasoning.isEmpty()) {
+                val turn = blocks.ifEmpty { listOfNotNull(content?.let(LlmAssistantBlock::Text)) + toolCalls.map(LlmAssistantBlock::ToolUse) }
+                if (turn.all { it is LlmAssistantBlock.Text }) {
                     put("content", content ?: "")
                 } else {
-                    put("content", buildJsonArray {
-                        // Thinking blocks must precede text/tool_use, replayed verbatim with their
-                        // signatures, or Anthropic rejects a thinking-enabled tool-use turn.
-                        reasoning.forEach { block -> add(block.toAnthropicBlock()) }
-                        content?.takeIf(String::isNotEmpty)?.let { text ->
-                            add(buildJsonObject {
-                                put("type", "text")
-                                put("text", text)
-                            })
-                        }
-                        toolCalls.forEach { call ->
-                            add(buildJsonObject {
-                                put("type", "tool_use")
-                                put("id", call.id)
-                                put("name", call.name)
-                                put("input", parseToolArguments(call.argumentsJson))
-                            })
-                        }
-                    })
+                    put("content", buildJsonArray { turn.forEach { block -> block.toAnthropicBlock()?.let { add(it) } } })
                 }
             }
 
@@ -395,7 +392,7 @@ class AnthropicMessagesProvider(
                         if (images.isEmpty()) {
                             put("content", content ?: "")
                         } else {
-                            put("content", anthropicTextAndImages(content, images))
+                            put("content", anthropicTextAndImages(listOfNotNull(content), images))
                         }
                     })
                 })
@@ -405,13 +402,25 @@ class AnthropicMessagesProvider(
         }
     }
 
-    private fun anthropicTextAndImages(text: String?, images: List<LlmImage>) = buildJsonArray {
-        text?.takeIf(String::isNotBlank)?.let { value ->
-            add(buildJsonObject {
-                put("type", "text")
-                put("text", value)
-            })
+    /** The block exactly as the model sent it; null for blank text, which the API does not accept back. */
+    private fun LlmAssistantBlock.toAnthropicBlock(): JsonObject? = when (this) {
+        is LlmAssistantBlock.Reasoning -> block.toAnthropicBlock()
+        is LlmAssistantBlock.Text -> text.takeIf(String::isNotBlank)?.let(::anthropicText)
+        is LlmAssistantBlock.ToolUse -> buildJsonObject {
+            put("type", "tool_use")
+            put("id", call.id)
+            put("name", call.name)
+            put("input", parseToolArguments(call.argumentsJson))
         }
+    }
+
+    private fun anthropicText(text: String): JsonObject = buildJsonObject {
+        put("type", "text")
+        put("text", text)
+    }
+
+    private fun anthropicTextAndImages(texts: List<String>, images: List<LlmImage>) = buildJsonArray {
+        texts.filter(String::isNotBlank).forEach { add(anthropicText(it)) }
         images.forEach { image ->
             add(buildJsonObject {
                 put("type", "image")

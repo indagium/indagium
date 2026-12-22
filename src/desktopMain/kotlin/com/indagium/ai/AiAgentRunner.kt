@@ -72,6 +72,8 @@ internal class AiSession internal constructor(@Volatile var tabId: String) {
         val prompt = messages.getOrNull(userIndex)?.content ?: lastPrompt
         if (userIndex >= 0) {
             while (messages.size > userIndex) messages.removeLast()
+            // The budget guidance added right before the question goes too; the retry adds its own.
+            if (messages.lastOrNull()?.role == LlmRole.SYSTEM) messages.removeLast()
         }
         return prompt?.takeIf { it.isNotBlank() }
     }
@@ -351,7 +353,7 @@ internal class AiAgentRunner(
     ): AiRun {
         require(prompt.isNotBlank()) { "AI prompt must not be blank" }
         require(context.tabId == session.tabId) { "AI context must belong to the session tab." }
-        session.activeRun?.cancel()
+        val replaced = session.activeRun?.also { it.cancel() }
         val run = AiRun(
             tabId = session.tabId,
             userPrompt = prompt,
@@ -367,6 +369,8 @@ internal class AiAgentRunner(
         session.retain(run)
         run.job = scope.launch {
             try {
+                // A replaced run still has to add its messages to the history this one continues.
+                replaced?.job?.join()
                 runLoop(session, run, model, prompt, systemPrompt, reasoningEffort, budgetGuidance, images, onImagesDelivered)
             } catch (_: CancellationException) {
                 run.emit(AiRunEvent.Cancelled)
@@ -422,19 +426,27 @@ internal class AiAgentRunner(
                 run.emit(AiRunEvent.Status(if (run.toolCallBudget.snapshot().totalUsed == 0) "Generating response…" else "Continuing investigation…"))
                 val assistantText = StringBuilder()
                 val toolCalls = mutableListOf<LlmToolCall>()
-                val reasoning = mutableListOf<LlmReasoning>()
+                val blocks = mutableListOf<LlmAssistantBlock>()
                 var completed = false
                 var failed = false
                 var assistantRecorded = false
+                var textStart = 0
                 val requestId = UUID.randomUUID().toString()
 
+                // The text streamed since the last other block becomes one block of its own.
+                fun closeTextBlock() {
+                    if (assistantText.length > textStart) blocks += LlmAssistantBlock.Text(assistantText.substring(textStart))
+                    textStart = assistantText.length
+                }
+
                 fun recordAssistantMessage() {
-                    if (!assistantRecorded && (assistantText.isNotEmpty() || toolCalls.isNotEmpty() || reasoning.isNotEmpty())) {
+                    closeTextBlock()
+                    if (!assistantRecorded && blocks.isNotEmpty()) {
                         conversation += LlmMessage(
                             role = LlmRole.ASSISTANT,
                             content = assistantText.toString().ifBlank { null },
                             toolCalls = toolCalls,
-                            reasoning = reasoning.toList(),
+                            blocks = blocks.toList(),
                         )
                         assistantRecorded = true
                     }
@@ -456,8 +468,17 @@ internal class AiAgentRunner(
                                 run.emit(AiRunEvent.AssistantDelta(event.text))
                             }
 
-                            is LlmStreamEvent.ToolCall -> toolCalls += event.call
-                            is LlmStreamEvent.ReasoningComplete -> reasoning += event.block
+                            is LlmStreamEvent.ToolCall -> {
+                                closeTextBlock()
+                                toolCalls += event.call
+                                blocks += LlmAssistantBlock.ToolUse(event.call)
+                            }
+
+                            is LlmStreamEvent.ReasoningComplete -> {
+                                closeTextBlock()
+                                blocks += LlmAssistantBlock.Reasoning(event.block)
+                            }
+
                             is LlmStreamEvent.Error -> {
                                 failed = true
                                 run.emit(AiRunEvent.Error(event.message))
@@ -517,11 +538,25 @@ internal class AiAgentRunner(
                 }
             }
         } finally {
+            conversation += conversation.missingToolResults()
             session.messages += conversation.drop(initialMessageCount)
         }
     }
 
+    /**
+     * Results for the tool calls a stopped or failed run left open. Providers reject a conversation with an unanswered call,
+     * so without them every later question in the chat would fail.
+     */
+    private fun List<LlmMessage>.missingToolResults(): List<LlmMessage> {
+        val turn = indexOfLast { it.role == LlmRole.ASSISTANT }
+        if (turn < 0) return emptyList()
+        val answered = drop(turn + 1).mapNotNull { it.toolCallId }.toSet()
+        return this[turn].toolCalls.filterNot { it.id in answered }
+            .map { LlmMessage(LlmRole.TOOL, content = UNANSWERED_TOOL_RESULT, toolCallId = it.id) }
+    }
+
     private companion object {
+        const val UNANSWERED_TOOL_RESULT = "The request was stopped before this call returned a result."
         const val MAX_TOOL_ROUNDS = com.indagium.model.DEFAULT_AI_MAX_TOOL_ROUNDS
         const val MAX_TOOL_RESULT_CHARS = 12_000
     }

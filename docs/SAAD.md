@@ -3906,6 +3906,15 @@ waiting forever, `ai/AiToolExecutionCoordinator.kt:140`) and a set of `freeTools
 tool-call budget (`ai/AiToolCallBudget.kt:24`). Such a session is deliberately never registered in
 `AiSessionRegistry` (§26.5.3).
 
+**A conversation is append-only.** Newer Claude models tie each signed thinking block to everything sent
+before it and answer 400 when that changed, so a request must repeat the previous one and only add to its
+end. `AnthropicMessagesProvider` therefore puts only the SYSTEM messages before the first question into
+`system`; the budget guidance of every later question goes out as a text block in front of that question.
+An assistant turn is replayed from `LlmMessage.blocks`, which keeps thinking, text and tool calls in the
+order the model wrote them. When a run is stopped or fails with tool calls still open, `runLoop` records a
+result for each, because providers reject a call without one. A run that replaces an active one waits for
+it, so the history it copies is complete. Pinned by `AnthropicFollowUpQuestionTest`.
+
 Conversations exist only for the current launch. `AiSession` is deliberately not part of `LogTab` or
 `AppState`'s persisted surface (`ai/AiAgentRunner.kt:19-22`), so no autosave or export path can
 retain one.

@@ -52,14 +52,23 @@ data class LlmMessage(
     val toolCalls: List<LlmToolCall> = emptyList(),
     val toolCallId: String? = null,
     /**
-     * Opaque provider reasoning blocks for an assistant turn. Anthropic extended thinking requires
-     * these (with their signatures) to be replayed verbatim on the request that carries the tool
-     * results, or the API rejects the turn. Providers that do not use them ignore this field.
+     * Everything an assistant turn contained, in the order the model produced it. Newer Claude models tie a signed thinking
+     * block to exactly what came before it, so a turn replayed in another order is rejected. Providers that take no reasoning
+     * blocks back use [content] and [toolCalls]; empty means those two are the whole turn.
      */
-    val reasoning: List<LlmReasoning> = emptyList(),
+    val blocks: List<LlmAssistantBlock> = emptyList(),
     /** Images attached to this message; used for real MCP screenshot results. */
     val images: List<LlmImage> = emptyList(),
 )
+
+/** One part of an assistant turn, see [LlmMessage.blocks]. */
+sealed interface LlmAssistantBlock {
+    data class Text(val text: String) : LlmAssistantBlock
+
+    data class Reasoning(val block: LlmReasoning) : LlmAssistantBlock
+
+    data class ToolUse(val call: LlmToolCall) : LlmAssistantBlock
+}
 
 data class LlmImage(val base64: String, val mimeType: String = "image/png")
 

@@ -348,8 +348,11 @@ class AnthropicMessagesProviderTest {
                 LlmMessage(LlmRole.USER, "Inspect this crash."),
                 LlmMessage(
                     role = LlmRole.ASSISTANT,
-                    reasoning = listOf(LlmReasoning(thinking = "Let me check the tags.", signature = "sig-123")),
                     toolCalls = listOf(LlmToolCall("call-1", "lookup_source", "{}")),
+                    blocks = listOf(
+                        LlmAssistantBlock.Reasoning(LlmReasoning(thinking = "Let me check the tags.", signature = "sig-123")),
+                        LlmAssistantBlock.ToolUse(LlmToolCall("call-1", "lookup_source", "{}")),
+                    ),
                 ),
                 LlmMessage(LlmRole.TOOL, "result", toolCallId = "call-1"),
             ),
@@ -467,7 +470,12 @@ class AnthropicMessagesProviderTest {
         val blocks = events.filterIsInstance<LlmStreamEvent.ReasoningComplete>().map { it.block }
         assertEquals(listOf(LlmReasoning(thinking = "", signature = "sig-empty"), LlmReasoning(redactedData = "opaque")), blocks)
 
-        val turn = LlmMessage(LlmRole.ASSISTANT, reasoning = blocks, toolCalls = listOf(LlmToolCall("call-1", "lookup_source", "{}")))
+        val call = LlmToolCall("call-1", "lookup_source", "{}")
+        val turn = LlmMessage(
+            LlmRole.ASSISTANT,
+            toolCalls = listOf(call),
+            blocks = blocks.map { LlmAssistantBlock.Reasoning(it) } + LlmAssistantBlock.ToolUse(call),
+        )
         val replayed = payloadFor(request().copy(model = "claude-sonnet-5", messages = listOf(LlmMessage(LlmRole.USER, "Hi"), turn)))
             .get("messages")!!.jsonArray[1].jsonObject["content"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("thinking", "redacted_thinking", "tool_use"), replayed.map { it["type"]!!.jsonPrimitive.content })
