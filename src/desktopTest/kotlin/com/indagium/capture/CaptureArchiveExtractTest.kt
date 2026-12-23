@@ -22,7 +22,6 @@ private const val SESSION_MS = 4_000L
 private const val VIDEO_BYTES = 400 * 1024
 
 /** "Extract from this archive": the whole archive as a plain folder, only the log, or only the video. */
-@Suppress("MagicNumber")
 class CaptureArchiveExtractTest {
     @Test
     fun allFilesFromACompactIndWithZstdLogAndAv1VideoIsByteIdenticalAndReopens() = withRoot { root ->

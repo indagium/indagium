@@ -20,7 +20,6 @@ private const val WAIT_MS = 20_000L
 private const val POLL_MS = 20L
 
 /** The DLT receiver against a fake loopback server: a manual capture ends when the connection drops, a lane's reset window reconnects. */
-@Suppress("MagicNumber")
 class DltTcpCaptureReconnectTest {
     private val directory = createTempDirectory("dlt-reconnect").toFile()
     private val pool = Executors.newCachedThreadPool()

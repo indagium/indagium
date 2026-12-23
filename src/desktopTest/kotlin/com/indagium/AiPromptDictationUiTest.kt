@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium
 
 import androidx.compose.foundation.layout.Column

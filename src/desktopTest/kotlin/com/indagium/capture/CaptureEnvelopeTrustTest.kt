@@ -11,7 +11,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** [CaptureBlock.envelopeSettled]: when a block's recorded time envelope may be trusted, and what the queries do otherwise. */
-@Suppress("MagicNumber")
 class CaptureEnvelopeTrustTest {
     @Test
     fun rowsWrittenBeforeTheAnchorExistsLeaveTheirBlockUnsettledAndLaterBlocksSettled() = withFixture { _, session ->

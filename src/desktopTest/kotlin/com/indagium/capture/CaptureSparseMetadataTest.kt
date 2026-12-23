@@ -12,7 +12,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class CaptureSparseMetadataTest {
     @Test
     fun startupEstimatorIsBoundedAndShortQuietCaptureFinalizesItsAvailableSamples() {

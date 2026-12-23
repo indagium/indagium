@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber", "ktlint:standard:max-line-length", "MaxLineLength")
+@file:Suppress("ktlint:standard:max-line-length", "MaxLineLength")
 
 package com.indagium.testing
 

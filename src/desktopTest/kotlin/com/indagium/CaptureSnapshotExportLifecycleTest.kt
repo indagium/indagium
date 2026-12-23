@@ -42,7 +42,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
-@Suppress("MagicNumber") // Fixture timings, counts and sizes, not tunable constants.
 class CaptureSnapshotExportLifecycleTest {
     @get:Rule
     val composeRule = createComposeRule()

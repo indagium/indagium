@@ -56,7 +56,6 @@ internal fun lockIsHeldByAnotherProcess(file: File): Boolean {
  * recovery must leave it byte-for-byte alone. POSIX locks are per process, so "another owner" is simulated through
  * the lease's own in-process registry, the same path a second recorder in this JVM takes.
  */
-@Suppress("MagicNumber")
 class CaptureRecordingLeaseTest {
     @Test
     fun recoveryLeavesASessionWhoseLeaseIsHeldUntouchedByteForByte() = withFixture { root ->

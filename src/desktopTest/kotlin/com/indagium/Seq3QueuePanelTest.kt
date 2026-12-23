@@ -372,7 +372,6 @@ class Seq3QueuePanelTest {
     private val abLifelines = listOf(Seq3Lifeline("A", "com.acme.A", setOf("A"), 0), Seq3Lifeline("B", "B", setOf("B"), 1))
 
     /** `rep` draws as three exact rows, `big` as one collapsed summary, `solo` as one custom row. */
-    @Suppress("MagicNumber") // Fixture entry ids, timestamps and repeat threshold.
     private fun sequenceDocument(fragments: List<Seq3Fragment> = emptyList()) = Seq3Document(
         lifelines = abLifelines,
         messages = listOf(

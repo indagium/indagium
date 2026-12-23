@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber", "ComplexCondition")
+@file:Suppress("ComplexCondition")
 
 package com.indagium.capture
 

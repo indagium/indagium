@@ -17,7 +17,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** The snapshot popover re-previews every second; none of those previews may rescan, re-hash or litter the capture root. */
-@Suppress("MagicNumber")
 class CaptureSnapshotPreviewTest {
     @BeforeTest
     fun reset() {

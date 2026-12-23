@@ -20,7 +20,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-@Suppress("MagicNumber")
 class SparseCaptureVideoMappingTest {
     @Test
     fun legacyAdapterDoesNotApplyBakedDescriptorOffsetTwice() = withState { state ->

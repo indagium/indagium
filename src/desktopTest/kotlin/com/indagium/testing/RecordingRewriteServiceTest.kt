@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture counts and timeouts, not tunable constants.
-
 package com.indagium.testing
 
 import com.indagium.model.AiUsageStats

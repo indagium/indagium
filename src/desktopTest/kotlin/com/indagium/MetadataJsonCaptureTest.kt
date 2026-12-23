@@ -26,7 +26,6 @@ import kotlin.test.assertTrue
 private const val WIRE_TIME = 1790000000000000000L
 
 class MetadataJsonCaptureTest {
-    @Suppress("MagicNumber") // Synthetic wire timestamps and byte payloads.
     private fun packet(time: Long, identity: String = "Bluetooth.HCI.Note", message: String = "Capture started"): String = buildJsonObject {
         put("metadata", buildJsonObject {
             put("identity", identity)

@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.testing
 
 import androidx.compose.foundation.layout.Box

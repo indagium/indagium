@@ -29,7 +29,6 @@ class TestsWorkspaceLayoutSettingCodecTest {
     private fun decode(json: String): AppSettings = assertNotNull(settingsFromJson(json))
 
     // These weights and pinned sizes describe a deliberately uneven saved layout fixture.
-    @Suppress("MagicNumber")
     private fun customState(): TestsWorkspaceLayoutState = TestsWorkspaceLayoutState(
         layout = TileSplit(
             TileAxis.ROW,

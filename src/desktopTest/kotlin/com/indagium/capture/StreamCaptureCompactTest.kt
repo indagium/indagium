@@ -38,7 +38,6 @@ private const val CLIP_END_MS = 1_600L
 private const val LOG_ENTRY = "logs/capture.dlt"
 
 /** Save Compact of a stream recording: the zstd log, the AV1 choice and its messages, and where the notes' video frames end up. */
-@Suppress("MagicNumber") // Fixture sizes and times.
 class StreamCaptureCompactTest {
     @get:Rule val files = TemporaryFolder()
 

@@ -160,7 +160,6 @@ class AiInvestigationEvidenceTest {
         }
     }
 
-    @Suppress("MagicNumber") // Fixed log rows make this navigation fixture readable.
     private fun stateWithTabs(): AppState {
         val first = LogTab(
             id = "first", filename = "first.log", logData = listOf(LogEntry(11, "10:00", LogLevel.I, "First", "first")),

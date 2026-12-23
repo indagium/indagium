@@ -12,7 +12,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class StreamRecordIndexTest {
     private val minute = 60_000L
 

@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture sizes, colours and times, not tunable constants.
-
 package com.indagium.testing
 
 import com.indagium.testing.authoring.REWRITE_MAX_ATTACHED_IMAGES

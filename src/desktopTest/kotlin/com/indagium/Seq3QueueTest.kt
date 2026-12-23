@@ -66,7 +66,6 @@ class Seq3QueueTest {
 
     // m1(A->B, ts100, AUTO, 3 occurrences) · m3(A->B, ts100, EDITED) · m2(A->needs-target, ts200) ·
     // m4(B->C, ts300, HIDDEN) — in this exact log order, so m1/m3 genuinely tie and m3/m2 do not.
-    @Suppress("MagicNumber") // entry ids / timestamps below are fixture data, not tunable constants
     private fun baseDocument(): Seq3Document {
         val m1 = msg("m1", "A", "B", listOf(occ(1, 100), occ(11, 100), occ(12, 100)))
         val m3 = msg("m3", "A", "B", listOf(occ(3, 100)), authoring = Seq3Authoring.EDITED)
@@ -187,10 +186,8 @@ class Seq3QueueTest {
     // next day's 00:00:00.100 on the other. Raw `timestampMillis` (millis-of-day) puts the
     // post-midnight occurrence FIRST (100 < 86_399_000); `elapsedMillis` (day-unrolled, monotonic)
     // puts it where it actually happened, second.
-    @Suppress("MagicNumber") // clock-reading fixture data, not tunable constants
     private fun preMidnightOcc(id: Int) = occ(id, 86_399_000L).copy(elapsedMillis = 86_399_000L)
 
-    @Suppress("MagicNumber") // clock-reading fixture data, not tunable constants
     private fun postMidnightOcc(id: Int) = occ(id, 100L).copy(elapsedMillis = 86_400_100L)
 
     // Both AUTO/CALL with a resolved target, both on lifeline A->B, so LIFELINE ties on

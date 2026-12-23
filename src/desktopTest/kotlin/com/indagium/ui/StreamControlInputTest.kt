@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import org.junit.Test

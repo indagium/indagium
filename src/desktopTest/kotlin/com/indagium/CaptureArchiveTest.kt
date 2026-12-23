@@ -52,7 +52,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class CaptureArchiveTest {
     @Test
     fun exportRoundTripPreservesRawRangeAndRebasesMappingOrdinals() {

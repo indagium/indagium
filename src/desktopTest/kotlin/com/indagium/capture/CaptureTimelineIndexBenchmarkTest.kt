@@ -15,7 +15,6 @@ import kotlin.test.assertNotNull
  * `INDAGIUM_CAPTURE_INDEX_BENCHMARK_ROWS=<n>`, default 1M; the default test heap needs a few million
  * rows at most); the default suite never asserts on time or heap, so it cannot flake.
  */
-@Suppress("MagicNumber")
 class CaptureTimelineIndexBenchmarkTest {
     @Test
     fun resolverAndIndexBuildCostOnSyntheticSingleSegmentLog() {

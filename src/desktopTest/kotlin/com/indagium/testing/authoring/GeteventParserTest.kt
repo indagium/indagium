@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber", "SpreadOperator") // Synthetic getevent dumps and fixture coordinates, not tunable constants.
+@file:Suppress("SpreadOperator")
 
 package com.indagium.testing.authoring
 

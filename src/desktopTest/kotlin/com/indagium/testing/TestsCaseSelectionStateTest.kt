@@ -29,7 +29,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /** The pure helpers behind the suite screen's row selection, locked-cases notice and case detail panel. */
-@Suppress("MagicNumber") // Synthetic positions, ids and timestamps.
 class TestsCaseSelectionStateTest {
     private val free = EditionLimits.FREE
     private val ids = listOf("a", "b", "c")

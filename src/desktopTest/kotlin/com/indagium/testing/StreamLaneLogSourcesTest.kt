@@ -45,7 +45,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class StreamLaneLogSourcesTest {
     @get:Rule val files = TemporaryFolder()
 

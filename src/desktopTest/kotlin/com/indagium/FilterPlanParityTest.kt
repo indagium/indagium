@@ -23,7 +23,6 @@ import kotlin.test.assertTrue
 // The per-run FilterPlan must give exactly the verdict of the per-row computation it replaced.
 // legacyPasses below is that earlier per-row code, kept here as the oracle: it rebuilds the rule
 // lists and re-resolves the PID/TID tokens for every row.
-@Suppress("MagicNumber") // Fixture pids, tids and row counts, not tunable constants.
 class FilterPlanParityTest {
     private val tags = listOf("Net", "com.app.Net", "com.app.Net.Http", "com.app.Ui", "Camera", "Boot", "Db")
     private val words = listOf("connect", "timeout", "retry", "open", "closed", "frame", "error 42", "ok", "slow path")

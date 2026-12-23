@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.capture
 
 import com.indagium.capture.mirror.LIVE_AUDIO_CHANNELS

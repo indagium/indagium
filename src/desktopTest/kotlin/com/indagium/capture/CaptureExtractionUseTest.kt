@@ -19,7 +19,6 @@ private const val DISTINCT_ARCHIVES = 12
 private const val BASE_VIDEO_BYTES = 100
 
 /** [CaptureExtractionUse]: the lease and in-use entry of an extraction live exactly as long as one of its uses is open. */
-@Suppress("MagicNumber")
 class CaptureExtractionUseTest {
     private lateinit var root: File
     private lateinit var cache: File

@@ -7,7 +7,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-@Suppress("MagicNumber")
 class CaptureSparseArchiveIntegrationTest {
     @Test
     fun manualLinkDrivesSelectedAndExplicitRangeTimingAndVideo() {

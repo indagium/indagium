@@ -52,10 +52,11 @@ complexity:
 # ── Style ───────────────────────────────────────────────────────────────────
 style:
   MagicNumber:
+    # A test states its sample values where they are used; naming each one hides what is checked.
+    excludes: ['**/desktopTest/**']
     # dp / sp / alpha / color literals are idiomatic in Compose — ignore inside composables
     ignoreAnnotated:
       - 'Composable'
-      - 'Test'            # test assertions use specific literal values by design
     ignoreNumbers:
       - '-1'
       - '0'

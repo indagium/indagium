@@ -45,7 +45,7 @@ import kotlin.test.assertTrue
  * with every row timestamped and never ask for the playhead at the first frame, so a v5 mapping
  * that is unusable for most seeks still passed.
  */
-@Suppress("MagicNumber", "LargeClass")
+@Suppress("LargeClass")
 class SparseCaptureFollowTest {
     @Test
     fun importedV5ArchiveFollowsAtTheFirstFrameRightAfterOpening() = withImportedArchive { state, tab ->

@@ -47,7 +47,6 @@ internal object CaptureExtractionLeaseHolder {
     }
 }
 
-@Suppress("MagicNumber")
 class CaptureExtractionLeaseTest {
     private lateinit var root: File
     private lateinit var cache: File

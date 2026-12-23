@@ -11,7 +11,6 @@ import kotlin.test.assertEquals
  * session-local. A re-exported imported capture whose own timeline base is ahead of its local zero
  * (a range cut) must therefore report them minus that base, not as the archive's absolute times.
  */
-@Suppress("MagicNumber") // Fixture timings, not tunable constants.
 class CaptureArchiveImportedVideoCheckpointTest {
     @Test
     fun sinceSaveVideoCheckpointOfAnImportedRangeCutIsSessionLocalAndLeavesNoGap() {

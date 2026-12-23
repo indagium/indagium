@@ -59,7 +59,6 @@ class TestRunStoreTest {
         dir.deleteRecursively()
     }
 
-    @Suppress("MagicNumber") // Arbitrary synthetic timestamps and counts.
     private fun sampleRun(status: RunStatus = RunStatus.FAILED, createdAt: Long = 1_000L): TestRun {
         val script = sampleScript()
         val shared = sampleSharedStep()

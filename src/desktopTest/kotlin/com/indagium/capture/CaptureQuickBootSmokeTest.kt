@@ -23,7 +23,6 @@ import kotlin.test.assertTrue
  * tied to emulator-5556 and the clone's exact name so it cannot stop the primary emulator, original
  * AVD, or a physical device.
  */
-@Suppress("MagicNumber") // Fixture timings, counts and sizes, not tunable constants.
 class CaptureQuickBootSmokeTest {
     @Test
     fun sameBootRestartRestoresFourMegabyteBuffersAndDoesNotReplayStartupRows() =

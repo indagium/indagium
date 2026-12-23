@@ -112,15 +112,6 @@ class ControlServerTest {
         server.start()
     }
 
-    private fun waitUntil(timeoutMs: Long = 2_000, predicate: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (predicate()) return
-            Thread.sleep(20)
-        }
-        assertTrue(predicate(), "condition was not met before timeout")
-    }
-
     // Builds an AppState whose source index is already on disk (built synchronously via
     // SourceIndexer.build, bypassing the async reindexSources() path) so resolve_log_source tests
     // don't race a background scan — AppState's init still loads it via loadPersistedSourceIndex()
@@ -262,7 +253,6 @@ class ControlServerTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun getVisibleLinesBoundsCatastrophicRegexAcrossMcpOperation() {
         val message = "a".repeat(200) + "!"
         val entries = (1..50).map { id ->

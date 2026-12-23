@@ -41,7 +41,6 @@ private const val SDP = "$ROOT / SDP"
 private const val T0 = 1_790_000_000_000_000_000L
 
 /** Switching JSON sections keeps the shown rows until the picked section has loaded, and reads only that section when it can. */
-@Suppress("MagicNumber") // Synthetic wire timestamps.
 @OptIn(ExperimentalTestApi::class)
 class JsonSectionSwitchUiTest {
     @get:Rule

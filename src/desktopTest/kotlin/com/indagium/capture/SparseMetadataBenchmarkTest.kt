@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Opt-in, reproducible metadata benchmark; its large fixture and outputs live under ignored build/. */
-@Suppress("MagicNumber", "LongMethod")
+@Suppress("LongMethod")
 class SparseMetadataBenchmarkTest {
     @Test
     fun millionRowsUseSparseMetadataWithoutChangingLogBytes() {

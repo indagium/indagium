@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.capture
 
 import kotlin.test.Test

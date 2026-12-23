@@ -6,7 +6,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /** A Compact export of a capture that is still recording must encode with the reduced, recording-friendly encoder. */
-@Suppress("MagicNumber")
 class CaptureCompactLiveSourceTest {
     @Test
     fun aRecordingSourceUsesTheLiveEncoderAndAStoppedOneDoesNot() {

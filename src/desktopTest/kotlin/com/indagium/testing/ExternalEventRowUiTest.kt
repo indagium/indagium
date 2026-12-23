@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture timestamps, not tunable constants.
-
 package com.indagium.testing
 
 import androidx.compose.ui.semantics.SemanticsActions

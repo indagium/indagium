@@ -8,7 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class SparseCaptureMarkerWindowTest {
     @Test
     fun timestampWindowScansWithinABlockAndSkipsSeparators() = withFixture { root ->

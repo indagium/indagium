@@ -14,7 +14,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Opt-in integration check. Never reboots a physical device or runs as part of ordinary tests. */
-@Suppress("MagicNumber") // Fixture timings, counts and sizes, not tunable constants.
 class CaptureRebootSmokeTest {
     @Test
     fun emulatorRebootKeepsOneCaptureAndExportsItsGap() {

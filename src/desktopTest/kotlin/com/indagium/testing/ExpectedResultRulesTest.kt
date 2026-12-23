@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber", "ktlint:standard:max-line-length", "MaxLineLength") // Fixture counts and timeouts, not tunable constants; JSON fixtures.
+@file:Suppress("ktlint:standard:max-line-length", "MaxLineLength") // JSON fixtures.
 
 package com.indagium.testing
 

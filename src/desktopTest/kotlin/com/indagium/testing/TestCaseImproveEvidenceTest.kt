@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture numbers, not tunable constants.
-
 package com.indagium.testing
 
 import com.indagium.testing.authoring.IMPROVE_MAX_ATTACHED_IMAGES

@@ -12,7 +12,6 @@ import kotlin.test.assertNull
  * reads through it instead of copying a row object per log line. These pin that every answer matches
  * what the per-row functions say, on a log with every awkward shape in it.
  */
-@Suppress("MagicNumber")
 class CaptureTimingResolverColumnsTest {
     /**
      * 12 rows, row N stamped N * 100 ms. Segment 0 (rows 1-6, reliable): the capture clock is 100 ms

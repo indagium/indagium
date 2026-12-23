@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture timestamps and counts, not tunable constants.
-
 package com.indagium.debug
 
 import com.indagium.capture.mirror.MirrorTouchAction

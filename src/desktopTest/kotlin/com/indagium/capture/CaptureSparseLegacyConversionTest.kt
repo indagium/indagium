@@ -9,7 +9,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class CaptureSparseLegacyConversionTest {
     @Test
     fun nonrepresentableLegacyTimingBecomesUncertainInBothConversionPaths() = withFixture { root ->

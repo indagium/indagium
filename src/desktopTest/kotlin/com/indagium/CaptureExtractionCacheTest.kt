@@ -37,7 +37,7 @@ import kotlin.test.assertTrue
 private const val DAY_MS = 24L * 60 * 60 * 1000
 private const val MB = 1024L * 1024L
 
-@Suppress("MagicNumber", "TooGenericExceptionCaught")
+@Suppress("TooGenericExceptionCaught")
 class CaptureExtractionCacheTest {
     private val extractions = AtomicInteger()
     private lateinit var root: File
@@ -354,7 +354,6 @@ class CaptureExtractionCacheTest {
     }
 }
 
-@Suppress("MagicNumber")
 internal object CaptureArchiveFixtures {
     /** A real exported capture archive: a three-row log plus a synthetic [videoBytes]-byte MP4 entry. */
     fun exportWithVideo(root: File, videoBytes: Int = 64): File {

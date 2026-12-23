@@ -18,7 +18,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class CaptureAvailabilityVideoExporterTest {
     @Test
     fun middleGapRendersCardKeepsElapsedDurationAndPreservesMicrophoneAudio() {

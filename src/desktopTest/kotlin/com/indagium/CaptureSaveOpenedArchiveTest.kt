@@ -37,7 +37,6 @@ private const val ROW_STEP_MS = 1_000L
  * `saveRetainedCapture(descriptor.sessionId)`, which only searches the local capture roots: on a recipient's machine the
  * sender's session id is not there at all, and on the sender's machine it exports the local original instead.
  */
-@Suppress("MagicNumber")
 class CaptureSaveOpenedArchiveTest {
     @Test
     fun saveZipOnAnOpenedArchiveWhoseSessionIsNotOnDiskExportsTheArchive() = runBlocking {

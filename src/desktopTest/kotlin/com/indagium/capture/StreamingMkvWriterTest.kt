@@ -24,7 +24,6 @@ private val AUDIO_PTS_US = listOf(251_000L, 251_300L, 251_600L, 251_900L, 271_00
  * [EmbeddedDeviceSession] will feed in from [ScrcpyPacketReader]: an SPS+PPS config packet once, then
  * a keyframe/delta packet per encoded frame.
  */
-@Suppress("MagicNumber")
 class StreamingMkvWriterTest {
     @Test
     fun growingFileIsReadableBeforeFinishAndFinalizedFileHasCuesAfter() {

@@ -14,8 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-// Synthetic fixture constants for syntheticRotatedVideo() below — not a @Test function itself, so
-// detekt's MagicNumber ignoreAnnotated("Test") doesn't cover it; name them instead.
+// Synthetic fixture constants for syntheticRotatedVideo() below.
 private const val SYNTHETIC_VIDEO_BITRATE = 300_000
 private const val SYNTHETIC_VIDEO_DISPLAY_ROTATION_DEGREES = 90.0
 

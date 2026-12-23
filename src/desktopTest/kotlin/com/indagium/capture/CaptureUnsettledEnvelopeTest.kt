@@ -24,7 +24,6 @@ private const val SESSION_END_MS = 3_000L
  * startup window, which establishes the anchor "log 100 = elapsed 150" (the lowest-latency sample); rows 1-3 resolve to
  * 150, 550 and 1150, but row 3 sits alone in a block recorded as [1200, 1200].
  */
-@Suppress("MagicNumber")
 class CaptureUnsettledEnvelopeTest {
     @BeforeTest
     fun reset() {

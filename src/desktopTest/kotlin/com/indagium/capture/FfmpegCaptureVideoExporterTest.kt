@@ -31,7 +31,6 @@ private const val TRAILER_STRIP_BYTES = 4_096
 private const val NEAR_KEYFRAME_FRAME_BUDGET = 300
 private const val MP4_FASTSTART_SCAN_BYTES = 4_096
 
-@Suppress("MagicNumber")
 class FfmpegCaptureVideoExporterTest {
     @Test
     fun remuxesFromPrecedingKeyframeAndPreservesAudioAndRotation() {

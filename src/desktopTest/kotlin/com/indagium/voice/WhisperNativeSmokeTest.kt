@@ -20,7 +20,6 @@ import kotlin.test.assertTrue
  */
 class WhisperNativeSmokeTest {
     private companion object {
-        @Suppress("MagicNumber")
         const val MODEL_HASH_BUFFER_SIZE = 64 * 1024
     }
 

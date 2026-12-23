@@ -353,7 +353,6 @@ class Seq3RowOrderTest {
         occurrences = entries.map { (entryId, timestamp) -> occurrence(entryId, id, timestamp) },
     )
 
-    @Suppress("MagicNumber") // Fixture entry ids and timestamps, chosen to interleave the messages.
     private fun interleaved(vararg fragments: Seq3Fragment): Seq3Document = Seq3Document(
         lifelines = listOf(Seq3Lifeline("A", "A", setOf("A"), 0), Seq3Lifeline("B", "B", setOf("B"), 1)),
         messages = listOf(

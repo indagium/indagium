@@ -340,7 +340,6 @@ class FilterBehaviorTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun kloggWholeLineTextColourSurvivesWrapping() {
         val entry = LogEntry(
             1, "10:00:00.000", LogLevel.W, "com.app.Network", "request complete ".repeat(6), pid = 100, tid = 200,
@@ -417,7 +416,6 @@ class FilterBehaviorTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun logHighlightBatchQuarantinesCatastrophicPattern() {
         val regexContext = RegexEvaluationContext(matchBudgetNanos = 1L)
         val highlighter = Highlighter("h1", "(a+)+$", true, Color.Yellow, true)
@@ -447,7 +445,6 @@ class FilterBehaviorTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun bulkFilteringQuarantinesCatastrophicPatternForWholeOperation() {
         val catastrophicMessage = "a".repeat(40) + "!"
         val logs = (1..200).map { id ->
@@ -469,7 +466,6 @@ class FilterBehaviorTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun timedOutComputeResultDoesNotPoisonLaterOperationCache() {
         val catastrophicMessage = "a".repeat(40) + "!"
         val logs = (1..20).map { id ->

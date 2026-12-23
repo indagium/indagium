@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture coordinates, timestamps and sizes, not tunable constants.
-
 package com.indagium.testing
 
 import com.indagium.testing.model.RecordedInput

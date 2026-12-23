@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.testing
 
 import com.indagium.testing.authoring.RecordingRewriteService

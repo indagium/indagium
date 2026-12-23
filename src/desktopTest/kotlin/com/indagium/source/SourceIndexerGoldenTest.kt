@@ -143,7 +143,6 @@ class SourceIndexerGoldenTest {
     // File order below is whatever collectSourceFiles' (unspecified-order) directory walk produced
     // for this fixture on the machine the baseline was captured on; the indexer must reproduce it
     // exactly since it reuses the same traversal.
-    @Suppress("MagicNumber") // literal line numbers are the expected data itself, not tunables
     private fun expectedGoldenSites(): List<S> = listOf(
         S(
             "Alpha.kt", "Alpha", "run", "demo.Alpha", 12, false,

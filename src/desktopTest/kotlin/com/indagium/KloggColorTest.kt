@@ -17,7 +17,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KloggColorTest {
-    @Suppress("MagicNumber") // 8-bit channel extraction
     private fun rgb(c: Color): Triple<Int, Int, Int> = c.toArgb().let { Triple((it shr 16) and 0xFF, (it shr 8) and 0xFF, it and 0xFF) }
 
     @Test

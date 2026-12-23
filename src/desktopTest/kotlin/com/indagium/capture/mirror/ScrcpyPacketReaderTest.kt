@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.capture.mirror
 
 import java.io.ByteArrayInputStream

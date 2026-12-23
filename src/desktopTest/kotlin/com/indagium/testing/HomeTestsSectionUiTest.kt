@@ -56,7 +56,6 @@ import kotlin.test.assertTrue
 
 /** The New tab's Tests section composed against a real AppState (seeded suites and stored runs), plus its pure text helpers. */
 @OptIn(ExperimentalTestApi::class)
-@Suppress("MagicNumber") // Synthetic timestamps and counts.
 class HomeTestsSectionUiTest {
     @get:Rule
     val rule = createComposeRule()

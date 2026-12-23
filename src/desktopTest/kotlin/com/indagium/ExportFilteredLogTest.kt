@@ -101,7 +101,6 @@ class ExportFilteredLogTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun filteredBuildersAndStreamingExportBoundCatastrophicRegexPerOperation() {
         val message = "a".repeat(40) + "!"
         val logs = (1..200).map { id ->

@@ -9,7 +9,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class ImportedSparseCacheReuseTest {
     @Test
     fun aSecondOpenOfTheSameLegacyArchiveReusesItsCacheWithoutRewritingIt() = withFixture { root ->

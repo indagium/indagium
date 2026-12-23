@@ -15,7 +15,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class DltRecordScannerTest {
     @get:Rule val files = TemporaryFolder()
 

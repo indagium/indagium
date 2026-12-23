@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture sizes and times, not tunable constants.
-
 package com.indagium.testing
 
 import com.indagium.testing.authoring.REWRITE_CLOSEUP_TOOL_CALLS

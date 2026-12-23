@@ -6,10 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-// Spacing between the synthetic index's rows in fiveRowIndexWithASeparator() below — pulled out to
-// a named constant (rather than repeating "1_000" as a literal) purely to keep that helper function
-// outside detekt's MagicNumber rule, which exempts @Test-annotated functions but not the private
-// helper they call.
+// Spacing between the synthetic index's rows in fiveRowIndexWithASeparator() below.
 private const val MARKER_TEST_ROW_MS = 1_000L
 
 /**

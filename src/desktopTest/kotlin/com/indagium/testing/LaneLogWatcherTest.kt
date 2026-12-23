@@ -44,7 +44,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class LaneLogWatcherTest {
     @get:Rule val files = TemporaryFolder()
 

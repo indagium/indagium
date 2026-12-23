@@ -721,7 +721,6 @@ class SequenceGroupingTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun sequenceScanSharesOneRegexContextAcrossAllEntries() {
         val catastrophicMessage = "a".repeat(40) + "!"
         val logs = (1..200).map { id ->
@@ -1562,9 +1561,7 @@ class SequenceGroupingTest {
     // patched for depth 3), this must be lossless too; if it only special-cased three links, this
     // is exactly what would catch it.
 
-    // Sequential fixture entry ids (1..13) — literal by design, same as every other fixture in
-    // this file; 11 alone falls outside config/detekt.yml's MagicNumber ignoreNumbers range.
-    @Suppress("MagicNumber")
+    // Sequential fixture entry ids (1..13), literal like every other fixture in this file.
     private fun chainedFourWaySequenceLogs() = listOf(
         LogEntry(1, "10:00:00.000", LogLevel.I, "SeqA", "A start"),
         LogEntry(2, "10:00:00.100", LogLevel.I, "Mid", "between"),

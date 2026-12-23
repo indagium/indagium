@@ -1,4 +1,3 @@
-@file:Suppress("MagicNumber")
 @file:OptIn(ExperimentalFoundationApi::class)
 
 package com.indagium.ui

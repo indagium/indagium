@@ -18,7 +18,6 @@ import kotlin.test.assertTrue
 
 private const val T0 = 1_790_000_000_000_000_000L
 
-@Suppress("MagicNumber") // Synthetic wire timestamps and record counts.
 class MetadataJsonSectionIndexTest {
     private fun record(
         identity: String,

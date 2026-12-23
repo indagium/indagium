@@ -154,7 +154,6 @@ class TextMatchTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun repeatedCatastrophicPatternTimesOutOnlyOncePerOperation() {
         val regexContext = RegexEvaluationContext(matchBudgetNanos = 1L)
         val start = System.nanoTime()
@@ -171,7 +170,6 @@ class TextMatchTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun independentOperationRetriesPreviouslyTimedOutPattern() {
         val firstOperation = RegexEvaluationContext(matchBudgetNanos = 1L)
         val secondOperation = RegexEvaluationContext(matchBudgetNanos = 1L)
@@ -188,7 +186,6 @@ class TextMatchTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun normalRegexStillRunsAfterOneDifferentPatternTimesOut() {
         val regexContext = RegexEvaluationContext(matchBudgetNanos = 1L)
 
@@ -201,7 +198,6 @@ class TextMatchTest {
     }
 
     @Test
-    @Suppress("MagicNumber")
     fun distinctCatastrophicPatternsStopAtOperationTimeoutCap() {
         val regexContext = RegexEvaluationContext(matchBudgetNanos = 1L)
         val patterns = (0..MAX_REGEX_TIMEOUTS_PER_OPERATION).map { wrapperCount ->

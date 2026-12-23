@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture counts and timeouts, not tunable constants.
-
 package com.indagium.debug
 
 import com.indagium.ai.LlmStreamEvent

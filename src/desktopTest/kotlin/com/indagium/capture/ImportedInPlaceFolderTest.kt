@@ -15,7 +15,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** A finalized v5 capture FOLDER keeps its log in `logs/` but its block index in `mapping/`, both under the root. */
-@Suppress("MagicNumber")
 class ImportedInPlaceFolderTest {
     @Test
     fun anInPlaceV5FolderResolvesItsBlockIndexAgainstTheArchiveRootForPreviewAndExport() = withFixture { root ->

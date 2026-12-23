@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium
 
 import com.indagium.model.LogAnalysis
@@ -11,7 +9,6 @@ import com.indagium.ui.buildLogAnalysis
 import com.indagium.ui.mkTab
 import com.indagium.utils.computeItems
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,14 +36,6 @@ class TailAnalysisCoverageTest {
 
     private val prefix = traceRows(1) + entry(5, "plain a") + entry(6, "plain b")
     private val all = prefix + traceRows(7)
-
-    private fun waitUntil(timeoutMs: Long = TimeUnit.SECONDS.toMillis(15), condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "condition not met within ${timeoutMs}ms" }
-            Thread.sleep(10)
-        }
-    }
 
     private fun visibleIds(items: List<LogItem>): List<Int> = items.map {
         when (it) {

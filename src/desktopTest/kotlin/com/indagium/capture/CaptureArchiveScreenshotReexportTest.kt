@@ -9,7 +9,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /** Re-exporting an opened capture archive must carry its screenshots into the child archive. */
-@Suppress("MagicNumber") // Fixture timings and sizes, not tunable constants.
 class CaptureArchiveScreenshotReexportTest {
     private val shotBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 1, 2, 3, 4)
 

@@ -25,7 +25,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber") // Synthetic ids, timestamps and percentages.
 class CaseRunMatrixTest {
     private val caseA = caseOf("A")
     private val caseB = caseOf("B")

@@ -14,7 +14,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber")
 class CaptureSparseRecoveryTest {
     @Test
     fun recoversCompleteUnindexedTailWithoutInventingTimingOrKeepingPartialRecords() = withFixture { root ->

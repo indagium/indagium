@@ -21,7 +21,6 @@ private const val WAIT_MS = 10_000L
 private const val POLL_MS = 20L
 
 /** AppState's side of "Extract from this archive": status, the extraction lease, cancel, and the folder re-opening. */
-@Suppress("MagicNumber")
 class CaptureExtractAppStateTest {
     @Test
     fun extractingAllFilesPublishesAnExtractedResultAndTheFolderReopensInTheApp() = runBlocking {

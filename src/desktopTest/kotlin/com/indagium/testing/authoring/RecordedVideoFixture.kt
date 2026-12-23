@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture sizes and timestamps, not tunable constants.
-
 package com.indagium.testing.authoring
 
 import com.indagium.capture.mirror.MirrorVideoPacket
