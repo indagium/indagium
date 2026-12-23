@@ -1,6 +1,7 @@
 package com.indagium
 
 import com.indagium.model.LogTab
+import com.indagium.ui.archiveQualifiedLabel
 import com.indagium.ui.mkTab
 import com.indagium.ui.plainNoteSourcePath
 import com.indagium.ui.tabShellFromToken
@@ -70,6 +71,18 @@ class PlainNoteSourcePathTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun onlyAnArchiveEntryIsLabelledWithItsArchive() {
+        val entry = ZipLogCandidate("logs/main.txt", "main.txt", 42)
+        for (plain in listOf("/r/wow!.txt", "/r/wow!/main.txt", "/r/main.txt")) assertNull(tab(plain).archiveQualifiedLabel(), plain)
+        assertNull(tab("/r/wow!/log.txt").copy(captureArchivePath = "/r/wow!/capture.indagium.json").archiveQualifiedLabel())
+
+        assertEquals("a.zip/logs/main.txt", tab("/r/a.zip!logs/main.txt").copy(archiveCandidate = entry).archiveQualifiedLabel())
+        assertEquals("a!b.zip/logs/main.txt", tab("/r/wow!/a!b.zip!logs/main.txt").copy(archiveCandidate = entry).archiveQualifiedLabel())
+        assertEquals("cap!.zip/log.txt", tab("/r/cap!.zip!log.txt").copy(captureArchivePath = "/r/cap!.zip").archiveQualifiedLabel())
+        assertEquals("a.zip/logs/main.txt", tab("/r/a.zip!logs/main.txt").copy(legacyArchiveEntry = true).archiveQualifiedLabel())
     }
 
     @Test

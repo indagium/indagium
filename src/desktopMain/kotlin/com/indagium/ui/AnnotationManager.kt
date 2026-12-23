@@ -55,7 +55,7 @@ internal class AnnotationManager(private val appState: AppState) {
             sourceTabId = sourceTabId,
             logIds = logIds,
             sourceFilename = if (crossFile && sourceTab != null) {
-                appState.displaySourceLabel(sourceTab.sourcePath, sourceTab.filename, appState.noteTab(targetTabId)?.filename)
+                appState.displaySourceLabel(sourceTab, appState.noteTab(targetTabId)?.filename)
             } else {
                 null
             },

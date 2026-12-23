@@ -12266,27 +12266,18 @@ class AppState(
     }
 
     // ── Annotations (block model) ────────────────────────────────────
-    // Zip-backed tabs encode sourcePath as "<absZipPath>!<entryPath>" (see openZipEntry) — the
-    // bare entry filename alone doesn't say which archive it came from, so this is qualified
-    // unconditionally, regardless of whether it collides with the other tab's name.
-    internal fun archiveQualifiedLabel(sourcePath: String?): String? {
-        val bangIdx = sourcePath?.indexOf('!') ?: return null
-        if (bangIdx < 0) return null
-        val zipPath = sourcePath.substring(0, bangIdx)
-        val entryPath = sourcePath.substring(bangIdx + 1)
-        return "${File(zipPath).name}/$entryPath"
-    }
-
     // "From <label>" source display for a cross-tab annotation (compare mode, or referencing
-    // another open tab). A plain file only gets its parent folder prefixed when its filename
+    // another open tab). An archive entry's bare filename doesn't say which archive it came from, so it is
+    // always qualified (archiveQualifiedLabel). A plain file only gets its parent folder prefixed when its filename
     // actually collides with otherFilename (e.g. comparing two same-named files from different
     // folders) — otherwise the bare filename stays the simple, unqualified default.
-    internal fun displaySourceLabel(sourcePath: String?, filename: String, otherFilename: String?): String {
-        archiveQualifiedLabel(sourcePath)?.let { return it }
-        if (sourcePath != null && filename == otherFilename) {
-            File(sourcePath).parentFile?.name?.let { return "$it/$filename" }
+    internal fun displaySourceLabel(source: LogTab, otherFilename: String?): String {
+        source.archiveQualifiedLabel()?.let { return it }
+        val path = source.sourcePath
+        if (path != null && source.filename == otherFilename) {
+            File(path).parentFile?.name?.let { return "$it/${source.filename}" }
         }
-        return filename
+        return source.filename
     }
 
     // Annotation block-model mutations are owned by AnnotationManager (Task 12 slice 5) — see
@@ -15250,7 +15241,7 @@ class AppState(
             ensureActive()
             // Archive-sourced tabs always get an archive-qualified prefix ("archive.zip/entry/
             // path.log") — the bare display name alone doesn't say which archive it came from.
-            val prefixName = archiveQualifiedLabel(path) ?: candidate.displayName
+            val prefixName = archiveQualifiedLabel(zipFile, candidate.entryPath)
             val t = tabFromParsed(tabId, candidate.displayName, parsed, sourcePath = path, largeFileMode = largeFile)
                 .copy(annotations = Annotations(prefix = notesPrefixFor(prefixName)), archiveCandidate = candidate)
             synchronized(stateLock) {
@@ -16488,7 +16479,7 @@ class AppState(
     fun newAnalysis(tabId: String): Unit = synchronized(stateLock) {
         val t = noteTab(tabId) ?: return
         val newName = freeNoteTargetName(analysisNoteMarkdownName(t.filename, t.sourcePath), exceptNoteId = tabId)
-        val sourceName = archiveQualifiedLabel(t.sourcePath) ?: t.filename
+        val sourceName = t.archiveQualifiedLabel() ?: t.filename
         val prefix = notesPrefixFor(sourceName)
         upTab(tabId) {
             it.copy(

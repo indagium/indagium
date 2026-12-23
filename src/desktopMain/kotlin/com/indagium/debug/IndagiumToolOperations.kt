@@ -2275,7 +2275,7 @@ internal class IndagiumToolOperations(
         }
         val ids = lineIds.distinct().sorted().filter { it in source.rmap }
         if (ids.isEmpty()) return mapOf("error" to "none of lineIds exist in tab ${source.id}")
-        val label = appState.displaySourceLabel(source.sourcePath, source.filename, appState.noteTab(hostId)?.filename)
+        val label = appState.displaySourceLabel(source, appState.noteTab(hostId)?.filename)
         val id = appState.addCapturedLogRef(hostId, source, ids, caption, label)
             ?: return mapOf("error" to noteNotCreatedMessage(hostId, "log note"))
         return mapOf("ok" to true, "tabId" to hostId, "blockId" to id, "sourceTabId" to source.id)

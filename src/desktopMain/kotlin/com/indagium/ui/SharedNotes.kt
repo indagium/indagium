@@ -98,6 +98,29 @@ internal fun LogTab.plainNoteSourcePath(): String? {
     return sourcePath?.takeIf { '!' !in it || !legacyArchiveEntry }
 }
 
+/** "bugreport.zip/logs/logcat.txt": the name of an archive entry that says which archive it is in. */
+internal fun archiveQualifiedLabel(archive: File, entryPath: String): String = "${archive.name}/$entryPath"
+
+/**
+ * The [archiveQualifiedLabel] of the entry this tab shows (its source path is `<archive>!<entry>`), or null for a plain file. Like
+ * [plainNoteSourcePath] it goes by what the tab knows of its source: a file or folder name may have a `!` of its own.
+ */
+internal fun LogTab.archiveQualifiedLabel(): String? {
+    val path = sourcePath ?: return null
+    archiveCandidate?.let { candidate ->
+        val suffix = "!${candidate.entryPath}"
+        if (path.endsWith(suffix)) return archiveQualifiedLabel(File(path.removeSuffix(suffix)), candidate.entryPath)
+    }
+    for (archive in listOfNotNull(captureArchivePath, attachedVideo?.captureSourcePath)) {
+        if (path.startsWith("$archive!")) return archiveQualifiedLabel(File(archive), path.removePrefix("$archive!"))
+    }
+    return if (legacyArchiveEntry) firstBangArchiveLabel(path) else null
+}
+
+/** Reads `<archive>!<entry>` at the first `!`, for a path about which nothing else is known. Null when it has none. */
+internal fun firstBangArchiveLabel(path: String): String? =
+    if ('!' in path) archiveQualifiedLabel(File(path.substringBefore('!')), path.substringAfter('!')) else null
+
 /** Older sessions have no profile snapshot, so their closed sources match by path alone. */
 private fun SharedNoteClosedSource.matches(tab: LogTab): Boolean {
     if (tab.isCaptureLauncher) return false
@@ -506,7 +529,7 @@ internal fun AppState.stopSharing(hostId: String, intoTabId: String, replaceExis
 /** True when replacing a private note would discard authored text, blocks, or case metadata. */
 internal fun AppState.privateNoteHasContent(tab: LogTab): Boolean {
     val note = tab.annotations
-    val archivePrefix = archiveQualifiedLabel(tab.sourcePath)?.let { defaultNotePrefix(it) }
+    val archivePrefix = tab.archiveQualifiedLabel()?.let { defaultNotePrefix(it) }
     val seededPrefix = note.prefix.isBlank() || note.prefix == defaultNotePrefix(tab.filename) || note.prefix == archivePrefix
     return note.blocks.isNotEmpty() || !seededPrefix || note.suffix.isNotBlank() || note.issueDescription.isNotBlank() ||
         note.appVersion.isNotBlank() || note.decisiveTags.isNotEmpty()

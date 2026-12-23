@@ -281,7 +281,7 @@ private fun scanSequential(
 // One level of nesting: a Zip or SevenZ container entry whose name ends in ".tar" isn't itself a
 // candidate — it's unpacked in place and its own entries become candidates instead, qualified as
 // "$outerEntryPath!$innerEntryName" (openZipEntry already builds sourcePath the same way for a
-// plain archive entry, and archiveQualifiedLabel splits on the *first* "!", so this degrades to an
+// plain archive entry, and archiveQualifiedLabel keeps the inner "!" as it is, so this degrades to an
 // ugly-but-correct label rather than breaking anything downstream). Deliberately not recursive —
 // an inner entry that itself ends in ".tar" is just classified (and almost certainly rejected) as
 // an ordinary candidate, not unpacked again.

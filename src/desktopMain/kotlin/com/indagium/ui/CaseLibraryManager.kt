@@ -210,9 +210,15 @@ internal class CaseLibraryManager(private val appState: AppState) {
         return if (appState.splitSourceFromPath(sourcePath, entryPath = null) == null) "Original log not found" else null
     }
 
+    // A record has only the path, so the disk says whether a "!" in it follows an archive or is part of a file's name. Once the log is
+    // gone, the path is read as an archive entry. Call on ioScope.
     private fun sourceFilenameFor(sourcePath: String?): String? {
         if (sourcePath.isNullOrBlank()) return null
-        return appState.archiveQualifiedLabel(sourcePath) ?: File(sourcePath).name
+        return when (val log = resolveDiagramLogFile(sourcePath)) {
+            is HomeDiagramLogFile.Plain -> log.file.name
+            is HomeDiagramLogFile.ArchiveEntry -> archiveQualifiedLabel(log.archive, log.entryPath)
+            null -> firstBangArchiveLabel(sourcePath) ?: File(sourcePath).name
+        }
     }
 
     /** Read-only preview (design point 4) — CaseIndexer.readCaseText plus the metadata buildMd

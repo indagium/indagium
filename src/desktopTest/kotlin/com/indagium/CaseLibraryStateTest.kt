@@ -16,6 +16,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -370,5 +371,32 @@ class CaseLibraryStateTest {
         assertEquals(sourcePath, newTab.sourcePath)
         assertEquals("from the archive", newTab.logData.single().msg)
         assertEquals(listOf("ZzqxxArchiveTag"), newTab.annotations.decisiveTags)
+    }
+
+    @Test
+    fun theLogOfAnInvestigationIsNamedByWhatIsOnDisk() {
+        val notesDir = createTempDirectory("openlog-case-lib-bang").toFile()
+        val dir = createTempDirectory("openlog-case-lib-bang-logs").toFile()
+        val plain = File(dir, "wow!.txt").apply { writeText("06-26 10:00:00.000  123  456 I App: hello\n") }
+        val zip = buildZipFixture(dir, "bug.zip", mapOf("logs/main.txt" to "06-26 10:00:00.000  123  456 I App: hello\n"))
+        val expected = mapOf(plain.absolutePath to "wow!.txt", "${zip.absolutePath}!logs/main.txt" to "bug.zip/logs/main.txt")
+        for ((index, path) in expected.keys.withIndex()) {
+            writeCaseNote(
+                notesDir, "zzqxx_bang_case_$index", title = "Zzqxx bang case $index", issueDescription = "zzqxx bang marker phrase",
+                tags = listOf("ZzqxxBangTag"), decisiveTags = listOf("ZzqxxBangTag"), sourcePath = path,
+            )
+        }
+        val state = newState(notesDir)
+        val library = state.caseLibraryManager
+        library.openCaseLibrary("phantom")
+        library.updateCaseLibraryQuery("zzqxx bang marker phrase")
+        waitUntil { library.caseLibraryResults.size == expected.size }
+        val names = library.caseLibraryResults.associate { result ->
+            library.previewCase(result.id)
+            waitUntil { library.caseLibraryPreview?.id == result.id }
+            val preview = assertNotNull(library.caseLibraryPreview)
+            preview.sourcePath to preview.sourceFilename
+        }
+        assertEquals<Map<String?, String?>>(expected.toMap(), names)
     }
 }

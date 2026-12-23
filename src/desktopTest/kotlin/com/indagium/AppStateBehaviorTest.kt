@@ -4244,7 +4244,10 @@ class AppStateBehaviorTest {
             notesDir = File(dir, "notes"),
         ).apply { settings = AppSettings(annotationPrefixLabel = "Evidence") }
         state.tabs = listOf(
-            mkTab("log", "entry.log", emptyList()).copy(sourcePath = "$archivePath!logs/entry.log"),
+            mkTab("log", "entry.log", emptyList()).copy(
+                sourcePath = "$archivePath!logs/entry.log",
+                archiveCandidate = ZipLogCandidate("logs/entry.log", "entry.log", 42),
+            ),
         )
         state.activeTabId = "log"
         state.newAnalysis("log")
@@ -7620,7 +7623,10 @@ class AppStateBehaviorTest {
     fun requestAddAnnUsesArchiveQualifiedLabelForZipSourcedTab() {
         val state = AppState()
         val sourceTab = mkTab("src", "logcat.log", listOf(LogEntry(1, "10:00:00.000", LogLevel.I, "App", "hello")))
-            .copy(sourcePath = "/abs/path/archive.zip!inner/dir/logcat.log")
+            .copy(
+                sourcePath = "/abs/path/archive.zip!inner/dir/logcat.log",
+                archiveCandidate = ZipLogCandidate("inner/dir/logcat.log", "logcat.log", 42),
+            )
         val targetTab = mkTab("tgt", "other.log", emptyList())
         state.tabs = listOf(sourceTab, targetTab)
         state.compareMode = true
@@ -7629,6 +7635,23 @@ class AppStateBehaviorTest {
         state.requestAddAnn("src", listOf(1))
 
         assertEquals("archive.zip/inner/dir/logcat.log", state.addAnnRequest?.sourceFilename)
+    }
+
+    @Test
+    fun aPlainFileWithABangInItsNameKeepsItsNameInNotes() {
+        val state = AppState()
+        state.updateSettings { it.copy(autoExportNotes = false) }
+        val sourceTab = mkTab("src", "wow!.txt", listOf(LogEntry(1, "10:00:00.000", LogLevel.I, "App", "hello")))
+            .copy(sourcePath = "/tmp/logs/wow!.txt")
+        state.tabs = listOf(sourceTab, mkTab("tgt", "other.log", emptyList()))
+        state.compareMode = true
+        state.activeTabId = "tgt"
+
+        state.requestAddAnn("src", listOf(1))
+        assertEquals("wow!.txt", state.addAnnRequest?.sourceFilename)
+
+        state.newAnalysis("src")
+        assertTrue("wow!.txt" in state.tab("src")!!.annotations.prefix, state.tab("src")!!.annotations.prefix)
     }
 
     @Test

@@ -30,6 +30,7 @@ import com.indagium.ui.mkTab
 import com.indagium.ui.settingsFromJson
 import com.indagium.ui.settingsJson
 import com.indagium.ui.tc
+import com.indagium.utils.ZipLogCandidate
 import com.indagium.utils.buildAnnotationsHtml
 import com.indagium.utils.buildMd
 import com.indagium.utils.captureAnnotationLogRef
@@ -159,7 +160,10 @@ class NoteSourceLinesTest {
         val state = AppState()
         state.updateSettings { it.copy(autoExportNotes = false) }
         state.tabs = listOf(mkTab("own", "own.log", listOf(row))) + listOf("A", "B").map {
-            mkTab(it, "logcat.txt", listOf(row)).copy(sourcePath = "/r/device-$it/bugreport.zip!logs/logcat.txt")
+            mkTab(it, "logcat.txt", listOf(row)).copy(
+                sourcePath = "/r/device-$it/bugreport.zip!logs/logcat.txt",
+                archiveCandidate = ZipLogCandidate("logs/logcat.txt", "logcat.txt", 42),
+            )
         }
         state.compareMode = true
         state.activeTabId = "own"
