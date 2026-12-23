@@ -3859,9 +3859,3 @@ internal fun seq3ZoomByWheel(currentZoom: Float, scrollDeltaY: Float): Float {
     }
     return (currentZoom + direction * ZOOM_STEP).coerceIn(MIN_ZOOM, MAX_ZOOM)
 }
-
-internal fun seq3CrossingLabel(count: Int): String = when (count) {
-    0 -> "No arrow crossings"
-    1 -> "1 arrow crossing"
-    else -> "$count arrow crossings"
-}

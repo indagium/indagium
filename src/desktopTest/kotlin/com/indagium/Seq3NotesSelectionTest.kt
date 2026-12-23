@@ -66,7 +66,7 @@ class Seq3NotesSelectionTest {
 
     @Test
     fun aPrecedingNoteThatIsItselfADiagramNoteIsNotConsumed() {
-        // A real diagram-note header/fence, exactly what `Seq3Session.confirm` would write — the
+        // A real diagram-note header/fence, exactly what `Seq3Session.attachSnapshot` would write — the
         // predicate under test (`parseSeq3Note(text) == null`) must reject it as prose, the same
         // way `seq3DiagramNotes` already tells diagram notes apart from plain ones.
         val diagramNoteText = encodeSeq3Note(Seq3Document())

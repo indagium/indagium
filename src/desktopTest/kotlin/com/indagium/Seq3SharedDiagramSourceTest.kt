@@ -65,7 +65,7 @@ class Seq3SharedDiagramSourceTest {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("log", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = assertNotNull(coordinator.attachSnapshot(original))
             val hostId = assertNotNull(state.shareTabNote("log", "Investigation", listOf("log")))
             coordinator.close(original)
 
@@ -99,7 +99,7 @@ class Seq3SharedDiagramSourceTest {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = state.addPlainDiagramNote(original, "a")
             // The note also cites a's rows, which is how the note is "about" a once it sits in b's private note.
             state.upAnn("a") { it.copy(annotations = it.annotations.copy(blocks = it.annotations.blocks + AnnBlock.LogRef("r1", listOf(1), "rows"))) }
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
@@ -130,7 +130,7 @@ class Seq3SharedDiagramSourceTest {
             state.activateTab("b")
             val original = assertNotNull(coordinator.begin("b", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = state.addPlainDiagramNote(original, "b")
             coordinator.close(original)
 
             val reopened = assertNotNull(coordinator.beginEdit("b", blockId))
@@ -149,7 +149,7 @@ class Seq3SharedDiagramSourceTest {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = state.addPlainDiagramNote(original, "a")
             coordinator.close(original)
             // The same log under another name: a capture tab titled by its device, a log relinked after the file was renamed.
             state.upTab("a") { it.copy(filename = "Pixel 7 · 10:42", sourcePath = File(root, "renamed.log").absolutePath) }
@@ -162,12 +162,12 @@ class Seq3SharedDiagramSourceTest {
         }
     }
 
-    /** A diagram made from "a", confirmed into a's note, then moved with a's whole note into a shared note over a and b. */
+    /** A diagram made from "a", written into a's note, then moved with a's whole note into a shared note over a and b. */
     private fun sharedDiagramFromA(state: AppState): Pair<String, String> {
         val coordinator = state.seq3Sessions
         val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
         await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-        val blockId = assertNotNull(coordinator.confirm(original))
+        val blockId = state.addPlainDiagramNote(original, "a")
         coordinator.close(original)
         val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
         return hostId to blockId
@@ -179,8 +179,8 @@ class Seq3SharedDiagramSourceTest {
     }
 
     @Test
-    fun confirmingAMovedDiagramUpdatesItsBlockInTheNoteItSitsInAndTheSessionIsFoundAgain() {
-        val root = createTempDirectory("indagium-seq3-moved-confirm").toFile()
+    fun updatingAMovedDiagramRewritesItsBlockInTheNoteItSitsInAndTheSessionIsFoundAgain() {
+        val root = createTempDirectory("indagium-seq3-moved-update").toFile()
         val state = twoLogsState(root)
         try {
             val coordinator = state.seq3Sessions
@@ -192,7 +192,7 @@ class Seq3SharedDiagramSourceTest {
             assertEquals("a", coordinator.sessions.single().sourceTabId)
             assertEquals("b", coordinator.sessions.single().noteTargetTabId, "the diagram is written back to the note it sits in")
             coordinator.updateTitle(editing, "Renamed in b")
-            val written = assertNotNull(coordinator.confirm(editing))
+            val written = assertNotNull(coordinator.updateNote(editing))
 
             assertEquals(blockId, written, "the same block is updated in place")
             assertEquals("Renamed in b", noteDocument(state, "b", blockId).title)
@@ -207,8 +207,8 @@ class Seq3SharedDiagramSourceTest {
     }
 
     @Test
-    fun aMovedDiagramWhoseLogIsClosedStillConfirmsIntoTheNoteItSitsIn() {
-        val root = createTempDirectory("indagium-seq3-moved-offline-confirm").toFile()
+    fun aMovedDiagramWhoseLogIsClosedStillUpdatesTheNoteItSitsIn() {
+        val root = createTempDirectory("indagium-seq3-moved-offline-update").toFile()
         val state = twoLogsState(root)
         try {
             val coordinator = state.seq3Sessions
@@ -220,7 +220,7 @@ class Seq3SharedDiagramSourceTest {
             assertNull(coordinator.sessions.single().sourceTabId)
             assertEquals("b", coordinator.sessions.single().noteTargetTabId)
             coordinator.updateTitle(editing, "Offline edit")
-            assertEquals(blockId, coordinator.confirm(editing))
+            assertEquals(blockId, coordinator.updateNote(editing))
             assertEquals("Offline edit", noteDocument(state, "b", blockId).title)
             assertEquals(editing, coordinator.beginEdit("b", blockId))
         } finally {
@@ -344,7 +344,7 @@ class Seq3SharedDiagramSourceTest {
             state.activateTab("b")
             val original = assertNotNull(coordinator.begin("b", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = state.addPlainDiagramNote(original, "b")
             coordinator.close(original)
             val hostId = assertNotNull(state.shareTabNote("b", "Investigation", listOf("a", "b")))
             assertTrue(state.stopSharing(hostId, "b"))
@@ -359,8 +359,8 @@ class Seq3SharedDiagramSourceTest {
     }
 
     @Test
-    fun aStampedDiagramKeepsItsLogThroughAnEditAndConfirmInTheRecipientsNote() {
-        val root = createTempDirectory("indagium-seq3-stamp-confirm").toFile()
+    fun aStampedDiagramKeepsItsLogThroughAnEditAndUpdateInTheRecipientsNote() {
+        val root = createTempDirectory("indagium-seq3-stamp-update").toFile()
         val state = twoLogsState(root)
         try {
             val coordinator = state.seq3Sessions
@@ -368,10 +368,10 @@ class Seq3SharedDiagramSourceTest {
             assertTrue(state.stopSharing(hostId, "b"))
             val editing = assertNotNull(coordinator.beginEdit("b", blockId))
             coordinator.updateTitle(editing, "Edited")
-            assertEquals(blockId, coordinator.confirm(editing))
+            assertEquals(blockId, coordinator.updateNote(editing))
             coordinator.close(editing)
 
-            assertEquals(File(root, "a.log").absolutePath, noteDocument(state, "b", blockId).sourcePath, "the stamp survives the confirm")
+            assertEquals(File(root, "a.log").absolutePath, noteDocument(state, "b", blockId).sourcePath, "the stamp survives the update")
             state.closeTab("a")
             val reopened = assertNotNull(coordinator.beginEdit("b", blockId))
             assertNull(coordinator.sessions.single { it.id == reopened }.sourceTabId, "a's log is closed: b's rows are not the diagram's")
@@ -382,7 +382,7 @@ class Seq3SharedDiagramSourceTest {
     }
 
     @Test
-    fun anOpenSessionOnTheMovedDiagramCarriesTheStampSoItsNextConfirmKeepsIt() {
+    fun anOpenSessionOnTheMovedDiagramCarriesTheStampSoItsNextUpdateKeepsIt() {
         val root = createTempDirectory("indagium-seq3-stamp-open-session").toFile()
         val state = twoLogsState(root)
         try {
@@ -392,7 +392,7 @@ class Seq3SharedDiagramSourceTest {
             assertTrue(state.stopSharing(hostId, "b"))
             assertEquals(File(root, "a.log").absolutePath, coordinator.sessions.single { it.id == editing }.document.sourcePath)
             coordinator.updateTitle(editing, "Edited while open")
-            assertEquals(blockId, coordinator.confirm(editing))
+            assertEquals(blockId, coordinator.updateNote(editing))
             assertEquals(File(root, "a.log").absolutePath, noteDocument(state, "b", blockId).sourcePath)
         } finally {
             state.close()
@@ -468,7 +468,7 @@ class Seq3SharedDiagramSourceTest {
     }
 
     @Test
-    fun undoAfterStopSharingKeepsTheStampSoTheNextConfirmStillNamesTheLog() {
+    fun undoAfterStopSharingKeepsTheStampSoTheNextUpdateStillNamesTheLog() {
         val root = createTempDirectory("indagium-seq3-stamp-undo").toFile()
         val state = twoLogsState(root)
         try {
@@ -484,9 +484,9 @@ class Seq3SharedDiagramSourceTest {
             assertTrue(coordinator.undo(editing))
             val afterUndo = coordinator.sessions.single { it.id == editing }.document
             assertEquals(File(root, "a.log").absolutePath, afterUndo.sourcePath, "undo restores the title, not the source")
-            assertEquals(blockId, coordinator.confirm(editing))
+            assertEquals(blockId, coordinator.updateNote(editing))
 
-            assertEquals(File(root, "a.log").absolutePath, noteDocument(state, "b", blockId).sourcePath, "the stamp survives undo and confirm")
+            assertEquals(File(root, "a.log").absolutePath, noteDocument(state, "b", blockId).sourcePath, "the stamp survives undo and update")
             assertEquals("a", coordinator.sourceTabIdForNote("b", blockId))
         } finally {
             state.close()

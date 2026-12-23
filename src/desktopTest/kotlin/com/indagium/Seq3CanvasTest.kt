@@ -36,7 +36,6 @@ import com.indagium.ui.seq3ArrowEndpointAt
 import com.indagium.ui.seq3ArrowStrokeWidths
 import com.indagium.ui.seq3CanvasRowRef
 import com.indagium.ui.seq3ContextMenuOffset
-import com.indagium.ui.seq3CrossingLabel
 import com.indagium.ui.seq3DragPreview
 import com.indagium.ui.seq3FitHeightZoom
 import com.indagium.ui.seq3FitWidthZoom
@@ -460,29 +459,6 @@ class Seq3CanvasTest {
         val targetIndex = seq3LifelineDropIndex(remainingCenters, 350.0)
 
         assertEquals(listOf("A", "C", "B"), seq3ReorderLifelineIds(order, "B", targetIndex))
-    }
-
-    // ── Crossing count surfaced through the toolbar label ───────────────────────────────────────
-
-    @Test
-    fun crossingLabelReadsSingularAndPluralCorrectly() {
-        assertEquals("No arrow crossings", seq3CrossingLabel(0))
-        assertEquals("1 arrow crossing", seq3CrossingLabel(1))
-        assertEquals("3 arrow crossings", seq3CrossingLabel(3))
-    }
-
-    @Test
-    fun crossingCountFromARealLayoutFeedsTheLabelUnchanged() {
-        // Same interleaved arrangement as Seq3LayoutTest's own crossing-count fixture — this just
-        // confirms Seq3Canvas's toolbar reads `layout.crossingCount` (never a second computation).
-        val lifelines = listOf(lifeline("A", 0), lifeline("B", 1), lifeline("C", 2), lifeline("D", 3))
-        val doc = Seq3Document(
-            lifelines = lifelines,
-            messages = listOf(message("m1", "A", "C"), message("m2", "B", "D")),
-        )
-        val layout = layoutSeq3(doc, opts())
-        assertEquals(1, layout.crossingCount)
-        assertEquals("1 arrow crossing", seq3CrossingLabel(layout.crossingCount))
     }
 
     // ── Zoom helpers ─────────────────────────────────────────────────────────────────────────

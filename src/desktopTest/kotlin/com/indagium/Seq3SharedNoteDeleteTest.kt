@@ -13,12 +13,13 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** A diagram opened from a shared note must not lose its saves when that note is deleted (see `Seq3Session.noteDeleted`). */
+/** A diagram opened from a shared note keeps somewhere to write when that note is deleted (see `Seq3Session.noteDeleted`). */
 class Seq3SharedNoteDeleteTest {
     private companion object {
         const val NANOS_PER_MILLI = 1_000_000L
@@ -53,23 +54,26 @@ class Seq3SharedNoteDeleteTest {
         await { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false }
 
     @Test
-    fun confirmAfterTheSharedNoteWasDeletedWritesToTheSourceLogsOwnNote() {
+    fun afterTheSharedNoteWasDeletedAnAttachWritesToTheSourceLogsOwnNote() {
         val state = state()
         try {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("log", setOf(1, 2)))
             awaitGenerated(state, original)
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = state.addPlainDiagramNote(original, "log")
             val hostId = assertNotNull(state.shareTabNote("log", "Investigation", listOf("log")))
             coordinator.close(original)
             val editing = assertNotNull(coordinator.beginEdit(hostId, blockId))
             assertEquals(hostId, coordinator.sessions.single().noteTargetTabId)
+            assertTrue(coordinator.canUpdateNote(editing))
 
             assertTrue(state.deleteSharedNote(hostId))
 
             assertEquals("log", coordinator.sessions.single().noteTargetTabId, "the diagram goes back to its log's own note")
+            assertFalse(coordinator.canUpdateNote(editing), "the note it was opened from is gone")
+            assertNull(coordinator.updateNote(editing))
             coordinator.updateTitle(editing, "Saved after the delete")
-            val written = assertNotNull(coordinator.confirm(editing), "a confirm must never be a silent no-op")
+            val written = assertNotNull(coordinator.attachSnapshot(editing), "an attach still has a note to write to")
             val block = assertIs<AnnBlock.Note>(state.tab("log")!!.annotations.blocks.single { it.id == written })
             assertEquals("Saved after the delete", parseSeq3Note(block.text)?.document?.title)
             assertNull(state.pendingDiagramNotice)
@@ -79,13 +83,13 @@ class Seq3SharedNoteDeleteTest {
     }
 
     @Test
-    fun confirmAfterTheSharedNoteWasDeletedWithoutASourceLogRaisesANotice() {
+    fun afterTheSharedNoteWasDeletedWithoutASourceLogThereIsNoNoteToWrite() {
         val state = state()
         try {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("log", setOf(1, 2)))
             awaitGenerated(state, original)
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = state.addPlainDiagramNote(original, "log")
             val hostId = assertNotNull(state.shareTabNote("log", "Investigation", listOf("log")))
             coordinator.close(original)
             state.closeTab("log")
@@ -96,10 +100,9 @@ class Seq3SharedNoteDeleteTest {
             assertTrue(state.deleteSharedNote(hostId))
 
             assertNull(coordinator.sessions.single().noteTargetTabId)
-            assertNull(coordinator.confirm(editing))
-            val notice = assertNotNull(state.pendingDiagramNotice, "the lost note is reported, not swallowed")
-            assertEquals("Note not found", notice.title)
-            assertTrue(notice.body.contains("deleted"))
+            assertFalse(coordinator.canUpdateNote(editing))
+            assertNull(coordinator.updateNote(editing))
+            assertNull(coordinator.attachSnapshot(editing))
         } finally {
             state.close()
         }

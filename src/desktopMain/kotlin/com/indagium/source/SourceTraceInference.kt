@@ -22,7 +22,7 @@ class SourceTraceInferenceEngine(
     private val maxPathDepth: Int = 16,
     private val maxSearchStates: Int = 64,
 ) {
-    private val resolver = SourceEnrichmentResolver(index)
+    private val resolver = LogSourceResolver(index)
     private val methodsById = index.methods.associateBy { it.id }
     private val indexedCalls = normalizeCalls(index)
     private val callsByCaller = indexedCalls.groupBy { it.callerMethodId }
@@ -40,20 +40,17 @@ class SourceTraceInferenceEngine(
     fun resolve(
         entries: List<LogEntry>,
         cancellationCheck: CancellationCheck = CancellationCheck {},
-        sourceSiteOverrides: List<DiagramSourceSiteOverride> = emptyList(),
-    ): DiagramResolvedTrace = reconstruct(entries, cancellationCheck, sourceSiteOverrides).toDiagramTrace()
+    ): DiagramResolvedTrace = reconstruct(entries, cancellationCheck).toDiagramTrace()
 
     fun reconstruct(
         entries: List<LogEntry>,
         cancellationCheck: CancellationCheck = CancellationCheck {},
-        sourceSiteOverrides: List<DiagramSourceSiteOverride> = emptyList(),
     ): ExecutionTrace {
         if (entries.isEmpty()) return ExecutionTrace.EMPTY
         val diagnostics = Diagnostics()
-        val overrides = sourceSiteOverrides.associateBy { it.entryId }
         val candidatesByEntry = entries.mapIndexed { index, entry ->
             if (index % CANCELLATION_INTERVAL == 0) cancellationCheck()
-            resolveAnchorCandidates(entry, overrides[entry.id], diagnostics)
+            resolveAnchorCandidates(entry, diagnostics)
         }
         val events = mutableListOf<ExecutionTraceEvent>()
         val invocations = mutableListOf<ExecutionInvocation>()
@@ -187,30 +184,21 @@ class SourceTraceInferenceEngine(
         return SegmentSelection(best, ambiguousAtIndex)
     }
 
-    private fun resolveAnchorCandidates(
-        entry: LogEntry,
-        override: DiagramSourceSiteOverride?,
-        diagnostics: Diagnostics,
-    ): List<AnchorCandidate> {
-        val raw = resolver.resolveCandidates(entry, MAX_ANCHOR_CANDIDATES)
+    private fun resolveAnchorCandidates(entry: LogEntry, diagnostics: Diagnostics): List<AnchorCandidate> {
+        val raw = resolver.resolve(entry.tag, entry.msg, MAX_ANCHOR_CANDIDATES)
         val fresh = raw.filterNot { it.stale }
         if (raw.isNotEmpty() && fresh.isEmpty()) {
             diagnostics.add(TraceDiagnosticReason.STALE_SOURCE_SITE, entry.id, raw.first().site.filePath)
             return emptyList()
         }
-        val selected = if (override == null) fresh else fresh.filter { it.site.id == override.sourceLogSiteId }
-        if (override != null && selected.isEmpty()) {
-            diagnostics.add(TraceDiagnosticReason.STALE_SOURCE_SITE, entry.id, override.sourceLogSiteId)
-            return emptyList()
-        }
-        val candidates = selected.mapNotNull { match ->
+        val candidates = fresh.mapNotNull { match ->
             if (match.confidence < MIN_SOURCE_ENRICHMENT_CONFIDENCE) return@mapNotNull null
             val methodId = match.site.methodId ?: return@mapNotNull null
             val method = methodsById[methodId] ?: return@mapNotNull null
             AnchorCandidate(entry, match, match.site, method)
         }
         if (candidates.isEmpty()) {
-            val reason = if (selected.any { it.confidence < MIN_SOURCE_ENRICHMENT_CONFIDENCE }) {
+            val reason = if (fresh.any { it.confidence < MIN_SOURCE_ENRICHMENT_CONFIDENCE }) {
                 TraceDiagnosticReason.LOW_CONFIDENCE
             } else {
                 TraceDiagnosticReason.CALL_GRAPH_GAP
@@ -766,101 +754,13 @@ data class ExecutionTrace(
     val invocations: List<ExecutionInvocation> = emptyList(),
     val diagnostics: DiagramTraceDiagnostics = DiagramTraceDiagnostics(),
 ) {
-    @Suppress("unused")
-    val isComplete: Boolean get() = events.isNotEmpty() && diagnostics.diagnostics.none {
-        it.reason in setOf(
-            TraceDiagnosticReason.AMBIGUOUS_SOURCE_SITE,
-            TraceDiagnosticReason.LOW_CONFIDENCE,
-            TraceDiagnosticReason.STALE_SOURCE_SITE,
-            TraceDiagnosticReason.BRANCH_INCOMPATIBLE,
-            TraceDiagnosticReason.CALL_GRAPH_GAP,
-            TraceDiagnosticReason.UNMAPPED_CALLER,
-            TraceDiagnosticReason.UNMAPPED_CALLEE,
-        )
-    }
-
-    fun toDiagramTrace(): DiagramResolvedTrace {
-        val events = events.map { it.toDiagram() }
-        val calls = invocations.map { it.toDiagram() }
-        val operations = buildDiagramOperations(events, calls)
-        return DiagramResolvedTrace(events = events, calls = calls, operations = operations, diagnostics = diagnostics)
-    }
+    fun toDiagramTrace(): DiagramResolvedTrace = DiagramResolvedTrace(
+        events = events.map { it.toDiagram() },
+        calls = invocations.map { it.toDiagram() },
+        diagnostics = diagnostics,
+    )
 
     companion object { val EMPTY = ExecutionTrace() }
-}
-
-private fun buildDiagramOperations(
-    events: List<DiagramTraceEvent>,
-    calls: List<DiagramTraceCall>,
-): List<DiagramTraceOperation> {
-    val order = events.mapIndexed { index, event -> event.entryId to index }.toMap()
-    val result = mutableListOf<DiagramTraceOperation>()
-    calls.forEach { call ->
-        val entry = call.callEntryId
-        val kind = if (call.invocationKind in setOf(
-                TraceInvocationKind.COROUTINE_LAUNCH,
-                TraceInvocationKind.CALLBACK_REGISTRATION,
-                TraceInvocationKind.EXECUTOR_DISPATCH,
-                TraceInvocationKind.BINDER_OR_RPC,
-                TraceInvocationKind.UNKNOWN_ASYNC,
-            )) TraceOperationKind.ASYNC_HANDOFF else TraceOperationKind.SOURCE_CALL
-        result += DiagramTraceOperation(
-            id = "${call.invocationId}:enter",
-            kind = TraceOperationKind.ENTER_METHOD,
-            entryId = entry,
-            invocationId = call.invocationId,
-            methodId = call.calleeMethodId,
-            ownerType = call.calleeOwnerType,
-            sourceFile = call.sourceFile,
-            sourceLine = call.sourceLine,
-        )
-        result += DiagramTraceOperation(
-            id = "${call.invocationId}:call",
-            kind = kind,
-            entryId = entry,
-            invocationId = call.invocationId,
-            sourceOperationId = call.callSiteId,
-            ownerType = call.calleeOwnerType,
-            sourceFile = call.sourceFile,
-            sourceLine = call.sourceLine,
-        )
-        call.returnEntryId?.let { returnEntry ->
-            result += DiagramTraceOperation(
-                id = "${call.invocationId}:return",
-                kind = if (call.status == TraceCallStatus.THREW) TraceOperationKind.THROW else TraceOperationKind.SOURCE_RETURN,
-                entryId = returnEntry,
-                invocationId = call.invocationId,
-                sourceOperationId = call.callSiteId,
-                ownerType = call.callerOwnerType,
-                sourceFile = call.sourceFile,
-                sourceLine = call.sourceLine,
-            )
-        }
-    }
-    events.forEach { event ->
-        result += DiagramTraceOperation(
-            id = "${event.entryId}:log",
-            kind = TraceOperationKind.LOG_EVENT,
-            entryId = event.entryId,
-            sourceLogSiteId = event.sourceLogSiteId,
-            methodId = event.methodId,
-            ownerType = event.ownerType,
-            sourceFile = event.sourceFile,
-            sourceLine = event.sourceLine,
-        )
-    }
-    return result.sortedWith(
-        compareBy<DiagramTraceOperation> { order[it.entryId] ?: Int.MAX_VALUE }
-            .thenBy { operationPhase(it.kind) }
-            .thenBy { it.id },
-    )
-}
-
-private fun operationPhase(kind: TraceOperationKind): Int = when (kind) {
-    TraceOperationKind.ENTER_METHOD -> 0
-    TraceOperationKind.SOURCE_CALL, TraceOperationKind.ASYNC_HANDOFF -> 1
-    TraceOperationKind.SOURCE_RETURN, TraceOperationKind.THROW -> 2
-    TraceOperationKind.LOG_EVENT -> 3
 }
 
 data class ExecutionTraceEvent(

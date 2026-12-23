@@ -13,15 +13,8 @@ import kotlin.test.assertTrue
 // value, just wide enough to cover the fixture bodies.
 private const val FIXTURE_METHOD_END_OFFSET = 200
 
-// This file used to also assert on `diagram.buildSequenceDiagram`'s output (participants/messages/
-// activationSpans built FROM a resolved trace) — that pipeline was `diagram/SeqDiagramBuilder.kt`,
-// deleted in the sequence-diagram v3 cutover (docs/plans/use-the-claude-design-mcp-compiled-
-// lighthouse.md, phase 6): v3 (`com.indagium.diagram3`) deliberately does no source-trace
-// enrichment (see `Seq3Generator.kt`'s own header), so there is no successor pipeline to assert
-// those diagram-level properties against. Every test below now asserts directly against
-// [SourceTraceInferenceEngine.resolve]'s [DiagramResolvedTrace] output instead — the actual unit
-// under test in this package — which is exactly what each test's diagram-level assertions were
-// themselves downstream of.
+// Every test asserts directly on [SourceTraceInferenceEngine.resolve]'s [DiagramResolvedTrace]: the calls in it are what
+// `generateSeq3` reads as one of its target-inference signals.
 class SourceTraceInferenceTest {
     @Test
     fun canonicalNestedKotlinFixtureProducesSourceOrderedCallsReturnsAndEveryLog() {
@@ -70,8 +63,6 @@ class SourceTraceInferenceTest {
         assertEquals(listOf(5, 4), trace.calls.map { it.returnEntryId })
         assertTrue(trace.calls.all { (it.sourceLine ?: 0) > 0 })
         assertEquals(trace.calls[0].invocationId, trace.calls[1].parentInvocationId)
-        assertEquals(9, trace.operations.count { it.kind.name in setOf("SOURCE_CALL", "SOURCE_RETURN", "LOG_EVENT") })
-        assertEquals(listOf(1, 2, 3, 4, 5), trace.operations.filter { it.kind.name == "LOG_EVENT" }.map { it.entryId })
     }
 
     @Test

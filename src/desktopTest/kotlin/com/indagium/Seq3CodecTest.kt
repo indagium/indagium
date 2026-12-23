@@ -305,7 +305,7 @@ class Seq3CodecTest {
         assertNull(adoptSeq3NoteSource("just a plain text note, not a diagram note at all"))
     }
 
-    // ── WP14: seq3NoteHasHandEdit — the one predicate confirm()/syncLiveLinkedNote/the MCP route
+    // ── WP14: seq3NoteHasHandEdit — the one predicate updateNote()/syncLiveLinkedNote/the MCP route
     // now all share to decide "has this fence drifted". Exercises exactly the three cases its own
     // KDoc calls out: a genuinely drifted note, an intact one, and something that isn't a diagram
     // note at all (where the deliberate `?. + == false` shape, not `!= true`, matters).

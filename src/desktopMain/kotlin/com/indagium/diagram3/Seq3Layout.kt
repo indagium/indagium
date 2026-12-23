@@ -426,11 +426,6 @@ data class Seq3Layout(
     val rows: List<Seq3RowGeometry>,
     val fragments: List<Seq3FragmentBox>,
     val notes: List<Seq3NoteBox>,
-    /** Design spec §07: "a crossing count that tells you when an arrangement is bad" — see
-     *  [computeCrossingCount] for the exact definition. Computed over the CURRENT lifeline
-     *  ordinal order; dragging a lifeline chip (Seq3Queue, later) changes [Seq3Lifeline.ordinal]
-     *  and this number changes with it on the next layout call. */
-    val crossingCount: Int,
     /** WP11 time-gap markers — see [Seq3DelayBox]'s own doc. Empty for a document with no delays,
      *  same "absent list, nothing drawn" contract as [fragments]/[notes]. */
     val delays: List<Seq3DelayBox> = emptyList(),
@@ -599,9 +594,8 @@ fun layoutSeq3(doc: Seq3Document, opts: Seq3LayoutOptions): Seq3Layout {
             it.fromLifelineId in lifelineIndex &&
             (it.toLifelineId == null || it.toLifelineId in lifelineIndex)
     }
-    val crossingCount = computeCrossingCount(visibleMessages, lifelineIndex)
     if (lifelinesSorted.isEmpty()) {
-        return Seq3Layout(0.0, 0.0, emptyList(), emptyList(), emptyList(), emptyList(), crossingCount)
+        return Seq3Layout(0.0, 0.0, emptyList(), emptyList(), emptyList(), emptyList())
     }
 
     val tm = opts.textMetrics
@@ -789,7 +783,7 @@ fun layoutSeq3(doc: Seq3Document, opts: Seq3LayoutOptions): Seq3Layout {
         )
     }
     return Seq3Layout(
-        width, height, lifelineColumns, rowsWithCreateStop, fragments, notes, crossingCount,
+        width, height, lifelineColumns, rowsWithCreateStop, fragments, notes,
         rowBuild.delayBoxes, activationBars, headerBandBottom = minLifelineTop,
         stateInvariants = stateInvariantBoxes,
     )
@@ -903,40 +897,6 @@ private fun applyCreateArrowStops(
     } else {
         row
     }
-}
-
-// ── Crossing count (design spec §07) ────────────────────────────────────────────────────────
-//
-// Defined as the standard graph-drawing notion of two arcs on a line crossing: for two message
-// spans [a,b] and [c,d] (endpoints = lifeline column indices, a<b, c<d), they cross exactly when
-// their endpoints properly interleave (a < c < b < d, or c < a < d < b) — overlapping but neither
-// nested in nor disjoint from the other. Self/note/unresolved messages contribute no span (they
-// have only one real endpoint, or none), matching the design spec's framing of this as a measure
-// of the LIFELINE ARRANGEMENT, not of every message kind.
-
-internal fun computeCrossingCount(visibleMessages: List<Seq3Message>, lifelineIndex: Map<String, Int>): Int {
-    val spans = visibleMessages.mapNotNull { m -> messageSpan(m, lifelineIndex) }
-    var crossings = 0
-    for (i in spans.indices) {
-        for (j in i + 1 until spans.size) {
-            if (spansCross(spans[i], spans[j])) crossings++
-        }
-    }
-    return crossings
-}
-
-private fun messageSpan(message: Seq3Message, lifelineIndex: Map<String, Int>): Pair<Int, Int>? {
-    if (message.kind == Seq3Kind.SELF || message.kind == Seq3Kind.NOTE) return null
-    val from = lifelineIndex[message.fromLifelineId] ?: return null
-    val to = message.toLifelineId?.let(lifelineIndex::get) ?: return null
-    if (from == to) return null
-    return min(from, to) to max(from, to)
-}
-
-private fun spansCross(x: Pair<Int, Int>, y: Pair<Int, Int>): Boolean {
-    val (a, b) = x
-    val (c, d) = y
-    return (a < c && c < b && b < d) || (c < a && a < d && d < b)
 }
 
 // ── Emission: one message -> one-or-more drawn rows ─────────────────────────────────────────

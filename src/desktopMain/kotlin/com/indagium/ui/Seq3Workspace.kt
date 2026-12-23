@@ -106,8 +106,8 @@ import java.util.UUID
 
 private val PANEL_WIDTH = 392.dp
 
-// Item 14 — drag bounds for the queue-panel divider. The panel width stays the seed value a
-// freshly-opened workspace starts at.
+// The panel width is part of the saved view token: a freshly-opened workspace starts at [PANEL_WIDTH], and a restored
+// value is held within these bounds.
 // internal (not private): DiagramWorkspaceViewCodec's seq3ViewToken()/restoreSeq3ViewToken() re-clamp a
 // restored panelWidthDp through these same bounds rather than trusting the stored value.
 internal const val PANEL_WIDTH_MIN_DP = 280f
@@ -208,9 +208,10 @@ private fun Seq3TitleBar(state: AppState, session: Seq3WorkspaceSession, view: S
     // log view, not this diagram header, and made the title area noisy without changing the
     // diagram's scope. Scope changes still happen through the regenerate sheet.
     val subtitle = if (session.document.sourceFile.isNullOrBlank()) "Manual diagram" else "$tabName · $scanned rows"
+    val canUpdateNote = state.seq3Sessions.canUpdateNote(session.id)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val headerWidthDp = maxWidth.value
-        val outputVariant = seq3HeaderOutputVariant(headerWidthDp)
+        val outputVariant = seq3HeaderOutputVariant(headerWidthDp, canUpdateNote)
         Row(
             Modifier.fillMaxWidth().background(tc.p)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -227,8 +228,8 @@ private fun Seq3TitleBar(state: AppState, session: Seq3WorkspaceSession, view: S
             // identity block past the title's own cap and squeeze the right cluster.
             // Capped to what the narrow header leaves it, so the right cluster keeps its room and the
             // title ellipsizes instead of pushing the actions out.
-            Column(Modifier.widthIn(max = minOf(TITLE_FIELD_MAX_WIDTH, seq3HeaderIdentityMaxDp(headerWidthDp, outputVariant).dp))
-                .testTag("seq3-header-identity")) {
+            val identityMaxDp = seq3HeaderIdentityMaxDp(headerWidthDp, outputVariant, canUpdateNote)
+            Column(Modifier.widthIn(max = minOf(TITLE_FIELD_MAX_WIDTH, identityMaxDp.dp)).testTag("seq3-header-identity")) {
                 Seq3TitleField(state, session, view)
                 AppText(subtitle, color = tc.ts, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -252,7 +253,7 @@ private fun Seq3TitleBar(state: AppState, session: Seq3WorkspaceSession, view: S
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // Weighted without filling: the output actions are measured first, so a narrow header
-                // squeezes the presentation group and never pushes Edit/Copy/Attach (or "⋯") out.
+                // squeezes the presentation group and never pushes the output actions (or "⋯") out.
                 Box(Modifier.weight(1f, fill = false).testTag("seq3-header-presentation")) {
                     Seq3DiagramPresentationGroup(state, session, view)
                 }
@@ -261,7 +262,7 @@ private fun Seq3TitleBar(state: AppState, session: Seq3WorkspaceSession, view: S
                 // are about to have something to act on", not as a stray note mid-cluster.
                 if (session.generating) AppText("Generating…", color = tc.ts, fontSize = 11.sp)
                 Seq3HeaderHairline()
-                Seq3OutputGroup(state, session, view, outputVariant)
+                Seq3OutputGroup(state, session, view, outputVariant, canUpdateNote)
             }
         }
     }
@@ -274,38 +275,6 @@ private fun Seq3TitleBar(state: AppState, session: Seq3WorkspaceSession, view: S
 private fun Seq3HeaderHairline() {
     Box(Modifier.width(1.dp).height(20.dp).background(tc().br))
 }
-
-/** Legacy pane-visibility mapping retained for old section flags and their migration tests.
- *  Index 0 is Messages/
- *  [Seq3ViewState.messagesSectionOpen], 1 Lifelines/[Seq3ViewState.lifelinesSectionOpen],
- *  2 Artifacts/[Seq3ViewState.artifactsSectionOpen]. All three are peers: each hides only its own
- *  panel section, and the panel itself follows from them ([seq3PanelVisible]). */
-internal fun seq3PaneSegments(view: Seq3ViewState): Set<Int> = buildSet {
-    if (view.messagesSectionOpen) add(0)
-    if (view.lifelinesSectionOpen) add(1)
-    if (view.artifactsSectionOpen) add(2)
-}
-
-/** [seq3PaneSegments]'s toggle half — flips the one [Seq3ViewState] flag the clicked index maps
- *  to. Kept as a plain function (not inlined into the `onToggle` lambda) so the index<->flag
- *  mapping and its test sit next to [seq3PaneSegments] rather than only inside a composable. */
-internal fun seq3TogglePaneSegment(view: Seq3ViewState, index: Int) {
-    when (index) {
-        0 -> view.messagesSectionOpen = !view.messagesSectionOpen
-        1 -> view.lifelinesSectionOpen = !view.lifelinesSectionOpen
-        2 -> view.artifactsSectionOpen = !view.artifactsSectionOpen
-    }
-}
-
-/** Whether the queue panel (and its drag divider) renders at all — DERIVED from the three section
- *  toggles rather than stored, because the panel is nothing but its sections: turning the last one
- *  off should give the canvas the full width, and turning any one back on should bring the panel
- *  back with exactly that section in it. Before the 1a header rework the Messages toggle *was* the
- *  panel's own visibility flag, so switching Messages off took Lifelines and Artifacts down with
- *  it even when the user had them open — the labelled segmented control made that mismatch
- *  obvious, since three peer-looking labels have to behave like peers. */
-internal fun seq3PanelVisible(view: Seq3ViewState): Boolean =
-    view.messagesSectionOpen || view.lifelinesSectionOpen || view.artifactsSectionOpen
 
 /** Design variant 1a's diagram-presentation group — "how does this diagram present itself": the
  *  PlantUML/Mermaid dialect control, the `#n`/`⏱ Time`/`▮ Bars`/`Δt` prefix toggles, the compact
@@ -374,17 +343,18 @@ internal fun seq3ToggleMessageLabelStyle(state: AppState, session: Seq3Workspace
     state.seq3Sessions.applyCommand(session.id, Seq3Command.SetMessageLabelStyle(next))
 }
 
-/** Design variant 1a's output group — the header's two actions on the PRODUCED diagram, as
- *  opposed to anything that edits it: `Copy ▾` (read-only, never touches the document or its undo
- *  history) and `Attach snapshot ▾` (the header's one accent-filled primary control, replacing the
- *  old bare "+" icon button). Both go dim/disabled the same way when there is nothing to copy or
- *  attach yet ([Seq3Document.lifelines] empty). */
+/** Design variant 1a's output group — the header's actions on the PRODUCED diagram, as opposed to
+ *  anything that edits it: `Copy ▾` (read-only, never touches the document or its undo history),
+ *  `Update note` (only for a diagram opened from a note, [canUpdateNote]) and `Attach snapshot ▾`
+ *  (the header's one accent-filled primary control). All go dim/disabled the same way when there is
+ *  nothing to copy, write or attach yet ([Seq3Document.lifelines] empty). */
 @Composable
 private fun Seq3OutputGroup(
     state: AppState,
     session: Seq3WorkspaceSession,
     view: Seq3ViewState,
     variant: Seq3HeaderOutputVariant = Seq3HeaderOutputVariant.INLINE,
+    canUpdateNote: Boolean = false,
 ) {
     Row(
         Modifier.testTag("seq3-header-output"),
@@ -395,17 +365,34 @@ private fun Seq3OutputGroup(
             Seq3HeaderOutputVariant.INLINE -> {
                 Seq3EditPlantUmlButton(state, session, view)
                 Seq3CopyDropdown(state, session)
-                Seq3AttachmentAction(state, session)
+                if (canUpdateNote) Seq3UpdateNoteButton(state, session)
+                Seq3AttachmentAction(state, session, canUpdateNote)
             }
-            Seq3HeaderOutputVariant.FOLDED -> Seq3OutputOverflowMenu(state, session, view)
+            Seq3HeaderOutputVariant.FOLDED -> Seq3OutputOverflowMenu(state, session, view, canUpdateNote)
         }
     }
 }
 
-/** The narrow header's "⋯" menu: Edit, Copy and Attach, folded into one menu when they do not fit
- *  the header side by side ([seq3HeaderOutputVariant]). The items do what the buttons do. */
+/** Replaces the diagram in the note this one was opened from; shown only when [Seq3Session.canUpdateNote]. */
 @Composable
-private fun Seq3OutputOverflowMenu(state: AppState, session: Seq3WorkspaceSession, view: Seq3ViewState) {
+private fun Seq3UpdateNoteButton(state: AppState, session: Seq3WorkspaceSession) {
+    val focusRequester = LocalSeq3FocusRequester.current
+    ToolbarBtn(
+        label = UPDATE_NOTE_LABEL,
+        tooltip = "Replace the diagram in the note it was opened from",
+        enabled = session.document.lifelines.isNotEmpty(),
+        modifier = Modifier.height(28.dp).testTag("seq3-update-note"),
+        onClick = {
+            state.seq3Sessions.updateNote(session.id)
+            focusRequester?.let { runCatching { it.requestFocus() } }
+        },
+    )
+}
+
+/** The narrow header's "⋯" menu: Edit, Copy, Update note and Attach, folded into one menu when they do not
+ *  fit the header side by side ([seq3HeaderOutputVariant]). The items do what the buttons do. */
+@Composable
+private fun Seq3OutputOverflowMenu(state: AppState, session: Seq3WorkspaceSession, view: Seq3ViewState, canUpdateNote: Boolean) {
     val tc = tc()
     val document = session.document
     val hasContent = document.lifelines.isNotEmpty()
@@ -432,6 +419,12 @@ private fun Seq3OutputOverflowMenu(state: AppState, session: Seq3WorkspaceSessio
                     }
                 }
                 Seq3OverflowRule()
+                if (canUpdateNote) {
+                    Seq3DropdownMenuItem(label = UPDATE_NOTE_LABEL, enabled = hasContent) {
+                        state.seq3Sessions.updateNote(session.id)
+                        close()
+                    }
+                }
                 listOf(Seq3AttachmentMode.SNAPSHOT, Seq3AttachmentMode.LINKED).forEach { mode ->
                     Seq3DropdownMenuItem(label = attachmentActionLabel(mode), enabled = hasContent) {
                         attach(state, session, mode)
@@ -475,8 +468,7 @@ private fun Seq3EditPlantUmlButton(state: AppState, session: Seq3WorkspaceSessio
  *  action with no checkmark state to show, so three menu items don't need their own
  *  primary/secondary split. [seq3CopyTargetLabel]/[seq3CopyTargetText] hold the label<->action
  *  mapping as plain functions the whole way except for the PNG item, which still renders through
- *  [Seq3RenderCache] directly in its own click handler (the same shape [AppState.copyRichPreview]
- *  already uses) since a raster needs a real [Seq3Document] and a resolved theme, not just its own
+ *  [Seq3RenderCache] directly in its own click handler since a raster needs a real [Seq3Document] and a resolved theme, not just its own
  *  text. The download item hands those exact same branded bytes to [AppState.downloadSeq3Png],
  *  which owns the native save picker and asynchronous file write. */
 @Composable
@@ -507,8 +499,7 @@ private fun Seq3CopyDropdown(state: AppState, session: Seq3WorkspaceSession) {
 /** What a `Copy ▾` item does, shared with the narrow header's "⋯" menu. */
 private fun runSeq3CopyTarget(state: AppState, document: Seq3Document, target: Seq3CopyTarget) {
     when (target) {
-        // The only item here that can throw (rasterizing the layout) — wrapped the
-        // same way copyRichPreview's own PNG render is, so a bad document can't crash
+        // The only item here that can throw (rasterizing the layout) — wrapped so a bad document can't crash
         // the workspace out from under an otherwise plain clipboard action.
         Seq3CopyTarget.PNG_IMAGE,
         Seq3CopyTarget.DOWNLOAD_PNG -> runCatching {
@@ -831,7 +822,7 @@ private val SEQ3_ATTACH_TRAILING_SHAPE = RoundedCornerShape(topEnd = 4.dp, botto
  *  pattern that component uses, since this surface's Esc handling depends on it just the same —
  *  see this file's own header comment on [LocalSeq3FocusRequester]. */
 @Composable
-private fun Seq3AttachmentAction(state: AppState, session: Seq3WorkspaceSession) {
+private fun Seq3AttachmentAction(state: AppState, session: Seq3WorkspaceSession, canUpdateNote: Boolean = false) {
     val tc = tc()
     val density = LocalDensity.current
     val focusRequester = LocalSeq3FocusRequester.current
@@ -901,6 +892,15 @@ private fun Seq3AttachmentAction(state: AppState, session: Seq3WorkspaceSession)
                             closeAndReclaimFocus()
                         },
                     )
+                    if (canUpdateNote) {
+                        Seq3DropdownMenuItem(
+                            label = UPDATE_NOTE_LABEL,
+                            onClick = {
+                                state.seq3Sessions.updateNote(session.id)
+                                closeAndReclaimFocus()
+                            },
+                        )
+                    }
                     Box(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Box(Modifier.fillMaxWidth().height(1.dp).background(tc.br))
                     }
@@ -928,6 +928,8 @@ private fun Seq3AttachmentAction(state: AppState, session: Seq3WorkspaceSession)
         }
     }
 }
+
+private const val UPDATE_NOTE_LABEL = "Update note"
 
 private fun attachmentActionLabel(mode: Seq3AttachmentMode): String = when (mode) {
     Seq3AttachmentMode.SNAPSHOT -> "Attach snapshot"
@@ -1080,14 +1082,6 @@ private fun Seq3TitleEditor(
         SquareIconButton("×", fontSize = 14.sp, onClick = ::finishEditing, size = 18.dp)
     }
 }
-
-/** Pure bounds-clamping behind the queue-panel divider drags (item 14) — same
- *  split-out-for-testability rationale as [seq3KeyAction]/[seq3ScopeMenuState], so
- *  [Seq3KeyActionTest] can assert it directly without a composition. [current] and [delta] are
- *  both dp-equivalent Floats, matching what [HDivider]'s own `onDelta` callback already hands
- *  back (it divides the raw pixel drag by density before calling out). */
-internal fun seq3ClampDividerWidth(current: Float, delta: Float, min: Float, max: Float): Float =
-    (current + delta).coerceIn(min, max)
 
 // ── Shared ephemeral view state (queue<->canvas) ──────────────────────────────────────────────
 
@@ -1310,14 +1304,13 @@ internal class Seq3ViewState {
     var zoom by mutableStateOf(1f)
     var zoomMode by mutableStateOf(Seq3ZoomMode.FIT_WIDTH)
 
-    /** Queue-panel width (dp), drag-resized via the [HDivider] in [Seq3Workspace]'s main `Row`. */
+    /** The queue-panel width (dp) carried by the saved view token. */
     var panelWidthDp by mutableStateOf(PANEL_WIDTH.value)
 
     /** Whether the Messages section is visible in the queue panel — the peer of
      *  [lifelinesSectionOpen]/[artifactsSectionOpen], and distinct from [messagesExpanded], which
      *  only collapses a *visible* Messages section down to its own header row. A view preference,
-     *  never persisted into the document. Whether the panel itself renders is derived from all
-     *  three section flags — see [seq3PanelVisible]. */
+     *  never persisted into the document. */
     var messagesSectionOpen by mutableStateOf(true)
 
     /** Whether the Messages section is expanded. This is a view-only preference, so collapsing it
@@ -1331,7 +1324,7 @@ internal class Seq3ViewState {
     /** Whether the Lifelines section is visible in the queue panel. */
     var lifelinesSectionOpen by mutableStateOf(true)
 
-    /** Height of the expanded Lifelines section, adjusted by the horizontal panel divider. */
+    /** Height of the expanded Lifelines section carried by the saved view token. */
     var lifelinesSectionHeightDp by mutableStateOf(220f)
 
     /** Whether the Fragments & notes section (WP3 item 9 — promoted out of the Messages area into
@@ -1339,13 +1332,13 @@ internal class Seq3ViewState {
      *  undo history — same contract as [lifelinesExpanded]. */
     var artifactsExpanded by mutableStateOf(false)
 
-    /** Height of the expanded Fragments & notes section, adjusted by its own horizontal panel
-     *  divider — the [artifactsSectionHeightDp] counterpart of [lifelinesSectionHeightDp]. */
+    /** Height of the expanded Fragments & notes section carried by the saved view token — the
+     *  counterpart of [lifelinesSectionHeightDp]. */
     var artifactsSectionHeightDp by mutableStateOf(200f)
 
     /** WP8: whether the Fragments & notes section is visible in the queue panel at all — the
-     *  [artifactsSectionOpen] counterpart of [lifelinesSectionOpen] (toggled the same way, via a
-     *  title-bar [ToolbarBtn]). Independent from [artifactsExpanded], which only squishes an
+     *  [artifactsSectionOpen] counterpart of [lifelinesSectionOpen] (toggled the same way, by the
+     *  tiling's Layout menu). Independent from [artifactsExpanded], which only squishes an
      *  already-visible section down to its header row. Panel-only; never enters the saved diagram
      *  or undo history. */
     var artifactsSectionOpen by mutableStateOf(true)

@@ -1,11 +1,7 @@
 package com.indagium.source
 
-// Moved from `diagram/DiagramTraceModel.kt` during the sequence-diagram v3 cutover (phase 6 of
-// docs/plans/use-the-claude-design-mcp-compiled-lighthouse.md): `source/SourceTraceInference.kt`
-// depends on these types, and v3 (`com.indagium.diagram3`) does no source-trace enrichment, so this
-// is the one file from the old `diagram` package that had to survive its deletion. Package renamed
-// from `com.indagium.diagram` to `com.indagium.source`; type names are unchanged from the original
-// so every existing caller only had to update its import.
+// The result types of [SourceTraceInferenceEngine.resolve]. v3 (`com.indagium.diagram3`) reads only which log rows the trace
+// confirmed as the callee side of a call, as one of its target-inference signals.
 
 /** Runtime outcome of a source-backed invocation. */
 enum class TraceCallStatus {
@@ -25,29 +21,6 @@ enum class TraceInvocationKind {
     BINDER_OR_RPC,
     UNKNOWN_ASYNC,
     UNKNOWN,
-}
-
-/** Ordered semantic operations emitted by the source execution walk. */
-enum class TraceOperationKind {
-    ENTER_METHOD,
-    SOURCE_CALL,
-    LOG_EVENT,
-    SOURCE_RETURN,
-    THROW,
-    ASYNC_HANDOFF,
-}
-
-/** What supplied the structural semantics of the displayed diagram. */
-enum class SourceTraceMode {
-    DISABLED,
-    SOURCE_TRACE,
-
-    /** Reserved for a future per-lane trace projection; never fabricated from a global fallback. */
-    PARTIAL_VERIFIED,
-
-    /** Verified source segments are shown; unverified selected rows remain log events. */
-    PARTIAL_SOURCE_TRACE,
-    FALLBACK,
 }
 
 /** Evidence attached to a source-trace decision. */
@@ -117,19 +90,6 @@ data class DiagramTraceCall(
     val parentInvocationId: String? = null,
 )
 
-data class DiagramTraceOperation(
-    val id: String,
-    val kind: TraceOperationKind,
-    val entryId: Int,
-    val invocationId: String? = null,
-    val sourceOperationId: String? = null,
-    val sourceLogSiteId: String? = null,
-    val methodId: String? = null,
-    val ownerType: String? = null,
-    val sourceFile: String? = null,
-    val sourceLine: Int? = null,
-)
-
 data class DiagramTraceDiagnostic(
     val reason: TraceDiagnosticReason,
     val entryId: Int? = null,
@@ -176,24 +136,9 @@ data class DiagramTraceDiagnostics(
     }
 }
 
-/** Complete, range-level source result consumed by the diagram builder. */
+/** Complete, range-level source result: the confirmed log events, the calls between them, and why anything was left out. */
 data class DiagramResolvedTrace(
     val events: List<DiagramTraceEvent> = emptyList(),
     val calls: List<DiagramTraceCall> = emptyList(),
-    val operations: List<DiagramTraceOperation> = emptyList(),
     val diagnostics: DiagramTraceDiagnostics = DiagramTraceDiagnostics(),
-) {
-    companion object {
-        val EMPTY = DiagramResolvedTrace()
-    }
-}
-
-/** Explicit source-site correction retained by a diagram note. The inferred trace remains
- * transient; only this bounded user choice is persisted. Moved from `diagram/DiagramModel.kt`
- * alongside the rest of this file for the same reason — [com.indagium.source.SourceTraceInference]
- * and the `build_sequence_diagram` MCP handler are its only callers now that `diagram/` is gone. */
-data class DiagramSourceSiteOverride(
-    val entryId: Int,
-    val sourceLogSiteId: String,
-    val edgeOrdinal: Int = 0,
 )

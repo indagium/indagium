@@ -20,11 +20,11 @@ import kotlin.test.assertTrue
 /**
  * v3 port of the deleted `DiagramNoteOverwriteGateTest`. The note-overwrite-prompt fix (§1/§5 of
  * the "notes commit before the overwrite prompt is answered" fix) is exercised through the v3
- * sequence-diagram confirm flow (`AppState.seq3Sessions.confirm`) rather than the plain
+ * sequence-diagram attach flow (`AppState.seq3Sessions.attachSnapshot`) rather than the plain
  * addNoteBlock/confirmAddAnn paths AppStateBehaviorTest's NoteOverwrite group covers — a v3
- * diagram note is still just an ordinary [AnnBlock.Note] by the time it reaches upAnn (see
- * Seq3Session.confirm()), but it arrives through a different call path, and that path used to be
- * the one where this bug was first noticed and reported.
+ * diagram note is still just an ordinary [AnnBlock.Note] by the time it reaches upAnn, but it
+ * arrives through a different call path, and that path used to be the one where this bug was
+ * first noticed and reported.
  */
 class Seq3NoteOverwriteGateTest {
     private val entries = listOf(
@@ -66,9 +66,9 @@ class Seq3NoteOverwriteGateTest {
         val originalBytes = existingMd.readBytes()
 
         val id = state.beginAndAwaitGenerate("log")
-        val blockId = state.seq3Sessions.confirm(id)
+        val blockId = state.seq3Sessions.attachSnapshot(id)
 
-        // Deferred, not failed: the membership-check contract (Seq3Session.confirm's own upAnn
+        // Deferred, not failed: the membership-check contract (addNoteBlock's own upAnn
         // path) means a null return here is expected and benign, not an error.
         assertEquals(null, blockId)
         val pending = assertNotNull(state.pendingNoteOverwrite, "expected the overwrite prompt to be up")
@@ -90,7 +90,7 @@ class Seq3NoteOverwriteGateTest {
         val (state, existingMd, _) = stateWithExistingNote(dir)
 
         val id = state.beginAndAwaitGenerate("log")
-        state.seq3Sessions.confirm(id)
+        state.seq3Sessions.attachSnapshot(id)
         assertNotNull(state.pendingNoteOverwrite)
 
         state.confirmNoteOverwrite()
@@ -111,7 +111,7 @@ class Seq3NoteOverwriteGateTest {
         val (state, existingMd, _) = stateWithExistingNote(dir)
 
         val id = state.beginAndAwaitGenerate("log")
-        state.seq3Sessions.confirm(id)
+        state.seq3Sessions.attachSnapshot(id)
         assertNotNull(state.pendingNoteOverwrite)
 
         state.openExistingNoteInsteadOfOverwrite()
@@ -134,7 +134,7 @@ class Seq3NoteOverwriteGateTest {
         val originalBytes = existingMd.readBytes()
 
         val id = state.beginAndAwaitGenerate("log")
-        state.seq3Sessions.confirm(id)
+        state.seq3Sessions.attachSnapshot(id)
         assertNotNull(state.pendingNoteOverwrite)
 
         state.saveNotesToNewNoteFile()
@@ -148,13 +148,13 @@ class Seq3NoteOverwriteGateTest {
         assertTrue(originalBytes.contentEquals(existingMd.readBytes()))
     }
 
-    // ── WP14: confirm() vs. a hand-edited fence ─────────────────────────────────────────────────
+    // ── WP14: "Update note" vs. a hand-edited fence ─────────────────────────────────────────────
     //
     // Same overwrite-prompt shape as the file-conflict tests above — one field (pendingNoteOverwrite),
     // "the tab must show zero new/changed blocks while a prompt is pending" — but a DIFFERENT origin:
-    // confirm() found the ALREADY-confirmed note's fence hand-edited since it was generated
+    // updateNote() found the note's fence hand-edited since it was generated
     // (Seq3Codec.seq3NoteHasHandEdit) and deferred to PendingNoteOverwrite.handEdit instead of
-    // silently re-deriving the fence from the current document. See Seq3Session.confirm's own WP14
+    // silently re-deriving the fence from the current document. See Seq3Session.updateNote's own WP14
     // comment. Deliberately a FRESH temp dir per test (not stateWithExistingNote, which seeds an
     // unrelated pre-existing .md purely to trip the OTHER, file-conflict prompt) — these tests must
     // only ever see the hand-edit prompt, never that one.
@@ -180,28 +180,27 @@ class Seq3NoteOverwriteGateTest {
         return tampered
     }
 
-    // Shared setup for all four tests below: a confirmed (non-drifted) note, then hand-edit it in
-    // place — the exact sequence a real drift needs (there is nothing to have drifted FROM before a
-    // first confirm ever lands). Returns the block id and the tampered text now sitting on disk/in
-    // `tabs`, ready for a SECOND confirm() to trip the gate.
-    private fun AppState.confirmThenHandEdit(id: String): Pair<String, String> {
-        val blockId = requireNotNull(seq3Sessions.confirm(id)) { "test setup: the first confirm must succeed" }
+    // Shared setup for all four tests below: a (non-drifted) diagram note opened in the workspace,
+    // then hand-edited in place — there is nothing to have drifted FROM before the note exists.
+    // Returns the editing session, the block id and the tampered text now sitting in `tabs`, ready
+    // for updateNote() to trip the gate.
+    private fun AppState.openNoteThenHandEdit(generated: String): Triple<String, String, String> {
+        val (id, blockId) = openAsPlainDiagramNote(generated, "log")
         val original = (tab("log")!!.annotations.blocks.single { it.id == blockId } as AnnBlock.Note).text
         val drifted = handEdited(original)
         updateBlock("log", blockId, drifted)
-        return blockId to drifted
+        return Triple(id, blockId, drifted)
     }
 
     @Test
-    fun confirmOnADriftedNoteDefersToTheHandEditPromptInsteadOfWriting() {
+    fun updatingADriftedNoteDefersToTheHandEditPromptInsteadOfWriting() {
         val dir = createTempDirectory("openlog-seq3-handedit-defer").toFile()
         val state = freshState(dir)
-        val id = state.beginAndAwaitGenerate("log")
-        val (blockId, drifted) = state.confirmThenHandEdit(id)
+        val (id, blockId, drifted) = state.openNoteThenHandEdit(state.beginAndAwaitGenerate("log"))
 
-        val result = state.seq3Sessions.confirm(id)
+        val result = state.seq3Sessions.updateNote(id)
 
-        assertEquals(null, result, "confirm() must report nothing written while the hand-edit prompt is pending")
+        assertEquals(null, result, "updateNote() must report nothing written while the hand-edit prompt is pending")
         val pending = assertNotNull(state.pendingNoteOverwrite, "expected the hand-edit overwrite prompt to be up")
         assertNotNull(pending.handEdit, "this prompt must be the WP14 hand-edit origin, not the file-conflict one")
         assertEquals(blockId, pending.handEdit.blockId)
@@ -217,9 +216,8 @@ class Seq3NoteOverwriteGateTest {
     fun overwritingTheHandEditPromptWritesTheSessionsCurrentDocument() {
         val dir = createTempDirectory("openlog-seq3-handedit-overwrite").toFile()
         val state = freshState(dir)
-        val id = state.beginAndAwaitGenerate("log")
-        val (blockId, _) = state.confirmThenHandEdit(id)
-        state.seq3Sessions.confirm(id)
+        val (id, blockId, _) = state.openNoteThenHandEdit(state.beginAndAwaitGenerate("log"))
+        state.seq3Sessions.updateNote(id)
         assertNotNull(state.pendingNoteOverwrite)
 
         state.confirmSeq3NoteOverwrite()
@@ -239,9 +237,8 @@ class Seq3NoteOverwriteGateTest {
     fun keepingMyTextOnTheHandEditPromptLeavesTheFenceIntact() {
         val dir = createTempDirectory("openlog-seq3-handedit-keep").toFile()
         val state = freshState(dir)
-        val id = state.beginAndAwaitGenerate("log")
-        val (blockId, drifted) = state.confirmThenHandEdit(id)
-        state.seq3Sessions.confirm(id)
+        val (id, blockId, drifted) = state.openNoteThenHandEdit(state.beginAndAwaitGenerate("log"))
+        state.seq3Sessions.updateNote(id)
         assertNotNull(state.pendingNoteOverwrite)
 
         state.keepSeq3NoteText()
@@ -258,9 +255,8 @@ class Seq3NoteOverwriteGateTest {
     fun cancellingTheHandEditPromptWritesNothing() {
         val dir = createTempDirectory("openlog-seq3-handedit-cancel").toFile()
         val state = freshState(dir)
-        val id = state.beginAndAwaitGenerate("log")
-        val (blockId, drifted) = state.confirmThenHandEdit(id)
-        state.seq3Sessions.confirm(id)
+        val (id, blockId, drifted) = state.openNoteThenHandEdit(state.beginAndAwaitGenerate("log"))
+        state.seq3Sessions.updateNote(id)
         assertNotNull(state.pendingNoteOverwrite)
 
         state.cancelNoteOverwrite()

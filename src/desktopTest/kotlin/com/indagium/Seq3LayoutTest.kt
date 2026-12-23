@@ -529,39 +529,6 @@ class Seq3LayoutTest {
     }
 
     @Test
-    fun crossingCountDetectsAnInterleavedArrangementButNotANestedOrDisjointOne() {
-        val lifelines = listOf(lifeline("A", 0), lifeline("B", 1), lifeline("C", 2), lifeline("D", 3))
-        // A->C (span 0..2) and B->D (span 1..3) interleave: 0 < 1 < 2 < 3 -> exactly one crossing.
-        // A->B (span 0..1) is disjoint-ish from C->D and must not add another crossing.
-        val doc = Seq3Document(
-            lifelines = lifelines,
-            messages = listOf(
-                message("m1", "A", "C", occurrences = listOf(occurrence(1))),
-                message("m2", "B", "D", occurrences = listOf(occurrence(2))),
-                message("m3", "A", "B", occurrences = listOf(occurrence(3))),
-            ),
-        )
-        val layout = layoutSeq3(doc, opts())
-
-        assertEquals(1, layout.crossingCount)
-    }
-
-    @Test
-    fun crossingCountIsZeroForACleanArrangement() {
-        val lifelines = listOf(lifeline("A", 0), lifeline("B", 1), lifeline("C", 2))
-        val doc = Seq3Document(
-            lifelines = lifelines,
-            messages = listOf(
-                message("m1", "A", "B", occurrences = listOf(occurrence(1))),
-                message("m2", "B", "C", occurrences = listOf(occurrence(2))),
-            ),
-        )
-        val layout = layoutSeq3(doc, opts())
-
-        assertEquals(0, layout.crossingCount)
-    }
-
-    @Test
     fun hiddenLifelinesAndTheirArrowsLeaveTheCanvasUntilShownAgain() {
         val hiddenB = lifeline("B", 1).copy(visibility = Seq3Visibility.HIDDEN)
         val doc = Seq3Document(

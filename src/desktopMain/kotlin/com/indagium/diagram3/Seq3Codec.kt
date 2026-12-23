@@ -152,11 +152,11 @@ fun encodeSeq3Note(
     // updateSeq3NoteExportMode below): re-deriving the source from [document] on every such edit
     // would silently "fix" a hand-edited/drifted fence back into agreement, exactly the failure
     // `diagram.updateDiagramAttachment` avoided by re-encoding from its own parsed [source] rather
-    // than regenerating it. Null (the normal generate/confirm path) derives from [document] as before.
+    // than regenerating it. Null (the normal generate/update path) derives from [document] as before.
     sourceOverride: String? = null,
     // The hash a metadata-only rewrite must keep: the one the note's header ALREADY declares (ParsedSeq3.sourceHash). Without it the
     // hash is recomputed from [sourceOverride], which for a drifted (hand-edited) fence turns the drift into agreement, so the edit
-    // is no longer reported by seq3NoteHasHandEdit and a later Confirm overwrites it silently. Null (generate, confirm, adopt,
+    // is no longer reported by seq3NoteHasHandEdit and a later note update overwrites it silently. Null (generate, update, adopt,
     // import) hashes the fence being written.
     sourceHashOverride: String? = null,
 ): String {
@@ -404,7 +404,7 @@ fun adoptSeq3NoteSource(noteText: String): String? {
 /**
  * WP14: true when [text] is a v3 diagram note whose fence has DEFINITELY drifted from the header's
  * declared hash — the same condition [ParsedSeq3.sourceHashMatches] already flags, exposed here as
- * the one predicate every write path (confirm/sync/the MCP route) shares, so they can never
+ * the one predicate every write path (update/sync/the MCP route) shares, so they can never
  * disagree about what counts as a hand edit.
  *
  * The shape is deliberate: `parseSeq3Note(text)?.sourceHashMatches == false`, NOT

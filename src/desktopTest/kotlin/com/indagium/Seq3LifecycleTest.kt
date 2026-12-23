@@ -1,6 +1,5 @@
 package com.indagium
 
-import com.indagium.diagram3.Seq3Authoring
 import com.indagium.diagram3.Seq3BulkAction
 import com.indagium.diagram3.Seq3Command
 import com.indagium.diagram3.Seq3CustomMessageSpec
@@ -130,17 +129,7 @@ class Seq3LifecycleTest {
     }
 
     @Test
-    fun timestampAndVisibilityEditsAreCheckedAtTheSameCommandBoundary() {
-        val timestampDocument = legalDocument().copy(
-            messages = legalDocument().messages.map {
-                if (it.id == "destroy") it.copy(authoring = Seq3Authoring.EDITED, occurrences = emptyList(), manualTimestampMillis = 30) else it
-            },
-        )
-        val movedDestroy = applySeq3Command(timestampDocument, Seq3Command.SetMessageTimestamp("destroy", 15))
-        assertFalse(movedDestroy.applied)
-        assertEquals(timestampDocument, movedDestroy.document, "an early destroy must leave the entire document unchanged")
-        assertTrue(movedDestroy.reason!!.contains("DESTROY for B must be its last visible interaction"))
-
+    fun visibilityEditsAreCheckedAtTheCommandBoundary() {
         val hiddenLegacyInteraction = legalDocument().copy(
             messages = legalDocument().messages.map {
                 if (it.id == "work") it.copy(visibility = Seq3Visibility.HIDDEN) else it
@@ -213,7 +202,7 @@ class Seq3LifecycleTest {
             document,
             // Moving the middle interaction after DESTROY leaves CREATE first while making
             // DESTROY visibly early, isolating the destroy-last rule from CREATE's own rule.
-            Seq3Command.MoveMessage("work", Seq3InsertionPosition.End),
+            Seq3Command.MoveRow(Seq3RowRef("work"), Seq3InsertionPosition.End),
         )
 
         assertFalse(result.applied)

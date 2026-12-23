@@ -37,14 +37,13 @@ import com.indagium.ui.AppState
 import com.indagium.ui.DiagramLibrarySnapshot
 import com.indagium.ui.DiagramLibraryStore
 import com.indagium.ui.DiagramSourceIdentity
-import com.indagium.ui.Seq3Session
 import com.indagium.ui.Seq3ZoomMode
 import com.indagium.ui.defaultSeq3Title
 import com.indagium.ui.mkTab
 import com.indagium.ui.seq3ViewToken
 import com.indagium.ui.shareTabNote
 import com.indagium.utils.computeLogFingerprint
-import com.indagium.utils.parseLogFileResult
+import com.indagium.utils.parseLogFileResultWithProfiles
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -158,7 +157,7 @@ class Seq3SessionTest {
                     "10-10 10:00:00.050  7  11 I Consumer: handle op\n",
             )
         }
-        val rows = parseLogFileResult(sourceFile).entries
+        val rows = parseLogFileResultWithProfiles(sourceFile, profiles = emptyList()).entries
         val libraryFile = File(root, "library.cache")
         val library = DiagramLibraryStore(libraryFile)
         val parserCalls = AtomicInteger()
@@ -166,7 +165,7 @@ class Seq3SessionTest {
         val state = AppState(
             autosaveFile = File(root, "state.cache"),
             notesDir = File(root, "notes"),
-            parser = { file -> parserCalls.incrementAndGet(); parseLogFileResult(file) },
+            parser = { file -> parserCalls.incrementAndGet(); parseLogFileResultWithProfiles(file, profiles = emptyList()) },
             diagramLibraryStore = library,
             monotonicNowNanos = { monotonicNow },
         )
@@ -205,8 +204,9 @@ class Seq3SessionTest {
             val linkedAfterSync = (state.tab("source")!!.annotations.blocks.single { it.id == linkedBlockId } as AnnBlock.Note).text
             assertNotEquals(linkedTextBeforeUnload, linkedAfterSync, "live-link sync should publish the latest edited document")
 
-            assertEquals(linkedBlockId, state.seq3Sessions.confirm(id), "confirm updates the same note after unload")
             val snapshotBlockId = assertNotNull(state.seq3Sessions.attachSnapshot(id), "snapshot attachment saves after unload")
+            assertEquals(id, state.seq3Sessions.beginEdit("source", snapshotBlockId), "opening the snapshot note finds the open session")
+            assertEquals(snapshotBlockId, state.seq3Sessions.updateNote(id), "Update note rewrites the note after unload")
             val afterAllWrites = assertNotNull(library.get(libraryItemId))
             assertEquals(initialIdentity, afterAllWrites.source)
             assertEquals("Edited while source is unloaded", afterAllWrites.parsed?.document?.title)
@@ -1012,7 +1012,7 @@ class Seq3SessionTest {
         assertNull(state.seq3Sessions.sessions.single().confirmedBlockId)
         assertTrue(state.tab("log")!!.annotations.blocks.isEmpty())
 
-        val blockId = state.seq3Sessions.confirm(id)
+        val blockId = state.seq3Sessions.attachLiveLink(id)
         val settled = state.seq3Sessions.sessions.single()
         assertNotNull(settled.draftSavedAtMillis)
         assertEquals(blockId, settled.confirmedBlockId)
@@ -1105,7 +1105,7 @@ class Seq3SessionTest {
     fun draftSavedTimestampComesFromTheInjectedClockNotWallClock() {
         val state = state()
         var now = 5_000_000L
-        val session = Seq3Session(state, clock = { now })
+        val session = seq3SessionOnClock(state) { now }
         val id = session.begin("log", setOf(1, 2))!!
         await { session.sessions.single().generating == false }
         val lifelineIds = session.sessions.single().document.lifelines.map { it.id }
@@ -1114,7 +1114,7 @@ class Seq3SessionTest {
         session.applyCommand(id, Seq3Command.ReorderLifelines(lifelineIds.reversed()))
         assertTrue(session.sessions.single().dirty)
         assertNull(session.sessions.single().draftSavedAtMillis)
-        session.confirm(id)
+        assertNotNull(session.attachSnapshot(id))
         assertEquals(5_400_000L, session.sessions.single().draftSavedAtMillis)
     }
 
@@ -1692,23 +1692,22 @@ class Seq3SessionTest {
         }
     }
 
-    // ── Confirm: writes the document into a note ────────────────────────────────────────────────
+    // ── Update note: rewrites the note a diagram was opened from ────────────────────────────────
 
     @Test
-    fun confirmWritesANoteAndASecondConfirmUpdatesTheSameBlock() {
+    fun updateNoteRewritesTheSameBlockEveryTime() {
         val state = state()
-        val id = state.seq3Sessions.begin("log", setOf(1, 2))!!
-        awaitGenerated(state, id)
+        val generated = state.seq3Sessions.begin("log", setOf(1, 2))!!
+        awaitGenerated(state, generated)
+        val (id, blockId) = state.openAsPlainDiagramNote(generated, "log")
 
-        val blockId = state.seq3Sessions.confirm(id)
+        state.seq3Sessions.updateTitle(id, "First")
+        assertEquals(blockId, state.seq3Sessions.updateNote(id))
+        state.seq3Sessions.updateTitle(id, "Second")
+        assertEquals(blockId, state.seq3Sessions.updateNote(id))
 
-        assertNotNull(blockId)
-        assertEquals(1, state.tab("log")!!.annotations.blocks.count { it.id == blockId })
-
-        val secondBlockId = state.seq3Sessions.confirm(id)
-
-        assertEquals(blockId, secondBlockId)
-        assertEquals(1, state.tab("log")!!.annotations.blocks.size, "a second confirm must update, not append, the note")
+        val block = assertIs<AnnBlock.Note>(state.tab("log")!!.annotations.blocks.single())
+        assertEquals("Second", parseSeq3Note(block.text)?.document?.title)
     }
 
     @Test
@@ -1719,10 +1718,10 @@ class Seq3SessionTest {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("log", setOf(1, 2)))
             awaitGenerated(state, original)
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val (opened, blockId) = state.openAsPlainDiagramNote(original, "log")
             val hostId = assertNotNull(state.shareTabNote("log", "Investigation", listOf("log")))
             assertEquals(hostId, coordinator.sessions.single().noteTargetTabId)
-            coordinator.close(original)
+            coordinator.close(opened)
 
             val editing = assertNotNull(coordinator.beginEdit(hostId, blockId))
             val session = coordinator.sessions.single()
@@ -1732,7 +1731,7 @@ class Seq3SessionTest {
             await { coordinator.sessions.single().pendingRegenReview != null }
 
             coordinator.updateTitle(editing, "Edited shared diagram")
-            assertEquals(blockId, coordinator.confirm(editing))
+            assertEquals(blockId, coordinator.updateNote(editing))
             val block = assertIs<AnnBlock.Note>(state.sharedNoteHost(hostId)?.annotations?.blocks?.single())
             assertEquals("Edited shared diagram", parseSeq3Note(block.text)?.document?.title)
             assertTrue(state.tab("log")!!.annotations.blocks.isEmpty())
@@ -1765,7 +1764,7 @@ class Seq3SessionTest {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("log", setOf(1, 2)))
             awaitGenerated(state, original)
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = state.addPlainDiagramNote(original, "log")
             val hostId = assertNotNull(state.shareTabNote("log", "Investigation", listOf("log")))
             coordinator.close(original)
             // No library record: only the file name says which log the diagram came from.
@@ -1790,27 +1789,26 @@ class Seq3SessionTest {
         }
     }
 
-    // WP14 regression guard: the hand-edit drift gate added to confirm() must never engage on the
+    // WP14 regression guard: the hand-edit drift gate of updateNote() must never engage on the
     // COMMON path, where nothing was ever hand-edited. Model this directly on
-    // confirmWritesANoteAndASecondConfirmUpdatesTheSameBlock above (also a same-session, two-confirm
+    // updateNoteRewritesTheSameBlockEveryTime above (also a same-session, two-update
     // sequence) — the only difference from that test is asserting pendingNoteOverwrite explicitly
     // stays null throughout. See Seq3NoteOverwriteGateTest.kt for the DRIFTED counterpart of this.
     @Test
-    fun confirmOnANonDriftedNoteWritesImmediatelyWithoutPrompting() {
+    fun updateNoteOnANonDriftedNoteWritesImmediatelyWithoutPrompting() {
         val state = state()
-        val id = state.seq3Sessions.begin("log", setOf(1, 2))!!
-        awaitGenerated(state, id)
+        val generated = state.seq3Sessions.begin("log", setOf(1, 2))!!
+        awaitGenerated(state, generated)
+        val (id, blockId) = state.openAsPlainDiagramNote(generated, "log")
 
-        val firstBlockId = state.seq3Sessions.confirm(id)
-        assertNotNull(firstBlockId)
-        assertNull(state.pendingNoteOverwrite, "an ordinary first confirm must never raise a hand-edit prompt")
+        assertEquals(blockId, state.seq3Sessions.updateNote(id))
+        assertNull(state.pendingNoteOverwrite, "an ordinary first update must never raise a hand-edit prompt")
 
         state.seq3Sessions.updateTitle(id, "Regenerated title")
-        val secondBlockId = state.seq3Sessions.confirm(id)
 
-        assertEquals(firstBlockId, secondBlockId, "WP14's drift gate must not turn an un-hand-edited second confirm into a no-op")
+        assertEquals(blockId, state.seq3Sessions.updateNote(id), "the drift gate must not turn an un-hand-edited second update into a no-op")
         assertNull(state.pendingNoteOverwrite, "the common path — nothing was ever hand-edited — must never gate behind a prompt")
-        val text = (state.tab("log")!!.annotations.blocks.single { it.id == firstBlockId } as com.indagium.model.AnnBlock.Note).text
+        val text = (state.tab("log")!!.annotations.blocks.single { it.id == blockId } as com.indagium.model.AnnBlock.Note).text
         assertEquals("Regenerated title", parseSeq3Note(text)?.document?.title)
     }
 
@@ -1828,23 +1826,54 @@ class Seq3SessionTest {
         assertEquals(session.document, item.parsed?.document)
     }
 
+    /** A diagram opened from a plain note has no library record until its first save; the attach must reuse the one its own flush made. */
     @Test
-    fun confirmReturnsNullBeforeAnyGenerationHasCompleted() {
+    fun attachingRightAfterAnEditSavesOneLibraryRecord() {
         val state = state()
-        val id = state.seq3Sessions.begin("log", setOf(1, 2))!!
-        // Deliberately not awaited — begin()'s initial document has no lifelines until the debounced
-        // generate lands, and confirm() must refuse an empty document rather than write an empty note.
-        assertNull(state.seq3Sessions.confirm(id))
+        val generated = state.seq3Sessions.begin("log", setOf(1, 2))!!
+        awaitGenerated(state, generated)
+        val (id, _) = state.openAsPlainDiagramNote(generated, "log")
+        assertNull(state.seq3Sessions.sessions.single().libraryItemId)
+        val before = state.seq3Sessions.listLibrary().size
+
+        state.seq3Sessions.updateTitle(id, "Edited")
+        assertNotNull(state.seq3Sessions.attachSnapshot(id))
+
+        assertEquals(before + 1, state.seq3Sessions.listLibrary().size)
     }
 
     @Test
-    fun confirmReturnsNullOnceTheSourceTabIsClosed() {
+    fun attachingBeforeAnyGenerationHasCompletedWritesNothing() {
         val state = state()
         val id = state.seq3Sessions.begin("log", setOf(1, 2))!!
-        awaitGenerated(state, id)
+        // Deliberately not awaited — begin()'s initial document has no lifelines until the debounced
+        // generate lands, and an attach must refuse an empty document rather than write an empty note.
+        assertNull(state.seq3Sessions.attachSnapshot(id))
+        assertNull(state.seq3Sessions.attachLiveLink(id))
+    }
+
+    @Test
+    fun updateNoteNeverWritesADocumentWithoutLifelinesOverANote() {
+        val state = state()
+        val blockId = assertNotNull(state.addNoteBlock("log", encodeSeq3Note(Seq3Document(title = "empty"))))
+        val before = assertIs<AnnBlock.Note>(state.tab("log")!!.annotations.blocks.single()).text
+        val id = assertNotNull(state.seq3Sessions.beginEdit("log", blockId))
+
+        assertNull(state.seq3Sessions.updateNote(id))
+
+        assertEquals(before, assertIs<AnnBlock.Note>(state.tab("log")!!.annotations.blocks.single()).text)
+    }
+
+    @Test
+    fun updateNoteWritesNothingOnceTheNotesTabIsClosed() {
+        val state = state()
+        val generated = state.seq3Sessions.begin("log", setOf(1, 2))!!
+        awaitGenerated(state, generated)
+        val (id, _) = state.openAsPlainDiagramNote(generated, "log")
         state.closeTab("log")
 
-        assertNull(state.seq3Sessions.confirm(id))
+        assertFalse(state.seq3Sessions.canUpdateNote(id))
+        assertNull(state.seq3Sessions.updateNote(id))
     }
 
     @Test
@@ -1962,7 +1991,7 @@ class Seq3SessionTest {
         )
     }
 
-    // WP14: syncLiveLinkedNote runs unattended (off publishGenerated/markDirty), so unlike confirm()
+    // WP14: syncLiveLinkedNote runs unattended (off publishGenerated/markDirty), so unlike updateNote()
     // it cannot afford to prompt on a drifted link — it must SKIP just that one note (leaving it
     // byte-identical) while still syncing every OTHER linked note in the same pass. Two blocks
     // linked to the SAME library item (attachLiveLink, then a second attachLibraryLink onto the
@@ -2439,7 +2468,7 @@ class Seq3SessionTest {
     fun liveSourceEditsInOneBurstAreOneDiagramUndoStepLabelledEditSource() {
         val state = state()
         var now = 1_000_000L
-        val session = Seq3Session(state, clock = { now })
+        val session = seq3SessionOnClock(state) { now }
         val id = session.beginEmpty("log")!!
         session.setDialect(id, Seq3Dialect.PLANTUML)
         assertTrue(session.prepareSourceDraft(id))
@@ -2462,7 +2491,7 @@ class Seq3SessionTest {
     fun aPauseOrAnotherCommandEndsTheLiveSourceBurst() {
         val state = state()
         var now = 1_000_000L
-        val session = Seq3Session(state, clock = { now })
+        val session = seq3SessionOnClock(state) { now }
         val id = session.beginEmpty("log")!!
         session.setDialect(id, Seq3Dialect.PLANTUML)
         assertTrue(session.prepareSourceDraft(id))

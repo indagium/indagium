@@ -66,16 +66,6 @@ sealed class Seq3Command {
         val position: Seq3InsertionPosition = Seq3InsertionPosition.End,
     ) : Seq3Command()
 
-    /** Updates an author-controlled timestamp without rewriting the message's log evidence. */
-    data class SetMessageTimestamp(
-        val messageId: String,
-        val timestampMillis: Long?,
-        val rawTimestamp: String = "",
-    ) : Seq3Command()
-
-    /** Moves one queue row to an explicit position as one undoable edit. */
-    data class MoveMessage(val messageId: String, val position: Seq3InsertionPosition) : Seq3Command()
-
     /** Moves one exact canvas/emitter row without changing its parent or occurrence membership. */
     data class MoveRow(val rowRef: Seq3RowRef, val position: Seq3InsertionPosition) : Seq3Command()
 
@@ -95,9 +85,6 @@ sealed class Seq3Command {
         val entryId: Int,
         val labelTemplate: String,
     ) : Seq3Command()
-
-    /** Splits several checked occurrences in one undoable queue edit. */
-    data class MoveOccurrencesOut(val occurrences: List<Seq3OccurrenceRef>) : Seq3Command()
 
     /** Returns one standalone Move out row to the exact group it came from. */
     data class MoveOccurrenceBack(val messageId: String) : Seq3Command()
@@ -129,8 +116,6 @@ sealed class Seq3Command {
     data class ReorderLifelines(val orderedLifelineIds: List<String>) : Seq3Command()
 
     data class RenameLifeline(val lifelineId: String, val name: String) : Seq3Command()
-
-    data class MergeLifelines(val keepLifelineId: String, val mergedLifelineId: String) : Seq3Command()
 
     /** Adds an author-created lifeline. It may have no source tag and can still be used as a
      *  target for authored or unresolved messages. */
@@ -269,13 +254,10 @@ private fun dispatch(document: Seq3Document, command: Seq3Command): Outcome = wh
     is Seq3Command.ReplaceDocument -> dispatchReplaceDocument(document, command)
     is Seq3Command.AddCustomMessage -> dispatchAddCustomMessage(document, command)
     is Seq3Command.AddSelectionMessage -> dispatchAddSelectionMessage(document, command)
-    is Seq3Command.SetMessageTimestamp -> dispatchSetMessageTimestamp(document, command)
-    is Seq3Command.MoveMessage -> dispatchMoveMessage(document, command)
     is Seq3Command.MoveRow -> dispatchMoveRow(document, command)
     Seq3Command.ResetRowOrder -> dispatchResetRowOrder(document)
     is Seq3Command.MoveOccurrenceOut -> dispatchMoveOccurrenceOut(document, command)
     is Seq3Command.MoveOccurrenceOutAndRename -> dispatchMoveOccurrenceOutAndRename(document, command)
-    is Seq3Command.MoveOccurrencesOut -> dispatchMoveOccurrencesOut(document, command)
     is Seq3Command.MoveOccurrenceBack -> dispatchMoveOccurrenceBack(document, command)
     is Seq3Command.SetOccurrenceVisibility -> dispatchSetOccurrenceVisibility(document, command)
     is Seq3Command.SetNoteGeometry -> dispatchSetNoteGeometry(document, command)
@@ -285,7 +267,6 @@ private fun dispatch(document: Seq3Document, command: Seq3Command): Outcome = wh
     is Seq3Command.SetTitle -> dispatchSetTitle(document, command)
     is Seq3Command.ReorderLifelines -> dispatchReorder(document, command)
     is Seq3Command.RenameLifeline -> dispatchRename(document, command)
-    is Seq3Command.MergeLifelines -> dispatchMergeLifelines(document, command)
     is Seq3Command.AddLifeline -> dispatchAddLifeline(document, command)
     is Seq3Command.SetLifelineVisibility -> dispatchSetLifelineVisibility(document, command)
     is Seq3Command.RemoveLifeline -> dispatchRemoveLifeline(document, command)
@@ -397,26 +378,6 @@ private fun dispatchAddSelectionMessage(document: Seq3Document, command: Seq3Com
         is Seq3AddResult.Rejected -> unapplied(document, result.reason)
     }
 
-private fun dispatchSetMessageTimestamp(document: Seq3Document, command: Seq3Command.SetMessageTimestamp): Outcome =
-    when (val result = updateSeq3MessageTimestamp(document, command.messageId, command.timestampMillis, command.rawTimestamp)) {
-        is Seq3MessageEditResult.Updated -> if (result.document == document) {
-            unapplied(document, "No change")
-        } else {
-            applied(result.document, "Edit message timestamp")
-        }
-        is Seq3MessageEditResult.Rejected -> unapplied(document, result.reason)
-    }
-
-private fun dispatchMoveMessage(document: Seq3Document, command: Seq3Command.MoveMessage): Outcome =
-    when (val result = moveSeq3Message(document, command.messageId, command.position)) {
-        is Seq3MessageEditResult.Updated -> if (result.document == document) {
-            unapplied(document, "No change")
-        } else {
-            applied(result.document, "Move message")
-        }
-        is Seq3MessageEditResult.Rejected -> unapplied(document, result.reason)
-    }
-
 private fun dispatchMoveRow(document: Seq3Document, command: Seq3Command.MoveRow): Outcome =
     when (val result = moveSeq3Row(document, command.rowRef, command.position)) {
         is Seq3MessageEditResult.Updated -> if (result.document == document) {
@@ -460,16 +421,6 @@ private fun dispatchMoveOccurrenceOutAndRename(document: Seq3Document, command: 
         unapplied(document, renamed.reason ?: "Rename was rejected")
     }
 }
-
-private fun dispatchMoveOccurrencesOut(document: Seq3Document, command: Seq3Command.MoveOccurrencesOut): Outcome =
-    when (val result = moveSeq3OccurrencesOut(document, command.occurrences)) {
-        is Seq3MessageEditResult.Updated -> if (result.document == document) {
-            unapplied(document, "No change")
-        } else {
-            applied(result.document, "Move occurrences out")
-        }
-        is Seq3MessageEditResult.Rejected -> unapplied(document, result.reason)
-    }
 
 private fun dispatchMoveOccurrenceBack(document: Seq3Document, command: Seq3Command.MoveOccurrenceBack): Outcome {
     val moved = document.messages.firstOrNull { it.id == command.messageId }
@@ -554,14 +505,6 @@ private fun dispatchRename(document: Seq3Document, command: Seq3Command.RenameLi
     return applied(renamed, "Rename lifeline")
 }
 
-/** "merge two lifelines that are the same actor under two tags" (spec §07): [command.mergedLifelineId]'s
- *  `tagIds` fold into [command.keepLifelineId], every message endpoint referencing the merged id is
- *  repointed, and the merged lifeline is dropped from the document. */
-private fun dispatchMergeLifelines(document: Seq3Document, command: Seq3Command.MergeLifelines): Outcome {
-    if (command.keepLifelineId == command.mergedLifelineId) return unapplied(document, "Cannot merge a lifeline with itself")
-    return mergeLifelines(document, command.keepLifelineId, setOf(command.mergedLifelineId))
-}
-
 private fun dispatchAddLifeline(document: Seq3Document, command: Seq3Command.AddLifeline): Outcome {
     val trimmedName = command.lifeline.name.trim()
     // A manual lifeline with NO represented tag contributes nothing to `mergeLifelines`' tagIds
@@ -621,6 +564,8 @@ private fun dispatchMergeLifelineSelection(document: Seq3Document, command: Seq3
     return mergeLifelines(document, command.keepLifelineId, command.mergedLifelineIds)
 }
 
+/** "merge two lifelines that are the same actor under two tags" (spec §07): the merged lifelines' `tagIds` fold into
+ *  [keepId], every message endpoint referencing a merged id is repointed, and the merged lifelines are dropped. */
 private fun mergeLifelines(document: Seq3Document, keepId: String, mergeIds: Set<String>): Outcome {
     val keep = document.lifelines.firstOrNull { it.id == keepId }
         ?: return unapplied(document, "Unknown lifeline to keep")

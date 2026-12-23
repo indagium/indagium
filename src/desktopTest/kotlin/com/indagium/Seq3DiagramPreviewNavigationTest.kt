@@ -60,11 +60,12 @@ class Seq3DiagramPreviewNavigationTest {
         it.activateTab("a")
     }
 
-    private fun confirmedDiagram(state: AppState, tabId: String): String {
+    /** A diagram of [tabId] written into its note, with no session left open. Returns the block id. */
+    private fun diagramNote(state: AppState, tabId: String): String {
         val coordinator = state.seq3Sessions
         val id = assertNotNull(coordinator.begin(tabId, setOf(1, 2)))
         await { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
-        val blockId = assertNotNull(coordinator.confirm(id))
+        val blockId = state.addPlainDiagramNote(id, tabId)
         coordinator.close(id)
         return blockId
     }
@@ -74,7 +75,7 @@ class Seq3DiagramPreviewNavigationTest {
         val root = createTempDirectory("indagium-seq3-preview-nav").toFile()
         val state = state(root)
         try {
-            val blockId = confirmedDiagram(state, "a")
+            val blockId = diagramNote(state, "a")
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
             state.activateTab("b")
 
@@ -91,7 +92,7 @@ class Seq3DiagramPreviewNavigationTest {
     }
 
     @Test
-    fun aSharedConfirmedDiagramRecognizesItsLogAfterASwitchToAnotherSection() {
+    fun aSharedDiagramNoteRecognizesItsLogAfterASwitchToAnotherSection() {
         val root = createTempDirectory("indagium-seq3-preview-nav-section").toFile()
         val state = state(root)
         try {
@@ -101,7 +102,7 @@ class Seq3DiagramPreviewNavigationTest {
                     selectedLogSectionId = "s1",
                 )
             }
-            val blockId = confirmedDiagram(state, "a")
+            val blockId = diagramNote(state, "a")
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
             val original = assertNotNull(state.tab("a"))
             val other = mkTab("a", "a.log", listOf(LogEntry(1, "11:00:00.000", LogLevel.I, "Other", "unrelated")))
@@ -137,7 +138,7 @@ class Seq3DiagramPreviewNavigationTest {
                 )
             }
             state.tabs = state.tabs + mkTab("c", "c.log", emptyList())
-            val blockId = confirmedDiagram(state, "a")
+            val blockId = diagramNote(state, "a")
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b", "c")))
 
             assertTrue(state.setSharedNoteMembers(hostId, listOf("b", "c")))
@@ -160,7 +161,7 @@ class Seq3DiagramPreviewNavigationTest {
         val root = createTempDirectory("indagium-seq3-preview-nav-moved").toFile()
         val state = state(root)
         try {
-            val blockId = confirmedDiagram(state, "a")
+            val blockId = diagramNote(state, "a")
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
             assertTrue(state.stopSharing(hostId, "b"))
             state.activateTab("b")
@@ -182,7 +183,7 @@ class Seq3DiagramPreviewNavigationTest {
         val state = state(root)
         try {
             state.activateTab("b")
-            val blockId = confirmedDiagram(state, "b")
+            val blockId = diagramNote(state, "b")
 
             assertTrue(navigate(state, "b", blockId, 2))
 
@@ -200,7 +201,7 @@ class Seq3DiagramPreviewNavigationTest {
         val root = createTempDirectory("indagium-seq3-preview-nav-closed").toFile()
         val state = state(root)
         try {
-            val blockId = confirmedDiagram(state, "a")
+            val blockId = diagramNote(state, "a")
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
             state.closeTab("a")
             state.activateTab("b")
@@ -249,7 +250,7 @@ class Seq3DiagramPreviewNavigationTest {
             )
             state.settings = state.settings.copy(inactiveTabUnloadMinutes = 30)
             state.activateTab("a")
-            val blockId = confirmedDiagram(state, "a")
+            val blockId = diagramNote(state, "a")
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
             state.activateTab("b")
             state.sweepInactiveTabs()
@@ -279,7 +280,7 @@ class Seq3DiagramPreviewNavigationTest {
         val root = createTempDirectory("indagium-seq3-preview-nav-missing-row").toFile()
         val state = state(root)
         try {
-            val blockId = confirmedDiagram(state, "a")
+            val blockId = diagramNote(state, "a")
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
             state.activateTab("b")
 

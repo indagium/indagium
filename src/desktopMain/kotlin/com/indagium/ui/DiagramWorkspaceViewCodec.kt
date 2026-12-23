@@ -81,8 +81,8 @@ internal fun AppState.restoreSeq3ViewToken(token: String) {
         fields.getOrNull(4)?.toBooleanStrictOrNull()?.let { view.lifelinesExpanded = it }
         fields.getOrNull(5)?.toBooleanStrictOrNull()?.let { view.artifactsSectionOpen = it }
         fields.getOrNull(6)?.toBooleanStrictOrNull()?.let { view.artifactsExpanded = it }
-        fields.getOrNull(7)?.toFloatOrNull()?.let { view.lifelinesSectionHeightDp = seq3ClampLifelinesHeight(it, 0f) }
-        fields.getOrNull(8)?.toFloatOrNull()?.let { view.artifactsSectionHeightDp = seq3ClampArtifactsHeight(it, 0f) }
+        fields.getOrNull(7)?.toFloatOrNull()?.let { view.lifelinesSectionHeightDp = seq3ClampLifelinesHeight(it) }
+        fields.getOrNull(8)?.toFloatOrNull()?.let { view.artifactsSectionHeightDp = seq3ClampArtifactsHeight(it) }
         fields.getOrNull(9)?.toFloatOrNull()?.let { view.panelWidthDp = it.coerceIn(PANEL_WIDTH_MIN_DP, PANEL_WIDTH_MAX_DP) }
         restoreDiagramWorkspaceViewState(view, fields)
     }

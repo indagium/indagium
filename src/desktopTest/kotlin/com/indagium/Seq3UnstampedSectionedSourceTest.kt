@@ -63,7 +63,7 @@ class Seq3UnstampedSectionedSourceTest {
         val coordinator = state.seq3Sessions
         val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
         await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-        val blockId = assertNotNull(coordinator.confirm(original))
+        val blockId = state.addPlainDiagramNote(original, "a")
         coordinator.close(original)
         val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
         val block = state.noteTab(hostId)!!.annotations.blocks.single { it.id == blockId } as AnnBlock.Note

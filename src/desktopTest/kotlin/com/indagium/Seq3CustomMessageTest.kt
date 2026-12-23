@@ -22,7 +22,6 @@ import com.indagium.diagram3.moveSeq3OccurrenceOut
 import com.indagium.diagram3.parseSeq3Note
 import com.indagium.diagram3.toMermaid
 import com.indagium.diagram3.undoSeq3Command
-import com.indagium.diagram3.updateSeq3MessageTimestamp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -107,20 +106,16 @@ class Seq3CustomMessageTest {
     }
 
     @Test
-    fun timestampAndQueuePositionCanBeEditedIndependently() {
+    fun movingACustomMessageKeepsItsOwnTimestamp() {
         val added = addSeq3CustomMessage(
             baseDocument(),
             Seq3CustomMessageSpec("A", "B", "x", timestampMillis = 100L, position = Seq3InsertionPosition.End),
         ) as? Seq3CustomMessageResult.Added ?: error("expected custom message to be added")
 
-        val timestampResult = updateSeq3MessageTimestamp(added.document, added.newMessageId, 75L, "10:00:00.075")
-        val timestampDocument = (timestampResult as Seq3MessageEditResult.Updated).document
-        assertEquals(75L, timestampDocument.messages.last().primaryTimestampMillis)
-        assertEquals("10:00:00.075", timestampDocument.messages.last().primaryRawTimestamp)
-
-        val moved = moveSeq3Message(timestampDocument, added.newMessageId, Seq3InsertionPosition.AtIndex(1))
+        val moved = moveSeq3Message(added.document, added.newMessageId, Seq3InsertionPosition.AtIndex(1))
         val movedDocument = (moved as Seq3MessageEditResult.Updated).document
         assertEquals(listOf("m1", added.newMessageId, "m2"), movedDocument.messages.map { it.id })
+        assertEquals(100L, movedDocument.messages.single { it.id == added.newMessageId }.primaryTimestampMillis)
     }
 
     @Test

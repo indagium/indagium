@@ -13,7 +13,6 @@ import com.indagium.diagram3.Seq3LifelineKind
 import com.indagium.diagram3.Seq3Match
 import com.indagium.diagram3.Seq3Message
 import com.indagium.diagram3.Seq3Occurrence
-import com.indagium.diagram3.Seq3OccurrenceRef
 import com.indagium.diagram3.Seq3RegenDecision
 import com.indagium.diagram3.Seq3RowRef
 import com.indagium.diagram3.Seq3Visibility
@@ -126,7 +125,7 @@ class Seq3CommandsTest {
             ),
             messages = listOf(message("m1", "Legacy", "Other", 1)),
         )
-        val result = applySeq3Command(doc, Seq3Command.MergeLifelines(keepLifelineId = "Modern", mergedLifelineId = "Legacy"))
+        val result = applySeq3Command(doc, Seq3Command.MergeLifelineSelection("Modern", setOf("Legacy")))
         assertTrue(result.applied)
         assertTrue(result.document.lifelines.none { it.id == "Legacy" })
         val merged = result.document.lifelines.single { it.id == "Modern" }
@@ -325,23 +324,6 @@ class Seq3CommandsTest {
     }
 
     @Test
-    fun checkedOccurrencesMoveOutAsOneCommandAndKeepOneGroupOccurrence() {
-        val grouped = message("m1", "A", "B", 1).copy(occurrences = listOf(occ(1), occ(2), occ(3)))
-        val doc = baseDocument().copy(messages = listOf(grouped))
-        val moved = applySeq3Command(
-            doc,
-            Seq3Command.MoveOccurrencesOut(
-                listOf(Seq3OccurrenceRef("m1", 2), Seq3OccurrenceRef("m1", 3)),
-            ),
-        )
-
-        assertTrue(moved.applied)
-        assertEquals(3, moved.document.messages.size)
-        assertEquals(listOf(1), moved.document.messages.single { it.id == "m1" }.occurrences.map { it.entryId })
-        assertEquals(2, moved.document.messages.count { it.movedOutFromMessageId == "m1" })
-    }
-
-    @Test
     fun replaceMessageIsUnappliedForAnUnknownId() {
         val doc = baseDocument()
         val result = applySeq3Command(doc, Seq3Command.ReplaceMessage("no-such-id", message("x", "A", "B", 1)))
@@ -402,7 +384,7 @@ class Seq3CommandsTest {
             ),
             messages = listOf(message("m1", "A", "D", 1)),
         )
-        val result = applySeq3Command(doc, Seq3Command.MergeLifelines(keepLifelineId = "D", mergedLifelineId = "B"))
+        val result = applySeq3Command(doc, Seq3Command.MergeLifelineSelection("D", setOf("B")))
         assertTrue(result.applied)
         // B (ordinal 1) is gone; C must slide down to fill the gap rather than keep its old
         // ordinal 2 — matching dispatchReorder/dispatchSplitLifeline's own gap-free contract.
@@ -423,7 +405,7 @@ class Seq3CommandsTest {
         // The whole item-8 fix: an empty tagIds at creation time must NOT survive as empty.
         assertEquals(setOf("Manual"), added.document.lifelines.single { it.id == "manual-1" }.tagIds)
 
-        val merged = applySeq3Command(added.document, Seq3Command.MergeLifelines(keepLifelineId = "A", mergedLifelineId = "manual-1"))
+        val merged = applySeq3Command(added.document, Seq3Command.MergeLifelineSelection("A", setOf("manual-1")))
         assertTrue(merged.applied)
         val keep = merged.document.lifelines.single { it.id == "A" }
         assertTrue(keep.tagIds.size > 1, "expected a folded multi-tag lifeline, got ${keep.tagIds}")

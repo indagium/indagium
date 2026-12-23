@@ -116,7 +116,8 @@ class OrderedIntSetTest {
         assertEquals((1..10).toList(), state.tabs.single().selected.toList())
         assertEquals((1..10).toSet(), state.tabs.single().selected)
 
-        state.selRowRange("t1", 7, 3)
+        state.selRow("t1", 7, multi = false, range = false)
+        state.selRow("t1", 3, multi = false, range = true)
         assertEquals((3..7).toList(), state.tabs.single().selected.toList())
 
         state.selRow("t1", 2, multi = false, range = false)

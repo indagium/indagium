@@ -45,9 +45,8 @@ import kotlin.test.assertTrue
  * see docs/SAAD.md §13.7) — only [DiagramLibrarySnapshot]'s wrapper (now `Seq3Document`/
  * `parseSeq3Note`) changed, so the store's own persistence engine (round-trip, search, corruption
  * tolerance, size caps) is real, unchanged coverage that was otherwise about to be lost outright.
- * The last two tests port the `SeqDiagramCoordinator`-specific cases onto `ui.Seq3Session`, which
- * owns the same "offline open" and "export-mode capture on confirm" behaviour for v3 (see
- * `Seq3Session.openLibraryItem`/`confirm`).
+ * The last two tests cover the `ui.Seq3Session` side: opening a library item with no log, and the export mode a
+ * note takes and keeps (see `Seq3Session.openLibraryItem`/`updateNote`).
  */
 class Seq3LibraryStoreTest {
     private val source = DiagramSourceIdentity("/captures/bugreport.log", "4:deadbeef")
@@ -272,7 +271,7 @@ class Seq3LibraryStoreTest {
     }
 
     @Test
-    fun confirmCapturesTheDefaultExportModeForANewNoteAndPreservesAnExistingOnesChoice() {
+    fun newNotesTakeTheDefaultExportModeAndAnUpdateKeepsTheNotesOwnChoice() {
         val dir = createTempDirectory("seq3-export-default").toFile()
         val state = AppState(
             autosaveFile = File(dir, "autosave.cache"),
@@ -294,7 +293,7 @@ class Seq3LibraryStoreTest {
 
             val id = requireNotNull(state.seq3Sessions.begin("log", setOf(1, 2)))
             waitUntil { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.document?.messages?.isNotEmpty() == true }
-            val blockId = assertNotNull(state.seq3Sessions.confirm(id))
+            val blockId = assertNotNull(state.seq3Sessions.attachSnapshot(id))
             assertEquals(
                 DiagramExportMode.SOURCE,
                 parseSeq3Note((state.tab("log")!!.annotations.blocks.single() as AnnBlock.Note).text)!!.exportMode,
@@ -302,9 +301,10 @@ class Seq3LibraryStoreTest {
 
             // The preference only seeds a NEW note; revisiting this existing SOURCE-mode note
             // while IMAGE is now the default must preserve the note's own already-written choice.
+            state.seq3Sessions.close(id)
             state.updateSettings { it.copy(diagramDefaultExportMode = DiagramExportMode.IMAGE) }
             val editId = requireNotNull(state.seq3Sessions.beginEdit("log", blockId))
-            assertNotNull(state.seq3Sessions.confirm(editId))
+            assertEquals(blockId, state.seq3Sessions.updateNote(editId))
             assertEquals(
                 DiagramExportMode.SOURCE,
                 parseSeq3Note((state.tab("log")!!.annotations.blocks.single() as AnnBlock.Note).text)!!.exportMode,

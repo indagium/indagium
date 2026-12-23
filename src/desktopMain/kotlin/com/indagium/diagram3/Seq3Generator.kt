@@ -20,7 +20,7 @@ import com.indagium.utils.unrollLogTimeline
 // built `SourceIndex` — see [inferTarget]'s own doc), above a confidence bar, else leave it null.
 //
 // What this deliberately does NOT do (see this phase's brief): no `ArrowMode.RULES` path, no
-// `DiagramCallOverride`/`DiagramSourceSiteOverride` machinery, no activation spans. All of that
+// per-call or per-source-site override machinery, no activation spans. All of that
 // belonged to the inference engine `diagram/SeqDiagramBuilder.kt` is being deleted with; v3's
 // answer to "I don't like what the generator inferred" is the queue's own edit affordances
 // (phase 2+), not more inference knobs here. Source-trace enrichment is the one deliberate
@@ -872,32 +872,6 @@ fun addSeq3CustomMessage(document: Seq3Document, spec: Seq3CustomMessageSpec): S
     )
 }
 
-/** Changes only the author-controlled timestamp, retaining all immutable log evidence. Passing a
- *  null millis value and a blank raw value clears the override and restores evidence-based order. */
-fun updateSeq3MessageTimestamp(
-    document: Seq3Document,
-    messageId: String,
-    timestampMillis: Long?,
-    rawTimestamp: String = "",
-): Seq3MessageEditResult {
-    if (document.messages.none { it.id == messageId }) return Seq3MessageEditResult.Rejected("Unknown message")
-    val normalizedRawTimestamp = rawTimestamp.trim()
-    val updated = document.copy(
-        messages = document.messages.map { message ->
-            if (message.id == messageId) {
-                message.copy(
-                    manualTimestampMillis = timestampMillis ?: parseSeq3Timestamp(normalizedRawTimestamp),
-                    manualRawTimestamp = normalizedRawTimestamp,
-                    authoring = Seq3Authoring.EDITED,
-                )
-            } else {
-                message
-            }
-        },
-    )
-    return Seq3MessageEditResult.Updated(updated)
-}
-
 /** Changes visibility for one evidence row only. Parent message visibility remains separate, so
  * hiding a single occurrence never hides its siblings and hiding the parent still hides all of
  * the message's canvas output. */
@@ -1007,30 +981,6 @@ fun moveSeq3OccurrenceOut(document: Seq3Document, messageId: String, entryId: In
             notes = document.notes.map { it.copy(messageIds = repoint(it.messageIds)) },
         ),
     )
-}
-
-/** Moves several checked occurrences out as one undoable command. At least one occurrence must
- * remain in every source group; otherwise the group itself would disappear and the operation
- * would no longer mean "move out". */
-fun moveSeq3OccurrencesOut(document: Seq3Document, references: List<Seq3OccurrenceRef>): Seq3MessageEditResult {
-    val distinctReferences = references.distinct()
-    if (distinctReferences.isEmpty()) return Seq3MessageEditResult.Rejected("Select at least one occurrence")
-    val selectedByMessage = distinctReferences.groupBy { it.messageId }
-    selectedByMessage.forEach { (messageId, refs) ->
-        val message = document.messages.firstOrNull { it.id == messageId }
-            ?: return Seq3MessageEditResult.Rejected("Unknown message")
-        if (refs.size >= message.occurrences.size) {
-            return Seq3MessageEditResult.Rejected("Keep at least one occurrence in each message group")
-        }
-    }
-    var current = document
-    distinctReferences.forEach { reference ->
-        current = when (val result = moveSeq3OccurrenceOut(current, reference.messageId, reference.entryId)) {
-            is Seq3MessageEditResult.Updated -> result.document
-            is Seq3MessageEditResult.Rejected -> return result
-        }
-    }
-    return Seq3MessageEditResult.Updated(current)
 }
 
 /** Parses the same clock format used by log rows. Unknown/free-form text remains displayable as
@@ -1303,17 +1253,6 @@ private fun resolveSeq3CanonicalBoundaryToVisible(
         rows.indexOfLast { it.messageId == message.id }.takeIf { it >= 0 }
     }
     return nextVisibleRow ?: previousVisibleRow?.plus(1) ?: 0
-}
-
-/** Exact membership check for an occurrence row. Drawn summary rows must use
- *  [fragmentContainsDrawnRow], which resolves the evidence represented by that row. */
-internal fun fragmentContainsRow(fragment: Seq3Fragment, row: Seq3RowRef): Boolean {
-    val hasSpecificRowsForMessage = fragment.occurrenceRefs.any { it.messageId == row.messageId }
-    return if (hasSpecificRowsForMessage) {
-        row.occurrenceEntryId != null && fragment.occurrenceRefs.any { it.messageId == row.messageId && it.entryId == row.occurrenceEntryId }
-    } else {
-        row.messageId in fragment.messageIds
-    }
 }
 
 /** Whether [fragment] contains a row that is actually drawn for [message]. A null occurrence ID

@@ -125,14 +125,15 @@ class Seq3NoteSurroundingsTest {
     private fun noteText(state: AppState, tabId: String, blockId: String): String =
         (state.noteTab(tabId)!!.annotations.blocks.single { it.id == blockId } as AnnBlock.Note).text
 
-    /** A diagram of a confirmed into a's note, with prose typed after it. Returns the session id and the block id. */
+    /** A diagram of a in a's note, with prose typed after it, opened from that note. Returns the session id and the block id. */
     private fun diagramWithProse(state: AppState): Pair<String, String> {
         val coordinator = state.seq3Sessions
         val session = assertNotNull(coordinator.begin("a", setOf(1, 2)))
         await { coordinator.sessions.firstOrNull { it.id == session }?.generating == false }
-        val blockId = assertNotNull(coordinator.confirm(session))
+        val blockId = state.addPlainDiagramNote(session, "a")
         state.updateBlock("a", blockId, noteText(state, "a", blockId) + PROSE)
-        return session to blockId
+        coordinator.close(session)
+        return assertNotNull(coordinator.beginEdit("a", blockId)) to blockId
     }
 
     @Test
@@ -159,18 +160,44 @@ class Seq3NoteSurroundingsTest {
     }
 
     @Test
-    fun confirmKeepsTheProseAfterTheFence() {
-        val root = createTempDirectory("indagium-seq3-surroundings-confirm").toFile()
+    fun updateNoteKeepsTheProseAfterTheFence() {
+        val root = createTempDirectory("indagium-seq3-surroundings-update").toFile()
         val state = twoLogsState(root)
         try {
             val coordinator = state.seq3Sessions
             val (session, blockId) = diagramWithProse(state)
             coordinator.updateTitle(session, "Renamed")
-            assertEquals(blockId, coordinator.confirm(session))
+            assertEquals(blockId, coordinator.updateNote(session))
 
             val text = noteText(state, "a", blockId)
-            assertEquals("Renamed", assertNotNull(parseSeq3Note(text)).document.title, "fixture: the confirm rewrote the note")
-            assertTrue(text.endsWith(PROSE), "Confirm keeps the prose: <$text>")
+            assertEquals("Renamed", assertNotNull(parseSeq3Note(text)).document.title, "fixture: the update rewrote the note")
+            assertTrue(text.endsWith(PROSE), "Update note keeps the prose: <$text>")
+        } finally {
+            state.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun updateNoteKeepsTheNotesOwnCaptionAndExportMode() {
+        val root = createTempDirectory("indagium-seq3-surroundings-caption").toFile()
+        val state = twoLogsState(root)
+        try {
+            val coordinator = state.seq3Sessions
+            val (session, blockId) = diagramWithProse(state)
+            // Both chosen in the Notes panel while the diagram is open.
+            val written = assertNotNull(parseSeq3Note(noteText(state, "a", blockId))).exportMode
+            val chosen = DiagramExportMode.entries.first { it != written }
+            val captioned = assertNotNull(updateSeq3NoteCaption(noteText(state, "a", blockId), "a caption"))
+            state.updateBlock("a", blockId, assertNotNull(updateSeq3NoteExportMode(captioned, chosen)))
+
+            coordinator.updateTitle(session, "Renamed")
+            assertEquals(blockId, coordinator.updateNote(session))
+
+            val updated = assertNotNull(parseSeq3Note(noteText(state, "a", blockId)))
+            assertEquals("Renamed", updated.document.title)
+            assertEquals("a caption", updated.caption)
+            assertEquals(chosen, updated.exportMode)
         } finally {
             state.close()
             root.deleteRecursively()
@@ -189,7 +216,8 @@ class Seq3NoteSurroundingsTest {
             state.updateBlock("a", blockId, noteText(state, "a", blockId) + PROSE)
 
             coordinator.updateTitle(session, "Renamed live")
-            assertEquals(blockId, coordinator.confirm(session))
+            assertFalse(coordinator.canUpdateNote(session), "a live link follows edits by itself")
+            coordinator.flush(session)
 
             val text = noteText(state, "a", blockId)
             assertEquals("Renamed live", assertNotNull(parseSeq3Note(text)).document.title, "fixture: the link followed the session")

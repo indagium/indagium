@@ -1,7 +1,5 @@
 package com.indagium.source
 
-import com.indagium.model.LogEntry
-import com.indagium.model.LogLevel
 import com.indagium.model.SourceLogConfiguration
 import com.indagium.model.SourceWrapperRule
 import org.junit.Assume.assumeNoException
@@ -81,15 +79,14 @@ class SourceIndexerTest {
         assertEquals("demo.NetworkService", screen.directCalls.single().targetOwnerType)
         assertEquals("fetch", screen.directCalls.single().targetMethodName)
         assertEquals("ApiResult", screen.directCalls.single().targetDeclaredReturnType)
-        assertEquals(network, SourceEnrichmentResolver(index).inferOneHop(screen, network)?.to)
-        val oneHop = SourceEnrichmentResolver(index).resolveOneHop("Screen", "refresh 42").single()
-        assertEquals("demo.Screen", oneHop.sourceOwnerType)
-        assertEquals("demo.NetworkService", oneHop.targetOwnerType)
-        assertEquals("ApiResult", oneHop.declaredReturnType)
+        // The call names exactly the method that holds the other log site.
+        assertEquals(network.filePath, screen.directCalls.single().targetFilePath)
+        assertEquals(network.methodSignature, screen.directCalls.single().targetMethodSignature)
+        assertEquals("demo.Screen", screen.directCalls.single().sourceOwnerType)
     }
 
     @Test
-    fun ambiguousSimpleOwnerDoesNotProduceASourceInferredCall() {
+    fun ambiguousSimpleOwnerDoesNotProduceADirectCall() {
         val dir = createTempDirectory("openlog-src-enrichment-ambiguous")
         dir.write(
             "One.kt",
@@ -153,39 +150,7 @@ class SourceIndexerTest {
     }
 
     @Test
-    fun sourceCallResolutionDoesNotReuseADifferentBranchCallForTheLogSite() {
-        val dir = createTempDirectory("openlog-src-log-branch")
-        dir.write(
-            "Monitor.kt",
-            """
-            package demo
-            import android.util.Log
-            class DeviceManager {
-                fun bind() { Log.d("DeviceManager", "bound") }
-            }
-            class Monitor(private val manager: DeviceManager) {
-                fun poll(attached: Boolean) {
-                    if (attached) {
-                        manager.bind()
-                        Log.d("Monitor", "attached")
-                    } else {
-                        Log.d("Monitor", "detached")
-                    }
-                }
-            }
-            """.trimIndent(),
-        )
-
-        val index = SourceIndexer.build(listOf(dir.toFile()))
-        val resolver = SourceEnrichmentResolver(index)
-        val attached = LogEntry(1, "10:00:00.000", LogLevel.I, "Monitor", "attached")
-        val detached = LogEntry(2, "10:00:00.010", LogLevel.I, "Monitor", "detached")
-        assertEquals("demo.DeviceManager", resolver.resolveOneHop(attached).single().targetOwnerType)
-        assertTrue(resolver.resolveOneHop(detached).isEmpty())
-    }
-
-    @Test
-    fun sourceCallBeforeLogResolvesThroughConstructorMemberAndLoggedReturnValue() {
+    fun aCallThroughAConstructorMemberRecordsTheAssignedValueTheLaterLogPrints() {
         val dir = createTempDirectory("openlog-src-call-before-log")
         dir.write(
             "Flow.kt",
@@ -208,20 +173,16 @@ class SourceIndexerTest {
 
         val index = SourceIndexer.build(listOf(dir.toFile()))
         val controllerSites = index.sites.filter { it.tag == "Controller" }
-        val resolver = SourceEnrichmentResolver(index)
-
-        val starting = resolver.resolveOneHop(LogEntry(1, "10:00:00.000", LogLevel.I, "Controller", "starting fetch"))
-        assertEquals("demo.Service", starting.single().targetOwnerType)
-        assertEquals("fetch", starting.single().targetMethodName)
-
-        val result = resolver.resolveOneHop(LogEntry(2, "10:00:00.010", LogLevel.I, "Controller", "fetch result=ok"))
-        assertEquals("fetch result=ok", result.single().observedReturnLabel)
-        assertNull(result.single().declaredReturnType)
+        val call = controllerSites.first().directCalls.single()
+        assertEquals("demo.Service", call.targetOwnerType)
+        assertEquals("fetch", call.targetMethodName)
+        assertEquals("result", call.resultVariable)
+        assertNull(call.targetDeclaredReturnType)
         assertEquals("result", controllerSites.last().loggedValueNames.single())
     }
 
     @Test
-    fun sourceCallWithoutAssignmentStillUsesNearestFollowingLogBoundary() {
+    fun aCallWithoutAssignmentAfterTheLogIsStillRecordedOnItsSite() {
         val dir = createTempDirectory("openlog-src-call-after-log")
         dir.write(
             "Flow.kt",
@@ -238,10 +199,9 @@ class SourceIndexerTest {
             """.trimIndent(),
         )
 
-        val resolver = SourceEnrichmentResolver(SourceIndexer.build(listOf(dir.toFile())))
-        val calls = resolver.resolveOneHop(LogEntry(1, "10:00:00.000", LogLevel.I, "Controller", "refresh requested"))
-        assertEquals("demo.Service", calls.single().targetOwnerType)
-        assertEquals("refresh", calls.single().targetMethodName)
+        val call = SourceIndexer.build(listOf(dir.toFile())).sites.single { it.tag == "Controller" }.directCalls.single()
+        assertEquals("demo.Service", call.targetOwnerType)
+        assertEquals("refresh", call.targetMethodName)
     }
 
     @Test
@@ -266,14 +226,12 @@ class SourceIndexerTest {
         )
 
         val index = SourceIndexer.build(listOf(dir.toFile()))
-        val calls = SourceEnrichmentResolver(index).resolveOneHop(
-            LogEntry(1, "10:00:00.000", LogLevel.I, "Service", "service run started"),
-        )
+        val call = index.sites.single { it.tag == "Service" }.directCalls.single()
 
-        assertEquals(1, calls.size)
-        assertEquals("demo.Controller", calls.single().sourceOwnerType)
-        assertEquals("demo.Service", calls.single().targetOwnerType)
-        assertEquals("run", calls.single().targetMethodName)
+        assertTrue(call.isCallback, "an incoming caller is marked as such")
+        assertEquals("demo.Controller", call.sourceOwnerType)
+        assertEquals("demo.Service", call.targetOwnerType)
+        assertEquals("run", call.targetMethodName)
     }
 
     @Test
@@ -309,14 +267,10 @@ class SourceIndexerTest {
         assertEquals("demo.Screen", screen.owningType)
         assertEquals("demo.NetworkService", call.targetOwnerType)
         assertEquals("fetch", call.targetMethodName)
-        assertEquals(
-            "demo.NetworkService", SourceEnrichmentResolver(index)
-                .resolveOneHop("Screen", "refresh complete").single().targetOwnerType
-        )
     }
 
     @Test
-    fun inferredReceiverChainProducesAnOwnerToOwnerOneHop() {
+    fun inferredReceiverChainResolvesToTheOwningType() {
         val dir = createTempDirectory("openlog-src-enrichment-inferred-chain")
         dir.write(
             "Flow.kt",
@@ -349,61 +303,10 @@ class SourceIndexerTest {
 
         assertEquals("demo.Screen", screen.owningType)
         assertEquals("demo.NetworkService", call.targetOwnerType)
-        assertEquals(
-            "demo.NetworkService", SourceEnrichmentResolver(index)
-                .resolveOneHop("Screen", "refresh complete").single().targetOwnerType
-        )
     }
 
     @Test
-    fun tiedSourceSitesDoNotProduceAnInferredCall() {
-        val dir = createTempDirectory("openlog-src-enrichment-tied-sites")
-        dir.write(
-            "One.kt",
-            """
-            package demo
-
-            class One {
-                fun refresh(service: Service) {
-                    service.fetch()
-                    Log.d("Shared", "refresh completed")
-                }
-            }
-            """.trimIndent(),
-        )
-        dir.write(
-            "Two.kt",
-            """
-            package demo
-
-            class Two {
-                fun refresh(service: Service) {
-                    service.fetch()
-                    Log.d("Shared", "refresh completed")
-                }
-            }
-            """.trimIndent(),
-        )
-        dir.write(
-            "Service.kt",
-            """
-            package demo
-
-            class Service {
-                fun fetch(): String = "ok"
-            }
-            """.trimIndent(),
-        )
-
-        val index = SourceIndexer.build(listOf(dir.toFile()))
-
-        val resolver = SourceEnrichmentResolver(index)
-        assertTrue(resolver.resolveOneHop("Shared", "refresh completed").isEmpty())
-        assertTrue(resolver.resolveOneHop("Shared", "refresh completed", limit = 1).isEmpty())
-    }
-
-    @Test
-    fun javaMethodsExposeDeclaredReturnTypeAndOneHopCalls() {
+    fun javaMethodsExposeDeclaredReturnTypeAndDirectCalls() {
         val dir = createTempDirectory("openlog-src-java-enrichment")
         dir.write(
             "Flow.java",

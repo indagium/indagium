@@ -27,7 +27,7 @@ import com.indagium.diagram3.Seq3Visibility
 import com.indagium.diagram3.addSeq3CustomMessage
 import com.indagium.diagram3.addSeq3MessageFromSelection
 import com.indagium.diagram3.applySeq3Command
-import com.indagium.diagram3.fragmentContainsRow
+import com.indagium.diagram3.fragmentContainsDrawnRow
 import com.indagium.diagram3.layoutSeq3
 import com.indagium.diagram3.moveSeq3Message
 import com.indagium.diagram3.normalizeSeq3FragmentSpans
@@ -381,6 +381,10 @@ class Seq3RowOrderTest {
         return result.document
     }
 
+    /** Whether the document's one fragment holds the drawn [row], as the canvas and the exports decide it. */
+    private fun holds(document: Seq3Document, row: Seq3RowRef): Boolean =
+        fragmentContainsDrawnRow(document.fragments.single(), row, document.messages.associateBy { it.id })
+
     private fun fragment(id: String, messageIds: List<String>, refs: List<Seq3OccurrenceRef> = emptyList()) =
         Seq3Fragment(id, Seq3FragmentKind.LOOP, id, messageIds, occurrenceRefs = refs)
 
@@ -411,7 +415,7 @@ class Seq3RowOrderTest {
         // d is a whole message, so joining by template id is enough.
         val template = move(original, Seq3Command.MoveRow(Seq3RowRef("d", 7), Seq3InsertionPosition.BeforeRow(Seq3RowRef("x", 4))))
         assertEquals(listOf("a", "b", "c", "d", "x"), template.fragments.single().messageIds.sortedBy { it })
-        assertTrue(fragmentContainsRow(template.fragments.single(), Seq3RowRef("d", 7)))
+        assertTrue(holds(template, Seq3RowRef("d", 7)))
         assertEquals(Seq3RowRef("c", 5), boxRows(template, "f").last())
         assertTrue(Seq3RowRef("d", 7) in boxRows(template, "f"))
 
@@ -422,8 +426,8 @@ class Seq3RowOrderTest {
         assertTrue(exact.fragments.single().occurrenceRefs.isEmpty())
         assertTrue("x" in exact.fragments.single().messageIds)
         assertTrue(Seq3RowRef("x", 6) in boxRows(exact, "f"))
-        assertTrue(fragmentContainsRow(exact.fragments.single(), Seq3RowRef("x", 2)))
-        assertEquals(boxRows(exact, "f").toSet(), seq3DrawnRowRefs(exact).filter { fragmentContainsRow(exact.fragments.single(), it) }.toSet())
+        assertTrue(holds(exact, Seq3RowRef("x", 2)))
+        assertEquals(boxRows(exact, "f").toSet(), seq3DrawnRowRefs(exact).filter { holds(exact, it) }.toSet())
     }
 
     @Test
@@ -434,9 +438,9 @@ class Seq3RowOrderTest {
         val result = moved.fragments.single()
         assertEquals(listOf(Seq3OccurrenceRef("x", 2), Seq3OccurrenceRef("x", 4)), result.occurrenceRefs)
         assertTrue("x" in result.messageIds)
-        assertTrue(fragmentContainsRow(result, Seq3RowRef("x", 2)))
-        assertTrue(fragmentContainsRow(result, Seq3RowRef("x", 4)))
-        assertFalse(fragmentContainsRow(result, Seq3RowRef("x", 6)))
+        assertTrue(holds(moved, Seq3RowRef("x", 2)))
+        assertTrue(holds(moved, Seq3RowRef("x", 4)))
+        assertFalse(holds(moved, Seq3RowRef("x", 6)))
         assertEquals(
             listOf(Seq3RowRef("a", 1), Seq3RowRef("x", 2), Seq3RowRef("b", 3), Seq3RowRef("x", 4)),
             boxRows(moved, "f"),
@@ -454,14 +458,14 @@ class Seq3RowOrderTest {
     @Test
     fun aWholeTemplateMoveAcrossAFragmentBoundaryDoesNotStretchTheBox() {
         val original = interleaved(fragment("f", listOf("a", "x", "b")))
-        val moved = move(original, Seq3Command.MoveMessage("x", Seq3InsertionPosition.End))
+        val moved = move(original, Seq3Command.MoveRow(Seq3RowRef("x"), Seq3InsertionPosition.End))
         assertEquals(listOf("a", "b"), moved.fragments.single().messageIds)
         assertTrue(moved.fragments.single().occurrenceRefs.isEmpty())
         assertEquals(listOf(Seq3RowRef("a", 1), Seq3RowRef("b", 3)), boxRows(moved, "f"))
 
         // Dropping the whole template between two members pulls all its rows in at once.
         val joining = interleaved(fragment("f", listOf("a", "b", "c")))
-        val inside = move(joining, Seq3Command.MoveMessage("x", Seq3InsertionPosition.BeforeMessage("b")))
+        val inside = move(joining, Seq3Command.MoveRow(Seq3RowRef("x"), Seq3InsertionPosition.BeforeMessage("b")))
         assertTrue("x" in inside.fragments.single().messageIds)
         assertTrue(inside.fragments.single().occurrenceRefs.isEmpty())
         assertEquals(

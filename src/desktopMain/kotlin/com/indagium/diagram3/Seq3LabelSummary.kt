@@ -340,7 +340,7 @@ internal fun seq3PrefixedLabel(
 //
 // [Seq3Layout] draws every row at its TRUE chronological position (item 5 of the phase-5 post-ship
 // plan) rather than in `Seq3Document.messages`' own list order — a repeated queue reorder
-// (`Seq3Command.MoveMessage`) or an authored message inserted with a `manualTimestampMillis` that
+// (`Seq3Command.MoveRow`) or an authored message inserted with a `manualTimestampMillis` that
 // disagrees with its list position both leave the list order stale. `Seq3Emitters.planEmissions`
 // used to never re-sort at all: it walked `document.messages` in plain list order, so the exported
 // Mermaid/PlantUML text could draw a DIFFERENT row order — and therefore a different `[#n]` call

@@ -24,7 +24,6 @@ import com.indagium.ui.Seq3ViewState
 import com.indagium.ui.applySeq3Escape
 import com.indagium.ui.mkTab
 import com.indagium.ui.seq3AddNote
-import com.indagium.ui.seq3ArtifactsSectionVisible
 import com.indagium.ui.seq3AutoExpandOccurrences
 import com.indagium.ui.seq3BuildManualActivation
 import com.indagium.ui.seq3ClearSelection
@@ -36,14 +35,11 @@ import com.indagium.ui.seq3InsertDelayAfter
 import com.indagium.ui.seq3ManualActivationReceiverLifelineId
 import com.indagium.ui.seq3ManualActivationSenderLifelineId
 import com.indagium.ui.seq3OperandFragmentIdAt
-import com.indagium.ui.seq3PaneSegments
-import com.indagium.ui.seq3PanelVisible
 import com.indagium.ui.seq3PngFileName
 import com.indagium.ui.seq3PrefixToggleSegments
 import com.indagium.ui.seq3ToggleFragmentSelection
 import com.indagium.ui.seq3ToggleLifelineSelection
 import com.indagium.ui.seq3ToggleNoteSelection
-import com.indagium.ui.seq3TogglePaneSegment
 import com.indagium.ui.seq3TogglePrefixSegment
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -254,18 +250,6 @@ class Seq3WorkspaceTest {
         assertEquals("l1", view.selectedLifelineId)
     }
 
-    // ── seq3ArtifactsSectionVisible: purely the toggle, never document content ──────────────
-
-    @Test
-    fun artifactsSectionVisibleIgnoresWhetherTheDocumentHasAnyFragmentsOrNotes() {
-        val view = Seq3ViewState()
-        view.artifactsSectionOpen = true
-        assertTrue(seq3ArtifactsSectionVisible(view), "an empty document must not hide the section when the toggle is on")
-
-        view.artifactsSectionOpen = false
-        assertFalse(seq3ArtifactsSectionVisible(view))
-    }
-
     // ── seq3DefaultNotePlacement: the header "+ note" button's fallback with nothing selected ─
 
     @Test
@@ -350,103 +334,6 @@ class Seq3WorkspaceTest {
         assertNotNull(delay, "a delay marker should have been added")
         assertEquals("50ms", delay.label, "the accept path's measured-gap label must reach the created Seq3Delay, not the literal \"delay\" default")
         assertEquals(afterMessageId, delay.afterMessageId)
-    }
-
-    // ── seq3PaneSegments / seq3TogglePaneSegment: header 1a's Panes multi-select ─────────────
-
-    @Test
-    fun paneSegmentsReflectsAllThreeViewFlagsIndependently() {
-        val view = Seq3ViewState()
-        view.messagesSectionOpen = true
-        view.lifelinesSectionOpen = false
-        view.artifactsSectionOpen = true
-
-        assertEquals(setOf(0, 2), seq3PaneSegments(view))
-    }
-
-    @Test
-    fun paneSegmentsIsEmptyWhenAllThreePanesAreClosed() {
-        val view = Seq3ViewState()
-        view.messagesSectionOpen = false
-        view.lifelinesSectionOpen = false
-        view.artifactsSectionOpen = false
-
-        assertEquals(emptySet(), seq3PaneSegments(view))
-    }
-
-    @Test
-    fun paneSegmentsIsAllThreeWhenEveryPaneIsOpen() {
-        val view = Seq3ViewState()
-        view.messagesSectionOpen = true
-        view.lifelinesSectionOpen = true
-        view.artifactsSectionOpen = true
-
-        assertEquals(setOf(0, 1, 2), seq3PaneSegments(view))
-    }
-
-    @Test
-    fun togglePaneSegmentFlipsOnlyTheMatchingFlag() {
-        val view = Seq3ViewState()
-        view.messagesSectionOpen = true
-        view.lifelinesSectionOpen = true
-        view.artifactsSectionOpen = true
-
-        seq3TogglePaneSegment(view, 1)
-
-        assertTrue(view.messagesSectionOpen, "toggling index 1 must not touch messagesSectionOpen")
-        assertFalse(view.lifelinesSectionOpen, "toggling index 1 must flip lifelinesSectionOpen")
-        assertTrue(view.artifactsSectionOpen, "toggling index 1 must not touch artifactsSectionOpen")
-    }
-
-    @Test
-    fun panelStaysVisibleWhenMessagesIsClosedButAnotherSectionIsStillOpen() {
-        val view = Seq3ViewState()
-        view.messagesSectionOpen = true
-        view.lifelinesSectionOpen = true
-        view.artifactsSectionOpen = false
-
-        seq3TogglePaneSegment(view, 0)
-
-        assertFalse(view.messagesSectionOpen, "index 0 closes only the Messages section")
-        assertTrue(view.lifelinesSectionOpen, "closing Messages must not close Lifelines")
-        assertTrue(seq3PanelVisible(view), "the panel stays up while any section is open")
-    }
-
-    @Test
-    fun panelHidesOnlyOnceEverySectionIsClosed() {
-        val view = Seq3ViewState()
-        view.messagesSectionOpen = false
-        view.lifelinesSectionOpen = false
-        view.artifactsSectionOpen = true
-        assertTrue(seq3PanelVisible(view))
-
-        seq3TogglePaneSegment(view, 2)
-
-        assertFalse(seq3PanelVisible(view), "the last section closing gives the canvas full width")
-    }
-
-    @Test
-    fun panelComesBackWhenAnySectionIsReopened() {
-        val view = Seq3ViewState()
-        view.messagesSectionOpen = false
-        view.lifelinesSectionOpen = false
-        view.artifactsSectionOpen = false
-
-        seq3TogglePaneSegment(view, 1)
-
-        assertTrue(seq3PanelVisible(view))
-        assertEquals(setOf(1), seq3PaneSegments(view))
-    }
-
-    @Test
-    fun togglePaneSegmentIsItsOwnInverse() {
-        val view = Seq3ViewState()
-        val before = seq3PaneSegments(view)
-
-        seq3TogglePaneSegment(view, 0)
-        seq3TogglePaneSegment(view, 0)
-
-        assertEquals(before, seq3PaneSegments(view))
     }
 
     // ── seq3PrefixToggleSegments / seq3TogglePrefixSegment: `#n` / `⏱ Time` multi-select ─────

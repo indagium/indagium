@@ -1249,7 +1249,7 @@ class Seq3EmitterTest {
     // ── Task 0 (round-2 corrections plan, WP11 prerequisite): canvas and exported text must
     //    agree on ROW ORDER, not just on the prefix string, for a document whose `messages` list
     //    is deliberately NOT already in timestamp order — e.g. reachable via
-    //    `Seq3Command.MoveMessage`, or an authored message inserted with a `manualTimestampMillis`
+    //    `Seq3Command.MoveRow`, or an authored message inserted with a `manualTimestampMillis`
     //    that disagrees with its list position. Before the shared `seq3ChronologicalOrder` fix,
     //    Seq3Emitters never re-sorted its own emissions at all, so this fixture would have drawn
     //    "earlier" before "later" on the canvas while emitting "later" (declaration order) first

@@ -67,11 +67,12 @@ class Seq3MergedLogDiagramSourceTest {
         it.activateTab("m")
     }
 
-    private fun confirmed(state: AppState, tabId: String): String {
+    /** A diagram of [tabId] written into its note, with no session left open. Returns the block id. */
+    private fun diagramNote(state: AppState, tabId: String): String {
         val coordinator = state.seq3Sessions
         val id = assertNotNull(coordinator.begin(tabId, setOf(1, 2)))
         await { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
-        val blockId = assertNotNull(coordinator.confirm(id))
+        val blockId = state.addPlainDiagramNote(id, tabId)
         coordinator.close(id)
         return blockId
     }
@@ -89,7 +90,7 @@ class Seq3MergedLogDiagramSourceTest {
         val root = createTempDirectory("indagium-seq3-merged-share").toFile()
         val state = state(root)
         try {
-            val blockId = confirmed(state, "m")
+            val blockId = diagramNote(state, "m")
             val hostId = assertNotNull(state.shareTabNote("m", "Investigation", listOf("m", "b")))
             assertEquals(state.tab("m")!!.diagramSourceKey, stampOf(state, hostId, blockId))
 
@@ -107,11 +108,11 @@ class Seq3MergedLogDiagramSourceTest {
     }
 
     @Test
-    fun confirmingAMergedLogsDiagramInASharedNoteStampsItAndItResolvesAfterTheLogLeavesTheMembers() {
-        val root = createTempDirectory("indagium-seq3-merged-confirm").toFile()
+    fun updatingAMergedLogsDiagramInASharedNoteStampsItAndItResolvesAfterTheLogLeavesTheMembers() {
+        val root = createTempDirectory("indagium-seq3-merged-update").toFile()
         val state = state(root)
         try {
-            val firstBlock = confirmed(state, "m")
+            val firstBlock = diagramNote(state, "m")
             val hostId = assertNotNull(state.shareTabNote("m", "Investigation", listOf("m", "b")))
             // The shared block is made to carry no stamp, as a diagram written by an older build does.
             val shared = state.sharedNoteHost(hostId)!!.annotations.blocks.single { it.id == firstBlock } as AnnBlock.Note
@@ -121,7 +122,7 @@ class Seq3MergedLogDiagramSourceTest {
             val editing = assertNotNull(state.seq3Sessions.beginEdit(hostId, firstBlock))
             assertEquals("m", state.seq3Sessions.sessions.single { it.id == editing }.sourceTabId)
             state.seq3Sessions.updateTitle(editing, "Edited in the shared note")
-            assertEquals(firstBlock, state.seq3Sessions.confirm(editing))
+            assertEquals(firstBlock, state.seq3Sessions.updateNote(editing))
             assertEquals(state.tab("m")!!.diagramSourceKey, stampOf(state, hostId, firstBlock))
             state.seq3Sessions.close(editing)
 
@@ -142,7 +143,7 @@ class Seq3MergedLogDiagramSourceTest {
         val root = createTempDirectory("indagium-seq3-merged-stop").toFile()
         val state = state(root)
         try {
-            val blockId = confirmed(state, "m")
+            val blockId = diagramNote(state, "m")
             val hostId = assertNotNull(state.shareTabNote("m", "Investigation", listOf("m", "b")))
             assertTrue(state.stopSharing(hostId, "b", replaceExisting = true))
 
@@ -163,7 +164,7 @@ class Seq3MergedLogDiagramSourceTest {
         try {
             val sharedRows = state.tab("m")!!.logData.toList()
             state.tabs = state.tabs + mkTab("other-merge", MERGED, sharedRows + LogEntry(3, "11:00:00.000", LogLevel.I, "Other", "different"))
-            val blockId = confirmed(state, "m")
+            val blockId = diagramNote(state, "m")
             val hostId = assertNotNull(state.shareTabNote("m", "Investigation", listOf("m", "b")))
 
             state.upTab("m") { it.copy(filename = "Renamed merge") }
@@ -186,9 +187,9 @@ class Seq3MergedLogDiagramSourceTest {
         val state = state(root)
         try {
             val coordinator = state.seq3Sessions
-            val editor = assertNotNull(coordinator.beginEmpty("m"))
-            assertTrue(coordinator.applyCommand(editor, Seq3Command.AddLifeline(Seq3Lifeline("manual", "Manual", emptySet(), 0))))
-            val blockId = assertNotNull(coordinator.confirm(editor))
+            val blank = assertNotNull(coordinator.beginEmpty("m"))
+            assertTrue(coordinator.applyCommand(blank, Seq3Command.AddLifeline(Seq3Lifeline("manual", "Manual", emptySet(), 0))))
+            val (editor, blockId) = state.openAsPlainDiagramNote(blank, "m")
             val hostId = assertNotNull(state.shareTabNote("m", "Review", listOf("b")))
             val block = state.noteTab(hostId)!!.annotations.blocks.single() as AnnBlock.Note
             val saved = assertNotNull(parseSeq3Note(block.text)).document
@@ -203,7 +204,7 @@ class Seq3MergedLogDiagramSourceTest {
             assertTrue(session.hasTicket)
             assertEquals("The source log is not open", session.logUnavailableReason())
             coordinator.updateTitle(reopened, "Edited without the log")
-            assertEquals(blockId, coordinator.confirm(reopened))
+            assertEquals(blockId, coordinator.updateNote(reopened))
             assertTrue(coordinator.listLibrary(DiagramTicketFilter.NO_TICKET).isEmpty())
         } finally {
             state.close()
@@ -270,9 +271,9 @@ class Seq3MergedLogDiagramSourceTest {
                 val recipient = original.tab(sourceTabs[1])!!
 
                 val coordinator = original.seq3Sessions
-                val editor = assertNotNull(coordinator.beginEmpty(merged.id))
-                assertTrue(coordinator.applyCommand(editor, Seq3Command.AddLifeline(Seq3Lifeline("manual", "Manual", emptySet(), 0))))
-                val block = assertNotNull(coordinator.confirm(editor))
+                val blank = assertNotNull(coordinator.beginEmpty(merged.id))
+                assertTrue(coordinator.applyCommand(blank, Seq3Command.AddLifeline(Seq3Lifeline("manual", "Manual", emptySet(), 0))))
+                val (editor, block) = original.openAsPlainDiagramNote(blank, merged.id)
                 val host = assertNotNull(original.shareTabNote(merged.id, "Review", listOf(recipient.id)))
                 assertTrue(original.stopSharing(host, recipient.id))
                 assertEquals(merged.diagramSourceKey, stampOf(original, recipient.id, block))

@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /**
  * The note is the truth about which log a diagram is about. A session that wrote a stamped source into a shared note, or whose
- * block moved to another note, keeps that source, so its next Confirm never writes the diagram without it.
+ * block moved to another note, keeps that source, so its next "Update note" never writes the diagram without it.
  */
 class Seq3ConfirmAfterMoveTest {
     private companion object {
@@ -65,7 +65,7 @@ class Seq3ConfirmAfterMoveTest {
         val coordinator = state.seq3Sessions
         val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
         await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-        val blockId = assertNotNull(coordinator.confirm(original))
+        val blockId = state.addPlainDiagramNote(original, "a")
         coordinator.close(original)
         val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
         val block = state.noteTab(hostId)!!.annotations.blocks.single { it.id == blockId } as AnnBlock.Note
@@ -75,7 +75,7 @@ class Seq3ConfirmAfterMoveTest {
     }
 
     @Test
-    fun aStaleEditorKeepsTheSourceItWroteIntoASharedNoteThroughStopSharingAndTheNextConfirm() {
+    fun aStaleEditorKeepsTheSourceItWroteIntoASharedNoteThroughStopSharingAndTheNextUpdate() {
         val root = createTempDirectory("indagium-seq3-confirm-after-move").toFile()
         val state = twoLogsState(root)
         try {
@@ -87,14 +87,14 @@ class Seq3ConfirmAfterMoveTest {
             assertEquals("a", coordinator.sessions.single { it.id == editing }.sourceTabId)
             assertNull(coordinator.sessions.single { it.id == editing }.document.sourcePath, "fixture: the editor opened without a stamp")
             coordinator.updateTitle(editing, "Edited while shared")
-            assertEquals(blockId, coordinator.confirm(editing))
-            assertEquals(aPath, noteDocument(state, hostId, blockId).sourcePath, "the shared note's Confirm stamps the source tab")
+            assertEquals(blockId, coordinator.updateNote(editing))
+            assertEquals(aPath, noteDocument(state, hostId, blockId).sourcePath, "updating a shared note stamps the source tab")
 
             assertTrue(state.stopSharing(hostId, "b"))
             coordinator.updateTitle(editing, "Edited again in b")
-            assertEquals(blockId, coordinator.confirm(editing))
+            assertEquals(blockId, coordinator.updateNote(editing))
 
-            assertEquals(aPath, noteDocument(state, "b", blockId).sourcePath, "the stamp the shared note held survives the next Confirm")
+            assertEquals(aPath, noteDocument(state, "b", blockId).sourcePath, "the stamp the shared note held survives the next update")
             assertEquals("a", coordinator.sourceTabIdForNote("b", blockId))
             state.closeTab("a")
             assertNull(coordinator.sourceTabIdForNote("b", blockId), "a's log is closed: b's rows are not the diagram's")
@@ -112,7 +112,7 @@ class Seq3ConfirmAfterMoveTest {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val (_, blockId) = state.openAsPlainDiagramNote(original, "a")
             assertNull(coordinator.sessions.single().document.sourcePath, "fixture: a private diagram of a names no source")
 
             // The moved block already names its log (no stamp is written by the move itself): the session follows the note.
@@ -129,7 +129,7 @@ class Seq3ConfirmAfterMoveTest {
     }
 
     @Test
-    fun aPrivateNoteConfirmNeverErasesTheSourceTheNotesBlockAlreadyNames() {
+    fun aPrivateNoteUpdateNeverErasesTheSourceTheNotesBlockAlreadyNames() {
         val root = createTempDirectory("indagium-seq3-private-keeps-stamp").toFile()
         val state = twoLogsState(root)
         try {
@@ -137,15 +137,15 @@ class Seq3ConfirmAfterMoveTest {
             state.activateTab("b")
             val original = assertNotNull(coordinator.begin("b", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val (editing, blockId) = state.openAsPlainDiagramNote(original, "b")
             val aPath = File(root, "a.log").absolutePath
             // The note gets a stamp the open session never heard of.
             val block = state.tab("b")!!.annotations.blocks.single { it.id == blockId } as AnnBlock.Note
             state.updateBlock("b", blockId, assertNotNull(updateSeq3NoteSourcePath(block.text, aPath)))
             assertNull(coordinator.sessions.single().document.sourcePath, "fixture: the session lost (never had) the stamp")
 
-            coordinator.updateTitle(original, "Edited")
-            assertEquals(blockId, coordinator.confirm(original))
+            coordinator.updateTitle(editing, "Edited")
+            assertEquals(blockId, coordinator.updateNote(editing))
 
             assertEquals(aPath, noteDocument(state, "b", blockId).sourcePath)
             assertEquals(aPath, coordinator.sessions.single().document.sourcePath, "and the session holds what the note carries")
@@ -156,7 +156,7 @@ class Seq3ConfirmAfterMoveTest {
     }
 
     @Test
-    fun confirmingDoesNotMarkTheSessionDirtyOrBreakUndo() {
+    fun updatingTheNoteDoesNotMarkTheSessionDirtyOrBreakUndo() {
         val root = createTempDirectory("indagium-seq3-confirm-clean").toFile()
         val state = twoLogsState(root)
         try {
@@ -165,7 +165,7 @@ class Seq3ConfirmAfterMoveTest {
             val editing = assertNotNull(coordinator.beginEdit(hostId, blockId))
             coordinator.updateTitle(editing, "One")
             coordinator.updateTitle(editing, "Two")
-            assertEquals(blockId, coordinator.confirm(editing))
+            assertEquals(blockId, coordinator.updateNote(editing))
             val session = coordinator.sessions.single { it.id == editing }
             assertEquals(false, session.dirty)
             assertTrue(coordinator.undo(editing))

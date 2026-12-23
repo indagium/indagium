@@ -117,9 +117,9 @@ fun LogTab.seq3DiagramNotes(): List<Pair<String, ParsedSeq3>> =
  * [DiagramWorkspaceSession], is an independent working document that must outlive its source log
  * tab closing (SAAD §11.6).
  *
- * [confirmedBlockId] is set the first time [Seq3Session.confirm] writes a note; every later confirm
- * updates that same block instead of appending a second one, mirroring [SeqDiagramRequest.
- * editingBlockId]'s role in the v1/v2 coordinator.
+ * [confirmedBlockId] is the note block this session was opened from ([Seq3Session.beginEdit]) or live-linked to
+ * ([Seq3Session.attachLiveLink]); [Seq3Session.updateNote] rewrites that block, mirroring [SeqDiagramRequest.editingBlockId]'s role
+ * in the v1/v2 coordinator.
  */
 data class Seq3WorkspaceSession(
     val id: String,
@@ -147,16 +147,13 @@ data class Seq3WorkspaceSession(
     /** True while a [Seq3Session.requestRegenReview] job is in flight — the sheet's "Building
      *  review…" status line. */
     val regenBuilding: Boolean = false,
-    /** Set the first time [Seq3Session.confirm] saves this session into [DiagramLibraryStore] —
-     *  every later confirm updates that same record instead of creating a second one. Mirrors
-     *  [confirmedBlockId]'s identical role for the note itself. */
+    /** The [DiagramLibraryStore] record this session saves into, set by the first save (generation, an edit's autosave, an attach);
+     *  every later save updates that record instead of creating a second one. */
     val libraryItemId: String? = null,
-    /** Null until the first [Seq3Session.confirm], which seeds it from [AppState.settings]'
-     *  `diagramDefaultExportMode` (the setting only seeds a NEW note — see that setting's own
-     *  tooltip, "Existing notes keep their own choice"); [Seq3Session.beginEdit] and
-     *  [Seq3Session.openLibraryItem] instead seed it from the note/item's own already-written
-     *  choice. Every later confirm on this session reuses this value rather than re-reading the
-     *  (possibly since-changed) global setting. */
+    /** Null until the first save, which seeds it from [AppState.settings]' `diagramDefaultExportMode` (the setting only seeds a NEW
+     *  note — see that setting's own tooltip, "Existing notes keep their own choice"); [Seq3Session.beginEdit] and
+     *  [Seq3Session.openLibraryItem] instead seed it from the note/item's own already-written choice. Every later write on this
+     *  session reuses this value rather than re-reading the (possibly since-changed) global setting. */
     val exportMode: DiagramExportMode? = null,
     /** Dialect used by the explicit note action. Changing it never mutates the document or writes
      *  an annotation by itself. A NEW diagram starts in PlantUML; opening a saved diagram or note
@@ -183,7 +180,7 @@ data class Seq3WorkspaceSession(
      * has drifted — hand-edited since it was generated, [com.indagium.diagram3.seq3NoteHasHandEdit]
      * — and so [Seq3Session.syncLiveLinkedNote] is SKIPPING it rather than overwriting it. A live
      * link the user hand-edited has stopped being a live link in any meaningful sense; unlike
-     * [Seq3Session.confirm]'s prompt (an explicit action, gated with a real choice), this runs from
+     * [Seq3Session.updateNote]'s prompt (an explicit action, gated with a real choice), this runs from
      * [Seq3Session.publishGenerated]/[Seq3Session.markDirty] on every edit, so a prompt per sync is
      * unusable — this flag is the "tell the user once" alternative: [ui.Seq3CanvasStatusBar] renders
      * an extra clause while it's true, no popup, no dedupe map of its own needed (unlike
@@ -206,8 +203,6 @@ data class Seq3WorkspaceSession(
     val hasTicket: Boolean = true,
     /** An explicit note owner when edits belong somewhere other than the source log's private note. */
     internal val noteOwnerTabId: String? = null,
-    /** True once the shared note this diagram was opened from was deleted; [Seq3Session.confirm] then says so when no note is left to write to. */
-    internal val noteDeleted: Boolean = false,
 ) {
     internal val noteTargetTabId: String? get() = noteOwnerTabId ?: sourceTabId
 
@@ -576,6 +571,8 @@ class Seq3Session(
         } }
         existing?.let {
             if (it.sourceTabId == null && sourceId != null) relink(it.id, sourceId)
+            // The note the user opened is the one "Update note" rewrites. A live-linked one follows edits by itself.
+            if (parsed.attachment?.mode != Seq3AttachmentMode.LINKED) replace(it.id) { open -> open.copy(confirmedBlockId = blockId) }
             activate(it.id)
             return it.id
         }
@@ -598,7 +595,7 @@ class Seq3Session(
             hasTicket = sharedNote == null || openedDocument.sourcePath != null ||
                 (storedSource?.let { !it.isNone } ?: !openedDocument.sourceFile.isNullOrBlank()),
             // Null only when the note's tab IS the source log (an own-log diagram): any other source (a moved diagram's log A
-            // in B's private note, a shared note's member) or none leaves the note's tab as the explicit owner, so confirm
+            // in B's private note, a shared note's member) or none leaves the note's tab as the explicit owner, so updateNote
             // and the existing-session lookup keep addressing this note.
             noteOwnerTabId = tabId.takeUnless { it == sourceId },
         )
@@ -879,7 +876,7 @@ class Seq3Session(
     /**
      * Caller holds stateLock while moving these blocks to their new note. [blocks] are the blocks as they are in the new note: an
      * open diagram takes the source its moved block names, whether or not the move changed it (the note is the truth), so the next
-     * Confirm never writes a different source than the note carries.
+     * write to the note never carries a different source than the note does.
      */
     internal fun moveNoteOwner(
         fromTabId: String,
@@ -908,13 +905,13 @@ class Seq3Session(
 
     /**
      * Caller holds stateLock while deleting shared note [hostId]. A session that wrote to it no longer has a note to write to:
-     * it goes back to its source log's private note (the deleted note's block is no longer its own, so the next confirm adds a
-     * fresh one), or has no note target when it has no source log.
+     * it goes back to its source log's private note (an attach writes there; there is no block left to update), or has no note
+     * target when it has no source log.
      */
     internal fun noteDeleted(hostId: String) {
         sessions = sessions.map { session ->
             if (session.noteTargetTabId == hostId) {
-                session.copy(noteOwnerTabId = null, confirmedBlockId = null, noteDeleted = true)
+                session.copy(noteOwnerTabId = null, confirmedBlockId = null)
             } else {
                 session
             }
@@ -932,7 +929,7 @@ class Seq3Session(
      *  caller that wants to warn on [Seq3WorkspaceSession.dirty] checks it before calling this. */
     fun close(id: String) {
         // W3: flush BEFORE tearing anything down — a pending debounced draft save is the only
-        // persistence an unconfirmed edit has, so closing (workspace tab close, or app quit) within
+        // persistence an edit that is in no note yet has, so closing (workspace tab close, or app quit) within
         // DRAFT_SAVE_DEBOUNCE_MS of the last edit must not silently drop it.
         flush(id)
         generateJobs.remove(id)?.cancel()
@@ -1102,7 +1099,7 @@ class Seq3Session(
         // whatever the user already typed rather than blanking it on every regenerate. Notes-
         // panel seeds (beginFromNotes) are applied here, before the baseline snapshot below and
         // everything downstream of `document` — the library encode, the live-linked note sync,
-        // a later confirm — so they all already see the seeded notes with no further change.
+        // a later note write — so they all already see the seeded notes with no further change.
         // `fresh` itself never carries notes (`generateSeq3` doesn't produce any), so hand
         // `applySeq3NoteSeeds` the PREVIOUSLY seeded notes from `current.document` to update in
         // place — this is what lets its idempotent branch (user edits on the canvas win) engage
@@ -1909,7 +1906,7 @@ class Seq3Session(
     private fun canonicalizeImportedLinkedNote(id: String, success: Seq3SourceImportResult.Success) {
         // A linked fence is necessarily drifted at the point it is imported, and the ordinary
         // live-sync safeguard correctly refuses to overwrite drifted text.  This is the explicit
-        // user-requested import path, so rewrite THIS confirmed block canonically before the
+        // user-requested import path, so rewrite THIS session's block canonically before the
         // debounced sync runs; the hash now matches and subsequent ordinary syncs remain guarded.
         val after = session(id)
         val blockId = after?.confirmedBlockId
@@ -1940,7 +1937,7 @@ class Seq3Session(
             val entry = current.undoStack.lastOrNull() ?: return@synchronized null
             liveSourceBurstAtMs.remove(id)
             // A snapshot never changes which log the diagram is about: the one the session holds now (Stop sharing may have stamped
-            // it since the snapshot was taken) stays, or the next confirm would write the diagram without its source.
+            // it since the snapshot was taken) stays, or the next write to the note would drop the diagram's source.
             val restored = entry.before.copy(sourcePath = current.document.sourcePath)
             sessions = sessions.map {
                 if (it.id == id) it.copy(document = restored, undoStack = it.undoStack.dropLast(1)) else it
@@ -2013,7 +2010,7 @@ class Seq3Session(
     }
 
     /** Runs any pending debounced draft save immediately instead of waiting out
-     *  [DRAFT_SAVE_DEBOUNCE_MS] — called from [confirm], [attach] and [close] so an edit made in the
+     *  [DRAFT_SAVE_DEBOUNCE_MS] — called from [updateNote], [attach] and [close] so an edit made in the
      *  last [DRAFT_SAVE_DEBOUNCE_MS] before any of those is never silently dropped. A no-op when
      *  nothing is pending (the debounced job already ran, or no edit has happened yet).
      *  `internal`, not `private`, purely so [Seq3SessionTest] can settle a pending draft save
@@ -2029,10 +2026,10 @@ class Seq3Session(
     /** Keeps the diagram library useful as a real draft library. A generated workspace gets a
      * record as soon as its first generation lands; a blank workspace gets its first record in
      * [beginEmpty] before returning. Every later document/title edit refreshes that same record.
-     * This is deliberately independent from [confirm], which is still the explicit note
-     * action and may or may not be used for a given diagram.
+     * This is deliberately independent from the explicit note actions ([attachSnapshot], [attachLiveLink], [updateNote]), which
+     * may or may not be used for a given diagram.
      *
-     * WP14: deliberately UNCHANGED by the hand-edit gate added to [confirm]/[syncLiveLinkedNote].
+     * WP14: deliberately UNCHANGED by the hand-edit gate of [updateNote]/[syncLiveLinkedNote].
      * [saveToLibrary] writes the LIBRARY record — [DiagramLibraryStore]'s own draft snapshot — never
      * a note block in any tab's annotations, so there is no fence for a user to have hand-edited
      * here in the first place; `seq3NoteHasHandEdit` has nothing to check against. Do not "fix" this
@@ -2048,77 +2045,75 @@ class Seq3Session(
         replace(id) { it.copy(libraryItemId = item.id, exportMode = exportMode) }
     }
 
-    // ── Confirm: write the document into a note ─────────────────────────────────────────────────
+    // ── Update note: rewrite the note a diagram was opened from ─────────────────────────────────
 
     /**
-     * Writes [id]'s current document into its owning note as an ordinary [com.indagium.
-     * model.AnnBlock.Note] — [encodeSeq3Note] plus [AppState.addNoteBlock], the v3 equivalent of
-     * [SeqDiagramCoordinator.confirm] (`ui/SeqDiagramCoordinator.kt:1304`). A later confirm on the
-     * SAME session updates that same block ([Seq3WorkspaceSession.confirmedBlockId]) instead of
-     * appending a second note. Returns null when the owning note is unavailable or the document
-     * has no lifelines yet.
-     *
-     * Also refreshes the library record ([Seq3WorkspaceSession.libraryItemId]). Library drafts are
-     * already created by generation and updated by edits; confirm additionally writes the note and
-     * preserves the existing explicit attachment semantics.
+     * Whether [updateNote] has a note to write: the block the session points at ([Seq3WorkspaceSession.confirmedBlockId]) is still
+     * a diagram in its note and is not a live link, which follows every edit by itself.
      */
-    fun confirm(id: String): String? {
-        val current = session(id) ?: return null
-        val tabId = current.noteTargetTabId?.takeIf { appState.noteTab(it) != null }
-        if (tabId == null) {
-            if (current.noteDeleted && current.document.lifelines.isNotEmpty()) {
-                appState.pendingDiagramNotice = DiagramNotice(
-                    title = "Note not found",
-                    body = "The note this diagram belonged to was deleted.",
-                )
-            }
-            return null
-        }
-        if (current.document.lifelines.isEmpty()) return null
-        // W3: run any still-pending debounced draft save now rather than leaving it to fire later
-        // against whatever session state exists AFTER this confirm — avoids a redundant write
-        // chasing this one a moment later, and guarantees the library draft never lags behind an
-        // explicit note-writing action.
+    fun canUpdateNote(id: String): Boolean = session(id)?.let(::updatableNote) != null
+
+    /** The note tab and block [updateNote] would write for [current], or null when there is none. */
+    private fun updatableNote(current: Seq3WorkspaceSession): Pair<String, AnnBlock.Note>? {
+        val tabId = current.noteTargetTabId ?: return null
+        val blocks = appState.noteTab(tabId)?.annotations?.blocks.orEmpty()
+        val block = blocks.firstOrNull { it.id == current.confirmedBlockId } as? AnnBlock.Note
+        return block?.takeIf { takesUpdate(it.text) }?.let { tabId to it }
+    }
+
+    /** The last note text parsed for [canUpdateNote]: the title bar asks on every recomposition, and a note is costly to parse. */
+    @Volatile
+    private var parsedUpdateTarget: Pair<String, Boolean>? = null
+
+    private fun takesUpdate(text: String): Boolean {
+        parsedUpdateTarget?.takeIf { it.first === text }?.let { return it.second }
+        val parsed = parseSeq3Note(text)
+        val takes = parsed != null && parsed.attachment?.mode != Seq3AttachmentMode.LINKED
+        parsedUpdateTarget = text to takes
+        return takes
+    }
+
+    /**
+     * Replaces the diagram in the note block the session was opened from with [id]'s current document, keeping the note's prose,
+     * caption, export mode and attachment metadata. Never adds a note: [attachSnapshot]/[attachLiveLink] do that. Returns the
+     * block id, or null when nothing was written: there is no such note (see [canUpdateNote]), the document has no lifelines, or
+     * the note was edited by hand and [AppState.pendingNoteOverwrite] now asks what to keep.
+     */
+    fun updateNote(id: String): String? {
+        if (session(id)?.document?.lifelines.isNullOrEmpty()) return null
+        // W3: run a still-pending debounced draft save now, so it never lags behind this note-writing action.
         flush(id)
-        val existingBlock = current.confirmedBlockId
-            ?.let { blockId -> appState.noteTab(tabId)?.annotations?.blocks?.firstOrNull { it.id == blockId } as? AnnBlock.Note }
-        // WP14: confirm() is an explicit user action (the note-strip "confirm" press), so it's the
-        // one write path in this class that can afford to STOP and ask instead of silently
-        // re-deriving the fence from `current.document` — see seq3NoteHasHandEdit's own doc for the
-        // exact "drifted, not merely unparseable" check. Routes through AppState.
-        // pendingNoteOverwrite (PendingNoteOverwrite.handEdit) rather than a second pending field:
-        // that's the existing single-flight "at most one deferred note decision on screen" channel,
-        // and a second field would let a hand-edit prompt and a file-conflict prompt both try to be
-        // on screen at once. syncLiveLinkedNote below is the OTHER write path that can hit this same
-        // drift, but it runs unattended off publishGenerated/markDirty — a prompt per debounced sync
-        // would be unusable there, so it skips instead of asking; see that function's own doc.
-        if (existingBlock != null && seq3NoteHasHandEdit(existingBlock.text)) {
+        // Read after the flush, which may have just created the session's library record.
+        val current = session(id) ?: return null
+        val (tabId, block) = updatableNote(current) ?: return null
+        // WP14: this is an explicit user action, so it's the one write path in this class that can afford to STOP and ask instead
+        // of silently re-deriving the fence from `current.document` — see seq3NoteHasHandEdit's own doc for the exact "drifted,
+        // not merely unparseable" check. Routes through AppState.pendingNoteOverwrite (PendingNoteOverwrite.handEdit) rather than a
+        // second pending field: that is the existing single-flight "at most one deferred note decision on screen" channel, and a
+        // second field would let a hand-edit prompt and a file-conflict prompt both try to be on screen at once.
+        // syncLiveLinkedNote is the OTHER write path that can hit this same drift, but it runs unattended off
+        // publishGenerated/markDirty — a prompt per debounced sync would be unusable there, so it skips instead of asking.
+        if (seq3NoteHasHandEdit(block.text)) {
             appState.pendingNoteOverwrite = PendingNoteOverwrite(
                 tabId = tabId,
                 targetPath = "",
                 targetName = current.document.title.ifBlank { "Untitled diagram" },
                 pendingTab = appState.noteTab(tabId) ?: return null,
-                handEdit = PendingHandEditOverwrite(sessionId = id, blockId = existingBlock.id),
+                handEdit = PendingHandEditOverwrite(sessionId = id, blockId = block.id),
             )
             return null
         }
-        return writeConfirmedNote(id, current, tabId, existingBlock)
+        return writeNoteUpdate(id, current, tabId, block)
     }
 
     /**
-     * The actual note write + bookkeeping — everything [confirm] itself did unconditionally before
-     * WP14 inserted the hand-edit gate above it. Split out so [resolveHandEditOverwrite] (that
-     * gate's own "Overwrite" resolution) can run exactly this without going back through [confirm],
-     * which would immediately re-run the very drift check that raised the prompt, against the text
-     * THIS call is about to replace, and never terminate.
+     * The note write and bookkeeping behind [updateNote]. Separate so that [resolveHandEditOverwrite] (the hand-edit prompt's
+     * "Overwrite") can run it without going back through [updateNote], which would raise the same prompt again.
      */
-    private fun writeConfirmedNote(id: String, current: Seq3WorkspaceSession, tabId: String, existingBlock: AnnBlock.Note?): String? {
-        // Sticky per-session: seeded from the global default only the FIRST time (a brand-new
-        // session's exportMode starts null); every later confirm on this session — including one
-        // reached via beginEdit/openLibraryItem, which seed it from the note/item's own already-
-        // written choice — reuses this value rather than re-reading a since-changed setting.
-        val exportMode = current.exportMode ?: appState.settings.diagramDefaultExportMode
-        val existing = existingBlock?.let { parseSeq3Note(it.text) }
+    private fun writeNoteUpdate(id: String, current: Seq3WorkspaceSession, tabId: String, block: AnnBlock.Note): String {
+        val existing = parseSeq3Note(block.text)
+        // The note keeps its own export mode: updating replaces the diagram, not how the note shows it.
+        val exportMode = existing?.exportMode ?: current.exportMode ?: appState.settings.diagramDefaultExportMode
         val noteDocument = when {
             existing?.attachment == null && appState.sharedNoteHost(tabId) != null -> {
                 val sourcePath = current.sourceTabId?.let(appState::tab)?.diagramSourceKey
@@ -2132,54 +2127,46 @@ class Seq3Session(
         val text = encodeSeq3Note(
             noteDocument,
             current.dialect,
+            caption = existing?.caption.orEmpty(),
             exportMode = exportMode,
             attachment = existing?.attachment,
         )
-        val blockId = current.confirmedBlockId
-            ?.also { appState.updateBlock(tabId, it, keepSeq3NoteSurroundings(existingBlock?.text, text)) }
-            ?: appState.addNoteBlock(tabId, text)
-        if (blockId != null) {
-            val plainText = encodeSeq3Note(current.document, current.dialect, exportMode = exportMode)
-            val savedItem = saveToLibrary(current, plainText)
-            replace(id) {
-                it.copy(
-                    confirmedBlockId = blockId,
-                    dirty = savedItem == null,
-                    draftSavedAtMillis = clock(),
-                    libraryItemId = savedItem?.id ?: it.libraryItemId,
-                    exportMode = exportMode,
-                    // The note is now the truth about which log the diagram is about: the session keeps what it wrote, so a
-                    // later Confirm (after the note moved to another owner) never erases it.
-                    document = it.document.copy(sourcePath = noteDocument.sourcePath),
-                )
-            }
-            syncLiveLinkedNote(id)
+        appState.updateBlock(tabId, block.id, keepSeq3NoteSurroundings(block.text, text))
+        val plainText = encodeSeq3Note(current.document, current.dialect, exportMode = exportMode)
+        val savedItem = saveToLibrary(current, plainText)
+        replace(id) {
+            it.copy(
+                dirty = savedItem == null,
+                draftSavedAtMillis = clock(),
+                libraryItemId = savedItem?.id ?: it.libraryItemId,
+                exportMode = exportMode,
+                // The note is now the truth about which log the diagram is about: the session keeps what it wrote, so a
+                // later update (after the note moved to another owner) never erases it.
+                document = it.document.copy(sourcePath = noteDocument.sourcePath),
+            )
         }
-        return blockId
+        syncLiveLinkedNote(id)
+        return block.id
     }
 
     /**
-     * WP14: resolves the hand-edit prompt's "Overwrite" arm — [AppState.confirmSeq3NoteOverwrite]'s
-     * only caller. Re-reads the session and its [Seq3WorkspaceSession.confirmedBlockId] fresh
-     * rather than trusting anything captured when [confirm] first raised the prompt: the session
-     * may have kept generating or being edited in the background while the modal sat on screen.
-     * `internal`, not `private`: [AppState] — not this class — owns [AppState.pendingNoteOverwrite]
-     * and must be the one to null it out before delegating here (never after, or a second call
-     * arriving while this one runs could see the prompt as still "up"). A no-op (returns null) if
-     * the session has since closed.
+     * WP14: resolves the hand-edit prompt's "Overwrite" arm — [AppState.confirmSeq3NoteOverwrite]'s only caller. Re-reads the
+     * session and its note block rather than trusting anything captured when [updateNote] raised the prompt: the session may have
+     * kept generating or being edited in the background while the modal sat on screen. `internal`, not `private`: [AppState] —
+     * not this class — owns [AppState.pendingNoteOverwrite] and must be the one to null it out before delegating here (never
+     * after, or a second call arriving while this one runs could see the prompt as still "up"). A no-op (returns null) if the
+     * session has since closed or its note block is gone.
      */
     internal fun resolveHandEditOverwrite(id: String): String? {
         val current = session(id) ?: return null
-        val tabId = current.noteTargetTabId ?: return null
-        val existingBlock = current.confirmedBlockId
-            ?.let { blockId -> appState.noteTab(tabId)?.annotations?.blocks?.firstOrNull { it.id == blockId } as? AnnBlock.Note }
-        return writeConfirmedNote(id, current, tabId, existingBlock)
+        val (tabId, block) = updatableNote(current) ?: return null
+        return writeNoteUpdate(id, current, tabId, block)
     }
 
     /**
      * W1c: routed through [DiagramLibraryStore.tryCreate]/[DiagramLibraryStore.tryUpdate] instead of
      * the throwing [DiagramLibraryStore.create]/[DiagramLibraryStore.update] — every one of this
-     * function's four callers (generation just landed, an edit's autosave, an explicit confirm, an
+     * function's four callers (generation just landed, an edit's autosave, an explicit note update, an
      * explicit attach) runs on either a background coroutine or a UI-thread command handler, and an
      * escaping `IllegalArgumentException` from either is exactly the original blocker bug (a
      * permanently latched "Generating…", or a crashed window). A rejection reports through
@@ -2257,7 +2244,7 @@ class Seq3Session(
 
     /**
      * W0/W1c's central error path. Every chain that can hit a [DiagramSaveRejection] — [saveToLibrary]
-     * (backing [publishGenerated], [autoSaveDraftToLibrary], [confirm], [attach]) and
+     * (backing [publishGenerated], [autoSaveDraftToLibrary], [updateNote], [attach]) and
      * [syncLiveLinkedNote]'s own direct [DiagramLibraryStore.tryUpdate] call — routes here instead of
      * letting the rejection propagate as a thrown exception. Does all three things the W0/W1 brief
      * requires of every failure path: sets [AppState.pendingDiagramNotice] with a plain-English,
@@ -2304,11 +2291,13 @@ class Seq3Session(
     fun attachLiveLink(id: String): String? = attach(id, DiagramAttachmentKind.LINK)
 
     private fun attach(id: String, kind: DiagramAttachmentKind): String? {
+        // W3: run a still-pending debounced draft save now, so it never lags behind this note-writing action. Before the session
+        // is read: the flush may create its library record, and a stale copy without that id would save a second one.
+        flush(id)
         val current = session(id)
         val tabId = current?.noteTargetTabId
         val tab = tabId?.let(appState::noteTab)
         if (current == null || tabId == null || tab == null || current.document.lifelines.isEmpty()) return null
-        flush(id) // W3: see confirm()'s identical call for why.
         val exportMode = current.exportMode ?: appState.settings.diagramDefaultExportMode
         val plainText = encodeSeq3Note(current.document, current.dialect, exportMode = exportMode)
         val item = saveToLibrary(current, plainText) ?: return null
@@ -2324,10 +2313,6 @@ class Seq3Session(
             }
         }
     }
-
-    /** Adds an immutable copy of a saved library artifact to [tabId]. */
-    fun attachLibrarySnapshot(tabId: String, libraryItemId: String, afterBlockId: String? = null): String? =
-        attachLibraryItem(libraryItemId, DiagramAttachmentKind.SNAPSHOT, afterBlockId, ownerId = { tabId })
 
     /** Adds a durable live-link note that follows later workspace/library updates. */
     fun attachLibraryLink(tabId: String, libraryItemId: String, afterBlockId: String? = null): String? =
@@ -2390,7 +2375,7 @@ class Seq3Session(
         // WP14: a linked note whose fence was hand-edited since it was generated has stopped being
         // a "live" link in any meaningful sense — re-deriving it from `current.document` here (the
         // pre-WP14 behaviour) would throw the hand edit away on the very next debounced sync, with
-        // no explicit user action in between to blame it on. Unlike confirm() (a real press, gated
+        // no explicit user action in between to blame it on. Unlike updateNote() (a real press, gated
         // with a real prompt), this runs unattended from publishGenerated/markDirty, so the policy
         // is SKIP + tell once (Seq3WorkspaceSession.linkedNoteDrifted), never ask. `!parsed.
         // sourceHashMatches` is exactly seq3NoteHasHandEdit's own check, already applied to a
@@ -2457,7 +2442,7 @@ class Seq3Session(
     // ── Diagram library (ui.DiagramLibraryStore) ────────────────────────────────────────────────
 
     // DiagramLibraryStore is a plain disk-backed store; this bridges its mutations into Compose so
-    // AnnotationPanel's "Diagram library" section immediately reflects a confirm/delete — same
+    // AnnotationPanel's "Diagram library" section immediately reflects a save/delete — same
     // rationale as SeqDiagramCoordinator's identically-named field for v1/v2.
     private var libraryRevision by mutableStateOf(0)
 

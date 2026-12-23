@@ -1,6 +1,5 @@
 package com.indagium.source
 
-import com.indagium.model.LogEntry
 import com.indagium.model.SourceLogConfiguration
 import java.security.MessageDigest
 
@@ -62,11 +61,6 @@ fun sourceStableId(kind: String, filePath: String, offset: Int, discriminator: S
 
 /** Generic message matchers are capped at 0.3, so this admits only specific tagged resolution. */
 const val MIN_SOURCE_ENRICHMENT_CONFIDENCE = 0.4
-
-// A log statement and a source call in the same method are associated only when the call is
-// immediately before the statement. Looking at every call in the enclosing method made a log in
-// another branch (for example UsbEventMonitor's "detached" branch) inherit bindDeviceProfile().
-private const val MAX_SOURCE_CALL_LOG_DISTANCE_LINES = 2
 
 /**
  * A conservative, statically-resolved call made directly by an indexed method.
@@ -219,170 +213,6 @@ data class SourceIndexStatus(
     val changedFileCount: Int = 0,
     val configurationChanged: Boolean = false,
 )
-
-/** A source-only relationship between two indexed log sites. */
-data class SourceInferredCall(
-    val from: LogCallSite,
-    val to: LogCallSite,
-    val call: SourceDirectCall,
-)
-
-/** A diagram-ready, one-hop source inference rooted in an actual resolved log entry. */
-data class SourceOneHopCall(
-    val sourceSite: LogCallSite,
-    val sourceOwnerType: String?,
-    val targetOwnerType: String,
-    val targetMethodName: String,
-    val targetMethodSignature: String,
-    val declaredReturnType: String?,
-    val callLine: Int,
-    /** The actual caller log message when it prints the value assigned by this call. */
-    val observedReturnLabel: String? = null,
-    /** Confidence of the log-to-source resolution; the direct source call itself is exact. */
-    val confidence: Double,
-    val sourceLogSiteId: String? = null,
-    val callSiteId: String? = null,
-    val callerMethodId: String? = null,
-    val calleeMethodId: String? = null,
-    val receiverExpression: String? = null,
-    val receiverRole: ReceiverRole = ReceiverRole.UNKNOWN,
-    val invocationKind: InvocationKind = InvocationKind.UNKNOWN,
-    val sourceFile: String? = null,
-    val sourceLine: Int? = null,
-)
-
-/**
- * Exposes one-hop source enrichment without making the diagram package depend on the indexer.
- *
- * A relationship is returned only when a call stored on [from] targets the exact source method
- * containing [to].  A caller that wants to render a source-only target can instead use
- * [directCalls] and the target metadata it contains.
- */
-class SourceEnrichmentResolver(index: SourceIndex) {
-    private val sites = index.sites
-    private val logResolver = LogSourceResolver(index)
-
-    fun directCalls(site: LogCallSite): List<SourceDirectCall> = site.directCalls
-
-    /** Returns ranked candidates without applying the precision-first uniqueness gate. */
-    fun resolveCandidates(entry: LogEntry, limit: Int = 10): List<SourceMatch> =
-        logResolver.resolve(entry.tag, entry.msg, limit)
-
-    fun resolveCandidates(tag: String?, message: String, limit: Int = 10): List<SourceMatch> =
-        logResolver.resolve(tag, message, limit)
-
-    fun inferOneHop(from: LogCallSite, to: LogCallSite): SourceInferredCall? {
-        val call = from.directCalls.firstOrNull { candidate ->
-            candidate.targetFilePath == to.filePath &&
-                candidate.targetOwnerType == to.owningType &&
-                candidate.targetMethodName == to.methodName &&
-                candidate.targetMethodSignature == to.methodSignature
-        } ?: return null
-        return SourceInferredCall(from, to, call)
-    }
-
-    fun inferOneHop(from: LogCallSite): List<SourceInferredCall> = sites.mapNotNull { to -> inferOneHop(from, to) }
-
-    /** Resolves [entry] to source and returns only direct calls that were uniquely indexed. */
-    fun resolveOneHop(entry: LogEntry, limit: Int = 10): List<SourceOneHopCall> =
-        uniquelyResolvedMatches(entry.tag, entry.msg, limit)
-            .filter { it.confidence >= MIN_SOURCE_ENRICHMENT_CONFIDENCE && !it.stale }
-            .flatMap { match ->
-                toOneHopCalls(match, directCallsNearLogSite(match.site), entry.msg)
-            }
-            .take(limit)
-
-    /** Tag/message variant for callers that intentionally do not hold a [LogEntry]. */
-    fun resolveOneHop(tag: String?, message: String, limit: Int = 10): List<SourceOneHopCall> = uniquelyResolvedMatches(tag, message, limit)
-        .filter { it.confidence >= MIN_SOURCE_ENRICHMENT_CONFIDENCE && !it.stale }
-        .flatMap { match -> toOneHopCalls(match, match.site.directCalls) }
-        .take(limit)
-
-    private fun directCallsNearLogSite(site: LogCallSite): List<SourceDirectCall> {
-        // A log can mark either side of the call:
-        //   val value = service.fetch(); Log.d(..., "value=$value")
-        // or:
-        //   Log.d(..., "starting"); service.fetch()
-        // Restricting this to preceding calls made the second, very common form disappear.
-        val localCalls = site.directCalls.filterNot { it.isCallback }
-        val incomingCalls = site.directCalls.filter { it.isCallback }
-        // A logged assigned value is stronger evidence than line proximity. The caller may do
-        // validation, mapping, or another small operation between `service.fetch()` and the log;
-        // retain the exact call that produced the identifier instead of attaching the log to the
-        // nearest unrelated call. Only calls before the log qualify: a log must observe a value
-        // that has already been produced in the caller's execution path.
-        val loggedResultCalls = localCalls.filter { call ->
-            call.resultVariable != null &&
-                call.resultVariable in site.loggedValueNames &&
-                call.callLine <= site.callLine
-        }
-        if (loggedResultCalls.isNotEmpty()) {
-            return loggedResultCalls.distinct()
-        }
-        val nearestLine = localCalls
-            .asSequence()
-            .minByOrNull { kotlin.math.abs(it.callLine - site.callLine) }
-            ?.callLine
-        val nearbyLocalCalls = nearestLine
-            ?.takeIf { kotlin.math.abs(site.callLine - it) <= MAX_SOURCE_CALL_LOG_DISTANCE_LINES }
-            ?.let { line -> localCalls.filter { it.callLine == line } }
-            .orEmpty()
-        // Incoming calls are method-level possibilities, not runtime evidence. Attaching every
-        // caller here made a log inside one callee claim that production, fixture, and test
-        // callers all ran. Only a direct, local call (or the range trace's own ordered evidence)
-        // may promote an invocation.
-        if (nearbyLocalCalls.isNotEmpty()) return nearbyLocalCalls.distinct()
-        // Incoming member calls are useful evidence when exactly one indexed caller reaches the
-        // logging method. Several candidates remain ambiguous until range-level context can rank
-        // them; never expose all of them as simultaneous runtime calls.
-        return incomingCalls.singleOrNull()?.let(::listOf).orEmpty()
-    }
-
-    private fun toOneHopCalls(
-        match: SourceMatch,
-        calls: List<SourceDirectCall>,
-        message: String? = null,
-    ): List<SourceOneHopCall> = calls.map { call ->
-        SourceOneHopCall(
-            sourceSite = match.site,
-            sourceOwnerType = call.sourceOwnerType ?: match.site.owningType,
-            targetOwnerType = call.targetOwnerType,
-            targetMethodName = call.targetMethodName,
-            targetMethodSignature = call.targetMethodSignature,
-            declaredReturnType = call.targetDeclaredReturnType,
-            callLine = call.callLine,
-            observedReturnLabel = call.resultVariable
-                ?.takeIf { it in match.site.loggedValueNames }
-                ?.let { message },
-            confidence = match.confidence,
-            sourceLogSiteId = match.site.id.takeIf { it.isNotBlank() },
-            callSiteId = call.callSiteId,
-            callerMethodId = call.callerMethodId,
-            calleeMethodId = call.targetMethodId,
-            receiverExpression = call.receiverExpression,
-            receiverRole = call.receiverRole,
-            invocationKind = call.invocationKind,
-            sourceFile = match.site.filePath,
-            sourceLine = match.site.callLine,
-        )
-    }
-
-    /**
-     * Source calls are only useful as diagram evidence when the log row identifies one source
-     * site. A ranked tie is still ambiguous even when the tied sites have different owners, so
-     * do not turn it into a guessed endpoint. A strictly stronger match is safe to use; the
-     * existing resolver's tag and literal-length scoring remains the single ranking authority.
-     */
-    private fun uniquelyResolvedMatches(tag: String?, message: String, limit: Int): List<SourceMatch> {
-        // Always fetch one extra candidate for the ambiguity check. A caller asking for one
-        // output still must not make a tied second source site invisible.
-        val matches = logResolver.resolve(tag, message, maxOf(limit, 2))
-        val best = matches.firstOrNull() ?: return emptyList()
-        val second = matches.getOrNull(1)
-        if (second != null && second.confidence == best.confidence) return emptyList()
-        return listOf(best)
-    }
-}
 
 /** Host state for the source-code popup (Task 4): the resolved candidates for whichever log row
  *  triggered it, and which one is currently shown. [selected] is an index into [matches]. */

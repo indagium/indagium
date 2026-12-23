@@ -161,49 +161,8 @@ internal fun seq3LifelineDisplaySegmentsLabel(segments: Int?): String =
 internal fun seq3DocumentDisplaySegmentsLabel(segments: Int): String =
     SEQ3_DOCUMENT_DISPLAY_SEGMENT_OPTIONS.firstOrNull { it.second == segments }?.first ?: "Last $segments"
 
-/** Applies a horizontal splitter drag to the Fragments & notes section — the
- *  [seq3ClampLifelinesHeight] counterpart for WP3 item 9's promoted section. Same inversion
- *  rationale as that function's own doc. Used on its own only when the pane above the divider is
- *  the weighted one (Lifelines hidden), which is the arrangement where it already behaves like
- *  the Lifelines divider; otherwise the drag goes through [seq3DragArtifactsBoundary]. */
-internal fun seq3ClampArtifactsHeight(
-    current: Float,
-    delta: Float,
-    min: Float = SEQ3_ARTIFACTS_MIN_HEIGHT_DP,
-    max: Float = SEQ3_ARTIFACTS_MAX_HEIGHT_DP,
-): Float = (current - delta).coerceIn(min, max)
-
-/**
- * Drags the Lifelines/Artifacts boundary the way the Messages/Lifelines one already drags: the
- * pane immediately ABOVE the divider grows and the pane below it shrinks, by the same amount.
- *
- * The two dividers only *look* like they need different code. Messages holds `weight(1f)`, so
- * dragging the Lifelines divider gets this for free — the pane above the boundary is the flexible
- * one, and it absorbs the change on the spot. The Artifacts divider has a FIXED pane above it
- * (Lifelines) and the flexible pane two positions away, so resizing Artifacts alone pulled the
- * height out of Messages and slid the entire Lifelines section up or down — the divider moved a
- * boundary it wasn't sitting on. Trading the two adjacent heights instead keeps their sum constant,
- * so Messages never notices and nothing above Lifelines moves.
- *
- * Both clamps are honoured jointly — the transfer is limited to the smaller of what Artifacts can
- * give ([seq3ClampArtifactsHeight]) and what Lifelines can take ([seq3ClampLifelinesHeight]), so
- * hitting either bound stops the boundary dead rather than letting one side keep moving.
- *
- * Returns `(lifelines, artifacts)`.
- */
-internal fun seq3DragArtifactsBoundary(
-    lifelines: Float,
-    artifacts: Float,
-    delta: Float,
-): Pair<Float, Float> {
-    // [VDivider] reports positive deltas downward, and dragging this divider down means a taller
-    // Lifelines above it and a shorter Artifacts below — the same inversion the two clamp helpers
-    // already encode for their own sections.
-    val offered = artifacts - seq3ClampArtifactsHeight(artifacts, delta)
-    val lifelinesAfter = seq3ClampLifelinesHeight(lifelines, -offered)
-    val transferred = lifelinesAfter - lifelines
-    return lifelinesAfter to (artifacts - transferred)
-}
+/** Keeps a saved Fragments & notes section height within the range the view token accepts. */
+internal fun seq3ClampArtifactsHeight(height: Float): Float = height.coerceIn(SEQ3_ARTIFACTS_MIN_HEIGHT_DP, SEQ3_ARTIFACTS_MAX_HEIGHT_DP)
 
 private val MESSAGE_KIND_OPTIONS = listOf(
     Seq3Kind.CALL,
@@ -263,81 +222,8 @@ private enum class Seq3CustomPositionMode {
     INDEX,
 }
 
-/**
- * Applies a horizontal splitter drag to the lower Lifelines section.
- *
- * [VDivider] reports positive deltas when the pointer moves down, while this state stores the
- * lower section's height. Moving the divider down therefore reduces that height; moving it up
- * increases it. Keeping that inversion here makes the behavior match the other stacked panels.
- */
-internal fun seq3ClampLifelinesHeight(
-    current: Float,
-    delta: Float,
-    min: Float = SEQ3_LIFELINES_MIN_HEIGHT_DP,
-    max: Float = SEQ3_LIFELINES_MAX_HEIGHT_DP,
-): Float = (current - delta).coerceIn(min, max)
-
-/** Section ids for the legacy combined queue panel's weight-selection helper. */
-internal enum class Seq3PanelSection { MESSAGES, LIFELINES, ARTIFACTS }
-
-/**
- * WP8: generalises the panel's "last section standing absorbs the remaining height" rule from two
- * sections to three. Lifelines and Artifacts each normally hold either a fixed, user-resized
- * height (dragged via their own [VDivider]) or a small collapsed header height — they only grow to
- * fill a legacy combined panel when nothing higher in priority is doing it, so its `Column`
- * doesn't leave dead space below a shorter stack.
- *
- * Priority is Messages > Lifelines > Artifacts. Each argument means "this section is visible AND
- * expanded", so only a section that actually has a body to show can claim the remaining height.
- * An earlier revision let Lifelines take the weight whenever Messages was collapsed *regardless of
- * whether Lifelines itself was expanded* — deliberately sacrificing a section's own collapse
- * preference to avoid dead space. In practice that traded a small gap for a much worse one:
- * collapse all three and the panel stretched a *collapsed* Lifelines section over the entire
- * height, so its 48dp header floated at the top of a panel-sized void with Artifacts pinned to the
- * far bottom. A collapsed section has nothing to fill space with, so it no longer volunteers.
- *
- * At most one section is returned; `null` means no visible section is expanded, so the Column is
- * intentionally shorter than its container and the leftover simply reads as panel background —
- * three collapsed headers stacked at the top, which is what "collapse everything" should look
- * like.
- *
- * Visibility on its own is still enough to be "in the running" when the section IS expanded — an
- * empty-but-toggled-on Artifacts section still claims the weight, since it renders its header, its
- * "+ note" action, and an empty-state hint in place of the row list (see
- * `Seq3FragmentsAndNotesSection`).
- */
-internal fun seq3PanelWeightedSection(
-    messagesWeighted: Boolean,
-    lifelinesWeighted: Boolean,
-    artifactsWeighted: Boolean,
-): Seq3PanelSection? = when {
-    messagesWeighted -> Seq3PanelSection.MESSAGES
-    lifelinesWeighted -> Seq3PanelSection.LIFELINES
-    artifactsWeighted -> Seq3PanelSection.ARTIFACTS
-    else -> null
-}
-
-/**
- * [seq3PanelWeightedSection] applied to a live [Seq3ViewState] — the one place the "visible AND
- * expanded" eligibility rule for each of the three sections is written down. Retained as a pure
- * regression helper so a test can pin the combination that used to stretch a *collapsed* Lifelines
- * section over the whole panel (everything collapsed ⇒ nothing is weighted) without composition.
- */
-internal fun seq3PanelWeightedSectionFor(view: Seq3ViewState): Seq3PanelSection? =
-    seq3PanelWeightedSection(
-        view.messagesSectionOpen && view.messagesExpanded,
-        view.lifelinesSectionOpen && view.lifelinesExpanded,
-        view.artifactsSectionOpen && view.artifactsExpanded,
-    )
-
-/** WP8 (revised): whether the Fragments & notes section renders in the panel at all — purely
- *  [Seq3ViewState.artifactsSectionOpen]. Split out (mirroring [seq3PanelWeightedSection]'s own
- *  "split out for testability" shape) so a test can assert this no longer depends on the document
- *  having any fragments/notes — the function doesn't even take a [Seq3Document] parameter, unlike
- *  the old inline `view.artifactsSectionOpen && (document.fragments.isNotEmpty() || ...)` this
- *  replaces. An empty-but-toggled-on section still renders (header, "+ note", an empty-state hint
- *  in place of the row list) — see `Seq3FragmentsAndNotesSection`. */
-internal fun seq3ArtifactsSectionVisible(view: Seq3ViewState): Boolean = view.artifactsSectionOpen
+/** Keeps a saved Lifelines section height within the range the view token accepts. */
+internal fun seq3ClampLifelinesHeight(height: Float): Float = height.coerceIn(SEQ3_LIFELINES_MIN_HEIGHT_DP, SEQ3_LIFELINES_MAX_HEIGHT_DP)
 
 /** The Messages tile body. The title and add action live in the shared tile header; the banners,
  *  filters and footer are shared by both lists, and [Seq3ViewState.messagesMode] picks the editable

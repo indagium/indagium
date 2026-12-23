@@ -843,8 +843,8 @@ data class Seq3GenerateOptions(
 // AutosaveCodec.kt's settings JSON (`diagramDefaultExportMode`), so `IMAGE`/`SOURCE` must never be
 // renamed or reordered, or every existing autosave's saved export-mode preference breaks on load.
 
-/** Which representation a confirmed diagram note keeps beside its fenced source: a rasterized PNG
+/** Which representation a diagram note keeps beside its fenced source: a rasterized PNG
  *  ([IMAGE], portable to Markdown/Jira renderers with no Mermaid/PlantUML plugin) or the fenced
  *  [Seq3Dialect] source alone ([SOURCE], kept editable). Per-note (`Seq3Codec`'s header carries it),
- *  not just a global default — the default only seeds a NEWLY confirmed note. */
+ *  not just a global default — the default only seeds a NEW note. */
 enum class DiagramExportMode { IMAGE, SOURCE }

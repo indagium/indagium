@@ -82,7 +82,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
-import java.security.MessageDigest
 import java.util.Base64
 import java.util.LinkedHashMap
 import javax.imageio.IIOImage
@@ -107,32 +106,9 @@ private const val MAX_DIAGRAM_TITLE_CHARS = 512
 // sequence diagram is not readable by anyone, mirroring Seq3Generator's own
 // DEFAULT_SEQ3_MAX_LIFELINES default (this is the request-side clamp on top of it).
 private const val MAX_DIAGRAM_LIFELINES_REQUEST = 32
-internal const val MAX_MCP_DIAGRAM_SOURCE_CACHE_ENTRIES = 256
-internal const val DIAGRAM_SOURCE_CACHE_KEY_CHARS = 43
-private const val LRU_LOAD_FACTOR = 0.75f
 
 // Shared message for resolveMessageComposition's stale-snapshot guards below.
 private const val TAB_CLOSED_DURING_COMPOSITION_SCAN = "Log tab closed while its composition was being scanned"
-
-/** Fixed-size per-build cache; keys are digests, so arbitrary log text is never retained here. */
-internal class DiagramSourceLruCache<V>(private val maxEntries: Int) :
-    LinkedHashMap<String, V>(maxEntries + 1, LRU_LOAD_FACTOR, true) {
-    init {
-        require(maxEntries > 0)
-    }
-
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean = size > maxEntries
-}
-
-internal fun diagramSourceCacheKey(tag: String?, message: String): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    val tagBytes = tag.orEmpty().toByteArray(Charsets.UTF_8)
-    digest.update(tagBytes.size.toString().toByteArray(Charsets.US_ASCII))
-    digest.update(0.toByte())
-    digest.update(tagBytes)
-    digest.update(message.toByteArray(Charsets.UTF_8))
-    return Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest())
-}
 
 private const val DEFAULT_CASE_SEARCH_LIMIT = 8
 private const val DEFAULT_SEQUENCE_OCCURRENCE_LIMIT = 100
@@ -1308,7 +1284,7 @@ internal class IndagiumToolOperations(
     }
 
     // Resolves a log line back to the source method(s) that could have emitted it. Two input
-    // modes: tabId+lineId reads an already-open tab's row (like showSourceForLine); tag+message
+    // modes: tabId+lineId reads an already-open tab's row; tag+message
     // lets a caller resolve an arbitrary line it only has text for (e.g. pasted from elsewhere).
     // The two "nothing configured yet" states are distinct errors (no folders vs. not indexed)
     // so a client — or a human reading the error — knows exactly which Settings action to take;
@@ -2258,8 +2234,7 @@ internal class IndagiumToolOperations(
     // common in practice) deferred-add path: upAnn's overwrite-conflict gate (AppState.upAnn/
     // PendingNoteOverwrite) stashes a first-time-conflict mutation on pendingNoteOverwrite instead
     // of committing it, pending a human decision on the "Existing notes found" prompt — the add
-    // isn't lost, it just isn't observable yet (see SeqDiagramCoordinator.confirm()'s comment for
-    // the same distinction on the UI side). A bare "note was not created" is misleading in exactly
+    // isn't lost, it just isn't observable yet. A bare "note was not created" is misleading in exactly
     // that case: an MCP caller reading it would reasonably retry or give up, when what's actually
     // needed is for the user to resolve the prompt this same call just raised. Message-level fix
     // only — the tool layer's control flow (route → null → generic error map) is unchanged.

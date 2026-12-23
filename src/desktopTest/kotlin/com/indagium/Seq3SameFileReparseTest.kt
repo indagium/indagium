@@ -68,7 +68,6 @@ class Seq3SameFileReparseTest {
         val coordinator = state.seq3Sessions
         val id = assertNotNull(coordinator.begin("a", setOf(1, 2)))
         await { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
-        assertNotNull(coordinator.confirm(id))
         coordinator.close(id)
         // The note holds a link to the library record, which names the log by path and content fingerprint.
         val itemId = DiagramLibraryStore(File(libraryRoot, "library.cache")).all().single().id
@@ -117,15 +116,15 @@ class Seq3SameFileReparseTest {
     fun stoppingSharingIntoAReparseWithTheSameIdsButOtherTextStampsTheOriginalTabToo() = stopIntoReparse(sameIds = true)
 
     @Test
-    fun anOrdinaryConfirmedDiagramKeepsItsSourceWhenTransferredIntoAReparse() {
-        val root = createTempDirectory("indagium-seq3-confirmed-reparse").toFile()
+    fun anOrdinaryDiagramNoteKeepsItsSourceWhenTransferredIntoAReparse() {
+        val root = createTempDirectory("indagium-seq3-plain-note-reparse").toFile()
         val path = File(root, "a.log").absolutePath
         val state = state(root, path, reparseSameIds = true)
         try {
             val coordinator = state.seq3Sessions
             val session = assertNotNull(coordinator.begin("a", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == session }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(session))
+            val blockId = state.addPlainDiagramNote(session, "a")
             coordinator.close(session)
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "a2")))
 
@@ -177,7 +176,7 @@ class Seq3SameFileReparseTest {
             state.activateTab("a2")
             val id = assertNotNull(coordinator.begin("a2", setOf(OTHER_ID_BASE + 1, OTHER_ID_BASE + 2)))
             await { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(id))
+            val blockId = state.addPlainDiagramNote(id, "a2")
             coordinator.close(id)
             val hostId = assertNotNull(state.shareTabNote("a2", "Investigation", listOf("a", "a2")))
 
@@ -241,7 +240,7 @@ class Seq3SameFileReparseTest {
             val coordinator = state.seq3Sessions
             val id = assertNotNull(coordinator.begin("a", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(id))
+            val blockId = state.addPlainDiagramNote(id, "a")
             coordinator.close(id)
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
             state.activateTab("b")

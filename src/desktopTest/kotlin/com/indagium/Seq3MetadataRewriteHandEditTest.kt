@@ -114,7 +114,7 @@ class Seq3MetadataRewriteHandEditTest {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
             await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
-            val blockId = assertNotNull(coordinator.confirm(original))
+            val blockId = state.addPlainDiagramNote(original, "a")
             coordinator.close(original)
             val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
 
@@ -130,9 +130,9 @@ class Seq3MetadataRewriteHandEditTest {
             assertNotNull(parseSeq3Note(moved)?.document?.sourcePath, "fixture precondition: stop sharing stamped the diagram")
             assertTrue(seq3NoteHasHandEdit(moved), "stamping the source must not make the hand edit look untouched")
 
-            // Confirm from the recipient goes through the hand-edit prompt instead of overwriting.
+            // Update note from the recipient goes through the hand-edit prompt instead of overwriting.
             val editing = assertNotNull(coordinator.beginEdit("b", blockId))
-            assertNull(coordinator.confirm(editing))
+            assertNull(coordinator.updateNote(editing))
             assertNotNull(state.pendingNoteOverwrite?.handEdit, "the hand-edit overwrite prompt is up")
             assertEquals(moved, (state.tab("b")!!.annotations.blocks.single { it.id == blockId } as AnnBlock.Note).text)
         } finally {

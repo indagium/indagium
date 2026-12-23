@@ -245,7 +245,7 @@ class Seq3GuidedTest {
 
         val merged = applySeq3Command(
             withNewLifeline,
-            Seq3Command.MergeLifelines(keepLifelineId = "Producer", mergedLifelineId = "seq3-lifeline-3-database"),
+            Seq3Command.MergeLifelineSelection("Producer", setOf("seq3-lifeline-3-database")),
         )
         assertTrue(merged.applied)
         val keep = merged.document.lifelines.single { it.id == "Producer" }
