@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DesktopComposeUiTest
@@ -28,6 +26,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
+import com.indagium.savePng
 import com.indagium.testing.model.StepExample
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.store.StoreResult
@@ -36,9 +35,7 @@ import com.indagium.ui.TestsNav
 import com.indagium.ui.TestsWorkspace
 import org.junit.After
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -146,12 +143,6 @@ class TestsWorkspaceRedesignUiTest {
     }
 
     private fun saveScreenshot(name: String, image: ImageBitmap) {
-        val directory = File("build/tests-redesign-qa").apply { mkdirs() }
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        check(ImageIO.write(rendered, "png", File(directory, name)))
+        savePng("build/tests-redesign-qa", name, image)
     }
 }

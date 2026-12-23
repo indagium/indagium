@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -27,10 +25,8 @@ import com.indagium.ui.FileView
 import com.indagium.ui.LocalTheme
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -122,10 +118,6 @@ class MessageDetailsTileUiTest {
 
     private fun saveScreenshot(name: String) {
         val image = rule.onNodeWithTag("message-tile-qa").captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        val dir = File("build/message-tiles-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(dir, "$name.png")))
+        savePng("build/message-tiles-qa", "$name.png", image)
     }
 }

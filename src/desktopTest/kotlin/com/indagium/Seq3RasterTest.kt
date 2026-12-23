@@ -23,7 +23,6 @@ import com.indagium.diagram3.layoutSeq3
 import com.indagium.diagram3.renderSeq3
 import com.indagium.diagram3.toPngBytes
 import java.io.ByteArrayInputStream
-import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -45,7 +44,6 @@ class Seq3RasterTest {
         override fun lineHeight(role: Seq3FontRole): Double = 16.0
     }
 
-    @Suppress("MagicNumber") // fixture entry id / timestamp, not a tunable constant
     private fun fixedDocument(): Seq3Document {
         val a = Seq3Lifeline("A", "Alpha", setOf("A"), 0)
         val b = Seq3Lifeline("B", "Beta", setOf("B"), 1)
@@ -388,11 +386,7 @@ class Seq3RasterTest {
         assertEquals(2, layout.delays.size, "fixture must show a delay inside a group and between groups")
         assertTrue(layout.notes.single().lines.size >= 3, "fixture must show a multiline note with long-token wrapping")
 
-        val output = File("temp_visuals_not_for_git/seq3-artifact-style-raster-qa.png")
-        output.parentFile?.mkdirs()
-        val rendered = renderSeq3(layout, Seq3RasterTheme.DEFAULT_LIGHT, scale = 1.5f)
-        assertTrue(ImageIO.write(rendered.image, "png", output), "PNG writer should be available")
-        assertTrue(output.isFile && output.length() > 0, "fixture should be written for visual review")
+        savePng("build/seq3-artifact-qa", "raster.png", renderSeq3(layout, Seq3RasterTheme.DEFAULT_LIGHT, scale = 1.5f).image)
     }
 
     private fun containsColor(image: java.awt.image.BufferedImage, box: com.indagium.diagram3.Seq3Box, argb: Int): Boolean {

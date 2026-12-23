@@ -59,12 +59,11 @@ import com.indagium.model.TabLabelMode
 import com.indagium.model.TabSizeMode
 import com.indagium.model.TabStripPosition
 import com.indagium.model.TabStripStyle
+import com.indagium.savePng
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -149,11 +148,7 @@ class TabStripStyleUiTest {
     private fun exists(tag: String): Boolean = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     private fun saveTabContourQaImage(image: ImageBitmap) {
-        val directory = File("build/tab-style-qa").apply { mkdirs() }
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        check(ImageIO.write(rendered, "png", File(directory, "rounded-contours.png")))
+        savePng("build/tab-style-qa", "rounded-contours.png", image)
     }
 
     private data class PixelPoint(val x: Int, val y: Int)

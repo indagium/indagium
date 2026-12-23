@@ -71,9 +71,6 @@ import com.indagium.ui.settingsFromJson
 import com.indagium.ui.settingsJson
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
-import java.io.File
-import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -93,13 +90,7 @@ class HighlighterColorAndStyleUiTest {
 
     private fun recordScreenshot(testTag: String, name: String) {
         val image = rule.onNodeWithTag(testTag).captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) {
-            rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val directory = File("build/highlighter-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "$name.png")))
+        savePng("build/highlighter-qa", "$name.png", image)
     }
 
     private fun assertRenderedThemeAccent(testTag: String, accent: Color) {

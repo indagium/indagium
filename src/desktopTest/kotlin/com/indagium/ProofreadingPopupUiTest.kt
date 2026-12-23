@@ -42,11 +42,9 @@ import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import java.awt.image.BufferedImage
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -120,8 +118,7 @@ class ProofreadingPopupUiTest {
                 rendered.setRGB(targetX, targetY, popupPixels[x, y].toArgb())
             }
         }
-        val output = File("build/qa/proofreading-popup").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(output, "narrow-caret-anchor.png")))
+        savePng("build/qa/proofreading-popup", "narrow-caret-anchor.png", rendered)
     }
 
     @Test

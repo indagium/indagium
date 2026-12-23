@@ -11,8 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
@@ -39,9 +37,6 @@ import com.indagium.model.SearchScopeBehavior
 import com.indagium.ui.SearchBar
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
-import java.io.File
-import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -66,13 +61,7 @@ class SearchBarUiTest {
 
     private fun saveTaggedImage(name: String, tag: String) {
         val image = rule.onNodeWithTag(tag).captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) {
-            rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val directory = File("build/search-dropdown-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "$name.png")))
+        savePng("build/search-dropdown-qa", "$name.png", image)
     }
 
     @Test

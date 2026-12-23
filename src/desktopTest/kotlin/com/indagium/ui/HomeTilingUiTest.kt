@@ -21,8 +21,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -46,13 +44,12 @@ import com.indagium.model.HomeLayoutLeaf
 import com.indagium.model.HomeLayoutSplit
 import com.indagium.model.HomeSectionId
 import com.indagium.model.HomeSplitAxis
+import com.indagium.savePng
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -117,13 +114,7 @@ class HomeTilingUiTest {
     private fun density(): Float = rule.density.density
 
     private fun saveEvidenceScreenshot(name: String, image: ImageBitmap) {
-        val directory = File("build/home-layout-qa").apply { mkdirs() }
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        check(ImageIO.write(rendered, "png", File(directory, name)))
+        savePng("build/home-layout-qa", name, image)
     }
 
     @Test

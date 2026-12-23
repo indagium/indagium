@@ -11,8 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -41,11 +39,7 @@ import com.indagium.ui.WARM_PAPER
 import com.indagium.ui.monoFont
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
-import java.io.File
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 private val TRANSPARENT_TEST_COLOR = Color(0x8034ABCD)
 private val OPAQUE_TEST_COLOR = Color(0xFF112233)
@@ -87,13 +81,7 @@ class HighlighterVisualAcceptanceTest {
 
     private fun record(name: String) {
         val image = rule.onNodeWithTag("visual-picker").captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val directory = File("build/highlighter-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "$name.png")))
+        savePng("build/highlighter-qa", "$name.png", image)
     }
 
     @Test

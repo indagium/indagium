@@ -14,8 +14,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -48,12 +46,11 @@ import com.indagium.model.LogAnalysis
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.model.LogTab
+import com.indagium.savePng
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -66,17 +63,7 @@ class CaptureDeviceEventsUiTest {
     val rule = createComposeRule()
 
     private fun saveEvidenceScreenshot(name: String, image: ImageBitmap) {
-        val directory = File("build/verification/user-followup-20261016").apply { mkdirs() }
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) {
-                rendered.setRGB(x, y, pixels[x, y].toArgb())
-            }
-        }
-        check(ImageIO.write(rendered, "png", File(directory, name))) {
-            "No PNG writer is available for UI evidence screenshots"
-        }
+        savePng("build/verification/user-followup-20261016", name, image)
     }
 
     @Test

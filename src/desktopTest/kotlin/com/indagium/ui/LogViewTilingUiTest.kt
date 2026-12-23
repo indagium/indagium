@@ -69,6 +69,7 @@ import com.indagium.model.ToolbarAlign
 import com.indagium.model.ToolbarPlacement
 import com.indagium.model.VoiceInputSettings
 import com.indagium.model.VoiceRecognitionEngine
+import com.indagium.savePng
 import com.indagium.voice.VoiceAudio
 import com.indagium.voice.VoiceCapture
 import com.indagium.voice.VoiceCaptureResult
@@ -87,9 +88,7 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -1011,7 +1010,6 @@ class LogViewTilingUiTest {
     }
 
     @OptIn(androidx.compose.ui.test.InternalTestApi::class, androidx.compose.ui.InternalComposeUiApi::class)
-    @Suppress("MagicNumber") // Visual thresholds for the evidence check: tab-strip height and minimum log share.
     private fun verifyPracticalPresetsAndSaveEvidence(width: Int, height: Int) {
         rule.runOnUiThread {
             (rule as androidx.compose.ui.test.junit4.DesktopComposeTestRule).scene.size = androidx.compose.ui.unit.IntSize(width, height)
@@ -1891,7 +1889,6 @@ class LogViewTilingUiTest {
         allTileKeys.filter { exists("tile-card-$it") }.associateWith { bounds("tile-card-$it") }
 
     // The splitters touching a side of the card [tile], as (handle, vertical strip?) pairs.
-    @Suppress("MagicNumber")
     private fun handlesAround(tile: String): Map<String, Pair<androidx.compose.ui.test.SemanticsNodeInteraction, Boolean>> {
         val card = bounds("tile-card-$tile")
         val all = rule.onAllNodesWithContentDescription("Resize sections")
@@ -2172,13 +2169,7 @@ class LogViewTilingUiTest {
         a.left.value < b.right.value && b.left.value < a.right.value && a.top.value < b.bottom.value && b.top.value < a.bottom.value
 
     private fun saveScreenshot(name: String, image: ImageBitmap) {
-        val directory = File("build/log-layout-review").apply { mkdirs() }
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        check(ImageIO.write(rendered, "png", File(directory, name)))
+        savePng("build/log-layout-review", name, image)
     }
 
     @Test

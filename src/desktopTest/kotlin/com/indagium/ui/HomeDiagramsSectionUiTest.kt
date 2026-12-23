@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -31,15 +29,14 @@ import com.indagium.model.HomeDiagramSegment
 import com.indagium.model.HomeDiagramsView
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
+import com.indagium.savePng
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -455,11 +452,7 @@ class HomeDiagramsSectionUiTest {
         state.updateSettings { it.copy(homeDiagramsSegment = HomeDiagramSegment.ALL) }
         show()
         val image = rule.onRoot().captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        val directory = File("build/home-layout-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "home-diagrams-all.png")))
+        savePng("build/home-layout-qa", "home-diagrams-all.png", image)
     }
 
     @Test
@@ -692,10 +685,6 @@ class HomeDiagramsSectionUiTest {
         ids.forEach(::waitForThumb)
         rule.waitForIdle()
         val image = rule.onRoot().captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        val directory = File("build/home-layout-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "home-diagrams-grid.png")))
+        savePng("build/home-layout-qa", "home-diagrams-grid.png", image)
     }
 }

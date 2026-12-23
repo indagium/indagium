@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -35,12 +33,11 @@ import com.indagium.diagram3.Seq3Match
 import com.indagium.diagram3.Seq3Message
 import com.indagium.diagram3.Seq3Occurrence
 import com.indagium.diagram3.Seq3SourceImportResult
+import com.indagium.savePng
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -730,12 +727,6 @@ class Seq3SourceGuidedActionsUiTest {
     }
 
     private fun saveScreenshot(name: String, image: androidx.compose.ui.graphics.ImageBitmap) {
-        val pixels = image.toPixelMap()
-        val bitmap = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) {
-            bitmap.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val directory = File("build/seq3-source-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(bitmap, "png", File(directory, name)))
+        savePng("build/seq3-source-qa", name, image)
     }
 }

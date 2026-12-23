@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.foundation.layout.Box
@@ -33,17 +31,16 @@ import com.indagium.model.LogLevel
 import com.indagium.model.LogTab
 import com.indagium.model.VideoAttachment
 import com.indagium.model.VideoSource
+import com.indagium.savePng
 import org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_MPEG4
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGR24
 import org.bytedeco.javacv.FFmpegFrameGrabber
 import org.bytedeco.javacv.FFmpegFrameRecorder
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.file.Files
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -251,13 +248,7 @@ class CaptureRawVideoSeekUiTest {
         image.toPixelMap()[image.width / 2, image.height / 2].toArgb()
 
     private fun saveEvidence(name: String, image: ImageBitmap) {
-        val directory = File("build/verification/playback-before-save").apply { mkdirs() }
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        check(ImageIO.write(rendered, "png", File(directory, name))) { "No PNG writer is available for video UI evidence" }
+        savePng("build/verification/playback-before-save", name, image)
     }
 
     private data class AppStateTestPaths(val root: File) {

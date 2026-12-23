@@ -7,8 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
@@ -41,12 +39,11 @@ import com.indagium.diagram3.Seq3Occurrence
 import com.indagium.diagram3.Seq3Repeat
 import com.indagium.diagram3.Seq3RowRef
 import com.indagium.diagram3.seq3DrawnRowRefs
+import com.indagium.savePng
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -600,13 +597,7 @@ class Seq3CanvasInteractionsUiTest {
     }
 
     private fun saveHeaderEvidence(name: String, image: ImageBitmap) {
-        val directory = File("build/seq3-interaction-evidence").apply { mkdirs() }
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        check(ImageIO.write(rendered, "png", File(directory, name)))
+        savePng("build/seq3-interaction-evidence", name, image)
     }
 
     private fun headerDocument(width: Double) = Seq3Document(

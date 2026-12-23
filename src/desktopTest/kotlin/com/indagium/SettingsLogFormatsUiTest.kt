@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -61,10 +59,8 @@ import com.indagium.ui.previewSeverityColor
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -200,13 +196,7 @@ class SettingsLogFormatsUiTest {
 
     private fun recordScreenshot(name: String, tag: String? = null) {
         val image = if (tag == null) rule.onRoot().captureToImage() else rule.onNodeWithTag(tag).captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val directory = File("build/log-format-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "$name.png")))
+        savePng("build/log-format-qa", "$name.png", image)
     }
 
     private fun anchorsOnScreen(): Set<String> = rule

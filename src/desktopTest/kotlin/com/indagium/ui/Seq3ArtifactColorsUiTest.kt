@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -32,12 +31,11 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.indagium.diagram3.Seq3ArtifactStyle
+import com.indagium.savePng
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -240,14 +238,6 @@ class Seq3ArtifactColorsUiTest {
     }
 
     private fun saveCompactControlsScreenshot(tag: String) {
-        val image = rule.onNodeWithTag(tag).captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val output = File("temp_visuals_not_for_git/seq3-compact-colors.png")
-        output.parentFile?.mkdirs()
-        assertTrue(ImageIO.write(rendered, "png", output))
+        savePng("build/seq3-artifact-qa", "compact-colors.png", rule.onNodeWithTag(tag).captureToImage())
     }
 }

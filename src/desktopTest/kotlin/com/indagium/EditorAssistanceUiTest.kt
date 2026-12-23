@@ -10,8 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -80,11 +78,8 @@ import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
-import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -665,11 +660,7 @@ class EditorAssistanceUiTest {
         assertTrue(microphone.top >= bounds.top && microphone.bottom <= bounds.bottom)
         assertTrue(bounds.right - microphone.right < 40f, "the microphone is right-aligned in the toolbar: mic=$microphone dialog=$bounds")
         val image = dialog.captureToImage()
-        val pixels = image.toPixelMap()
-        val bitmap = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) bitmap.setRGB(x, y, pixels[x, y].toArgb())
-        val output = File("build/qa/editor-assistance").apply { mkdirs() }
-        assertTrue(ImageIO.write(bitmap, "png", File(output, "$name.png")))
+        savePng("build/qa/editor-assistance", "$name.png", image)
     }
 
     private fun setContent(

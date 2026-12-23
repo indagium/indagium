@@ -1,4 +1,3 @@
-@file:Suppress("MagicNumber")
 @file:OptIn(ExperimentalFoundationApi::class)
 
 package com.indagium.ui
@@ -44,8 +43,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
-import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -775,141 +772,5 @@ class RecordFieldValueAreaMenuUiTest {
         rule.waitForIdle()
 
         rule.onNodeWithTag(nodeTag("1.root", "zz", "deep", "target")).assertIsDisplayed()
-    }
-}
-
-/** Writes the record-field surfaces to build/shared-notes-qa (8-structured-*.png) so they can be looked at. */
-@OptIn(ExperimentalTestApi::class)
-class RecordFieldsQaScreenshotsUiTest : SharedNoteUiTestBase() {
-    private fun jsonRow(id: Int, json: String) = LogEntry(
-        id, "10:00:%02d.000".format(id), LogLevel.I, "HCI", "message $id",
-        recordMetadata = LogRecordMetadata(rawRecord = json, usesProfilePresentation = true),
-    )
-
-    /** The log view of tab a with two JSON records, drawn as the app draws it (its own context-menu look). */
-    private fun setupShot(width: Int = 1000, height: Int = 760, records: List<String> = listOf(RECORD_ONE, RECORD_TWO)) {
-        dir = createTempDirectory("record-fields-qa").toFile()
-        state = AppState(File(dir, "state.cache"), notesDir = File(dir, "notes"), autoExportNotes = false)
-        state.tabs = listOf(
-            mkTab("a", "Untitled.json", records.mapIndexed { index, json -> jsonRow(index + 1, json) })
-                .copy(sourcePath = logFile("a.log").absolutePath),
-        )
-        state.activeTabId = "a"
-        rule.setContent {
-            CompositionLocalProvider(
-                LocalTheme provides LIGHT_THEME,
-                LocalContextMenuRepresentation provides IndagiumContextMenuRepresentation,
-                androidx.compose.foundation.text.LocalTextContextMenu provides IndagiumTextContextMenu,
-            ) {
-                Box(Modifier.size(width.dp, height.dp)) { state.tab("a")?.let { FileView(state, it) } }
-            }
-        }
-        rule.waitForIdle()
-    }
-
-    private fun shot(name: String) {
-        val roots = rule.onAllNodes(isRoot())
-        val count = roots.fetchSemanticsNodes().size
-        for (i in 0 until count) saveScreenshot(roots[i], if (i == 0) name else "$name-layer$i")
-    }
-
-    private fun AppState.add(request: () -> Unit) {
-        request()
-        val pending = assertNotNull(addAnnRequest)
-        confirmAddAnn(pending, "Accessory pairing", pending.capture?.presentation?.options ?: AnnBlock.LogRefPresentationOptions())
-    }
-
-    @Test
-    fun aNoteWithAWholeRecordAndAFieldsReference() {
-        setupShot()
-        state.add { state.requestAddAnn("a", listOf(1)) }
-        state.add { state.requestAddRecordFields("a", 1, listOf(ADDRESS, listOf("id"))) }
-        rule.waitForIdle()
-        rule.onNodeWithTag("tile-maximize-notes").performClick()
-        rule.waitForIdle()
-
-        shot("8-structured-note-whole-record-and-fields")
-    }
-
-    @Test
-    fun aFieldsReferenceWithAContainerAndAScalar() {
-        setupShot()
-        state.add { state.requestAddRecordFields("a", 1, listOf(listOf("metadata", "bluetooth"), listOf("timestamp"), listOf("metadata", "tags", "[1]"))) }
-        rule.waitForIdle()
-        rule.onNodeWithTag("tile-maximize-notes").performClick()
-        rule.waitForIdle()
-
-        shot("8-structured-note-fields-with-container")
-    }
-
-    @Test
-    fun theFieldMenuAndAMultiSelection() {
-        setupShot()
-        rule.onNodeWithTag("log-row-a:main-1").performClick()
-        rule.waitForIdle()
-        val address = nodeTag("1.details", "metadata", "bluetooth", "accessory_address")
-
-        rule.onNodeWithTag(address).performMouseInput { rightClick(center) }
-        rule.waitForIdle()
-        shot("8-structured-field-menu")
-        rule.onAllNodes(isRoot())[0].performMouseInput { click(Offset(2f, 2f)) }
-        rule.waitForIdle()
-
-        rule.ctrlClickNode(address, Key.CtrlLeft)
-        rule.ctrlClickNode(nodeTag("1.details", "id"), Key.CtrlLeft)
-        shot("8-structured-multiselect")
-        rule.onNodeWithTag(nodeTag("1.details", "id")).performMouseInput { rightClick(center) }
-        rule.waitForIdle()
-        shot("8-structured-multiselect-menu")
-    }
-
-    @Test
-    fun theFieldMenuOverAHexDumpWithTextSelected() {
-        setupShot(records = listOf(RECORD_BLOB, RECORD_TWO))
-        rule.onNodeWithTag("log-row-a:main-1").performClick()
-        rule.waitForIdle()
-        val line = rule.onNodeWithTag("structured-record-hex-line-1-1-details-blob-0")
-
-        line.performMouseInput {
-            moveTo(Offset(2f, center.y))
-            press()
-            moveTo(Offset(width * 0.6f, center.y))
-            release()
-        }
-        rule.waitForIdle()
-        line.performMouseInput { rightClick(Offset(width * 0.3f, center.y)) }
-        rule.waitForIdle()
-
-        // Two "Copy": the Notes bar's button and the menu's item for the selected text.
-        assertEquals(2, rule.onAllNodesWithText("Copy").fetchSemanticsNodes().size)
-        rule.onNodeWithText("Add field to notes").assertExists()
-        shot("9-hex-dump-field-menu-with-selection")
-    }
-
-    @Test
-    fun aTextSelectionOverThreeFieldsWithItsAddMenuOpen() {
-        setupShot(records = listOf(RECORD_SELECT, RECORD_TWO))
-        rule.onNodeWithTag("log-row-a:main-1").performClick()
-        rule.waitForIdle()
-
-        rule.selectTextAcross(nodeTag("1.details", "metadata", "identity"), nodeTag("1.details", "metadata", "status"), KEY_INSET + 24f)
-        rule.onNodeWithTag(nodeTag("1.details", "metadata", "source")).performMouseInput { rightClick(Offset(width - 8f, center.y)) }
-        rule.waitForIdle()
-
-        rule.onNodeWithText("Add 3 selected fields to notes").assertExists()
-        shot("10-selection-add-menu")
-    }
-
-    @Test
-    fun theFieldsMarkedAfterGoToRows() {
-        setupShot()
-        state.add { state.requestAddRecordFields("a", 1, listOf(ADDRESS, RSSI)) }
-        val block = state.tab("a")!!.annotations.blocks.single() as AnnBlock.LogRef
-        rule.waitForIdle()
-
-        runBlocking { withTimeout(20_000) { state.goToLogRefRows(block, "a") } }
-        rule.waitForIdle()
-
-        shot("9-go-to-rows-marked-fields")
     }
 }

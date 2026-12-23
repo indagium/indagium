@@ -1,8 +1,6 @@
 package com.indagium
 
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -34,9 +32,6 @@ import com.indagium.ui.mkTab
 import com.indagium.utils.captureAnnotationLogRef
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
-import java.io.File
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -373,20 +368,8 @@ class AnnotationMetadataOptionsUiTest {
         val node = rule.onNodeWithTag("annotation-metadata-options")
         node.assertIsDisplayed()
         val image = node.captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) {
-            rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val directory = File("build/qa/annotation-metadata").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "$name.png")))
+        savePng("build/qa/annotation-metadata", "$name.png", image)
 
-        val dialogImage = rule.onNodeWithTag("annotation-editor-dialog").captureToImage()
-        val dialogPixels = dialogImage.toPixelMap()
-        val fullDialog = BufferedImage(dialogImage.width, dialogImage.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until dialogImage.height) for (x in 0 until dialogImage.width) {
-            fullDialog.setRGB(x, y, dialogPixels[x, y].toArgb())
-        }
-        assertTrue(ImageIO.write(fullDialog, "png", File(directory, "$name-dialog.png")))
+        savePng("build/qa/annotation-metadata", "$name-dialog.png", rule.onNodeWithTag("annotation-editor-dialog").captureToImage())
     }
 }

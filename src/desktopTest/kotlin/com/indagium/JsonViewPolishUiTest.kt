@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -381,11 +380,7 @@ class JsonViewPolishUiTest {
             app.expandAll(id)
             rule.waitForIdle()
             val image = rule.onNodeWithTag("json-polish-root").captureToImage()
-            val pixels = image.toPixelMap()
-            val rendered = java.awt.image.BufferedImage(image.width, image.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-            for (y in 0 until image.height) for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-            val dir = File("build/log-format-qa").apply { mkdirs() }
-            assertTrue(javax.imageio.ImageIO.write(rendered, "png", File(dir, "json-view.png")))
+            savePng("build/log-format-qa", "json-view.png", image)
         }
     }
 

@@ -16,8 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -76,10 +74,8 @@ import com.indagium.utils.computeSearchMatches
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
-import javax.imageio.ImageIO
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -738,13 +734,7 @@ class StructuredLogRecordUiTest {
 
     private fun saveIntegrationScreenshot(name: String) {
         val image = rule.onNodeWithTag("structured-record-integration-root").captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) {
-            rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val directory = File("build/structured-record-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "$name.png")))
+        savePng("build/structured-record-qa", "$name.png", image)
     }
 
     @androidx.compose.runtime.Composable
@@ -778,12 +768,6 @@ class StructuredLogRecordUiTest {
 
     private fun saveScreenshot(name: String) {
         val image = rule.onNodeWithTag("structured-record-qa-root").captureToImage()
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) {
-            rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        val directory = File("build/structured-record-qa").apply { mkdirs() }
-        assertTrue(ImageIO.write(rendered, "png", File(directory, "$name.png")))
+        savePng("build/structured-record-qa", "$name.png", image)
     }
 }
