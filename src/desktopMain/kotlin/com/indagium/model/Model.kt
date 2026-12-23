@@ -669,7 +669,7 @@ data class Annotations(
     // Content fingerprint (utils/LogFingerprint.kt's computeLogFingerprint) of the log this note
     // was last saved against — recorded automatically at save time by AppState's
     // withDetectedFingerprint, exactly like [appVersion] above. Lets "Locate log…" (relinking a
-    // note whose log was moved/renamed — AppState.locateLogForCase/locateLogForTab) tell a
+    // note whose log was moved/renamed — CaseLibraryManager.locateLogForCase/AppState.locateLogForTab) tell a
     // genuinely different capture of the same bug apart from the same file under a new name: since
     // LogParser restarts entry ids at 1 for every file it parses, attaching this note to an
     // unrelated capture would otherwise silently make every [AnnBlock.LogRef] point at the wrong

@@ -316,14 +316,14 @@ class SharedNoteRoutingTest {
             app.setIssueDescription(host, "pairing drops after sleep")
             app.setIssueDescription("a", "my private issue")
 
-            app.openCaseLibrary("a")
-            assertEquals("pairing drops after sleep", app.caseLibraryQuery)
-            assertEquals("a", app.caseLibraryTabId, "the tab stays the dialog's origin")
-            app.closeCaseLibrary()
+            app.caseLibraryManager.openCaseLibrary("a")
+            assertEquals("pairing drops after sleep", app.caseLibraryManager.caseLibraryQuery)
+            assertEquals("a", app.caseLibraryManager.caseLibraryTabId, "the tab stays the dialog's origin")
+            app.caseLibraryManager.closeCaseLibrary()
 
-            app.openCaseLibrary("c")
-            assertEquals("", app.caseLibraryQuery)
-            app.closeCaseLibrary()
+            app.caseLibraryManager.openCaseLibrary("c")
+            assertEquals("", app.caseLibraryManager.caseLibraryQuery)
+            app.caseLibraryManager.closeCaseLibrary()
         } finally {
             app.close()
             dir.deleteRecursively()

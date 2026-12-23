@@ -21,10 +21,10 @@ import kotlin.test.assertTrue
 
 /**
  * AppState-level behavior for the Case Library dialog (ui/CaseLibraryDialog.kt +
- * AppState.openCaseLibrary/previewCase/reopenInvestigation). Ranking/limit-clamping is already
+ * CaseLibraryManager.openCaseLibrary/previewCase/reopenInvestigation). Ranking/limit-clamping is already
  * covered by com.indagium.cases.CaseSearchTest — this file is about the AppState glue: query/tag
  * seeding and "Reopen investigation" (the replacement for the old destructive "Load into this
- * tab" — see AppState.reopenInvestigation's doc comment for why that was replaced).
+ * tab" — see CaseLibraryManager.reopenInvestigation's doc comment for why that was replaced).
  *
  * caseIndexFile() has no injectable seam on AppState (by design — see the feature brief), so these
  * tests go through the real on-disk case-index like CaseToolsGatewayTest already does; only
@@ -72,11 +72,11 @@ class CaseLibraryStateTest {
             ),
         )
 
-        state.openCaseLibrary("t1")
+        state.caseLibraryManager.openCaseLibrary("t1")
 
-        assertEquals("t1", state.caseLibraryTabId)
-        assertEquals("zzqxx application not responding on cold start", state.caseLibraryQuery)
-        assertEquals(setOf("ZzqxxActivityManager", "ZzqxxPackageManager"), state.caseLibraryTags.toSet())
+        assertEquals("t1", state.caseLibraryManager.caseLibraryTabId)
+        assertEquals("zzqxx application not responding on cold start", state.caseLibraryManager.caseLibraryQuery)
+        assertEquals(setOf("ZzqxxActivityManager", "ZzqxxPackageManager"), state.caseLibraryManager.caseLibraryTags.toSet())
     }
 
     @Test
@@ -95,15 +95,15 @@ class CaseLibraryStateTest {
         )
         val state = newState(notesDir)
 
-        state.openCaseLibrary("phantom")
-        state.updateCaseLibraryQuery("zzqxx preview metadata marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
+        state.caseLibraryManager.openCaseLibrary("phantom")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx preview metadata marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
 
-        state.previewCase(caseId)
+        state.caseLibraryManager.previewCase(caseId)
 
-        waitUntil { state.caseLibraryPreview?.id == caseId }
-        val preview = state.caseLibraryPreview!!
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
+        val preview = state.caseLibraryManager.caseLibraryPreview!!
         assertEquals("zzqxx preview metadata marker phrase", preview.issueDescription)
         assertEquals("device_manager.log", preview.sourceFilename)
         assertEquals("3.2.1", preview.appVersion)
@@ -122,15 +122,15 @@ class CaseLibraryStateTest {
         )
         val state = newState(notesDir)
 
-        state.openCaseLibrary("phantom")
-        state.updateCaseLibraryQuery("zzqxx nofilter marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
+        state.caseLibraryManager.openCaseLibrary("phantom")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx nofilter marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
 
-        state.previewCase(caseId)
+        state.caseLibraryManager.previewCase(caseId)
 
-        waitUntil { state.caseLibraryPreview?.id == caseId }
-        assertEquals("Filter not recorded", state.caseLibraryPreview!!.filterSummary)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
+        assertEquals("Filter not recorded", state.caseLibraryManager.caseLibraryPreview!!.filterSummary)
     }
 
     @Test
@@ -154,22 +154,22 @@ class CaseLibraryStateTest {
         )
         state.activeTabId = "current"
 
-        state.openCaseLibrary("current")
-        state.updateCaseLibraryQuery("zzqxx reopen marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
-        state.previewCase(caseId)
-        waitUntil { state.caseLibraryPreview?.id == caseId }
-        assertNull(state.caseLibraryPreview!!.reopenDisabledReason)
+        state.caseLibraryManager.openCaseLibrary("current")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx reopen marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
+        state.caseLibraryManager.previewCase(caseId)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
+        assertNull(state.caseLibraryManager.caseLibraryPreview!!.reopenDisabledReason)
 
-        state.reopenInvestigation(caseId)
+        state.caseLibraryManager.reopenInvestigation(caseId)
 
         // Wait through both the note attachment and dialog cleanup. The tab's updated annotations
         // become visible just before reopenInvestigation closes the Case Library dialog.
         waitUntil {
             state.tabs.size == 2 &&
                 state.tabs.any { it.id != "current" && it.annotations.decisiveTags.isNotEmpty() } &&
-                state.caseLibraryTabId == null
+                state.caseLibraryManager.caseLibraryTabId == null
         }
         // The tab the dialog was opened from is completely untouched — same annotations object,
         // still the only tab that existed before this call.
@@ -183,7 +183,7 @@ class CaseLibraryStateTest {
         // resolve against THIS tab's own log, not "current"'s.
         assertEquals(listOf("ZzqxxReopenTag"), newTab.annotations.decisiveTags)
         // The dialog closed itself — no confirmation step needed any more, nothing was destroyed.
-        assertNull(state.caseLibraryTabId)
+        assertNull(state.caseLibraryManager.caseLibraryTabId)
     }
 
     @Test
@@ -196,17 +196,17 @@ class CaseLibraryStateTest {
         )
         val state = newState(notesDir)
 
-        state.openCaseLibrary("phantom")
-        state.updateCaseLibraryQuery("zzqxx nosource marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
-        state.previewCase(caseId)
-        waitUntil { state.caseLibraryPreview?.id == caseId }
+        state.caseLibraryManager.openCaseLibrary("phantom")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx nosource marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
+        state.caseLibraryManager.previewCase(caseId)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
 
-        assertEquals("Original log not found", state.caseLibraryPreview!!.reopenDisabledReason)
+        assertEquals("Original log not found", state.caseLibraryManager.caseLibraryPreview!!.reopenDisabledReason)
 
         // Calling it anyway (e.g. a stray click racing the disabled state) must be a pure no-op.
-        state.reopenInvestigation(caseId)
+        state.caseLibraryManager.reopenInvestigation(caseId)
         Thread.sleep(300)
         assertTrue(state.tabs.isEmpty())
     }
@@ -223,14 +223,14 @@ class CaseLibraryStateTest {
         )
         val state = newState(notesDir)
 
-        state.openCaseLibrary("phantom")
-        state.updateCaseLibraryQuery("zzqxx missing marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
-        state.previewCase(caseId)
-        waitUntil { state.caseLibraryPreview?.id == caseId }
+        state.caseLibraryManager.openCaseLibrary("phantom")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx missing marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
+        state.caseLibraryManager.previewCase(caseId)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
 
-        assertEquals("Original log not found", state.caseLibraryPreview!!.reopenDisabledReason)
+        assertEquals("Original log not found", state.caseLibraryManager.caseLibraryPreview!!.reopenDisabledReason)
     }
 
     @Test
@@ -251,15 +251,15 @@ class CaseLibraryStateTest {
         )
         state.activeTabId = "current"
 
-        state.openCaseLibrary("current")
-        state.updateCaseLibraryQuery("zzqxx notesonly marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
-        state.previewCase(caseId)
-        waitUntil { state.caseLibraryPreview?.id == caseId }
-        assertEquals("Original log not found", state.caseLibraryPreview!!.reopenDisabledReason)
+        state.caseLibraryManager.openCaseLibrary("current")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx notesonly marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
+        state.caseLibraryManager.previewCase(caseId)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
+        assertEquals("Original log not found", state.caseLibraryManager.caseLibraryPreview!!.reopenDisabledReason)
 
-        state.openCaseNotesOnly(caseId)
+        state.caseLibraryManager.openCaseNotesOnly(caseId)
 
         waitUntil { state.tabs.size == 2 && state.tabs.any { it.id != "current" && it.annotations.decisiveTags.isNotEmpty() } }
         // The tab the dialog was opened from is completely untouched.
@@ -272,7 +272,7 @@ class CaseLibraryStateTest {
         assertEquals("Zzqxx notesonly case", newTab.filename)
         assertEquals(listOf("ZzqxxNotesOnlyTag"), newTab.annotations.decisiveTags)
         // The dialog closed itself, same as reopenInvestigation on success.
-        assertNull(state.caseLibraryTabId)
+        assertNull(state.caseLibraryManager.caseLibraryTabId)
     }
 
     @Test
@@ -288,15 +288,15 @@ class CaseLibraryStateTest {
         )
         val state = newState(notesDir)
 
-        state.openCaseLibrary("phantom")
-        state.updateCaseLibraryQuery("zzqxx notesonly missing marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
-        state.previewCase(caseId)
-        waitUntil { state.caseLibraryPreview?.id == caseId }
-        assertEquals("Original log not found", state.caseLibraryPreview!!.reopenDisabledReason)
+        state.caseLibraryManager.openCaseLibrary("phantom")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx notesonly missing marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
+        state.caseLibraryManager.previewCase(caseId)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
+        assertEquals("Original log not found", state.caseLibraryManager.caseLibraryPreview!!.reopenDisabledReason)
 
-        state.openCaseNotesOnly(caseId)
+        state.caseLibraryManager.openCaseNotesOnly(caseId)
 
         waitUntil { state.tabs.size == 1 && state.tabs.single().annotations.decisiveTags.isNotEmpty() }
         val newTab = state.tabs.single()
@@ -314,13 +314,13 @@ class CaseLibraryStateTest {
         )
         val state = newState(notesDir)
 
-        state.openCaseLibrary("phantom")
-        state.updateCaseLibraryQuery("zzqxx copy marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
-        state.previewCase(caseId)
-        waitUntil { state.caseLibraryPreview?.id == caseId }
-        val preview = state.caseLibraryPreview!!
+        state.caseLibraryManager.openCaseLibrary("phantom")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx copy marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
+        state.caseLibraryManager.previewCase(caseId)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
+        val preview = state.caseLibraryManager.caseLibraryPreview!!
 
         // The rendered note body alone (what buildMd/reconstructAnnotationsText produce, and what
         // CaseIndexer.readCaseText returns as preview.text) never contains the issue description —
@@ -353,15 +353,15 @@ class CaseLibraryStateTest {
         assertTrue(!File(sourcePath).isFile)
         val state = newState(notesDir)
 
-        state.openCaseLibrary("phantom")
-        state.updateCaseLibraryQuery("zzqxx archive marker phrase")
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
-        state.previewCase(caseId)
-        waitUntil { state.caseLibraryPreview?.id == caseId }
-        assertNull(state.caseLibraryPreview!!.reopenDisabledReason)
+        state.caseLibraryManager.openCaseLibrary("phantom")
+        state.caseLibraryManager.updateCaseLibraryQuery("zzqxx archive marker phrase")
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
+        state.caseLibraryManager.previewCase(caseId)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
+        assertNull(state.caseLibraryManager.caseLibraryPreview!!.reopenDisabledReason)
 
-        state.reopenInvestigation(caseId)
+        state.caseLibraryManager.reopenInvestigation(caseId)
 
         // See the analogous wait in the plain-file reopen test above — tab count alone can be true
         // before openNoteFile actually runs.

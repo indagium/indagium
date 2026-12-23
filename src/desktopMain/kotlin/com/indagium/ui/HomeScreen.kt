@@ -481,7 +481,7 @@ internal fun HomeOpenZone(
         HomeOpenAction("Open file…", Icons.Outlined.FolderOpen) { pickLogFileAndOpen(state, "Open Log File") },
         HomeOpenAction("Bug report / archive", Icons.Outlined.FolderZip) { pickLogFileAndOpen(state, "Open Bug Report or Archive") },
         HomeOpenAction("Open notes (.ann)", Icons.AutoMirrored.Outlined.StickyNote2) { pickNoteFileAndOpen(state) },
-        HomeOpenAction("Past cases", Icons.AutoMirrored.Outlined.ManageSearch) { state.openCaseLibrary(tab.id) },
+        HomeOpenAction("Past cases", Icons.AutoMirrored.Outlined.ManageSearch) { state.caseLibraryManager.openCaseLibrary(tab.id) },
     )
     BoxWithConstraints(modifier.padding(HOME_SECTION_BODY_PADDING)) {
         val availableHeightDp = maxHeight.value

@@ -431,7 +431,7 @@ internal class IndagiumToolOperations(
     // <appDataDir>/case-index — two independent CaseSearch instances would mean two independent
     // locks writing that one file and duplicated parse work. `internal` (not `private`) so tests can
     // assert the two callers share one instance rather than two.
-    internal val caseSearch: CaseSearch get() = appState.caseSearch
+    internal val caseSearch: CaseSearch get() = appState.caseLibraryManager.caseSearch
 
     // Sequence rendering caches a related result in Filter.kt, but that cache uses the currently
     // filtered data and is intentionally private to rendering.  This tool must always report the

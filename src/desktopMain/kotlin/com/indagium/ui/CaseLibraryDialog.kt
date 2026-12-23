@@ -49,7 +49,7 @@ private val CASE_LIBRARY_HEADER_SHAPE = RoundedCornerShape(topStart = 8.dp, topE
 @Composable
 internal fun CaseLibraryDialog(state: AppState, onDismiss: () -> Unit) {
     val tc = tc()
-    val results = state.caseLibraryResults
+    val results = state.caseLibraryManager.caseLibraryResults
     var selectedIdx by remember(results) { mutableStateOf(if (results.isEmpty()) -1 else 0) }
     val searchFr = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { searchFr.requestFocus() } }
@@ -72,7 +72,7 @@ internal fun CaseLibraryDialog(state: AppState, onDismiss: () -> Unit) {
                         true
                     }
                     Key.Enter, Key.NumPadEnter -> {
-                        results.getOrNull(selectedIdx)?.let { state.previewCase(it.id) }
+                        results.getOrNull(selectedIdx)?.let { state.caseLibraryManager.previewCase(it.id) }
                         true
                     }
                     Key.Escape -> {
@@ -88,7 +88,7 @@ internal fun CaseLibraryDialog(state: AppState, onDismiss: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AppText("Case Library", color = tc.tx, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (state.caseLibrarySearching) {
+            if (state.caseLibraryManager.caseLibrarySearching) {
                 AppText("Searching…", color = tc.td, fontSize = 9.sp, modifier = Modifier.padding(end = 8.dp))
             }
             CloseButton(onClick = onDismiss)
@@ -96,13 +96,13 @@ internal fun CaseLibraryDialog(state: AppState, onDismiss: () -> Unit) {
         Divider()
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             InlineField(
-                value = state.caseLibraryQuery,
-                onValue = { state.updateCaseLibraryQuery(it) },
+                value = state.caseLibraryManager.caseLibraryQuery,
+                onValue = { state.caseLibraryManager.updateCaseLibraryQuery(it) },
                 placeholder = "Search past analyses…",
                 modifier = Modifier.fillMaxWidth().focusRequester(searchFr),
-                onClear = { state.updateCaseLibraryQuery("") },
+                onClear = { state.caseLibraryManager.updateCaseLibraryQuery("") },
             )
-            if (state.caseLibraryTags.isNotEmpty()) {
+            if (state.caseLibraryManager.caseLibraryTags.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     AppText(
@@ -111,26 +111,26 @@ internal fun CaseLibraryDialog(state: AppState, onDismiss: () -> Unit) {
                         fontSize = 10.sp,
                         modifier = Modifier.padding(end = 2.dp),
                     )
-                    state.caseLibraryTags.take(10).forEach { tag -> CaseTagChip(tag) }
+                    state.caseLibraryManager.caseLibraryTags.take(10).forEach { tag -> CaseTagChip(tag) }
                 }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                state.caseLibraryError != null && !state.caseLibrarySearching -> CaseLibraryErrorState(
-                    message = state.caseLibraryError.orEmpty(),
-                    onRetry = { state.updateCaseLibraryQuery(state.caseLibraryQuery) },
+                state.caseLibraryManager.caseLibraryError != null && !state.caseLibraryManager.caseLibrarySearching -> CaseLibraryErrorState(
+                    message = state.caseLibraryManager.caseLibraryError.orEmpty(),
+                    onRetry = { state.caseLibraryManager.updateCaseLibraryQuery(state.caseLibraryManager.caseLibraryQuery) },
                 )
-                state.caseLibraryIndexEmpty && !state.caseLibrarySearching -> CaseLibraryIndexPrompt(
-                    indexing = state.caseLibraryIndexing,
-                    onReindex = { state.reindexCaseLibrary() },
+                state.caseLibraryManager.caseLibraryIndexEmpty && !state.caseLibraryManager.caseLibrarySearching -> CaseLibraryIndexPrompt(
+                    indexing = state.caseLibraryManager.caseLibraryIndexing,
+                    onReindex = { state.caseLibraryManager.reindexCaseLibrary() },
                 )
-                results.isEmpty() -> CaseLibraryEmptyState(searching = state.caseLibrarySearching)
+                results.isEmpty() -> CaseLibraryEmptyState(searching = state.caseLibraryManager.caseLibrarySearching)
                 else -> CaseLibraryResultsList(
                     results = results,
                     selectedIdx = selectedIdx,
                     onSelect = { selectedIdx = it },
-                    onPreview = { state.previewCase(it) },
+                    onPreview = { state.caseLibraryManager.previewCase(it) },
                 )
             }
         }
@@ -143,18 +143,18 @@ internal fun CaseLibraryDialog(state: AppState, onDismiss: () -> Unit) {
         }
     }
 
-    state.caseLibraryPreview?.let { preview ->
-        Dialog(onDismissRequest = { state.dismissCasePreview() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    state.caseLibraryManager.caseLibraryPreview?.let { preview ->
+        Dialog(onDismissRequest = { state.caseLibraryManager.dismissCasePreview() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             CasePreviewDialog(
                 preview = preview,
-                loading = state.caseLibraryLoadingId == preview.id,
-                notesOnlyLoading = state.caseLibraryNotesOnlyLoadingId == preview.id,
-                onReopen = { state.reopenInvestigation(preview.id) },
-                onOpenNotesOnly = { state.openCaseNotesOnly(preview.id) },
-                onLocateLog = { file -> state.locateLogForCase(preview.id, file) },
-                onCopy = { state.copyCasePreview(preview.id) },
-                onExport = { state.exportCasePreview(preview.id) },
-                onDismiss = { state.dismissCasePreview() },
+                loading = state.caseLibraryManager.caseLibraryLoadingId == preview.id,
+                notesOnlyLoading = state.caseLibraryManager.caseLibraryNotesOnlyLoadingId == preview.id,
+                onReopen = { state.caseLibraryManager.reopenInvestigation(preview.id) },
+                onOpenNotesOnly = { state.caseLibraryManager.openCaseNotesOnly(preview.id) },
+                onLocateLog = { file -> state.caseLibraryManager.locateLogForCase(preview.id, file) },
+                onCopy = { state.caseLibraryManager.copyCasePreview(preview.id) },
+                onExport = { state.caseLibraryManager.exportCasePreview(preview.id) },
+                onDismiss = { state.caseLibraryManager.dismissCasePreview() },
             )
         }
     }
@@ -209,7 +209,7 @@ private fun CaseLibraryEmptyState(searching: Boolean) {
 }
 
 // Surfaced when a debounced search (or a reindex) throws instead of leaving the dialog stuck on
-// "Searching…" forever — see AppState.runCaseLibrarySearch's catch block.
+// "Searching…" forever — see CaseLibraryManager.runCaseLibrarySearch's catch block.
 @Composable
 private fun CaseLibraryErrorState(message: String, onRetry: () -> Unit) {
     val tc = tc()
@@ -341,12 +341,12 @@ private fun caseMetaLine(summary: CaseSummary): String = buildString {
 // LicenseAgreementDialog's scrollable SelectionContainer + AppText body. The metadata header above
 // the rendered Markdown surfaces exactly what buildMd() deliberately never writes to the .md
 // (issueDescription is private working context) plus the .ann-only fields (appVersion/
-// decisiveTags/the recorded filter) — see AppState.previewCase. ONE SelectionContainer spans both
+// decisiveTags/the recorded filter) — see CaseLibraryManager.previewCase. ONE SelectionContainer spans both
 // the metadata header and the body below (not just the body, as it used to) so the issue
 // description — often the longest field here, sometimes multi-paragraph — is selectable/copyable
 // like everything else; per b/372053402 (see SelectionContainer's own source comment) its modifier
 // must carry the `.weight(1f)` that reserves the body's share of the column, since it's the
-// topmost layout node of everything it wraps. AppState.copyCasePreview's "Copy" button covers the
+// topmost layout node of everything it wraps. CaseLibraryManager.copyCasePreview's "Copy" button covers the
 // same gap for users who never select text at all.
 @Composable
 private fun CasePreviewDialog(
@@ -420,9 +420,9 @@ private fun CasePreviewDialog(
 // actually ended up, instead of forcing "Open notes only" plus a manual "Open Note" in the log
 // panel with no verification at all. Picks a file (no extension filter — same reasoning as
 // TabBar's own "Open Log File" picker: platform pickers don't reliably invoke a filter, and
-// AppState.locateLogForCase validates the pick itself) and hands it to AppState, which opens it as
+// CaseLibraryManager.locateLogForCase validates the pick itself) and hands it to AppState, which opens it as
 // a brand-new tab and verifies its content fingerprint against this note's recorded one before
-// attaching — see AppState.locateLogForCase/beginLogRelink.
+// attaching — see CaseLibraryManager.locateLogForCase/beginLogRelink.
 @Composable
 private fun LocateLogButton(onClick: (File) -> Unit) {
     TooltipArea(
@@ -450,7 +450,7 @@ private fun LocateLogButton(onClick: (File) -> Unit) {
 // confirmation dialog), this always opens a brand-new tab and only ever touches THAT tab's own
 // notes — nothing existing is at risk, so it reads as an ordinary secondary action. Disabled (with
 // a tooltip explaining why, via TooltipArea/ToolbarTooltip — same house pattern as the toolbar's
-// own disabled-with-reason buttons) whenever AppState.previewCase couldn't resolve a reopenable
+// own disabled-with-reason buttons) whenever CaseLibraryManager.previewCase couldn't resolve a reopenable
 // source, e.g. sourcePath blank or the original log file/archive entry no longer exists. The
 // tooltip spells out the consequence (not just the cause) now that a disabled button here no
 // longer leaves the user stuck — [OpenNotesOnlyButton] sits right next to it as the fallback.
@@ -505,7 +505,7 @@ private fun CasePreviewMetadata(preview: CaseLibraryPreview) {
             CaseMetadataRow("App version", preview.appVersion)
         }
         // Always shown, even when it reads "Filter not recorded" — an old note with no field 8
-        // must say so explicitly rather than showing nothing (see AppState.previewCase).
+        // must say so explicitly rather than showing nothing (see CaseLibraryManager.previewCase).
         CaseMetadataRow("Filter", preview.filterSummary)
         if (preview.decisiveTags.isNotEmpty()) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -129,12 +129,12 @@ class CaseToolsGatewayTest {
 
     @Test
     fun theUiDialogAndThisToolOperationsInstanceShareOneCaseSearchNotTwo() {
-        // AppState.caseSearch is hoisted so the Case Library dialog and the search_similar_cases/
+        // CaseLibraryManager.caseSearch is hoisted so the Case Library dialog and the search_similar_cases/
         // get_case/reindex_cases MCP tools search, get, and reindex the exact same in-memory index
         // — two CaseSearch instances would mean two independent locks writing the same case-index
         // file and duplicated parse work. IndagiumToolOperations.caseSearch now just delegates to
         // AppState's, so this should be reference-identical, not merely equal.
-        assertSame(state.caseSearch, operations.caseSearch)
+        assertSame(state.caseLibraryManager.caseSearch, operations.caseSearch)
     }
 
     @Test

@@ -10,8 +10,8 @@ import kotlin.test.assertTrue
 
 /**
  * Covers computeLogFingerprint (utils/LogFingerprint.kt) — the relink-log feature's Change 2a: a
- * cheap, save-time content fingerprint that lets "Locate log…" (AppState.locateLogForCase/
- * locateLogForTab) tell a renamed/moved copy of the SAME capture apart from a genuinely different
+ * cheap, save-time content fingerprint that lets "Locate log…" (CaseLibraryManager.locateLogForCase/
+ * AppState.locateLogForTab) tell a renamed/moved copy of the SAME capture apart from a genuinely different
  * capture of the same bug, since AnnBlock.LogRef.logIds are positional per file.
  */
 class LogFingerprintTest {

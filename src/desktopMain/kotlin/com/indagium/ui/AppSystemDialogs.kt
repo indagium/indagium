@@ -225,15 +225,15 @@ internal fun AppToolDialogs(state: AppState, windowSize: IntSize) {
     }
 
     // ── Case Library dialog ───────────────────────────────────
-    if (state.caseLibraryTabId != null) {
+    if (state.caseLibraryManager.caseLibraryTabId != null) {
         // usePlatformDefaultWidth defaults to true and silently caps dialog content to
         // ~580dp regardless of any width modifier inside — must disable it for the
         // 900dp-wide layout to actually get the width it asks for.
         Dialog(
-            onDismissRequest = { state.closeCaseLibrary() },
+            onDismissRequest = { state.caseLibraryManager.closeCaseLibrary() },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            CaseLibraryDialog(state = state, onDismiss = { state.closeCaseLibrary() })
+            CaseLibraryDialog(state = state, onDismiss = { state.caseLibraryManager.closeCaseLibrary() })
         }
     }
 

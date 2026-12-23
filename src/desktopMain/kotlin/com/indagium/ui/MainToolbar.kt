@@ -355,7 +355,7 @@ private fun ToolbarButtons(
                     shape = if (flow) shapeOf(CHUNK_TOOLS, first = false, last = true) else shapes.middle,
                     contentPadding = pad,
                     ellipsize = vertical,
-                ) { state.activeTab()?.id?.let(state::openCaseLibrary); onReclaimFocus() }
+                ) { state.activeTab()?.id?.let(state.caseLibraryManager::openCaseLibrary); onReclaimFocus() }
             }
         }
         chunk(CHUNK_OPEN) {

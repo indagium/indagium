@@ -23,8 +23,8 @@ import kotlin.test.assertTrue
 private const val MILLIS_WRAP = 1000
 
 /**
- * AppState-level behavior for "Locate log…" (relink-log Change 2b/2c) — AppState.
- * locateLogForCase/locateLogForTab/beginLogRelink/confirmLogRelink/cancelLogRelink. The hazard
+ * AppState-level behavior for "Locate log…" (relink-log Change 2b/2c) — CaseLibraryManager.
+ * locateLogForCase and AppState.locateLogForTab/beginLogRelink/confirmLogRelink/cancelLogRelink. The hazard
  * this verifies against: AnnBlock.LogRef.logIds are positional per file, so relinking to a
  * genuinely different capture must never attach silently.
  *
@@ -68,13 +68,13 @@ class LogRelinkStateTest {
             val withFingerprint = requireNotNull(annFile.readText().annotationsFromToken()).copy(fingerprint = fingerprint)
             annFile.writeText(withFingerprint.annotationsToken())
         }
-        state.openCaseLibrary("phantom")
-        state.updateCaseLibraryQuery(marker)
-        waitUntil { state.caseLibraryResults.isNotEmpty() }
-        val caseId = state.caseLibraryResults.first().id
-        state.previewCase(caseId)
-        waitUntil { state.caseLibraryPreview?.id == caseId }
-        assertEquals("Original log not found", state.caseLibraryPreview!!.reopenDisabledReason)
+        state.caseLibraryManager.openCaseLibrary("phantom")
+        state.caseLibraryManager.updateCaseLibraryQuery(marker)
+        waitUntil { state.caseLibraryManager.caseLibraryResults.isNotEmpty() }
+        val caseId = state.caseLibraryManager.caseLibraryResults.first().id
+        state.caseLibraryManager.previewCase(caseId)
+        waitUntil { state.caseLibraryManager.caseLibraryPreview?.id == caseId }
+        assertEquals("Original log not found", state.caseLibraryManager.caseLibraryPreview!!.reopenDisabledReason)
         return caseId
     }
 
@@ -90,7 +90,7 @@ class LogRelinkStateTest {
         // Same content, different name/location — exactly the "found it under a different name"
         // scenario this feature exists for.
         val renamed = writeLogFile(logDir, "renamed_copy.log", threadtimeLines("DeviceManager", 30))
-        state.locateLogForCase(caseId, renamed)
+        state.caseLibraryManager.locateLogForCase(caseId, renamed)
 
         waitUntil { state.tabs.any { it.sourcePath == renamed.absolutePath && it.annotations.decisiveTags.isNotEmpty() } }
         assertNull(state.pendingLogRelink, "a match must never raise the mismatch-warning dialog")
@@ -115,7 +115,7 @@ class LogRelinkStateTest {
         assertTrue(written.blocks.single().let { it is AnnBlock.LogRef && it.sourceTabId == null })
 
         val renamed = writeLogFile(logDir, "renamed_copy.log", threadtimeLines("DeviceManager", 30))
-        state.locateLogForCase(caseId, renamed)
+        state.caseLibraryManager.locateLogForCase(caseId, renamed)
 
         waitUntil { state.tabs.any { it.sourcePath == renamed.absolutePath && it.annotations.blocks.isNotEmpty() } }
         val located = state.tabs.single { it.sourcePath == renamed.absolutePath }
@@ -136,7 +136,7 @@ class LogRelinkStateTest {
         // A different capture of the same bug: same rough shape, different actual content — the
         // exact hazard AnnBlock.LogRef.logIds being positional-per-file creates.
         val differentCapture = writeLogFile(logDir, "different_run.log", threadtimeLines("UnrelatedTag", 12))
-        state.locateLogForCase(caseId, differentCapture)
+        state.caseLibraryManager.locateLogForCase(caseId, differentCapture)
 
         waitUntil { state.pendingLogRelink != null }
         val pending = state.pendingLogRelink!!
@@ -162,7 +162,7 @@ class LogRelinkStateTest {
         val caseId = previewLocateOnlyCase(state, notesDir, "zzqxx_relink_cancel", "zzqxx relink cancel marker", expectedFingerprint)
         val differentCapture = writeLogFile(logDir, "different_run.log", threadtimeLines("UnrelatedTag", 12))
 
-        state.locateLogForCase(caseId, differentCapture)
+        state.caseLibraryManager.locateLogForCase(caseId, differentCapture)
         waitUntil { state.pendingLogRelink != null }
         val newTabId = state.pendingLogRelink!!.newTabId
 
@@ -184,7 +184,7 @@ class LogRelinkStateTest {
         val caseId = previewLocateOnlyCase(state, notesDir, "zzqxx_relink_nofp", "zzqxx relink nofp marker", fingerprint = null)
         val anyLog = writeLogFile(logDir, "whatever.log", threadtimeLines("DeviceManager", 10))
 
-        state.locateLogForCase(caseId, anyLog)
+        state.caseLibraryManager.locateLogForCase(caseId, anyLog)
 
         waitUntil { state.tabs.any { it.sourcePath == anyLog.absolutePath && it.annotations.decisiveTags.isNotEmpty() } }
         assertNull(state.pendingLogRelink, "unverifiable must never be treated as a mismatch")

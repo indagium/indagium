@@ -66,7 +66,7 @@ internal fun recentFilesForMenu(recentFiles: List<String>): List<String> = recen
 private fun appHasOpenContextMenuOrPicker(state: AppState): Boolean =
     state.ctx != null || state.tabCtx != null || state.logFormatDetailsTabId != null || state.addAnnRequest != null ||
         state.pendingZipPicker != null || state.pendingFolderPicker != null ||
-        state.sourceCodeView != null || state.recordDetailsEntry != null || state.caseLibraryTabId != null ||
+        state.sourceCodeView != null || state.recordDetailsEntry != null || state.caseLibraryManager.caseLibraryTabId != null ||
         state.customCommandEditorTarget != null || state.sourceFolderInfoEditorTarget != null ||
         state.recentNotesMenuOpen || (state.recentMenuOpen && state.recentFiles.isNotEmpty())
 
@@ -1596,7 +1596,7 @@ private fun handleGlobalKey(
         ev.isShiftPressed && ev.key == Key.D && state.canCompare -> { state.updateCompareMode(!state.compareMode); true }
         // Corpus-wide, not tab-scoped like AnnotationPanel's own plain ⌘O ("Open Note") — a
         // distinct chord so the two never collide (checked against Shortcuts.kt's whole catalogue).
-        ev.isShiftPressed && ev.key == Key.O  -> { state.activeTab()?.id?.let(state::openCaseLibrary); true }
+        ev.isShiftPressed && ev.key == Key.O  -> { state.activeTab()?.id?.let(state.caseLibraryManager::openCaseLibrary); true }
         ev.isAltPressed && ev.key == Key.F   -> { onFocusFilterSearch(SearchScope.UNFILTERED); true }
         ev.key == Key.F                      -> { onFocusFilterSearch(SearchScope.FILTERED); true }
         ev.key == Key.One                    -> { state.revealFilterTiles(); onFocusPanel(KeyboardPanel.FILTERS); true }
