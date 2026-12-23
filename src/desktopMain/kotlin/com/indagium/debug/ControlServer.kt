@@ -61,7 +61,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal const val DEFAULT_VISIBLE_LIMIT = 200
 
-// resolve_log_source's `limit`: same default as AppState.resolveLogSource/resolveForLine's own
+// resolve_log_source's `limit`: same default as SourceIndexManager.resolveLogSource/resolveForLine's own
 // default, capped well above what any caller has a legitimate reason to ask for at once.
 internal const val DEFAULT_RESOLVE_LIMIT = 10
 internal const val MAX_RESOLVE_LIMIT = 50

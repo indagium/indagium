@@ -39,11 +39,11 @@ class SourceIndexAppStateTest {
         val state = newState(dir)
         state.updateSettings { it.copy(sourceFolders = listOf(link.absolutePath)) }
 
-        state.reindexSources(link.absolutePath)
-        waitUntil { state.sourceIndexStatusForFolder(real.absolutePath).siteCount == 1 }
+        state.sourceIndexManager.reindexSources(link.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndexStatusForFolder(real.absolutePath).siteCount == 1 }
 
-        assertEquals(1, state.sourceIndexStatusForFolder(link.absolutePath).siteCount)
-        assertEquals(real.canonicalPath, state.sourceIndex?.roots?.single())
+        assertEquals(1, state.sourceIndexManager.sourceIndexStatusForFolder(link.absolutePath).siteCount)
+        assertEquals(real.canonicalPath, state.sourceIndexManager.sourceIndex?.roots?.single())
     }
 
     @Test
@@ -88,8 +88,8 @@ class SourceIndexAppStateTest {
         )
         val state = newState(dir)
         state.updateSettings { it.copy(sourceFolders = listOf(srcDir.absolutePath)) }
-        state.reindexSources(srcDir.absolutePath)
-        waitUntil { state.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 1 }
+        state.sourceIndexManager.reindexSources(srcDir.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 1 }
 
         val configuration = SourceLogConfiguration("config", "Configured")
         state.updateSettings {
@@ -99,12 +99,12 @@ class SourceIndexAppStateTest {
             )
         }
 
-        val status = state.sourceIndexStatusForFolder(srcDir.absolutePath)
+        val status = state.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath)
         assertTrue(status.configurationChanged)
         assertEquals(0, status.siteCount)
         // Direct Log/Timber sites do not depend on custom-wrapper configuration, so a wrapper
         // configuration edit must not regress normal source navigation.
-        assertEquals(1, state.resolveLogSource("Tag", "Message").size)
+        assertEquals(1, state.sourceIndexManager.resolveLogSource("Tag", "Message").size)
     }
 
     @Test
@@ -140,18 +140,18 @@ class SourceIndexAppStateTest {
                 sourceFolderConfigurationIds = mapOf(srcDir.absolutePath to listOf(initial.id)),
             )
         }
-        state.reindexSources(srcDir.absolutePath)
-        waitUntil { state.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 2 }
+        state.sourceIndexManager.reindexSources(srcDir.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 2 }
 
-        assertEquals(1, state.resolveLogSource("Direct", "direct message").size)
-        assertEquals(1, state.resolveLogSource("Wrapper", "wrapper message").size)
+        assertEquals(1, state.sourceIndexManager.resolveLogSource("Direct", "direct message").size)
+        assertEquals(1, state.sourceIndexManager.resolveLogSource("Wrapper", "wrapper message").size)
 
         state.updateSettings {
             it.copy(sourceLogConfigurations = listOf(initial.copy(wrapperRules = emptyList())))
         }
 
-        assertEquals(1, state.resolveLogSource("Direct", "direct message").size)
-        assertEquals(emptyList(), state.resolveLogSource("Wrapper", "wrapper message"))
+        assertEquals(1, state.sourceIndexManager.resolveLogSource("Direct", "direct message").size)
+        assertEquals(emptyList(), state.sourceIndexManager.resolveLogSource("Wrapper", "wrapper message"))
     }
 
     @Test
@@ -178,14 +178,14 @@ class SourceIndexAppStateTest {
         val state = newState(dir)
         state.updateSettings { it.copy(sourceFolders = listOf(srcDir.absolutePath)) }
 
-        state.reindexSources(srcDir.absolutePath)
-        waitUntil { state.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 1 }
-        assertEquals(1, state.resolveLogSource("Fixture", "Feature failed").size)
+        state.sourceIndexManager.reindexSources(srcDir.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 1 }
+        assertEquals(1, state.sourceIndexManager.resolveLogSource("Fixture", "Feature failed").size)
 
         state.updateSettings { it.copy(sourceAutoDiscoveryEnabled = false) }
 
-        assertTrue(state.sourceIndexStatusForFolder(srcDir.absolutePath).configurationChanged)
-        assertEquals(emptyList(), state.resolveLogSource("Fixture", "Feature failed"))
+        assertTrue(state.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).configurationChanged)
+        assertEquals(emptyList(), state.sourceIndexManager.resolveLogSource("Fixture", "Feature failed"))
     }
 
     @Test
@@ -216,12 +216,12 @@ class SourceIndexAppStateTest {
                 sourceFolderConfigurationIds = mapOf(moduleRoot.absolutePath to listOf(configuration.id)),
             )
         }
-        state.reindexSources(projectRoot.absolutePath)
-        waitUntil { state.sourceIndexStatusForFolder(projectRoot.absolutePath).builtAt != 0L }
-        state.reindexSources(moduleRoot.absolutePath)
-        waitUntil { state.sourceIndexStatusForFolder(moduleRoot.absolutePath).siteCount == 1 }
+        state.sourceIndexManager.reindexSources(projectRoot.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndexStatusForFolder(projectRoot.absolutePath).builtAt != 0L }
+        state.sourceIndexManager.reindexSources(moduleRoot.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndexStatusForFolder(moduleRoot.absolutePath).siteCount == 1 }
 
-        assertEquals(1, state.resolveLogSource("Module", "module message").size)
+        assertEquals(1, state.sourceIndexManager.resolveLogSource("Module", "module message").size)
     }
 
     @Test
@@ -244,15 +244,22 @@ class SourceIndexAppStateTest {
         val indexFile = File(dir, "source-index")
         val state = newState(dir, indexFile)
         state.updateSettings { it.copy(sourceFolders = listOf(first.absolutePath)) }
-        state.reindexSources(first.absolutePath)
-        waitUntil { state.resolveLogSource("Duplicate", "same message").singleOrNull()?.site?.filePath?.startsWith(first.canonicalPath) == true }
+        state.sourceIndexManager.reindexSources(first.absolutePath)
+        waitUntil {
+            state.sourceIndexManager.resolveLogSource("Duplicate", "same message").singleOrNull()?.site?.filePath?.startsWith(first.canonicalPath) == true
+        }
 
-        state.removeSourceFolder(first.absolutePath)
+        state.sourceIndexManager.removeSourceFolder(first.absolutePath)
         state.updateSettings { it.copy(sourceFolders = listOf(second.absolutePath)) }
-        state.reindexSources(second.absolutePath)
-        waitUntil { state.resolveLogSource("Duplicate", "same message").singleOrNull()?.site?.filePath?.startsWith(second.canonicalPath) == true }
+        state.sourceIndexManager.reindexSources(second.absolutePath)
+        waitUntil {
+            state.sourceIndexManager.resolveLogSource("Duplicate", "same message").singleOrNull()?.site?.filePath?.startsWith(second.canonicalPath) == true
+        }
 
-        assertEquals(listOf(second.canonicalPath), state.resolveLogSource("Duplicate", "same message").map { File(it.site.filePath).parentFile.canonicalPath })
+        assertEquals(
+            listOf(second.canonicalPath),
+            state.sourceIndexManager.resolveLogSource("Duplicate", "same message").map { File(it.site.filePath).parentFile.canonicalPath },
+        )
         val persisted = SourceIndexStore.load(indexFile)!!
         assertTrue(persisted.sites.all { it.filePath.startsWith(second.canonicalPath) })
         assertTrue(persisted.fileMeta.keys.all { it.startsWith(second.canonicalPath) })
@@ -278,14 +285,14 @@ class SourceIndexAppStateTest {
         state.updateSettings { it.copy(sourceFolders = listOf(srcDir.absolutePath)) }
         val rootAbs = File(srcDir.absolutePath).canonicalFile.absolutePath
 
-        state.reindexSources(srcDir.absolutePath)
+        state.sourceIndexManager.reindexSources(srcDir.absolutePath)
         state.cancelAllLoads()
 
-        assertTrue(rootAbs in state.cancelledIndexingFolders || rootAbs !in state.indexingFolders)
+        assertTrue(rootAbs in state.sourceIndexManager.cancelledIndexingFolders || rootAbs !in state.sourceIndexManager.indexingFolders)
         // The scan must actually unwind and release the folder, not merely be flagged. The two sets
-        // are cleared in consecutive writes (AppState.reindexSources' finally), so wait for both —
+        // are cleared in consecutive writes (SourceIndexManager.reindexSources' finally), so wait for both —
         // asserting the second right after the first is observed raced on slow runners.
-        waitUntil { rootAbs !in state.indexingFolders && state.cancelledIndexingFolders.isEmpty() }
+        waitUntil { rootAbs !in state.sourceIndexManager.indexingFolders && state.sourceIndexManager.cancelledIndexingFolders.isEmpty() }
     }
 
     @Test
@@ -375,7 +382,7 @@ class SourceIndexAppStateTest {
             )
         }
 
-        state.removeSourceFolder("/a")
+        state.sourceIndexManager.removeSourceFolder("/a")
 
         assertEquals(emptyList(), state.settings.sourceFolders)
         assertEquals(emptyMap(), state.settings.sourceFolderInfo)
@@ -455,13 +462,13 @@ class SourceIndexAppStateTest {
 
         val state = newState(dir)
         state.updateSettings { it.copy(sourceFolders = listOf(srcDir.absolutePath)) }
-        state.reindexSources(srcDir.absolutePath)
-        waitUntil { state.sourceIndex != null }
+        state.sourceIndexManager.reindexSources(srcDir.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndex != null }
 
         val tab = mkTab("log", "test.log", listOf(LogEntry(1, "10:00:00.000", LogLevel.D, "TagX", "Hello world")))
         state.tabs = listOf(tab)
 
-        val matches = state.resolveForLine("log", 1)
+        val matches = state.sourceIndexManager.resolveForLine("log", 1)
 
         assertEquals(1, matches.size)
         assertEquals("bar", matches.single().site.methodName)
@@ -473,7 +480,7 @@ class SourceIndexAppStateTest {
         val dir = createTempDirectory("openlog-src-resolve-missing").toFile()
         val state = newState(dir)
 
-        assertEquals(emptyList(), state.resolveForLine("no-such-tab", 1))
+        assertEquals(emptyList(), state.sourceIndexManager.resolveForLine("no-such-tab", 1))
     }
 
     @Test
@@ -494,11 +501,11 @@ class SourceIndexAppStateTest {
 
         val state = newState(dir)
         state.updateSettings { it.copy(sourceFolders = listOf(srcDir.absolutePath)) }
-        state.reindexSources(srcDir.absolutePath)
-        waitUntil { state.sourceIndex != null }
+        state.sourceIndexManager.reindexSources(srcDir.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndex != null }
 
-        val site = state.sourceIndex!!.sites.single()
-        val source = state.readMethodSource(site)
+        val site = state.sourceIndexManager.sourceIndex!!.sites.single()
+        val source = state.sourceIndexManager.readMethodSource(site)
 
         assertEquals("    fun bar() {\n        Log.d(\"TagX\", \"Hello world\")\n    }", source)
     }
@@ -518,7 +525,7 @@ class SourceIndexAppStateTest {
             literalLen = 5,
         )
 
-        assertNull(state.readMethodSource(site))
+        assertNull(state.sourceIndexManager.readMethodSource(site))
     }
 
     @Test
@@ -540,17 +547,17 @@ class SourceIndexAppStateTest {
 
         val first = newState(dir, indexFile)
         first.updateSettings { it.copy(sourceFolders = listOf(srcDir.absolutePath)) }
-        first.reindexSources(srcDir.absolutePath)
-        waitUntil { first.sourceIndex != null }
+        first.sourceIndexManager.reindexSources(srcDir.absolutePath)
+        waitUntil { first.sourceIndexManager.sourceIndex != null }
 
         assertTrue(indexFile.exists())
-        assertEquals(first.sourceIndex, SourceIndexStore.load(indexFile))
+        assertEquals(first.sourceIndexManager.sourceIndex, SourceIndexStore.load(indexFile))
 
         val second = newState(dir, indexFile)
-        waitUntil { second.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 1 }
+        waitUntil { second.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 1 }
 
-        assertEquals(1, second.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount)
-        assertEquals(0, second.sourceIndexStatusForFolder(srcDir.absolutePath).changedFileCount)
+        assertEquals(1, second.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount)
+        assertEquals(0, second.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).changedFileCount)
     }
 
     @Test
@@ -574,9 +581,9 @@ class SourceIndexAppStateTest {
 
         val state = newState(dir, indexFile)
         state.updateSettings { it.copy(sourceFolders = listOf(srcDir.absolutePath)) }
-        state.reindexSources(srcDir.absolutePath)
-        waitUntil { state.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 1 }
-        assertEquals(0, state.sourceIndexStatusForFolder(srcDir.absolutePath).changedFileCount)
+        state.sourceIndexManager.reindexSources(srcDir.absolutePath)
+        waitUntil { state.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).siteCount == 1 }
+        assertEquals(0, state.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).changedFileCount)
 
         // resolveLogSource checks the file's current on-disk state against the recorded FileMeta on
         // every call (not just at index-build time), so this already reflects the edit below without
@@ -595,15 +602,15 @@ class SourceIndexAppStateTest {
             """.trimIndent(),
         )
 
-        val matches = state.resolveLogSource("TagX", "Hello world")
+        val matches = state.sourceIndexManager.resolveLogSource("TagX", "Hello world")
         assertEquals(1, matches.size)
         assertTrue(matches.single().stale)
 
         // changedFileCount is recomputed against live disk state whenever an index is (re)loaded —
         // a fresh AppState pointed at the same persisted index file should now see the edit too.
         val reopened = newState(dir, indexFile)
-        waitUntil { reopened.sourceIndexStatusForFolder(srcDir.absolutePath).changedFileCount > 0 }
-        assertTrue(reopened.sourceIndexStatusForFolder(srcDir.absolutePath).changedFileCount > 0)
+        waitUntil { reopened.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).changedFileCount > 0 }
+        assertTrue(reopened.sourceIndexManager.sourceIndexStatusForFolder(srcDir.absolutePath).changedFileCount > 0)
     }
 
     @Test

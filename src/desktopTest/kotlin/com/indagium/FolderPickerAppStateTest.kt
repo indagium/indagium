@@ -31,7 +31,7 @@ class FolderPickerAppStateTest {
 
         try {
             state.pickSaveFolder()
-            state.pickSourceFolder()
+            state.sourceIndexManager.pickSourceFolder()
 
             assertEquals(selected.absolutePath, state.settings.defaultSaveDir)
             // Source roots are security boundaries and are persisted canonically so `/var` and
@@ -56,7 +56,7 @@ class FolderPickerAppStateTest {
         try {
             state.updateSettings { it.copy(defaultSaveDir = originalSave.absolutePath, sourceFolders = listOf(originalSource.absolutePath)) }
             state.pickSaveFolder()
-            state.pickSourceFolder()
+            state.sourceIndexManager.pickSourceFolder()
 
             assertEquals(originalSave.absolutePath, state.settings.defaultSaveDir)
             assertEquals(listOf(originalSource.absolutePath), state.settings.sourceFolders)

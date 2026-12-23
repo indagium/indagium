@@ -169,9 +169,9 @@ internal fun IssueCategoriesSettingsSection(state: AppState, reclaimFocus: () ->
 @Composable
 internal fun SourceCodeSettingsSection(state: AppState, reclaimFocus: () -> Unit) {
     // The "N files changed — reindex recommended" hint stats every indexed file, so it is computed off the UI thread
-    // (AppState.refreshChangedFileCounts) and only re-checked when this page is shown, never per recomposition: on a
+    // (SourceIndexManager.refreshChangedFileCounts) and only re-checked when this page is shown, never per recomposition: on a
     // network-mounted source folder that froze the dialog.
-    LaunchedEffect(state.settings.sourceFolders) { state.refreshChangedFileCounts() }
+    LaunchedEffect(state.settings.sourceFolders) { state.sourceIndexManager.refreshChangedFileCounts() }
     // Scans lazily, the first time this page is composed (not at AppState construction): a subprocess probe per catalog candidate is
     // wasted work for a session that never opens Settings. Re-entering after a scan is cached (detectedEditors != null) is a no-op;
     // Rescan is the only way to force a fresh probe, e.g. after installing an editor mid-session.
@@ -182,7 +182,11 @@ internal fun SourceCodeSettingsSection(state: AppState, reclaimFocus: () -> Unit
         "Source folders",
         modifier = Modifier.settingsAnchor("Register source code"),
         trailing = {
-            SettingsButton("Register source code", onClick = { state.pickSourceFolder() }, modifier = Modifier.testTag(SourcePageTags.REGISTER_SOURCE))
+            SettingsButton(
+                "Register source code",
+                onClick = { state.sourceIndexManager.pickSourceFolder() },
+                modifier = Modifier.testTag(SourcePageTags.REGISTER_SOURCE),
+            )
         },
     ) {
         SettingsNoteRow(SOURCE_REGISTER_HINT)
@@ -330,7 +334,7 @@ private fun SourceLoggingConfigurations(state: AppState) {
                 "Add configuration",
                 onClick = {
                     val id = UUID.randomUUID().toString()
-                    state.saveSourceLogConfiguration(SourceLogConfiguration(id = id, name = "Logging configuration"))
+                    state.sourceIndexManager.saveSourceLogConfiguration(SourceLogConfiguration(id = id, name = "Logging configuration"))
                     editingId = id
                     editingIsNew = true
                 },
@@ -345,7 +349,7 @@ private fun SourceLoggingConfigurations(state: AppState) {
                     state = state,
                     configuration = editing,
                     onClose = {
-                        if (editingIsNew) editingId?.let(state::deleteSourceLogConfiguration)
+                        if (editingIsNew) editingId?.let(state.sourceIndexManager::deleteSourceLogConfiguration)
                         editingId = null
                         editingIsNew = false
                     },
@@ -375,7 +379,7 @@ private fun SourceLoggingConfigurations(state: AppState) {
                             "Duplicate",
                             onClick = {
                                 val id = UUID.randomUUID().toString()
-                                state.saveSourceLogConfiguration(configuration.copy(id = id, name = "${configuration.name} copy"))
+                                state.sourceIndexManager.saveSourceLogConfiguration(configuration.copy(id = id, name = "${configuration.name} copy"))
                                 editingId = id
                                 editingIsNew = true
                             },
@@ -383,7 +387,7 @@ private fun SourceLoggingConfigurations(state: AppState) {
                         SettingsButton(
                             "Delete",
                             onClick = {
-                                state.deleteSourceLogConfiguration(configuration.id)
+                                state.sourceIndexManager.deleteSourceLogConfiguration(configuration.id)
                                 if (editingId == configuration.id) {
                                     editingId = null
                                     editingIsNew = false
@@ -434,7 +438,7 @@ private fun SourceLoggingConfigurationEditor(
                     onChange = {
                         val current = assignedFolders[path].orEmpty().toSet()
                         val next = if (configuration.id in current) current - configuration.id else current + configuration.id
-                        state.assignSourceLogConfigurations(path, next.toList())
+                        state.sourceIndexManager.assignSourceLogConfigurations(path, next.toList())
                     },
                     monospace = true,
                     labelColor = tc.ts,
@@ -461,7 +465,7 @@ private fun SourceLoggingConfigurationEditor(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             SettingsButton(
                 "Save configuration",
-                onClick = { state.saveSourceLogConfiguration(draft); onSaved() },
+                onClick = { state.sourceIndexManager.saveSourceLogConfiguration(draft); onSaved() },
                 variant = ButtonVariant.Primary,
             )
         }
@@ -625,7 +629,7 @@ private fun SourceWrapperArgumentPicker(
 private fun SourceLogConfiguration.replaceWrapperRule(index: Int, rule: SourceWrapperRule): SourceLogConfiguration =
     copy(wrapperRules = wrapperRules.mapIndexed { ruleIndex, current -> if (ruleIndex == index) rule else current })
 
-// Indexing is per folder (AppState.reindexSources/sourceIndexStatusForFolder) — each registered
+// Indexing is per folder (SourceIndexManager.reindexSources/sourceIndexStatusForFolder) — each registered
 // folder gets its own status line and its own Reindex button, rather than one aggregate action
 // that rescans every folder together.
 @Composable
@@ -654,16 +658,16 @@ private fun SourceFolderRow(state: AppState, path: String) {
             }
             SettingsButton(
                 "Reindex",
-                onClick = { state.reindexSources(path) },
+                onClick = { state.sourceIndexManager.reindexSources(path) },
                 variant = ButtonVariant.Secondary,
-                enabled = File(path).absolutePath !in state.indexingFolders,
+                enabled = File(path).absolutePath !in state.sourceIndexManager.indexingFolders,
             )
-            if (File(path).absolutePath in state.indexingFolders) {
+            if (File(path).absolutePath in state.sourceIndexManager.indexingFolders) {
                 SettingsButton(
                     "Cancel",
-                    onClick = { state.cancelReindexSources(path) },
+                    onClick = { state.sourceIndexManager.cancelReindexSources(path) },
                     variant = ButtonVariant.Secondary,
-                    enabled = File(path).absolutePath !in state.cancelledIndexingFolders,
+                    enabled = File(path).absolutePath !in state.sourceIndexManager.cancelledIndexingFolders,
                 )
             }
             SettingsButton(
@@ -671,9 +675,9 @@ private fun SourceFolderRow(state: AppState, path: String) {
                 onClick = { state.sourceFolderInfoEditorTarget = path },
                 variant = ButtonVariant.Secondary,
             )
-            SettingsButton("Remove", onClick = { state.removeSourceFolder(path) }, variant = ButtonVariant.Secondary)
+            SettingsButton("Remove", onClick = { state.sourceIndexManager.removeSourceFolder(path) }, variant = ButtonVariant.Secondary)
         }
-        val folderStatus = state.sourceIndexStatusForFolder(path)
+        val folderStatus = state.sourceIndexManager.sourceIndexStatusForFolder(path)
         AppText(
             if (folderStatus.builtAt == 0L) {
                 "Not indexed yet"
@@ -687,7 +691,7 @@ private fun SourceFolderRow(state: AppState, path: String) {
             fontSize = 11.sp,
             fontFamily = UI,
         )
-        val configurationNames = state.sourceConfigurationsForFolder(path).map { it.name }
+        val configurationNames = state.sourceIndexManager.sourceConfigurationsForFolder(path).map { it.name }
         if (configurationNames.isNotEmpty()) {
             AppText(
                 "Configurations: ${configurationNames.joinToString()}",

@@ -507,7 +507,7 @@ class ControlServerMcpTest {
         SourceIndexStore.save(SourceIndexer.build(listOf(srcDir)), indexFile)
         val indexedState = AppState(autosaveFile = File(dir, "state.cache"), sourceIndexFile = indexFile)
         indexedState.updateSettings { it.copy(sourceFolders = listOf(srcDir.absolutePath)) }
-        waitUntil { indexedState.sourceIndex != null }
+        waitUntil { indexedState.sourceIndexManager.sourceIndex != null }
 
         val indexedServer = ControlServer(indexedState, 0)
         indexedServer.start()

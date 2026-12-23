@@ -1601,7 +1601,7 @@ data class AppSettings(
     /** Keep the existing Filtered-to-Original selection/scroll mirroring when split. */
     val syncSplitPanelSelectionAndScroll: Boolean = true,
     // Source roots scanned by SourceIndexer to resolve a log line back to the Log/Timber call site
-    // that could have emitted it (source/SourceIndexer.kt, AppState.reindexSources). Trailing with
+    // that could have emitted it (source/SourceIndexer.kt, SourceIndexManager.reindexSources). Trailing with
     // a default so old settings tokens (without this field) still parse — see settingsFromToken.
     val sourceFolders: List<String> = emptyList(),
     // Optional per-folder description/README, keyed by the folder's absolute path (a side-map so

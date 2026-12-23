@@ -115,7 +115,7 @@ class ControlServerTest {
     // Builds an AppState whose source index is already on disk (built synchronously via
     // SourceIndexer.build, bypassing the async reindexSources() path) so resolve_log_source tests
     // don't race a background scan — AppState's init still loads it via loadPersistedSourceIndex()
-    // on ioScope, so callers must waitUntil { state.sourceIndex != null } before resolving.
+    // on ioScope, so callers must waitUntil { state.sourceIndexManager.sourceIndex != null } before resolving.
     private fun buildIndexedAppState(dir: File): AppState {
         val srcDir = File(dir, "src").apply { mkdirs() }
         File(srcDir, "Widgets.kt").writeText(
@@ -826,7 +826,7 @@ class ControlServerTest {
     fun resolveLogSourceByTagAndMessageReturnsMatchForIndexedFixture() {
         val dir = kotlin.io.path.createTempDirectory("openlog-resolve-tag-msg").toFile()
         restartServerWith(buildIndexedAppState(dir))
-        waitUntil { state.sourceIndex != null }
+        waitUntil { state.sourceIndexManager.sourceIndex != null }
 
         val body = post("/resolve_log_source", """{"tag":"Widgets","message":"widget attached 42"}""")
 
@@ -840,7 +840,7 @@ class ControlServerTest {
     fun resolveLogSourceByTabIdAndLineIdReturnsMatch() {
         val dir = kotlin.io.path.createTempDirectory("openlog-resolve-tab-line").toFile()
         restartServerWith(buildIndexedAppState(dir))
-        waitUntil { state.sourceIndex != null }
+        waitUntil { state.sourceIndexManager.sourceIndex != null }
         state.tabs = listOf(
             mkTab("t1", "test.log", listOf(LogEntry(1, "10:00:00.000", LogLevel.D, "Widgets", "widget attached 42"))),
         )
@@ -854,7 +854,7 @@ class ControlServerTest {
     fun resolveLogSourceReturnsEmptyMatchesNotErrorWhenNothingMatches() {
         val dir = kotlin.io.path.createTempDirectory("openlog-resolve-no-match").toFile()
         restartServerWith(buildIndexedAppState(dir))
-        waitUntil { state.sourceIndex != null }
+        waitUntil { state.sourceIndexManager.sourceIndex != null }
 
         val body = post("/resolve_log_source", """{"message":"totally unrelated text that matches nothing"}""")
 

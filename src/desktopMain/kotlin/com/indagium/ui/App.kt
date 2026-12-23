@@ -743,7 +743,7 @@ fun App(
                         val srcMatches = if (state.settings.sourceFolders.isEmpty() || !canUseSourceLookup) {
                             emptyList()
                         } else {
-                            state.resolveForLine(ctx.tabId, ctx.entryId)
+                            state.sourceIndexManager.resolveForLine(ctx.tabId, ctx.entryId)
                         }
                         val menuEntries = buildList {
                             add(

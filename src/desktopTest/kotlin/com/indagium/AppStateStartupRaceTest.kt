@@ -39,7 +39,7 @@ class AppStateStartupRaceTest {
             )
             try {
                 // The persisted index really was published by the startup coroutine.
-                assertEquals(SOURCE_INDEX_VERSION, app.sourceIndex?.version)
+                assertEquals(SOURCE_INDEX_VERSION, app.sourceIndexManager.sourceIndex?.version)
             } finally {
                 app.close()
             }

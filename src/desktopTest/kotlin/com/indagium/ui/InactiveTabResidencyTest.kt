@@ -679,9 +679,9 @@ class InactiveTabResidencyTest {
                 sourceFolders = listOf(sourceDir.absolutePath),
                 inactiveTabUnloadMinutes = 30,
             )
-            app.reindexSources(sourceDir.absolutePath)
+            app.sourceIndexManager.reindexSources(sourceDir.absolutePath)
             waitUntil("the source index should publish") {
-                app.sourceIndexStatusForFolder(sourceDir.absolutePath).siteCount > 0
+                app.sourceIndexManager.sourceIndexStatusForFolder(sourceDir.absolutePath).siteCount > 0
             }
             app.tabs = listOf(
                 mkTab("hidden", sourceFile.name, emptyList()).copy(

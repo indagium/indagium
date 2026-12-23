@@ -181,7 +181,7 @@ data class SourceIndex(
     val sites: List<LogCallSite>,
     val fileMeta: Map<String, FileMeta>,
     val builtAt: Long,
-    // Per-root last-reindex timestamp — reindexing is per source folder (AppState.reindexSources),
+    // Per-root last-reindex timestamp — reindexing is per source folder (SourceIndexManager.reindexSources),
     // so unlike [builtAt] (stamped whenever any one root is merged in) this is what the Settings UI
     // shows as "indexed N ago" for a given folder.
     val rootBuiltAt: Map<String, Long> = emptyMap(),

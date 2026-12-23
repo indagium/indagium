@@ -1695,7 +1695,7 @@ internal fun SourceFolderInfoDialog(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             DialogActionButton("Save", active = true) {
-                state.updateSourceFolderInfo(path, SourceFolderInfo(description, readmePath.trim().ifBlank { null }))
+                state.sourceIndexManager.updateSourceFolderInfo(path, SourceFolderInfo(description, readmePath.trim().ifBlank { null }))
                 onDismiss()
             }
             DialogActionButton("Cancel", active = false, onClick = onDismiss)

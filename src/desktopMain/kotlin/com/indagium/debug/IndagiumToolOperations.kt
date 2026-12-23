@@ -224,7 +224,7 @@ internal class IndagiumToolOperations(
         },
         "get_project_info" to { a -> getProjectInfoRoute(a.anyInt("maxContentChars")) },
         "set_highlighters" to { a -> setHighlightersRoute(a.str("tabId") ?: "", a) },
-        "register_source_folder" to { a -> appState.registerSourceFolder(a.str("path") ?: "") },
+        "register_source_folder" to { a -> appState.sourceIndexManager.registerSourceFolder(a.str("path") ?: "") },
         "reindex_sources" to { a -> reindexSourcesRoute(a.str("folder")) },
         "add_sequence" to { a -> addSequenceRoute(a.str("tabId") ?: "", a) },
         "save_filter_preset" to { a -> saveFilterPresetRoute(a.str("tabId") ?: "", a.str("name") ?: "") },
@@ -1295,7 +1295,7 @@ internal class IndagiumToolOperations(
         if (appState.settings.sourceFolders.isEmpty()) {
             return mapOf("error" to "no source folders configured — add one in Settings → Source code")
         }
-        if (appState.sourceIndex == null) {
+        if (appState.sourceIndexManager.sourceIndex == null) {
             return mapOf("error" to "source folders not indexed yet — run Reindex in Settings → Source code")
         }
         val limit = (a.anyInt("limit") ?: DEFAULT_RESOLVE_LIMIT).coerceIn(1, MAX_RESOLVE_LIMIT)
@@ -1305,9 +1305,9 @@ internal class IndagiumToolOperations(
         val matches = when {
             tabId != null && lineId != null -> {
                 if (loadedRowTab == null) return mapOf("error" to "tab $tabId could not be loaded")
-                appState.resolveForLine(loadedRowTab.id, lineId, limit)
+                appState.sourceIndexManager.resolveForLine(loadedRowTab.id, lineId, limit)
             }
-            message != null -> appState.resolveLogSource(a.str("tag"), message, limit)
+            message != null -> appState.sourceIndexManager.resolveLogSource(a.str("tag"), message, limit)
             else -> return mapOf("error" to "provide either tabId+lineId or message (+optional tag)")
         }
         return buildMap {
@@ -1393,7 +1393,7 @@ internal class IndagiumToolOperations(
     }
 
     private fun authorizedSourceSnapshot(filePath: String): SourceFileSnapshot? =
-        if (filePath.isBlank()) null else appState.readRegisteredSourceFile(filePath)
+        if (filePath.isBlank()) null else appState.sourceIndexManager.readRegisteredSourceFile(filePath)
 
     private fun sourceAccessError(filePath: String): Map<String, String> = when {
         appState.settings.sourceFolders.isEmpty() ->
@@ -1578,7 +1578,7 @@ internal class IndagiumToolOperations(
         if (folders.isEmpty()) {
             return mapOf("error" to "no source folders configured — add one in Settings → Source code")
         }
-        folders.forEach { appState.reindexSources(it) }
+        folders.forEach { appState.sourceIndexManager.reindexSources(it) }
         return mapOf("started" to true, "folders" to folders)
     }
 
@@ -2907,7 +2907,7 @@ internal class IndagiumToolOperations(
         "tag" to match.site.tag,
         "confidence" to match.confidence,
         "stale" to match.stale,
-        "code" to appState.readMethodSource(match.site),
+        "code" to appState.sourceIndexManager.readMethodSource(match.site),
     )
 
     // Opt-in token-saving projection over a full item map. With neither arg the map is returned

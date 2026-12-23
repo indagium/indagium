@@ -233,7 +233,7 @@ class SourceIndexerGoldenTest {
     // Task 1e: cancellationCheck is polled between phases and per file. A check that flips to
     // `true` partway through must stop the build before it ever reaches a normal `return
     // SourceIndex(...)` — surfaced as SourceIndexCancelledException so a caller such as
-    // AppState.reindexSources (which wraps the call in runCatching { … }.getOrNull()) never sees a
+    // SourceIndexManager.reindexSources (which wraps the call in runCatching { … }.getOrNull()) never sees a
     // completed-but-partial index and so never persists one.
     @Test
     fun cancellationCheckReturningTruePartwayStopsTheBuildEarly() {

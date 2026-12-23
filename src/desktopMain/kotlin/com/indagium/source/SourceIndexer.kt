@@ -9,7 +9,7 @@ import java.nio.file.Files
 // ── Public entry point ───────────────────────────────────────────────────
 
 /** Thrown by [SourceIndexer.build] when its `cancellationCheck` reports a cancellation between
- *  phases or mid-phase. Callers that want cooperative cancellation (see `AppState.reindexSources`)
+ *  phases or mid-phase. Callers that want cooperative cancellation (see `SourceIndexManager.reindexSources`)
  *  should treat this the same as any other build failure: discard the partial result and don't
  *  persist anything — never surfaced as a normal return value, so a caller that never cancels
  *  (the default `{ false }`) never sees it. */

@@ -1071,7 +1071,7 @@ class Seq3Session(
             generateRunCount.incrementAndGet()
             val result = runCatching {
                 appState.withPinnedRows(tab) {
-                    generateSeq3(tab.logData, current.range, current.generateOptions, cancellationCheck, appState.sourceIndex)
+                    generateSeq3(tab.logData, current.range, current.generateOptions, cancellationCheck, appState.sourceIndexManager.sourceIndex)
                 }
             }
             coroutineContext.ensureActive()
@@ -2695,7 +2695,7 @@ class Seq3Session(
             generateRunCount.incrementAndGet()
             val result = runCatching {
                 appState.withPinnedRows(tab) {
-                    generateSeq3(tab.logData, range, options, cancellationCheck, appState.sourceIndex)
+                    generateSeq3(tab.logData, range, options, cancellationCheck, appState.sourceIndexManager.sourceIndex)
                 }
             }
             coroutineContext.ensureActive()
@@ -2771,7 +2771,7 @@ class Seq3Session(
             generateRunCount.incrementAndGet()
             val result = runCatching {
                 appState.withPinnedRows(tab) {
-                    generateSeq3(tab.logData, current.range, current.generateOptions, cancellationCheck, appState.sourceIndex)
+                    generateSeq3(tab.logData, current.range, current.generateOptions, cancellationCheck, appState.sourceIndexManager.sourceIndex)
                 }
             }
             coroutineContext.ensureActive()

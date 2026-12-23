@@ -66,9 +66,9 @@ class LogCapabilityReadPurityTest {
         File(sourceRoot, "Feature.kt").writeText("class Feature { fun ready() { Log.i(\"Api\", \"ready\") } }\n")
         try {
             state.updateSettings { it.copy(sourceFolders = listOf(sourceRoot.canonicalPath)) }
-            state.reindexSources(sourceRoot.canonicalPath)
+            state.sourceIndexManager.reindexSources(sourceRoot.canonicalPath)
 
-            fun sourceIndexIsReady() = synchronized(state.stateLock) { state.sourceIndex != null }
+            fun sourceIndexIsReady() = synchronized(state.stateLock) { state.sourceIndexManager.sourceIndex != null }
             waitUntil { sourceIndexIsReady() }
             assertTrue(sourceIndexIsReady(), "the source index and resolver should publish before checking the overlay")
 

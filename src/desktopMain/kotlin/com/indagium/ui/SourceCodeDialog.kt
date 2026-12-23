@@ -25,7 +25,7 @@ import com.indagium.source.LogCallSite
 import com.indagium.source.SourceCodeView
 
 // ── Source code popup (Task 4) ─────────────────────────────────────────
-// Shows the enclosing method for a log call site resolved via AppState.readMethodSource.
+// Shows the enclosing method for a log call site resolved via SourceIndexManager.readMethodSource.
 // Mirrors MdPreviewDialog's modal-dialog idioms (AnnotationPanel.kt) — same Dialog/Column
 // chrome, header row, divider, scrollable body with matching scrollbar styling.
 @Composable
@@ -163,7 +163,7 @@ private fun CopyPathButton(onClick: () -> Unit) {
 
 @Composable
 private fun SourceCodeBody(state: AppState, site: LogCallSite, tc: ThemeColors) {
-    val code = remember(site) { state.readMethodSource(site) }
+    val code = remember(site) { state.sourceIndexManager.readMethodSource(site) }
     if (code == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             AppText("Source unavailable (file moved or unreadable). Try Reindex.", color = tc.td)
