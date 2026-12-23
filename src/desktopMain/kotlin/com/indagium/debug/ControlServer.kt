@@ -537,6 +537,7 @@ class ControlServer(
                 val result = when (tool.name) {
                     in DEVICE_CONTROL_MCP_TOOLS -> executeExternalDeviceTool(tool.name, arguments, sessionId, clientName)
                     in PER_CALL_APPROVAL_MCP_TOOLS -> executeExternalPerCallApprovedTool(tool.name, arguments, sessionId, clientName)
+                    "resolve_test_confirmation" -> mapOf("error" to CONFIRMATION_IN_APP_ONLY)
                     else -> runCatching { toolGateway.executeSuspending(tool.name, arguments) }
                         .getOrElse { e -> mapOf("error" to (e.message ?: e.toString())) }
                 }
@@ -722,6 +723,11 @@ private val STREAM_CAPTURE_MCP_TOOLS = setOf(
 
 // The Android-only device tools a DLT or script capture tab refuses: answered without asking for approval, since nothing would happen.
 private val STREAM_UNSUPPORTED_MCP_TOOLS = setOf("device_launch_app", "device_open_url")
+
+// A confirmation card asks the person at the computer whether a script may run, so the client that asked for it cannot answer it.
+internal const val CONFIRMATION_IN_APP_ONLY =
+    "Only the person using Indagium can answer a confirmation card. Ask them to press Allow or Deny in the run's live view; " +
+        "get_test_run_status shows when the card is gone."
 
 // Shared wording for every DEVICE_CONTROL_MCP_TOOLS description, so the two authorization paths
 // stay worded identically everywhere they're mentioned instead of drifting tool by tool.

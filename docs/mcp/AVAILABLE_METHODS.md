@@ -652,7 +652,8 @@ clip. The run file keeps the target's id and name only.
 - `resolve_test_confirmation` (`runId`, `confirmationId`, `allow`) — answers a confirmation card an in-app
   agent waits on (an `ASK` script); the ids are in `get_test_run_status`. A card nobody answers within the run's
   confirmation timeout (5 minutes for a run started over MCP; Settings > Test runs sets it for runs started in the
-  app) counts as denied.
+  app) counts as denied. Works only from Indagium's own AI panel. An external MCP client gets an error: the person
+  using Indagium answers the card in the run's live view.
 - `resume_paused_step` (`runId`, `laneId`, `decision` `retry`|`continue`|`stop`) — what a lane does after a
   `PAUSE_FOR_USER` step failed.
 - `resolve_manual_step` (`runId`, `laneId`, `decision` `done`|`failed`|`skip`, optional `note`) — answers the manual step a

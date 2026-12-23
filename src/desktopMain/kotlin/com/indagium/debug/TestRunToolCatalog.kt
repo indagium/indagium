@@ -161,7 +161,8 @@ internal val TEST_RUN_MCP_TOOLS: List<IndagiumToolDescriptor> = listOf(
     ),
     IndagiumToolDescriptor(
         "resolve_test_confirmation",
-        "Allow or deny a confirmation card an in-app agent of a run is waiting on (an ASK script); the ids are in get_test_run_status.",
+        "Allow or deny a confirmation card an in-app agent of a run is waiting on (an ASK script); the ids are in get_test_run_status. " +
+            "Works only from Indagium's own AI panel: for an external MCP client, the person using Indagium answers the card.",
         schema(
             "runId" to "string", "confirmationId" to "string", "allow" to "boolean",
             required = listOf("runId", "confirmationId", "allow"),

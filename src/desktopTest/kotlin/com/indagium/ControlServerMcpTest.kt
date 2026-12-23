@@ -255,6 +255,18 @@ class ControlServerMcpTest {
     }
 
     @Test
+    fun anExternalClientCannotAnswerAConfirmationCard() {
+        for (allow in listOf(true, false)) {
+            val response = mcp(
+                """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"resolve_test_confirmation",""" +
+                    """"arguments":{"runId":"run-1","confirmationId":"card-1","allow":$allow}}}""",
+                initSession(),
+            )
+            assertTrue(response.body().contains("Only the person using Indagium"), response.body())
+        }
+    }
+
+    @Test
     fun serverInitializationExplainsDeviceCaptureWorkflow() {
         val response = mcp(INITIALIZE_REQUEST)
         assertTrue(response.statusCode() in 200..299, "initialize failed: ${response.statusCode()} ${response.body()}")
