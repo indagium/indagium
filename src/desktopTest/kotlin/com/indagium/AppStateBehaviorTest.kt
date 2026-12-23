@@ -7672,42 +7672,70 @@ class AppStateBehaviorTest {
         assertEquals(null, state.addAnnRequest?.sourceFilename)
     }
 
-    // ── matchingHighlighterId / removeHlFromCtx ──────────────────────────────
+    // ── canRemoveHlFromCtx / removeHlFromCtx ─────────────────────────────────
 
-    @Test
-    fun matchingHighlighterIdFindsExactCaseInsensitivePatternMatch() {
-        val state = AppState()
-        val entry = LogEntry(1, "10:00:00.000", LogLevel.I, "MyTag", "full message")
-        state.tabs = listOf(mkTab("t1", "test.log", listOf(entry)))
-        state.addHl("t1", "full message", false, Color.Yellow)
+    private fun canRemoveHighlight(state: AppState, selection: String): Boolean =
+        state.canRemoveHlFromCtx(CtxMenuState("t1", 1, 0f, 0f, selection))
 
-        val id = state.matchingHighlighterId("t1", "FULL MESSAGE")
-
-        assertEquals(state.tabs.single().filter.highlighters.single().id, id)
+    private fun stateWithOneRow(): AppState = AppState().also { state ->
+        state.tabs = listOf(mkTab("t1", "test.log", listOf(LogEntry(1, "10:00:00.000", LogLevel.I, "MyTag", "full message"))))
     }
 
     @Test
-    fun matchingHighlighterIdReturnsNullForPartialOverlap() {
-        val state = AppState()
-        val entry = LogEntry(1, "10:00:00.000", LogLevel.I, "MyTag", "full message")
-        state.tabs = listOf(mkTab("t1", "test.log", listOf(entry)))
+    fun removeHighlightNeedsTheWholeHighlightedText() {
+        val state = stateWithOneRow()
         state.addHl("t1", "full message", false, Color.Yellow)
 
+        assertTrue(canRemoveHighlight(state, " FULL MESSAGE "))
         // Selecting only part of the highlighted text is not "the fully highlighted part".
-        assertEquals(null, state.matchingHighlighterId("t1", "full"))
+        assertFalse(canRemoveHighlight(state, "full"))
     }
 
     @Test
-    fun removeHlFromCtxRemovesTheMatchingHighlighter() {
-        val state = AppState()
-        val entry = LogEntry(1, "10:00:00.000", LogLevel.I, "MyTag", "full message")
-        state.tabs = listOf(mkTab("t1", "test.log", listOf(entry)))
+    fun removeHighlightWithoutASelectionUndoesHighlightingTheWholeMessage() {
+        val state = stateWithOneRow()
+        state.ctx = CtxMenuState("t1", 1, 0f, 0f, "")
+        state.addHlFromCtx()
+        assertTrue(canRemoveHighlight(state, ""))
+
+        state.ctx = CtxMenuState("t1", 1, 0f, 0f, "")
+        state.removeHlFromCtx()
+
+        assertTrue(state.tabs.single().filter.highlighters.isEmpty())
+        assertEquals(null, state.ctx)
+    }
+
+    @Test
+    fun removeHighlightWithoutASelectionNeverOffersARegex() {
+        val state = stateWithOneRow()
+        state.addHl("t1", ".*", true, Color.Yellow)
+
+        assertFalse(canRemoveHighlight(state, ""))
+        assertTrue(canRemoveHighlight(state, "full message"))
+    }
+
+    @Test
+    fun removeHighlightIgnoresHighlightersThatDoNotColourTheRow() {
+        val state = stateWithOneRow()
+        state.addHl("t1", "full message", false, Color.Yellow, tag = "OtherTag")
+        state.addHl("t1", "full message", false, Color.Cyan, target = HighlightTarget.TAG)
+        state.addHl("t1", "full message", false, Color.Green)
+        state.toggleHl("t1", state.tabs.single().filter.highlighters.last().id)
+
+        assertFalse(canRemoveHighlight(state, "full message"))
+    }
+
+    @Test
+    fun removeHlFromCtxRemovesOnlyTheHighlighterPaintedOnTop() {
+        val state = stateWithOneRow()
+        state.addHl("t1", "message", false, Color.Red)
         state.addHl("t1", "full message", false, Color.Yellow)
+        state.addHl("t1", "full message", false, Color.Cyan)
         state.ctx = CtxMenuState("t1", 1, 0f, 0f, "full message")
 
         state.removeHlFromCtx()
 
-        assertTrue(state.tabs.single().filter.highlighters.isEmpty())
+        assertEquals(listOf(Color.Red, Color.Yellow), state.tabs.single().filter.highlighters.map { it.color })
     }
 
     @Test
@@ -7845,16 +7873,16 @@ class AppStateBehaviorTest {
     }
 
     @Test
-    fun matchingHighlighterIdHonoursCaseSensitivity() {
+    fun removeHighlightHonoursCaseSensitivity() {
         val state = AppState()
-        state.tabs = listOf(mkTab("t1", "test.log", listOf(LogEntry(1, "10:00:00.000", LogLevel.I, "MyTag", "Full Message"))))
+        state.tabs = listOf(mkTab("t1", "test.log", listOf(LogEntry(1, "10:00:00.000", LogLevel.I, "MyTag", "Full Message error"))))
         state.addHl("t1", "Full Message", false, Color.Yellow, caseSensitive = true)
         state.addHl("t1", "err(or)?", true, Color.Cyan, caseSensitive = true)
 
-        assertEquals(null, state.matchingHighlighterId("t1", "full message"))
-        assertEquals(state.tabs.single().filter.highlighters[0].id, state.matchingHighlighterId("t1", "Full Message"))
-        assertEquals(null, state.matchingHighlighterId("t1", "ERROR"))
-        assertEquals(state.tabs.single().filter.highlighters[1].id, state.matchingHighlighterId("t1", "error"))
+        assertFalse(canRemoveHighlight(state, "full message"))
+        assertTrue(canRemoveHighlight(state, "Full Message"))
+        assertFalse(canRemoveHighlight(state, "ERROR"))
+        assertTrue(canRemoveHighlight(state, "error"))
     }
 
     // ── maskWordForCopy ───────────────────────────────────────────────────────

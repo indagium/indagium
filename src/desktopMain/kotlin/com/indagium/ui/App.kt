@@ -718,6 +718,7 @@ fun App(
                         val identityAction = ctxTab.componentActionName()
                         val hasIdentityAction = entry.contextFilterIdentity(ctxTab.logFormat) != null &&
                             ctxTab.canUseProfileCapability(LogCapability.COMPONENT_FILTER, ctxCapabilities)
+                        val canRemoveHighlight = state.canRemoveHlFromCtx(ctx)
                         val estimatedMenuHeight = (490 +
                             (if (ctx.selText.isNotBlank()) 15 else 0) +
                             (if (hasProcessBlock) 73 else 0) +
@@ -726,6 +727,7 @@ fun App(
                             (if (ctxTab.attachedVideo != null) 73 else 0) +
                             (if (inspectable) 32 else 0) - (if (hasIdentityAction) 0 else 100) +
                             (if (fieldsEntry != null) 32 else 0) +
+                            (if (canRemoveHighlight) 32 else 0) +
                             (if (state.settings.sourceFolders.isNotEmpty()) 76 else 0)).dp
                         val menuScroll = rememberScrollState()
                         val x = ctx.x.dp.coerceIn(8.dp, (maxWidth - menuWidth - 8.dp).coerceAtLeast(8.dp))
@@ -780,6 +782,9 @@ fun App(
                                         preferPickerLeft = submenuOpensLeft,
                                     ),
                                 )
+                                if (canRemoveHighlight) {
+                                    add(CtxMenuEntry.Action(Icons.Outlined.Block, "Remove highlight") { state.removeHlFromCtx() })
+                                }
                                 add(CtxMenuEntry.Divider)
                             }
                             add(

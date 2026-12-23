@@ -162,8 +162,10 @@ import com.indagium.utils.extractArchiveVideoToCache
 import com.indagium.utils.extractCandidateResultWithProfiles
 import com.indagium.utils.formatElapsedAsClock
 import com.indagium.utils.freezeLegacyLogRefPresentation
+import com.indagium.utils.highlighterMatches
 import com.indagium.utils.indexOfEntryId
 import com.indagium.utils.invalidateComputeCache
+import com.indagium.utils.isKloggStyle
 import com.indagium.utils.isLikelyDltSourceFile
 import com.indagium.utils.isLikelyTextFile
 import com.indagium.utils.isSupportedArchiveFile
@@ -208,6 +210,7 @@ import com.indagium.utils.usesRecordAwareSplit
 import com.indagium.utils.validateLogFormatProfile
 import com.indagium.utils.viewDefiningKey
 import com.indagium.utils.visibleEntries
+import com.indagium.utils.visibleLogLineText
 import com.indagium.utils.writeFileAtomically
 import com.indagium.video.FailedVideoPlayerController
 import com.indagium.video.VideoPlayerController
@@ -9532,28 +9535,37 @@ class AppState(
     fun removeHl(tabId: String, id: String) =
         upFlt(tabId) { f -> f.copy(highlighters = f.highlighters.filter { it.id != id }) }
 
-    // Finds the enabled highlighter that the given selection is an exact instance of — a plain
-    // pattern must equal the (trimmed) selection verbatim, a regex pattern must fully match it —
-    // so the ctx menu can offer "Remove highlight" only when the user selected a fully highlighted
-    // span, not just any text that happens to overlap one.
-    private fun highlighterMatchingSelection(highlighters: List<Highlighter>, selText: String): Highlighter? {
-        val sel = selText.trim()
-        if (sel.isBlank()) return null
-        return highlighters.filter { it.on }.firstOrNull { hl ->
-            if (hl.regex) {
-                regexFullyMatches(sel, hl.pattern, ignoreCase = !hl.caseSensitive)
+    /**
+     * The highlighter the context menu's "Remove highlight" would remove, or null when the item must not be offered.
+     * It has to be on, to colour this row, and to be an exact instance of the selected text: a plain pattern equals
+     * the (trimmed) selection, a regex matches all of it. With nothing selected this mirrors [addHlFromCtx], which
+     * then highlights the whole message, so only a plain pattern equal to the message counts; a broad regex that
+     * happens to cover the message is never offered. Of several matches the one painted on top wins.
+     */
+    private fun highlighterForCtx(c: CtxMenuState): Highlighter? {
+        val ctxTab = tab(c.tabId) ?: return null
+        val entry = ctxTab.rmap[c.entryId] ?: return null
+        val selected = c.selText.trim()
+        val text = selected.ifBlank { entry.msg.trim() }
+        if (text.isBlank()) return null
+        val lineText = visibleLogLineText(entry)
+        val regexContext = RegexEvaluationContext()
+        val matches = ctxTab.filter.highlighters.filter { hl ->
+            val exact = if (hl.regex) {
+                selected.isNotBlank() && regexFullyMatches(selected, hl.pattern, ignoreCase = !hl.caseSensitive)
             } else {
-                hl.pattern.equals(sel, ignoreCase = !hl.caseSensitive)
+                hl.pattern.trim().equals(text, ignoreCase = !hl.caseSensitive)
             }
+            exact && highlighterMatches(hl, entry, lineText, regexContext)
         }
+        return matches.firstOrNull { it.isKloggStyle() } ?: matches.lastOrNull()
     }
 
-    fun matchingHighlighterId(tabId: String, selText: String): String? =
-        highlighterMatchingSelection(tab(tabId)?.filter?.highlighters.orEmpty(), selText)?.id
+    fun canRemoveHlFromCtx(c: CtxMenuState): Boolean = highlighterForCtx(c) != null
 
     fun removeHlFromCtx() {
         val c = ctx ?: return
-        val hl = highlighterMatchingSelection(tab(c.tabId)?.filter?.highlighters.orEmpty(), c.selText) ?: return
+        val hl = highlighterForCtx(c) ?: return
         removeHl(c.tabId, hl.id)
         ctx = null
     }
