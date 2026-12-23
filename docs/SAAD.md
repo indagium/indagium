@@ -269,7 +269,7 @@ and [§15.2](#152-ai-investigation-round-trip).
 ```mermaid
 flowchart TB
     subgraph shell["UI shell — package ui (Compose)"]
-        appc["App.kt<br/>root, dialogs, drag-drop, global keys"]
+        appc["App.kt<br/>root, dialog calls, drag-drop, global keys"]
         tabbar["ChromeScaffold<br/>TabStrip · MainToolbar"]
         fileview["FileView / CompareView"]
         viewer["LogViewer + Minimap + TidMap + SearchBar"]
@@ -2278,6 +2278,8 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `ExportFilteredLog.kt` / `AnnotationExport.kt` / `AnnotationHtml.kt` | TXT/CSV export; annotation image naming; HTML clipboard flavour |
 | `BugReportZip.kt` | `.zip`/`.7z` scanning with entry-size and entry-count budgets |
 | `AtomicFileWrite.kt` | `writeFileAtomically` — temp file in the destination directory, then `ATOMIC_MOVE` |
+| `DeleteTree.kt` | `deleteTree` / `deleteTreeOrThrow` — removes a folder without following symbolic links |
+| `Digests.kt` | `toHex` and `sha256Hex` for bytes, text and files |
 | `ImageDownscale.kt` | Hard 1280 px / 400 KB cap on annotation images |
 | `Ids.kt` | Process-wide id factory: timestamp + `AtomicLong` counter |
 
@@ -2286,15 +2288,18 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | File | Role |
 |---|---|
 | `AppState.kt` | 12,214 lines. The application's entire mutable state and most of its behaviour. See [§11](#11-state-management) |
-| `App.kt` | Root composable: layout routing, all dialogs, drag-and-drop, global key handling, the autosave debounce |
+| `App.kt` | Root composable: layout routing, dialog call sites, drag-and-drop, global key handling, the autosave debounce |
+| `AppNoteDialogs.kt` / `AppFilterDialogs.kt` / `AppSavedFilterDialogs.kt` / `AppFileDialogs.kt` / `AppSystemDialogs.kt` | The dialogs `App.kt` shows, grouped by subject; `AppDialogParts.kt` holds the building blocks they share |
 | `FileView.kt` / `CompareView.kt` | Single-tab and two-tab layouts; the `Bound*` adapters. `CompareView` owns the tab pair, focus and displayed filters; its tiles are `CompareTiling.kt` (§6.4) |
 | `LogViewer.kt` | The log list: `LazyColumn`, horizontal scroll, selection, drag-select, the Original/Filtered split |
+| `LogHeaderRows.kt` | `GroupHeaderRow`, the one header row of sequences, manual collapses and stack traces, and the gutter cells |
 | `FilterPanel.kt` | Left sidebar: levels, tags, message rules, sequences, collapsed ranges, saved filters |
 | `TagProcessPopover.kt` | Shared process picker and PID slot for sidebar and filter-bar tag/package search; package mode identifies current-PID scope rather than advertising dynamic restart following |
 | `HighlighterSection.kt` / `HighlighterCandidates.kt` | The panel's Highlighters section: rows with a Match/Line chip, badges and match counts, the inline editor, and the search-to-add field with its TEXT / TAGS / MESSAGES dropdown. `HighlighterCandidates.kt` is the pure half (query parsing incl. `tag:Name rest`, candidate ranking, row labels/badges) so tests can pin it without composing |
 | `AnnotationPanel.kt` / `AnnotationManager.kt` | Notes UI and the block-model mutations behind it |
 | `Dialogs.kt` / `NoteRewrite.kt` / `NoteRewriteDialog.kt` | Shared Markdown note editor and text-only rewrite preview; selection snapshots are guarded against stale drafts and Apply is one undoable editor change |
 | `AiSidebar.kt` | The AI panel and the Notes edit lock (the Video / Notes / AI column is now tiles, §6.4) |
+| `DropdownParts.kt` / `MessageRuleScopeChooser.kt` | Shared dropdown state, field, popup and option row; the message-rule scope chooser of the filter panel and the filter bar |
 | `CaptureCoordinator.kt` | `CaptureService` tool/device discovery and recovery; one `TabCaptureController` recorder/export lane per live tab |
 | `HomeScreen.kt` | The New tab: builds one `HomeSectionSlot` per section (`HomeOpenZone`, `HomeCaptureSection`, `HomeTestsSection`, `HomeDiagramsSection`) and hands them to `HomeTilingHost`; also the Recent-files grid/list, its filter row and the pure helpers behind them (§6.3) |
 | `HomeTiling.kt` | `HomeTilingHost`: the New tab's tiling host. One-row top bar (title, tip, hidden-section chips, preset icons), splitter hit areas inset by the 8 dp card corner, section cards with grip/hide button, manual-pointer-drag overlay, splitters with a draft layout committed on release, stacked layout below 720 dp (§6.3) |
@@ -2339,6 +2344,7 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 |---|---|
 | `LlmProvider.kt` | The provider interface and its streaming event model |
 | `AnthropicMessagesProvider.kt` / `OpenAiCompatibleProvider.kt` | The two HTTP providers |
+| `ProviderHttp.kt` | What both share: the SSE reader (`readSseData`) and the refused-request event (`httpFailureEvent`) |
 | `ClaudeCodeClient.kt` / `CodexAppServerClient.kt` | Subprocess drivers (stream-json; stdio JSON-RPC) |
 | `AccountAgentRunner.kt` | Orchestrates a subprocess agent run, including its managed MCP lease |
 | `AiAgentRunner.kt` | The agent loop (`runLoop`, `:277`), session and run model |
@@ -2360,6 +2366,7 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `video/VideoPlayerController.kt` | FFmpeg decode loop on a dedicated thread, audio via `javax.sound.sampled` |
 | `capture/CaptureRecorder.kt` | Per-session adb logcat process lifecycle, the embedded video recording session (`EmbeddedDeviceSession`), append-only log/block writing, synchronized snapshot boundaries, screenshots, watchdog, disk limits, and interruption recovery |
 | `capture/StreamingMkvWriter.kt` | Live-readable Matroska muxer (FFmpeg `avformat`) that `EmbeddedDeviceSession` writes recorded H.264/Opus packets into directly |
+| `capture/FfmpegMux.kt` | The libavformat steps the capture muxers share: output context and I/O, stream and metadata copies, `ffmpegCheck` |
 | `capture/mirror/ScrcpyPacketReader.kt` / `EmbeddedDeviceSession.kt` / `EmbeddedMirrorRuntime.kt` / `MirrorVideoPacket.kt` / `ScrcpyStreamAdapters.kt` | scrcpy v4.1 frame-meta parser, recording and mirror packet observers, CPU/native decoder fan-out, bounded feeds, and mirror-side Annex-B re-flattening |
 | `capture/CaptureArchive.kt` / `CaptureTimelineIndex.kt` | Versioned descriptor, ZIP/Compact (`.ind`) snapshot export/finalization, asset validation, and block-assisted range selection with legacy timing adapters |
 | `capture/CaptureSparseMetadata.kt` | Checksummed segment metadata, sparse block writer/reader, bounded automatic anchor estimation, and the shared timing resolver |
@@ -2387,6 +2394,7 @@ produces them (`source/SourceTraceInference.kt`).
 | `diagram3/Seq3Layout.kt` | `layoutSeq3`: the single unit-less geometry source for both the Compose canvas and the raster (arrow/self-loop/unresolved-stub/note/fragment boxes). |
 | `diagram3/Seq3Raster.kt` | Headless Graphics2D rasterizer over a `Seq3Layout` → `BufferedImage`/PNG bytes. Mandatory, not optional: note export, the rich-clipboard data-URI, and `diagram-NN.png` all depend on it (§13.7). |
 | `diagram3/Seq3Emitters.kt` | Mermaid and PlantUML source emission. |
+| `diagram3/Seq3EmissionPlan.kt` | The one row plan (order, repeats, labels, activations) that the canvas layout and the text export both draw from. |
 | `diagram3/Seq3Codec.kt` | The `<!-- indagium:diagram3 v1 {json} -->` note-header codec — the whole `Seq3Document` as JSON, SHA-256 body-hash guard, own bounds discipline. Exactly one version constant; a note written by an unrecognised/future version degrades to "not a diagram note" rather than throwing. |
 | `diagram3/Seq3Queue.kt` / `Seq3Guided.kt` / `Seq3Regeneration.kt` / `Seq3Commands.kt` | Pure filter/sort/selection/bulk-action logic, the guided target-resolution pass, the regenerate-review diff, and every mutation as a named command producing one undo entry. |
 | `ui/Seq3Session.kt` | State owner (`AppState.seq3Sessions`): session lifecycle keyed off a source log tab, the debounced generate+layout pipeline, per-session undo stack, the note writes (attach snapshot, attach live link, "Update note" for the note a diagram was opened from), and the `DiagramLibraryStore` integration that keeps a generated diagram reachable from the source tab's standalone Diagram library tile. Declares `ActiveSurface` (moved here from the deleted `ui/SeqDiagramCoordinator.kt`). |
@@ -3929,8 +3937,8 @@ catch (_: Exception) { emit(Error(...)) }
 ```
 
 Getting this backwards would convert a user pressing Stop into a spurious error card. Examples:
-`ai/AnthropicMessagesProvider.kt:130-134`, `ai/OpenAiCompatibleProvider.kt:130-136`,
-`ai/AiToolExecutionCoordinator.kt:92-96`, `ai/ClaudeCodeClient.kt:238-247`.
+`ai/AnthropicMessagesProvider.kt:122`, `ai/OpenAiCompatibleProvider.kt:87`,
+`ai/AiToolExecutionCoordinator.kt:96`, `ai/ClaudeCodeClient.kt:254`.
 
 **`runCatching` for best-effort work.** Every AWT/Desktop call, filesystem probe, reflection hack, and
 cleanup path is wrapped. `Main.kt` alone has four in its first 120 lines.
@@ -3948,7 +3956,7 @@ chosen by how much it should interrupt the user:
 
 | Failure | State field | Surface |
 |---|---|---|
-| Cannot open file | `openError` | Modal dialog (`ui/App.kt:1841-1878`) |
+| Cannot open file | `openError` | Modal dialog (`ui/AppFileDialogs.kt`) |
 | Filter import failed | `importError` | Modal dialog |
 | Filter rename collision | `filterRenameError` | Inline in the rename dialog |
 | Autosave write failed | `AutosaveScheduler.autosaveError` | **Inline hint in Settings** — deliberately non-blocking |
@@ -6622,7 +6630,7 @@ near field, bales, shocks, barn and one SVG per wheat stalk; the title-bar sun i
 fields, so it stays round beside the barn in any bar width and sets behind the near field), and the sun, geese, leaves, candle glows and flames, pie smoke, tail fan, head
 bob, blink and wheat sway are native, each a pure function of the clock with `HOLIDAY_STILL_TIME` as a calm pose. The keyframe helpers every
 animated pack shares (`easeInOut`, `cycle`, `alternateEase`, `keyframes`, the flicker, flame, smoke, falling-leaf and sway curves, the blink,
-`drawSteamWisp`, `holidaySvg` and `drawSvg`) live in `ui/holiday/HolidayKeyframes.kt`; `muertos/` and `thanksgiving/` keep only their own
+`drawSteamWisp`, `holidaySvg` and `drawSvg`) live in `ui/holiday/HolidayKeyframes.kt`, the candle glow and flame in `HolidayArtKit.kt`; `muertos/` and `thanksgiving/` keep only their own
 shapes (monarchs and flags, leaves and geese). The tile divider is the three-segment `tileDividerColors` (rust, gold, olive).
 
 The three winter packs, Classic Christmas, Cozy Christmas and First snow, are Automatic holidays registered after Thanksgiving in that order, so Classic wins
