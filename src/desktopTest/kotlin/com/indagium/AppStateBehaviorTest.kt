@@ -26,6 +26,7 @@ import com.indagium.model.HighlightTarget
 import com.indagium.model.Highlighter
 import com.indagium.model.IssueCategorySelection
 import com.indagium.model.LogAnalysis
+import com.indagium.model.LogCapability
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormat
 import com.indagium.model.LogItem
@@ -5266,6 +5267,39 @@ class AppStateBehaviorTest {
     }
 
     @Test
+    fun aPlainFileWithABangInItsPathCanBeFollowedAndSplit() {
+        val dir = File(createTempDirectory("openlog-bang").toFile(), "new!").apply { mkdirs() }
+        val file = File(dir, "wow!.txt").apply { writeText("06-26 10:00:00.000  100  100 I App: first\n") }
+        val zip = buildZipFixture(dir, "bug.zip", mapOf("logs/main.txt" to "06-26 10:00:00.000  100  100 I App: zipped\n"))
+        val state = AppState(autosaveFile = File(dir, "state.cache"))
+        state.openFile(file)
+        waitUntil { state.tabs.size == 1 && !state.isLoading }
+        val tabId = state.tabs.single().id
+
+        assertTrue(state.requireLogCapability(tabId, LogCapability.INCREMENTAL_TAIL).isSuccess)
+        state.startTailing(tabId)
+        file.appendText("06-26 10:00:01.000  100  100 I App: second\n")
+        waitUntil { state.tab(tabId)!!.logData.size == 2 }
+        state.stopTailing(tabId)
+
+        assertEquals(file, (state.splitSourceFromPath(file.absolutePath, entryPath = null) as? SplitSource.RealFile)?.file)
+        val zipped = listOf(
+            state.splitSourceFromPath("${zip.absolutePath}!logs/main.txt", entryPath = null),
+            state.splitSourceFromPath(zip.absolutePath, entryPath = "logs/main.txt"),
+        )
+        for (source in zipped) {
+            val entry = assertNotNull(source as? SplitSource.ArchiveEntry)
+            assertEquals(zip to "logs/main.txt", entry.archiveFile to entry.candidate.entryPath)
+        }
+
+        val entry = zipped.first() as SplitSource.ArchiveEntry
+        val zipTab = assertNotNull(state.openZipEntry(zip, entry.candidate, bypassSplitPrompt = true))
+        waitUntil { state.tab(zipTab) != null && !state.isLoading }
+        assertTrue(state.requireLogCapability(zipTab, LogCapability.INCREMENTAL_TAIL).isFailure, "an archive entry still cannot be followed")
+        state.close()
+    }
+
+    @Test
     fun startTailingAccumulatesTagCountsAcrossBatchesInsteadOfOverwriting() {
         // PERF-6: tagCounts used to be recomputed by regrouping the tab's entire (ever-growing)
         // logData on every ~500ms tail batch. It's now built incrementally from the previous
@@ -6610,16 +6644,16 @@ class AppStateBehaviorTest {
         assertEquals("same.log", tabDisplayLabel(first, listOf(first)))
 
         val archiveA = mkTab("archive-a", "same.log", emptyList())
-            .copy(sourcePath = "/logs/reports/archive-a.zip!FS/a/same.log")
+            .copy(sourcePath = "/logs/reports/archive-a.zip!FS/a/same.log", archiveCandidate = ZipLogCandidate("FS/a/same.log", "same.log", 10))
         val archiveB = mkTab("archive-b", "same.log", emptyList())
-            .copy(sourcePath = "/logs/reports/archive-b.zip!FS/b/same.log")
+            .copy(sourcePath = "/logs/reports/archive-b.zip!FS/b/same.log", archiveCandidate = ZipLogCandidate("FS/b/same.log", "same.log", 10))
         assertEquals("same.log — archive-a.zip", tabDisplayLabel(archiveA, listOf(archiveA, archiveB)))
         assertEquals("same.log — archive-b.zip", tabDisplayLabel(archiveB, listOf(archiveA, archiveB)))
 
         val archiveFolderA = mkTab("archive-folder-a", "same.log", emptyList())
-            .copy(sourcePath = "/logs/archive.zip!FS/a/same.log")
+            .copy(sourcePath = "/logs/archive.zip!FS/a/same.log", archiveCandidate = ZipLogCandidate("FS/a/same.log", "same.log", 10))
         val archiveFolderB = mkTab("archive-folder-b", "same.log", emptyList())
-            .copy(sourcePath = "/logs/archive.zip!FS/b/same.log")
+            .copy(sourcePath = "/logs/archive.zip!FS/b/same.log", archiveCandidate = ZipLogCandidate("FS/b/same.log", "same.log", 10))
         assertEquals(
             "same.log — archive.zip/FS/a/same.log",
             tabDisplayLabel(archiveFolderA, listOf(archiveFolderA, archiveFolderB)),
@@ -6630,9 +6664,9 @@ class AppStateBehaviorTest {
         )
 
         val sameNamedArchiveA = mkTab("archive-path-a", "same.log", emptyList())
-            .copy(sourcePath = "/logs/first/archive.zip!FS/a/same.log")
+            .copy(sourcePath = "/logs/first/archive.zip!FS/a/same.log", archiveCandidate = ZipLogCandidate("FS/a/same.log", "same.log", 10))
         val sameNamedArchiveB = mkTab("archive-path-b", "same.log", emptyList())
-            .copy(sourcePath = "/logs/second/archive.zip!FS/b/same.log")
+            .copy(sourcePath = "/logs/second/archive.zip!FS/b/same.log", archiveCandidate = ZipLogCandidate("FS/b/same.log", "same.log", 10))
         assertEquals(
             "same.log — archive.zip/FS/a/same.log",
             tabDisplayLabel(sameNamedArchiveA, listOf(sameNamedArchiveA, sameNamedArchiveB)),

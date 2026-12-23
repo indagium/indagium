@@ -1241,13 +1241,12 @@ fun App(
                         // Capture tabs are omitted because their recording owns the live updates.
                         val tabCapabilities = state.logCapabilitiesForTab(ttab)
                         val tailStatus = tabCapabilities[LogCapability.INCREMENTAL_TAIL]
-                        val tailSourcePath = ttab.sourcePath
-                        val hasPlainFileSource = ttab.captureSessionId == null && tailSourcePath != null && '!' !in tailSourcePath
+                        val hasPlainFileSource = ttab.captureSessionId == null && ttab.plainFilePath() != null
                         val showTailAction = ttab.captureSessionId == null && (ttab.tailing || hasPlainFileSource)
                         val canUseTail = ttab.tailing || tailStatus?.availability != CapabilityAvailability.UNAVAILABLE
                         val splitStatus = tabCapabilities[LogCapability.RECORD_SPLIT]
                         val hasSplitSource = remember(ttab.sourcePath, ttab.archiveCandidate) {
-                            ttab.archiveCandidate != null || ttab.sourcePath?.let { File(it.substringBefore('!')).isFile } == true
+                            ttab.archiveCandidate != null || (ttab.archiveSource()?.archive ?: ttab.sourcePath?.let(::File))?.isFile == true
                         }
                         val showSplitAction = ttab.sourcePath != null && hasSplitSource
                         val canUseSplit = splitStatus?.availability != CapabilityAvailability.UNAVAILABLE

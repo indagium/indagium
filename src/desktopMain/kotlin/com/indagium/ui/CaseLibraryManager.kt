@@ -217,7 +217,7 @@ internal class CaseLibraryManager(private val appState: AppState) {
         return when (val log = resolveDiagramLogFile(sourcePath)) {
             is HomeDiagramLogFile.Plain -> log.file.name
             is HomeDiagramLogFile.ArchiveEntry -> archiveQualifiedLabel(log.archive, log.entryPath)
-            null -> firstBangArchiveLabel(sourcePath) ?: File(sourcePath).name
+            null -> firstBangArchiveSource(sourcePath)?.let { archiveQualifiedLabel(it.archive, it.entryPath) } ?: File(sourcePath).name
         }
     }
 

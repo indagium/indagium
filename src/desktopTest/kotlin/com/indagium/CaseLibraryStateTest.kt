@@ -398,5 +398,16 @@ class CaseLibraryStateTest {
             preview.sourcePath to preview.sourceFilename
         }
         assertEquals<Map<String?, String?>>(expected.toMap(), names)
+
+        val plainCase = library.caseLibraryResults.map { it.id }.first { id ->
+            library.previewCase(id)
+            waitUntil { library.caseLibraryPreview?.id == id }
+            library.caseLibraryPreview?.sourcePath == plain.absolutePath
+        }
+        assertNull(library.caseLibraryPreview!!.reopenDisabledReason, "the file is there")
+        library.reopenInvestigation(plainCase)
+        waitUntil { state.tabs.size == 1 && !state.isLoading && state.tabs.single().annotations.decisiveTags.isNotEmpty() }
+        assertEquals(plain.absolutePath, state.tabs.single().sourcePath)
+        assertEquals("hello", state.tabs.single().logData.single().msg)
     }
 }

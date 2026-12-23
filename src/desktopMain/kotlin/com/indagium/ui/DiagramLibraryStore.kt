@@ -59,17 +59,19 @@ enum class DiagramTicketFilter {
 
 /** A short, human label for a ticket: the log's file name, or `archive.zip › entry` for an entry
  * inside a bug-report archive (source path `<absZipPath>!<entryPath>`, the same convention the
- * analysis-note names use).  Empty when there is no ticket. */
+ * analysis-note names use).  Empty when there is no ticket.  The library list calls this while it
+ * is drawn, so it never looks at the disk: a "!" counts as the separator only after an archive's
+ * file name, and any other one is part of a plain file's own path. */
 internal fun diagramTicketLabel(source: DiagramSourceIdentity): String {
     if (source.isNone) return ""
     val path = source.sourcePath
     if (path.startsWith(DIAGRAM_TAB_SOURCE_PREFIX)) return "Log tab"
-    val bang = path.indexOf('!')
-    if (bang < 0) return path.substringAfterLast('/').substringAfterLast('\\').ifBlank { path }
-    val archive = path.substring(0, bang).substringAfterLast('/').substringAfterLast('\\')
-    val entry = path.substring(bang + 1).substringAfterLast('/').substringAfterLast('\\')
-    return if (archive.isBlank()) entry.ifBlank { path } else "$archive › $entry"
+    val bang = path.indices.firstOrNull { path[it] == '!' && recentKindForName(path.substring(0, it).lastPathSegment()) == RecentKind.ARCHIVE }
+        ?: return path.lastPathSegment().ifBlank { path }
+    return "${path.substring(0, bang).lastPathSegment()} › ${path.substring(bang + 1).lastPathSegment()}"
 }
+
+private fun String.lastPathSegment(): String = substringAfterLast('/').substringAfterLast('\\')
 
 /**
  * The full codec artifact is intentionally the library's payload, rather than a second, lossy

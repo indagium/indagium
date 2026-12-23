@@ -8262,7 +8262,7 @@ class AppState(
             if (sourceTab.captureSessionId != null || sourceTab.captureArchivePath != null) {
                 return LogCapabilityStatus(CapabilityAvailability.UNAVAILABLE, "Capture-managed logs use capture-controlled tailing.")
             }
-            val path = sourceTab.sourcePath?.takeIf { '!' !in it }
+            val path = sourceTab.plainFilePath()
                 ?: return LogCapabilityStatus(CapabilityAvailability.UNAVAILABLE, "Tailing requires a plain file source.")
             val file = File(path)
             if (!file.isFile || detectArchiveFormat(file) != ArchiveFormat.None || isUtf16LogFileCached(file)) {
@@ -15642,15 +15642,12 @@ class AppState(
 
     internal fun splitSourceFromPath(sourcePath: String, entryPath: String?): SplitSource? {
         val effectivePath = if (entryPath != null) "$sourcePath!$entryPath" else sourcePath
-        val bang = effectivePath.indexOf('!')
-        if (bang < 0) {
-            val file = File(effectivePath)
-            return file.takeIf { it.isFile }?.let { SplitSource.RealFile(it) }
+        return when (val log = resolveDiagramLogFile(effectivePath)) {
+            null -> null
+            is HomeDiagramLogFile.Plain -> SplitSource.RealFile(log.file)
+            is HomeDiagramLogFile.ArchiveEntry -> listArchiveLogCandidates(log.archive).firstOrNull { it.entryPath == log.entryPath }
+                ?.let { SplitSource.ArchiveEntry(log.archive, it) }
         }
-        val archiveFile = File(effectivePath.substring(0, bang))
-        val selectedEntryPath = effectivePath.substring(bang + 1)
-        val candidate = listArchiveLogCandidates(archiveFile).firstOrNull { it.entryPath == selectedEntryPath } ?: return null
-        return SplitSource.ArchiveEntry(archiveFile, candidate)
     }
 
     // ── R8/ProGuard retrace ──────────────────────────────────────────

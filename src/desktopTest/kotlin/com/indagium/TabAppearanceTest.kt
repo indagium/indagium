@@ -43,6 +43,9 @@ import kotlin.test.assertTrue
 class TabAppearanceTest {
     private fun tab(id: String, name: String, path: String? = null): LogTab = mkTab(id, name, emptyList()).copy(sourcePath = path)
 
+    private fun entryTab(id: String, name: String, archive: String, entry: String): LogTab =
+        tab(id, name, "$archive!$entry").copy(archiveCandidate = ZipLogCandidate(entry, name, 10))
+
     // ── kind ────────────────────────────────────────────────────────────────
 
     @Test
@@ -52,7 +55,7 @@ class TabAppearanceTest {
         assertEquals(TabKind.HOME, tabKind(tab("h", "New tab").copy(isCaptureLauncher = true)))
         assertEquals(TabKind.LIVE, tabKind(tab("c", "cap.log").copy(captureSessionId = "session")))
         assertEquals(TabKind.LIVE, tabKind(tab("t", "tail.log", "/logs/tail.log").copy(tailing = true)))
-        assertEquals(TabKind.ZIP, tabKind(tab("z", "main.log", "/logs/report.zip!FS/main.log")))
+        assertEquals(TabKind.ZIP, tabKind(entryTab("z", "main.log", "/logs/report.zip", "FS/main.log")))
         assertEquals(
             TabKind.ZIP,
             tabKind(tab("z", "main.log").copy(archiveCandidate = ZipLogCandidate("FS/main.log", "main.log", 10))),
@@ -60,6 +63,19 @@ class TabAppearanceTest {
         assertEquals(TabKind.IND, tabKind(tab("i", "cap.log").copy(captureArchivePath = "/caps/run.ind")))
         assertEquals(TabKind.CAPTURE, tabKind(tab("p", "cap.log").copy(captureArchivePath = "/caps/run.zip")))
         assertEquals(TabKind.CAPTURE, tabKind(tab("s", "cap.log").copy(captureSourceSessionId = "stopped")))
+    }
+
+    @Test
+    fun aBangInAPlainFilesPathDoesNotMakeItAnArchiveEntry() {
+        val file = tab("a", "wow!.txt", "/logs/mon/wow!.txt")
+        val inFolder = tab("b", "a.log", "/logs/new!/a.log")
+        for (plain in listOf(file, inFolder)) assertEquals(TabKind.LOG, tabKind(plain))
+        assertEquals("mon", tabLabelParts(file, listOf(file), TabLabelMode.SESSION_ONLY).joined())
+        assertEquals("new!", tabLabelParts(inFolder, listOf(inFolder), TabLabelMode.SESSION_ONLY).joined())
+        assertEquals("wow!.txt — mon", tabDisplayLabel(file, listOf(file, tab("c", "wow!.txt", "/logs/tue/wow!.txt"))))
+        val entry = entryTab("d", "a.log", "/logs/new!/bug.zip", "FS/a.log")
+        assertEquals(TabKind.ZIP, tabKind(entry))
+        assertEquals("bug.zip", tabLabelParts(entry, listOf(entry), TabLabelMode.SESSION_ONLY).joined())
     }
 
     @Test
@@ -91,10 +107,10 @@ class TabAppearanceTest {
     fun theDefaultLabelIsExactlyTabDisplayLabelForEveryDisambiguationCase() {
         val first = tab("one", "same.log", "/logs/first/same.log")
         val second = tab("two", "same.log", "/logs/second/same.log")
-        val archiveA = tab("archive-a", "same.log", "/logs/reports/archive-a.zip!FS/a/same.log")
-        val archiveB = tab("archive-b", "same.log", "/logs/reports/archive-b.zip!FS/b/same.log")
-        val sameArchiveA = tab("sa", "same.log", "/logs/x/report.zip!FS/a/same.log")
-        val sameArchiveB = tab("sb", "same.log", "/logs/y/report.zip!FS/b/same.log")
+        val archiveA = entryTab("archive-a", "same.log", "/logs/reports/archive-a.zip", "FS/a/same.log")
+        val archiveB = entryTab("archive-b", "same.log", "/logs/reports/archive-b.zip", "FS/b/same.log")
+        val sameArchiveA = entryTab("sa", "same.log", "/logs/x/report.zip", "FS/a/same.log")
+        val sameArchiveB = entryTab("sb", "same.log", "/logs/y/report.zip", "FS/b/same.log")
         val sameFolderA = tab("real-a-134567", "same.log", "/logs/shared/same.log")
         val sameFolderB = tab("real-b-1234567", "same.log", "/logs/shared/same.log")
         val lone = tab("lone", "lone.log")
@@ -128,7 +144,7 @@ class TabAppearanceTest {
         assertEquals("capture-2026", tabLabelParts(unique, listOf(unique), TabLabelMode.SESSION_ONLY).joined())
         assertEquals("unique.log", tabLabelParts(unique, listOf(unique), TabLabelMode.FILE_ONLY).joined())
         // An archive entry's session is its archive; a tab with no path falls back to the file name.
-        val entry = tab("e", "main.log", "/logs/report.zip!FS/main.log")
+        val entry = entryTab("e", "main.log", "/logs/report.zip", "FS/main.log")
         assertEquals("report.zip", tabLabelParts(entry, listOf(entry), TabLabelMode.SESSION_ONLY).joined())
         assertEquals("pathless.log", tabLabelParts(tab("p", "pathless.log"), emptyList(), TabLabelMode.SESSION_ONLY).joined())
     }
@@ -146,7 +162,7 @@ class TabAppearanceTest {
         assertEquals("unique.log — other", tabLabelParts(twin, both, TabLabelMode.FILE_FOLDER_ALWAYS).joined())
         assertEquals("unique.log — capture-2026", tabLabelParts(unique, both, TabLabelMode.FILE_SESSION).joined())
         // An archive entry shows its archive; the file name and the folder are the two parts.
-        val entry = tab("e", "main.log", "/logs/report.zip!FS/main.log")
+        val entry = entryTab("e", "main.log", "/logs/report.zip", "FS/main.log")
         val parts = tabLabelParts(entry, listOf(entry), TabLabelMode.FILE_FOLDER_ALWAYS)
         assertEquals("main.log", parts.primary)
         assertEquals("report.zip", parts.secondary)

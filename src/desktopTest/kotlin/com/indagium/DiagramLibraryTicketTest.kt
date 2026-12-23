@@ -84,6 +84,12 @@ class DiagramLibraryTicketTest {
         assertEquals("bugreport.log", byTitle.getValue("Plain").ticketLabel)
         assertEquals("BUG-42.zip › logcat.log", byTitle.getValue("Zip").ticketLabel)
         assertEquals("C.log", diagramTicketLabel(DiagramSourceIdentity("C:\\logs\\C.log", "x")))
+        for ((path, label) in mapOf(
+            "/r/wow!.txt" to "wow!.txt",
+            "/r/new!/a.log" to "a.log",
+            "/r/new!/BUG.ZIP!FS/a.log" to "BUG.ZIP › a.log",
+            "/r/b.zip!in.tar!logs/a.log" to "b.zip › a.log",
+        )) assertEquals(label, diagramTicketLabel(DiagramSourceIdentity(path, "x")), path)
     }
 
     @Test

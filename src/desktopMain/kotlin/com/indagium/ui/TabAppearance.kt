@@ -27,15 +27,15 @@ private fun String?.endsWithInd(): Boolean = this?.endsWith(IND_EXTENSION, ignor
 /**
  * The kind of a log tab, from the fields that already say where it came from: the New tab (home), a running capture
  * ([LogTab.captureSessionId]) or a live-tailed file ([LogTab.tailing]) is LIVE; a `.ind` capture is IND; any other capture
- * (stopped, archive-backed or an AI-test lane) is CAPTURE; an entry of an archive ([LogTab.archiveCandidate] or a `!` in the
- * source path, e.g. a bug-report zip) is ZIP; anything else is a plain LOG file.
+ * (stopped, archive-backed or an AI-test lane) is CAPTURE; an entry of an archive ([LogTab.archiveCandidate] or
+ * [archiveSource], e.g. a bug-report zip) is ZIP; anything else is a plain LOG file.
  */
 internal fun tabKind(tab: LogTab): TabKind = when {
     tab.isCaptureLauncher -> TabKind.HOME
     tab.captureSessionId != null || tab.tailing -> TabKind.LIVE
     tab.captureArchivePath.endsWithInd() || tab.sourcePath.endsWithInd() -> TabKind.IND
     tab.captureArchivePath != null || tab.captureSourceSessionId != null || tab.testLane != null -> TabKind.CAPTURE
-    tab.archiveCandidate != null || tab.sourcePath?.contains('!') == true -> TabKind.ZIP
+    tab.archiveCandidate != null || tab.archiveSource() != null -> TabKind.ZIP
     else -> TabKind.LOG
 }
 
@@ -71,15 +71,13 @@ private const val SHORT_ID_LENGTH = 8
 private const val LABEL_SEPARATOR = " — "
 
 private fun sourceSuffix(candidate: LogTab, includeArchiveEntryPath: Boolean): String {
-    val sourcePath = candidate.sourcePath.orEmpty()
-    val archiveSeparator = sourcePath.indexOf('!')
-    if (archiveSeparator >= 0) {
-        val archiveName = File(sourcePath.substring(0, archiveSeparator)).name.takeIf { it.isNotBlank() }
-        val entryPath = sourcePath.substring(archiveSeparator + 1).trim('/').takeIf { it.isNotBlank() }
+    candidate.archiveSource()?.let { source ->
+        val archiveName = source.archive.name.takeIf { it.isNotBlank() }
+        val entryPath = source.entryPath.trim('/').takeIf { it.isNotBlank() }
         if (archiveName != null && includeArchiveEntryPath && entryPath != null) return "$archiveName/$entryPath"
         if (archiveName != null) return archiveName
     }
-    return File(sourcePath).parentFile?.name?.takeIf { it.isNotBlank() } ?: candidate.id.take(SHORT_ID_LENGTH)
+    return File(candidate.sourcePath.orEmpty()).parentFile?.name?.takeIf { it.isNotBlank() } ?: candidate.id.take(SHORT_ID_LENGTH)
 }
 
 /**
@@ -99,8 +97,7 @@ internal fun tabDisambiguation(tab: LogTab, allTabs: List<LogTab>): String? {
 // The name of the folder or archive [tab]'s file lives in, or null when the tab has no source path (or the path has no folder part).
 private fun tabContainerName(tab: LogTab): String? {
     val sourcePath = tab.sourcePath?.takeIf { it.isNotBlank() } ?: return null
-    val archiveSeparator = sourcePath.indexOf('!')
-    val container = if (archiveSeparator >= 0) File(sourcePath.substring(0, archiveSeparator)) else File(sourcePath).parentFile
+    val container = tab.archiveSource()?.archive ?: File(sourcePath).parentFile
     return container?.name?.takeIf { it.isNotBlank() }
 }
 

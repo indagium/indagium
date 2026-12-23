@@ -101,25 +101,34 @@ internal fun LogTab.plainNoteSourcePath(): String? {
 /** "bugreport.zip/logs/logcat.txt": the name of an archive entry that says which archive it is in. */
 internal fun archiveQualifiedLabel(archive: File, entryPath: String): String = "${archive.name}/$entryPath"
 
+/** The [archiveQualifiedLabel] of the entry this tab shows, or null for a plain file. */
+internal fun LogTab.archiveQualifiedLabel(): String? = archiveSource()?.let { archiveQualifiedLabel(it.archive, it.entryPath) }
+
+/** An entry of an archive, the two halves of a `<archive>!<entry>` source path. */
+internal data class ArchiveSource(val archive: File, val entryPath: String)
+
 /**
- * The [archiveQualifiedLabel] of the entry this tab shows (its source path is `<archive>!<entry>`), or null for a plain file. Like
- * [plainNoteSourcePath] it goes by what the tab knows of its source: a file or folder name may have a `!` of its own.
+ * The archive entry this tab shows, or null for a plain file. Like [plainNoteSourcePath] it goes by what the tab knows of its source,
+ * never by the path alone: a file or folder name may have a `!` of its own.
  */
-internal fun LogTab.archiveQualifiedLabel(): String? {
+internal fun LogTab.archiveSource(): ArchiveSource? {
     val path = sourcePath ?: return null
     archiveCandidate?.let { candidate ->
         val suffix = "!${candidate.entryPath}"
-        if (path.endsWith(suffix)) return archiveQualifiedLabel(File(path.removeSuffix(suffix)), candidate.entryPath)
+        if (path.endsWith(suffix)) return ArchiveSource(File(path.removeSuffix(suffix)), candidate.entryPath)
     }
     for (archive in listOfNotNull(captureArchivePath, attachedVideo?.captureSourcePath)) {
-        if (path.startsWith("$archive!")) return archiveQualifiedLabel(File(archive), path.removePrefix("$archive!"))
+        if (path.startsWith("$archive!")) return ArchiveSource(File(archive), path.removePrefix("$archive!"))
     }
-    return if (legacyArchiveEntry) firstBangArchiveLabel(path) else null
+    return if (legacyArchiveEntry) firstBangArchiveSource(path) else null
 }
 
+/** The path of the file this tab shows, or null when it shows an archive entry or has no path. The file may be gone. */
+internal fun LogTab.plainFilePath(): String? = sourcePath?.takeIf { archiveCandidate == null && archiveSource() == null }
+
 /** Reads `<archive>!<entry>` at the first `!`, for a path about which nothing else is known. Null when it has none. */
-internal fun firstBangArchiveLabel(path: String): String? =
-    if ('!' in path) archiveQualifiedLabel(File(path.substringBefore('!')), path.substringAfter('!')) else null
+internal fun firstBangArchiveSource(path: String): ArchiveSource? =
+    if ('!' in path) ArchiveSource(File(path.substringBefore('!')), path.substringAfter('!')) else null
 
 /** Older sessions have no profile snapshot, so their closed sources match by path alone. */
 private fun SharedNoteClosedSource.matches(tab: LogTab): Boolean {
