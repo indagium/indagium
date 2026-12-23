@@ -3,7 +3,6 @@ package com.indagium.ui
 import com.indagium.capture.CaptureMarker
 import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
-import com.indagium.capture.CaptureStorageVersion
 import com.indagium.capture.captureLogEntriesForOrdinals
 import com.indagium.capture.ordinalRangeForElapsedWindow
 import com.indagium.model.AnnBlock
@@ -195,14 +194,10 @@ internal class CaptureMarkerWriter(
         val ordinal = target.nextMarkerOrdinal()
         val videoStart = session.videoStartElapsedMs
         val videoMs = videoStart?.let { start -> (boundary.elapsedMs - start + session.manualOffsetMs).takeIf { it >= 0L } }
-        // The leading half [t-preMs, t] is already flushed (boundary.indexLength is exactly the bound this scan must not read past),
-        // so it is resolved synchronously here rather than after the trailing wait.
+        // The leading half [t-preMs, t] is already flushed (the boundary's session holds the exact bounds this scan must not read
+        // past), so it is resolved synchronously here rather than after the trailing wait.
         val leadingStartMs = (boundary.elapsedMs - settings.markerPreMs).coerceAtLeast(0L)
-        val leadingRange = if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-            ordinalRangeForElapsedWindow(session, leadingStartMs, boundary.elapsedMs)
-        } else {
-            ordinalRangeForElapsedWindow(session.indexFile, boundary.indexLength, leadingStartMs, boundary.elapsedMs)
-        }
+        val leadingRange = ordinalRangeForElapsedWindow(session, leadingStartMs, boundary.elapsedMs)
         val marker = CaptureMarker(
             id = "m$ordinal",
             elapsedMs = boundary.elapsedMs,
@@ -249,17 +244,14 @@ internal class CaptureMarkerWriter(
         delay(context.settings.markerPostMs)
         val live = liveBoundary()
         val session: CaptureSession
-        val indexBytes: Long
         val actualEndMs: Long
         if (live != null) {
             session = live.session
-            indexBytes = live.indexLength
             actualEndMs = minOf(context.marker.elapsedMs + context.settings.markerPostMs, live.elapsedMs)
         } else {
             // The controller is gone (Stop won the race): the session's own files are already fully flushed by the finalization.
             val stopped = stoppedSession(context.session.id) ?: context.session
             session = stopped
-            indexBytes = stopped.indexFile.length()
             actualEndMs = minOf(context.marker.elapsedMs + context.settings.markerPostMs, stopped.elapsedMs)
         }
         val requestedEndMs = context.marker.elapsedMs + context.settings.markerPostMs
@@ -267,11 +259,7 @@ internal class CaptureMarkerWriter(
             status.report(markerShortfallStatus(actualEndMs - context.marker.elapsedMs, context.settings.markerPostMs))
         }
         val startMs = (context.marker.elapsedMs - context.settings.markerPreMs).coerceAtLeast(0L)
-        val fullRange = if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-            ordinalRangeForElapsedWindow(session, startMs, actualEndMs)
-        } else {
-            ordinalRangeForElapsedWindow(session.indexFile, indexBytes, startMs, actualEndMs)
-        } ?: return
+        val fullRange = ordinalRangeForElapsedWindow(session, startMs, actualEndMs) ?: return
         if (!target.isOpen()) return
         // Deleted during the trailing wait: its LogRef would otherwise be appended at the end.
         if (!target.markerNoteExists(context.noteId)) return
@@ -282,11 +270,7 @@ internal class CaptureMarkerWriter(
         } else {
             // Tail lag (or no viewer at all): the notes hold no row for some of the window. Read those straight from the capture log by
             // byte offset and merge with what is held, so the LogRef shows the whole window regardless of tailing progress.
-            val entries = if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-                captureLogEntriesForOrdinals(session, missing)
-            } else {
-                captureLogEntriesForOrdinals(session.indexFile, indexBytes, session.logFile, missing)
-            }
+            val entries = captureLogEntriesForOrdinals(session, missing)
             (fullRange.mapNotNull { held[it] } + entries).sortedBy { it.id }
         }
         val logRefId = target.addLogRef(fullRange.toList(), afterId, sourceEntries)

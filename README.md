@@ -137,7 +137,7 @@ backward.
 
 Archive v5 retains the log/video/notes assets and stores compact synchronization anchors per clock
 segment with a small log-block index. New retained sessions use the same small metadata files.
-Older v1–v4 captures remain readable and are not automatically rewritten; re-exporting produces v5.
+Recordings saved by Indagium 1.8.12 or earlier can no longer be opened as captures: open them in Indagium 1.10.1 and save them again to convert them.
 Opening ZIP/Compact (`.ind`, or a legacy `.ind.zip` from an earlier build) verifies its assets and links reliably timestamped rows to the available video.
 Rows with uncertain timing stay visible; time-range exports may include extra boundary logs and
 report this without expanding the requested video interval.
@@ -171,7 +171,7 @@ launcher marks the recording interrupted and lists it under **Retained sessions*
 be recovered. A stopped/finalized capture tab remains an ordinary durable tab and can be restored
 through its capture descriptor.
 
-Live capture timing begins from a synchronization estimate and can be calibrated with a millisecond offset. A saved snapshot may cover less video than log time when the recorder has not produced frames for the entire selected interval; the ZIP records actual coverage so the viewer does not imply a match outside it. Video export starts at a preceding readable keyframe when available. For the capture workflow and recovery details, see the [device capture guide](https://indagium.com/android-logcat-capture/) and [User Guide §29](docs/USER_GUIDE.md#29-device-capture).
+Live capture timing begins from a synchronization estimate and can be corrected by linking a log row to its video position. A saved snapshot may cover less video than log time when the recorder has not produced frames for the entire selected interval; the ZIP records actual coverage so the viewer does not imply a match outside it. Video export starts at a preceding readable keyframe when available. For the capture workflow and recovery details, see the [device capture guide](https://indagium.com/android-logcat-capture/) and [User Guide §29](docs/USER_GUIDE.md#29-device-capture).
 
 ## Documentation
 

@@ -21,6 +21,7 @@ import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStatus
 import com.indagium.capture.RecorderSnapshot
 import com.indagium.capture.RecorderState
+import com.indagium.capture.writeSparseCapture
 import com.indagium.ui.AppState
 import com.indagium.ui.CaptureExportNotice
 import com.indagium.ui.CaptureExtractConflict
@@ -400,19 +401,7 @@ class CaptureExtractPopoverTest {
             elapsedMs = 3_000L,
             status = CaptureStatus.STOPPED,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                for (i in 1..3) {
-                    val bytes = "09-19 12:00:0${i - 1}.000  100  101 I Tag: row $i\n".toByteArray()
-                    log.write(bytes)
-                    index.appendLine("{\"byteOffset\":$offset,\"byteLength\":${bytes.size},\"elapsedMs\":${i * 1_000L},\"rowOrdinal\":$i}")
-                    offset += bytes.size
-                }
-            }
-        }
+        writeSparseCapture(session, (1..3).map { i -> "09-19 12:00:0${i - 1}.000  100  101 I Tag: row $i" to i * 1_000L })
         return CaptureArchiveExporter().export(
             session,
             CaptureExportRequest(File(root, "no-video-capture.zip"), CaptureRange.ALL, includeVideo = false, cutoffElapsedMs = 3_000L),

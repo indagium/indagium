@@ -142,7 +142,7 @@ class CaptureSettingsCodecTest {
             """.trimIndent()
             File(sessionDir, "session.json").writeText(
                 """
-                {"formatVersion":1,"id":"session-fixture","device":{"serial":"SERIAL","state":"device","model":"Pixel","emulator":false},
+                {"formatVersion":1,"storageVersion":2,"id":"session-fixture","device":{"serial":"SERIAL","state":"device","model":"Pixel","emulator":false},
                 "settings":$legacySettingsJson,"startedEpochMs":1000,"elapsedMs":0,"status":"STOPPED",
                 "logCheckpointMs":-1,"videoCheckpointMs":-1,"exportCounter":0,"interruptions":[],"manualOffsetMs":0}
                 """.trimIndent(),

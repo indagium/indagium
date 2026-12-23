@@ -9,7 +9,6 @@ import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import org.apache.commons.compress.archivers.zip.ZipMethod
 import java.io.BufferedOutputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FilterInputStream
 import java.io.InputStream
@@ -152,9 +151,8 @@ internal fun extractVerified(input: InputStream, target: File, asset: CaptureArc
             digest.update(buffer, 0, read)
         }
     }
-    // No exact-size cross-check any more — v3's own JSON carries no per-asset declared size (see
-    // CaptureArchiveAsset's own doc), only a limit and a SHA-256, and the hash below is a strictly
-    // stronger integrity guarantee than a size match ever was on its own.
+    // There is no exact-size cross-check: the descriptor JSON carries no per-asset size (see CaptureArchiveAsset),
+    // only a limit and a SHA-256, and the hash is a strictly stronger integrity guarantee than a size match.
     val actual = digest.digest().toHex()
     require(actual == asset.sha256) { "Capture asset checksum mismatch: ${asset.path}" }
 }
@@ -173,30 +171,6 @@ internal class LimitedInputStream(delegate: InputStream, private var remaining: 
         if (count > 0) remaining -= count
         return count
     }
-}
-
-internal fun forEachCompleteLine(
-    input: InputStream,
-    maxLineBytes: Int,
-    rejectTrailingPartial: Boolean = false,
-    block: (String) -> Unit,
-) {
-    val line = ByteArrayOutputStream()
-    while (true) {
-        checkNotInterrupted()
-        val value = input.read()
-        if (value < 0) break
-        if (value == '\n'.code) {
-            val bytes = line.toByteArray()
-            val length = if (bytes.lastOrNull() == '\r'.code.toByte()) bytes.size - 1 else bytes.size
-            if (length > 0) block(bytes.copyOf(length).toString(Charsets.UTF_8))
-            line.reset()
-        } else {
-            require(line.size() < maxLineBytes) { "Capture mapping line exceeds the size limit" }
-            line.write(value)
-        }
-    }
-    require(!rejectTrailingPartial || line.size() == 0) { "Capture mapping ends with an incomplete line" }
 }
 
 internal fun copyInterruptibly(input: InputStream, output: OutputStream): Long {

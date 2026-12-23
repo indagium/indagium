@@ -524,7 +524,7 @@ one adb process (there is no runner-level or capture-diagnostics logging of argv
 `QrPairingCredentials.toString` redacts the password. A wireless device is recognised purely from its
 serial (`CaptureDevice.wireless`), so no persisted format changed.
 
-The descriptor is the hand-off between capture and review. Portable archive v5 extends v3's ZIP
+The descriptor is the hand-off between capture and review. A portable v5 archive is a ZIP with a flat
 layout: `capture.indagium.json`, `logcat.log`, optional `screen.mp4` (or MKV when needed to retain
 audio), optional notes/markers and screenshots, and `captured_with_indagium.txt`. The descriptor
 stores checksums, actual video coverage, and structured device-availability intervals.
@@ -541,10 +541,15 @@ timestamp and the matching reliable segment; missing or uncertain timestamps nev
 neighbor's video time. New files contain no persisted per-row JSON timing map. Child exports
 rebase row/byte boundaries and timing while clipping availability and notes to the selection.
 Opening an archive verifies its assets and creates an ordinary log tab with linked video.
-Legacy adapters preserve v1/v2 mappings, v3 single-anchor behavior, and v4 per-row timelines.
-New v5 archives require the updated reader; no legacy-export mode is added.
+Descriptor versions 1-4 (Indagium 1.8.12 or earlier) are not read: `parseDescriptor`
+(`capture/CaptureArchiveDescriptorCodec.kt`) throws `CaptureArchiveTooOldException`, whose message says to convert the
+recording with Indagium 1.10.1; a version above 6 keeps "Unsupported capture archive version". Opening such a ZIP shows
+that message and then opens it as an ordinary archive (`ui/AppState.kt` `openCaptureFileFromGroup`); a restored tab of
+one keeps its rows and notes and loses the video link (`loadRestoredCaptureSource`, `loadRestoredArchiveSource`,
+`restoreCaptureLink`). The v5 descriptor still writes `"sync":null` and `"timeline":null`, which older readers read
+(`CaptureArchiveDescriptorGoldenTest` pins the bytes).
 
-**Archive v6, the "stream" kind (DLT and script recordings).** The reader accepts versions 1-6
+**Archive v6, the "stream" kind (DLT and script recordings).** The reader accepts versions 5 and 6
 (`CAPTURE_ARCHIVE_VERSION = 6`). Logcat exports keep writing 5 (`CAPTURE_LOGCAT_ARCHIVE_VERSION`), so older
 builds still open every Logcat archive; DLT and script exports write 6 (`CAPTURE_STREAM_ARCHIVE_VERSION`), which an
 older build rejects with "Unsupported capture archive version: 6". A v6 archive has `"kind":"stream"`; a descriptor
@@ -562,16 +567,16 @@ host capture window (`streamCaptureEndedEpochMs`, paired with `sessionStartedEpo
 output time (`firstLogOutputEpochMs`). These preserve the recording's video anchor even when the log uses a device clock. `device` stays required
 and is filled from the source (serial = endpoint or title, model = title, state `stream`). Validation
 (`validateArchiveKind`): a Logcat descriptor must be v5 or older; a stream descriptor must be exactly v6, must carry
-`logProfile` and `source`, and must not carry `mapping`, `timeline`, `blocks`, `sparseSync` or `syncAnchor`;
+`logProfile` and `source`, and must not carry `blocks` or `sparseSync`;
 `videoStartEpochMs` needs a video; `recordCount` is not negative; `logEndEpochMs` is not before `logStartEpochMs`.
 Markers are allowed and follow the Logcat rules (a notes asset and ordinals inside the log). The reader
-(`validateImportedStream`) does not count lines, build a timeline or check a sync anchor, because the log can be
+(`validateImportedStream`) does not count lines or build a timeline, because the log can be
 binary DLT. It reads and validates `profile.json` and, when listed, `timing/lines.bin`; an invalid profile fails with
 "The capture's log format profile is invalid". `openStreamCaptureArchive` (`ui/AppState.kt`) parses the log with the archive's
 profile, pins that profile snapshot on the tab (it is not added to the user's profile list) and links the video through
 the same anchor helper a live capture uses.
 
-Automatic anchors use the existing estimator on at most 256 eligible observations or two seconds.
+`CaptureSyncRecorder` picks each automatic anchor from at most 256 eligible observations or two seconds.
 Buffered history and synthetic availability markers do not establish device-clock anchors.
 Reconnection/reboot starts a new segment. An offset change of at least one second, sustained across
 five observations spanning at least one second, makes the transition uncertain until a stable
@@ -668,9 +673,9 @@ require separate native encoding/playback verification.
 
 A new retained working session directory contains `logs/logcat.log`, `mapping/blocks.jsonl`,
 `timeline/sync.json`, `video/screen.mkv`, screenshots, session metadata, and the finalized portable
-descriptor. Its storage version distinguishes this layout from legacy sessions with
-`mapping/capture-index.jsonl`: `session.json.storageVersion = 2`; an absent version selects the
-legacy layout. Existing source sessions and archives are never automatically rewritten.
+descriptor, and `session.json.storageVersion` is 2. A session whose `storageVersion` is absent or 1 (1.8.12 or earlier,
+a row-by-row index) is not read: `CaptureRecorder.listSessions` leaves it out, so recovery, deletion and retention never
+see it and its files are never changed; `CaptureService.recoverSessions` logs once how many were skipped.
 A live snapshot flushes the active block and freezes log bytes, block records, and timing metadata
 under the recorder lock, then exports all history, a time range, since the last
 successful save, or the contiguous interval between the first and last selected capture rows, and
@@ -731,7 +736,7 @@ a transport outage leaves the recorder `RECORDING`, retaining its device claim a
 Logcat and embedded-video reconnect work runs in the background with cancellable backoff capped at
 five seconds. Logcat resumes as soon as ADB is usable; completed Android boot is a separate AI-tool
 condition. `CaptureAvailabilityInterval` stores monotonic start/end times and best-effort boot
-identity evidence in session JSON and archive v4/v5. Recovery stays on the original ADB serial;
+identity evidence in session JSON and archive v5. Recovery stays on the original ADB serial;
 changed wireless endpoints are not automatically rebound because existing session metadata lacks a
 verified stable hardware identity. Optional indexed log transitions and video cards
 are controlled by keyed JSON settings; disabling their presentation does not remove interval data.
@@ -1889,16 +1894,18 @@ classDiagram
     }
 
     class CaptureTimeline {
-        +List~CaptureMappingRow~ rows
         +String quality
-        +Long uncertaintyMs
-        +Long manualOffsetMs
+        +Long timelineBaseElapsedMs
+        +Long timelineDurationMs
+        +Long videoOriginElapsedMs
+        +List~CaptureSyncSegment~ syncSegments
     }
 
-    class CaptureMappingRow {
-        +Int ordinal
-        +Long elapsedMs
-        +Long videoMs
+    class CaptureSyncSegment {
+        +Int firstRow
+        +Int lastRowExclusive
+        +Long anchorCaptureElapsedMs
+        +CaptureSyncReliability reliability
     }
 
     class TidMapState {
@@ -1952,7 +1959,7 @@ classDiagram
     AnnBlock <|-- Image
     VideoAttachment "1" o-- "0..1" VideoAnchor
     LogTab "1" o-- "0..1" CaptureTimeline
-    CaptureTimeline "1" *-- "many" CaptureMappingRow
+    CaptureTimeline "1" *-- "many" CaptureSyncSegment
 ```
 
 **Notes on the model that are not obvious from the shape:**
@@ -2389,7 +2396,7 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `capture/StreamingMkvWriter.kt` | Live-readable Matroska muxer (FFmpeg `avformat`) that `EmbeddedDeviceSession` writes recorded H.264/Opus packets into directly |
 | `capture/FfmpegMux.kt` | The libavformat steps the capture muxers share: output context and I/O, stream and metadata copies, `ffmpegCheck` |
 | `capture/mirror/ScrcpyPacketReader.kt` / `EmbeddedDeviceSession.kt` / `EmbeddedMirrorRuntime.kt` / `MirrorVideoPacket.kt` / `ScrcpyStreamAdapters.kt` | scrcpy v4.1 frame-meta parser, recording and mirror packet observers, CPU/native decoder fan-out, bounded feeds, and mirror-side Annex-B re-flattening |
-| `capture/CaptureArchive*.kt` / `LegacySparseAdapter.kt` / `CaptureSparseSelection.kt` / `CaptureIndexRecords.kt` / `CaptureFilenameTemplate.kt` / `CaptureTimelineIndex.kt` | Versioned descriptor, ZIP/Compact (`.ind`) snapshot export/finalization, asset validation, and block-assisted range selection with legacy timing adapters |
+| `capture/CaptureArchive*.kt` / `CaptureSparseSelection.kt` / `CaptureFilenameTemplate.kt` / `CaptureTimelineIndex.kt` | Versioned descriptor, ZIP/Compact (`.ind`) snapshot export/finalization, asset validation, and block-assisted range selection |
 | `capture/CaptureSparseMetadata.kt` | Checksummed segment metadata, sparse block writer/reader, bounded automatic anchor estimation, and the shared timing resolver |
 | `capture/CaptureTools.kt` / `CaptureSettingsCodec.kt` | Cross-platform adb resolution/validation (host `scrcpy` only for the separate native mirror window) and keyed capture-settings persistence |
 | `voice/VoiceInputController.kt` + backends | Dictation state machine; Whisper JNI, Apple Speech JNI, Windows helper process |
@@ -2999,7 +3006,7 @@ Everything is a plain file under one app-data directory, resolved per OS by
 | `voice-models/` | Downloaded Whisper models | GGML binary |
 | `filter-backups/` | Automatic saved-filter backups | Filter-library JSON |
 | `archive-cache/` | `videos/`: videos extracted from bug-report archives (budget-enforced). `captures/`: one reusable `capture-<key>` extraction per capture `.zip`/`.ind` state (§14.6). `capture-log-restore/`: transient verified-log copies | Raw media; derived, safe to delete |
-| `captures/` | New retained sessions: `logs/logcat.log`, `mapping/blocks.jsonl`, `timeline/sync.json`, `video/screen.mkv`, screenshots, `session.json`, finalized `capture.indagium.json` | Sparse timing/storage metadata; interrupted sessions are recoverable from the launcher. Legacy sessions keep their original `mapping/capture-index.jsonl`; v5 ZIP/Compact exports use the same compact timing/block metadata with export-local offsets |
+| `captures/` | New retained sessions: `logs/logcat.log`, `mapping/blocks.jsonl`, `timeline/sync.json`, `video/screen.mkv`, screenshots, `session.json`, finalized `capture.indagium.json` | Sparse timing/storage metadata; interrupted sessions are recoverable from the launcher. Sessions of 1.8.12 or earlier stay on disk unread and unlisted; v5 ZIP/Compact exports use the same compact timing/block metadata with export-local offsets |
 | `<capture sessions dir>/dlt/`, `<capture sessions dir>/scripts/` | DLT and script recordings (the Capture folder setting; default `<save root>/captures`, the legacy `captures/` above when no save root is set). Per recording: `capture-dlt-<id>.dlt` or `capture-script-<id>.<ext>`, `<recording>.capture.json` (the manifest, §6.2.1), `<recording>.line-timing` (script text output only: receipt times) and `<recording stem>-video.<mkv\|mp4>` (script video) | Raw bytes, JSON manifest, 16-byte receipt events; kept after Stop so they can be saved again (§6.2.1). Discard deletes the sidecars first and the manifest last; one that stays keeps the recording listed. Discard refuses a recording a save is reading: saves and discards of one recording share `StreamCaptureSaves`' per-recording lock, and across app processes sharing the folder an OS lock on the persistent `.<recording>.in-use` file (`useStreamRecording`). Every snapshot holds this lock through export, including ones that start before Stop |
 | `testing/` | **Legacy** home of the AI test data (library, suites, assets, `issues/`, `runs/`). Now only read once at startup: `migrateLegacyTestStorage` moves it into the three configurable folders (§26.3), and a bare `AppState` with no save root still uses it as its fallback | — |
 | `<save root>/test-suites/`, `<save root>/test-runs/<runId>/`, `<save root>/test-issues/<issueId>/` | The AI test data: the library (`library.json`, `suites/`, `assets/`), one folder per run (`run.json` (frozen suite + results), `lanes/<laneId>/{capture,screens,transcript.jsonl}`, `judge.jsonl`) and one folder per issue. **Not** under `appDataDir`: each is a user setting (`testSuitesDir` / `testRunsDir` / `testIssuesDir`, JSON-only) defaulting to a subfolder of the Default save folder | `indagium-test-library`, `indagium-test-suite`, `indagium-issue`, `indagium-test-run`, each a versioned JSON envelope, plus JSON lines (§26.3) |
@@ -3598,7 +3605,7 @@ process-wide in-use set keeps those directories out of the sweep. `AppState` run
 directories, abandoned `capture-tmp-*`, keyed directories unused for 14 days (the marker's mtime is
 touched on every reuse) and, above a soft 5 GB budget, least-recently-used directories, always skipping
 directories in use, directories active within the last hour and directories another instance still leases,
-and the stale `capture-log-restore` leftovers. The lease exists because macOS skips the single-instance guard,
+the stale `capture-log-restore` leftovers and the `imported-snapshot-index` folder of older releases. The lease exists because macOS skips the single-instance guard,
 so two JVMs (a dev build and the installed app) can share one cache: a directory a process uses holds a shared
 `FileChannel` lock on `.indagium-lease` inside it (`acquireUse`, taken before the reuse is validated), and the sweep
 takes that lock exclusively with `tryLock` before deleting, skipping the directory when it cannot (it never waits).
@@ -3633,10 +3640,8 @@ or a file) via `captureExtractConflict`. Paths go through `resolveSafe`, symlink
 refused, free space is checked first, and cancel is thread interruption (`AppState.extractImportedCapture` runs the copy in
 `runInterruptible` on `ioScope`; the copy loop checks `Thread.isInterrupted`), which removes the staging. The copy holds its own
 `extractionUse.retain()` for its whole run, so closing the tab mid-copy cannot let a sweep or replacement pull the files away.
-The folder's descriptor is written with the exporter's own writer for v3+ and verbatim from the source for v1/v2 (whose nested
-shape that writer cannot produce), so the folder re-opens through the in-place folder import; a v1/v2 folder therefore needs
-the opened file to still be readable, and says so (Log only / Video only never do); its notes are the archive's as
-shipped, not the recipient's edits in the tab. Status reuses the export busy/result/error state (`CaptureExportResult.extracted`
+The folder's descriptor is written with the exporter's own writer, so the folder re-opens through the in-place folder
+import; its notes are the archive's as shipped, not the recipient's edits in the tab. Status reuses the export busy/result/error state (`CaptureExportResult.extracted`
 makes the strip say "Extracted to ...", and keeps the AI status's `lastSnapshotPath` on the last saved archive); the range
 controls, Include video and the sparse preview are off in Extract mode. The popover reads the extract source on every
 composition, and every store or drop of an imported snapshot bumps an observable revision that `captureSnapshotSessionFor`,
@@ -4195,7 +4200,6 @@ enough that a naive implementation does not merely run slowly, it exhausts heap.
 | Capped tail reads | `utils/FileTailer.kt` `MAX_TAIL_READ_BYTES` | 4 MiB per poll, with a widen-once fallback for an over-long line |
 | Heap return to the OS + JVM flags | `utils/HeapTrim.kt`, `build.gradle.kts` (`-XX:G1PeriodicGCInterval`, `-XX:+ExplicitGCInvokesConcurrent`, `-XX:MaxRAMPercentage`) | A coalesced concurrent `System.gc()` after a big tab, capture or export is released, so G1 uncommits freed gigabytes instead of holding them while idle |
 | `AppendOnlyList` (tail path) | `utils/AppendOnlyList.kt` | Tail/live-capture appends share one growable backing array: O(batch) per append instead of copying every row each second, which had inflated committed heap ~20x over live data |
-| Allocation-free legacy capture-index parser | `capture/CaptureIndexRecords.kt` `parseIndexRecord` | Legacy canonical index lines are parsed without a JSON tree per line; any deviation falls back to `parseIndexRecordJson`. New sessions use sparse block records |
 | Heap-pressure watchdog | `utils/HeapPressure.kt` (`HeapPressureMonitor`), `ui/HeapBanner.kt`, `ui/TailCoordinator.kt` (`pauseTailing`/`resumeTailing`), `utils/LogMemoryEstimate.kt` | Turns "freeze then `OutOfMemoryError`" into a message: GC-notification occupancy after GC (NORMAL / WARNING at 70% / CRITICAL at 85%, CRITICAL confirmed by a full GC whose requests back off 60 s -> 15 min and need a young-GC reading above the last confirmed occupancy) drives a banner whose figures track every GC reading (level and reading callbacks are queued under the monitor lock and delivered in decision order by one draining thread, so concurrent collector beans cannot deliver a stale level last); CRITICAL pauses live capture log views (recording continues on disk; Resume once pressure drops; Stop while paused keeps the full log in the session files and archive, the tab stays a prefix); Resume is refused while the paused backlog would not fit in the free heap; a pre-open estimate (~3.5x file size vs. free heap) adds a memory line to the split prompt, and a memory-driven Split writes every part but opens only those that fit (the rest stay in the split folder). Exposed read-only via the `get_memory_status` tool |
 
 ### 19.2 CPU strategy

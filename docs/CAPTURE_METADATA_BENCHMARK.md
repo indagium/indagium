@@ -50,8 +50,7 @@ and at least 95% smaller than the two legacy retained-session JSON indexes.
 
 The 100-row ZIP was 2,807 bytes and contained precisely rows 500,000–500,099. Re-exporting the v4
 fixture produced an 8,395,198-byte v5 ZIP and preserved the middle row's 499,999 ms video position.
-The v5 export contains no `timeline/rows.jsonl`, and the legacy snapshot adapter writes only blocks
-and synchronization metadata. The video and raw log bytes are unchanged.
+The v5 export contains no `timeline/rows.jsonl`. The video and raw log bytes are unchanged.
 
 These results describe this stable-clock fixture, not every recording. More clock segments,
 shorter blocks, log entropy, and video size change the savings. Lookup timings measure in-memory
@@ -79,8 +78,9 @@ INDAGIUM_SPARSE_METADATA_BENCHMARK=1 ./gradlew \
 Run the Gradle command through the IDEA terminal/IDEA MCP for this project. The generated init
 script grants the test JVM 4 GiB of heap; large fixtures and results remain under ignored `build/`.
 
-The test also checks an exact 100-row selection and a v4 import/re-export to v5, including the
-retained timing of a row halfway through the capture. Navigation measurements cover both
+The test also checks an exact 100-row selection, including the
+retained timing of a row halfway through the capture. The "Legacy" and v4 figures above were measured
+when those formats could still be read; neither the script nor the test produces them. Navigation measurements cover both
 row-to-video and video-to-row queries after index preparation. Reader-open times include fresh
 extraction and checksum validation, and exclude log parsing. The operating-system file cache is
 warm; timings are single-run measurements rather than statistical throughput claims.

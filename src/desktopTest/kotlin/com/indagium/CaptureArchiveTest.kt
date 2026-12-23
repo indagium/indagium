@@ -25,6 +25,7 @@ import com.indagium.capture.importedCaptureSnapshot
 import com.indagium.capture.markerHeader
 import com.indagium.capture.markerHeadingLine
 import com.indagium.capture.renderCaptureFilename
+import com.indagium.capture.writeSparseCapture
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.VideoFrameReference
@@ -37,7 +38,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -58,9 +58,9 @@ class CaptureArchiveTest {
         val root = createTempDirectory("capture-archive-roundtrip").toFile()
         val session = session(root, recordVideo = true, manualOffsetMs = 100)
         val rows = listOf(
-            RawRow("01-01 10:00:00.000  1  1 I First: old\n", 10_000, 1),
-            RawRow("--------- beginning of system\n", 99_000, null),
-            RawRow("01-01 10:06:30.000  1  1 I Last: kept\n", 400_000, 2),
+            RawRow("01-01 10:00:00.000  1  1 I First: old\n", 10_000),
+            RawRow("--------- beginning of system\n", 99_000),
+            RawRow("01-01 10:06:30.000  1  1 I Last: kept\n", 400_000),
         )
         writeCaptureInput(session, rows)
         session.videoFile.parentFile.mkdirs()
@@ -81,12 +81,10 @@ class CaptureArchiveTest {
         // v5 stores one segment anchor and no dense timeline rows. The shared resolver reconstructs
         // the selected row's same clip-relative video position transiently.
         assertEquals(300_000L, resolvedTiming(imported).videoMsForOrdinal(1))
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
         assertEquals(100L, imported.descriptor.manualOffsetMs)
         assertEquals(destination, imported.source)
         assertTrue(imported.videoFile?.isFile == true)
         assertEquals("logcat.log", imported.descriptor.log.path)
-        assertNull(imported.descriptor.mapping)
         // Archive v3 defaults the exported container to MP4 (CaptureVideoContainer.MP4) — see
         // CaptureModels.kt.
         assertEquals("screen.mp4", imported.descriptor.video?.path)
@@ -105,8 +103,8 @@ class CaptureArchiveTest {
         writeCaptureInput(
             session,
             listOf(
-                RawRow("01-01 10:00:01.000  1  1 I Tag: row one\n", 1_000, 1),
-                RawRow("01-01 10:06:40.000  1  1 I Tag: row two\n", 400_000, 2),
+                RawRow("01-01 10:00:01.000  1  1 I Tag: row one\n", 1_000),
+                RawRow("01-01 10:06:40.000  1  1 I Tag: row two\n", 400_000),
             ),
         )
         session.videoFile.parentFile.mkdirs()
@@ -188,7 +186,6 @@ class CaptureArchiveTest {
             imported.descriptor.availabilityIntervals,
         )
         assertEquals(imported.descriptor.availabilityIntervals, imported.timeline?.availabilityIntervals)
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
         assertEquals("note-1", imported.descriptor.markers.single().noteBlockId)
         assertEquals(1, imported.descriptor.markers.single().firstOrdinal)
         assertEquals(2, imported.descriptor.markers.single().lastOrdinal)
@@ -223,7 +220,7 @@ class CaptureArchiveTest {
     fun compactExportWithoutVideoSucceedsAndHasNoVideoAsset() {
         val root = createTempDirectory("capture-archive-ind-no-video").toFile()
         val session = session(root, recordVideo = false)
-        writeCaptureInput(session, listOf(RawRow("row\n", 1_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 1_000)))
         val destination = File(root, "no-video.ind")
         val transcoder = object : CaptureCompactVideoTranscoder {
             override fun ensureAvailable() = error("no video must not require an encoder")
@@ -260,7 +257,7 @@ class CaptureArchiveTest {
             status = com.indagium.capture.CaptureStatus.STOPPED,
             videoStartElapsedMs = 0,
         )
-        writeCaptureInput(session, listOf(RawRow("row\n", 1_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 1_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         val destination = File(root, "not-smaller.ind")
@@ -299,7 +296,7 @@ class CaptureArchiveTest {
             status = com.indagium.capture.CaptureStatus.STOPPED,
             videoStartElapsedMs = 0,
         )
-        writeCaptureInput(session, listOf(RawRow("row\n", 1_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 1_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         val statuses = mutableListOf<String>()
@@ -360,7 +357,7 @@ class CaptureArchiveTest {
             status = com.indagium.capture.CaptureStatus.STOPPED,
             videoStartElapsedMs = 0,
         )
-        writeCaptureInput(session, listOf(RawRow("row\n", 400_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 400_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         val stagedBytes = ByteArray(512) { (it % 97).toByte() }
@@ -404,7 +401,7 @@ class CaptureArchiveTest {
             status = com.indagium.capture.CaptureStatus.STOPPED,
             videoStartElapsedMs = 0,
         )
-        writeCaptureInput(session, listOf(RawRow("row\n", 400_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 400_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         var videoStagingStarted = false
@@ -444,7 +441,7 @@ class CaptureArchiveTest {
     fun compactExportFallsBackToDeflatedLogWhenZstdIsUnavailable() {
         val root = createTempDirectory("capture-archive-ind-no-zstd").toFile()
         val session = session(root)
-        writeCaptureInput(session, List(200) { RawRow("01-01 10:00:00.000  1  1 I Tag: repeated row\n", 1_000L + it, it + 1) })
+        writeCaptureInput(session, List(200) { RawRow("01-01 10:00:00.000  1  1 I Tag: repeated row\n", 1_000L + it) })
         val destination = File(root, "no-zstd.ind")
 
         val result = CaptureArchiveExporter(zstdAvailable = { false }).export(
@@ -487,7 +484,7 @@ class CaptureArchiveTest {
         val session = session(root)
         writeCaptureInput(
             session,
-            List(50) { RawRow("01-01 10:00:%02d.000  1  1 I Tag: repeated row $it\n".format(it), 1_000L * (it + 1), it + 1) },
+            List(50) { RawRow("01-01 10:00:%02d.000  1  1 I Tag: repeated row $it\n".format(it), 1_000L * (it + 1)) },
         )
         val compact = File(root, "source.ind")
         CaptureArchiveExporter().export(
@@ -497,8 +494,7 @@ class CaptureArchiveTest {
         commonsZip(compact).use { assertEquals(ZipMethod.ZSTD.code, it.getEntry("logcat.log").method) }
         val opened = CaptureArchiveReader.open(compact, File(root, "cache"))
         val snapshot = importedCaptureSnapshot(
-            opened, compact, parseLogcat(opened.logFile),
-            File(root, "indexes"), File(root, "cursors"),
+            opened, compact, File(root, "cursors"),
         )
 
         val zip = File(root, "child.zip")
@@ -516,7 +512,7 @@ class CaptureArchiveTest {
     fun legacyIndZipNamedCompactArchiveStillOpens() {
         val root = createTempDirectory("capture-archive-legacy-ind-zip").toFile()
         val session = session(root)
-        writeCaptureInput(session, listOf(RawRow("legacy row\n", 1_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("legacy row\n", 1_000)))
         val compact = File(root, "capture.ind")
         CaptureArchiveExporter().export(
             session,
@@ -540,8 +536,8 @@ class CaptureArchiveTest {
             videoCheckpointMs = 250_000,
         )
         writeCaptureInput(session, listOf(
-            RawRow("already saved\n", 300_000, 1),
-            RawRow("new since save\n", 400_000, 2),
+            RawRow("already saved\n", 300_000),
+            RawRow("new since save\n", 400_000),
         ))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
@@ -586,7 +582,7 @@ class CaptureArchiveTest {
             status = com.indagium.capture.CaptureStatus.STOPPED,
             videoStartElapsedMs = 0,
         )
-        writeCaptureInput(session, listOf(RawRow("row\n", 400_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 400_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         val destination = File(root, "cancelled.ind")
@@ -658,9 +654,7 @@ class CaptureArchiveTest {
         assertEquals(3_000L, imported.descriptor.timelineBaseElapsedMs)
         assertEquals(2_000L, imported.descriptor.timelineDurationMs)
         assertEquals(listOf(CaptureAvailabilityInterval(0, 2_000, "old-boot", "new-boot", true)), imported.descriptor.availabilityIntervals)
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
         assertEquals(imported.descriptor.availabilityIntervals, imported.timeline?.availabilityIntervals)
-        assertNull(imported.descriptor.timeline)
         val syncPath = requireNotNull(imported.descriptor.sparseSync).path
         val syncText = ZipFile(destination).use { zip ->
             zip.getInputStream(zip.getEntry(syncPath)).bufferedReader().readText()
@@ -682,13 +676,13 @@ class CaptureArchiveTest {
         val root = createTempDirectory("capture-archive-selection").toFile()
         val session = session(root, recordVideo = true).copy(videoStartElapsedMs = 0)
         writeCaptureInput(session, listOf(
-            RawRow("row-1\n", 1_000, 1),
-            RawRow("----- separator before\n", 1_500, null),
-            RawRow("row-2\n", 2_000, 2),
-            RawRow("----- separator inside\n", 2_500, null),
-            RawRow("row-3\n", 3_000, 3),
-            RawRow("----- separator after\n", 3_500, null),
-            RawRow("row-4\n", 4_000, 4),
+            RawRow(selectionRow(1), 1_000),
+            RawRow("----- separator before\n", 1_500),
+            RawRow(selectionRow(2), 2_000),
+            RawRow("----- separator inside\n", 2_500),
+            RawRow(selectionRow(3), 3_000),
+            RawRow("----- separator after\n", 3_500),
+            RawRow(selectionRow(4), 4_000),
         ))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1))
@@ -718,13 +712,7 @@ class CaptureArchiveTest {
         )
         val imported = CaptureArchiveReader.open(destination, File(root, "cache"))
 
-        assertEquals("row-2\n----- separator inside\nrow-3\n", imported.logFile.readText())
-        // These rows have no parseable log timestamp ("row-2"/"row-3" are not logcat-formatted), so
-        // there is nothing to estimate a sync anchor from — the descriptor's own logStartMs/logEndMs
-        // (derived straight from the selection's real elapsedMs bounds, not from row content) is what
-        // still proves the temporal bounds this test's name is about.
-        assertNull(imported.syncAnchor)
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
+        assertEquals(selectionRow(2) + "----- separator inside\n" + selectionRow(3), imported.logFile.readText())
         assertEquals(2_000L, imported.descriptor.logStartMs)
         assertEquals(3_000L, imported.descriptor.logEndMs)
         assertEquals(CaptureRange.SELECTION, imported.descriptor.range)
@@ -733,11 +721,14 @@ class CaptureArchiveTest {
         assertEquals(1, imported.descriptor.screenshots.size)
     }
 
+    // Each row's clock matches its arrival time, so the row resolves to exactly that time.
+    private fun selectionRow(second: Int): String = "01-01 10:00:0$second.000  1  1 I Tag: row-$second\n"
+
     @Test
     fun selectionRangeRequiresValidOrderedBounds() {
         val root = createTempDirectory("capture-archive-selection-invalid").toFile()
         val session = session(root)
-        writeCaptureInput(session, listOf(RawRow("row\n", 1_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 1_000)))
         val exporter = CaptureArchiveExporter(CaptureVideoExporter { _, _, _, _ -> error("unused") })
         assertFails {
             exporter.export(session, CaptureExportRequest(
@@ -761,10 +752,10 @@ class CaptureArchiveTest {
             ),
         )
         writeCaptureInput(session, listOf(
-            RawRow("row-1\n", 100_000, 1),
-            RawRow("row-2\n", 200_000, 2),
-            RawRow("row-3\n", 300_000, 3),
-            RawRow("row-4\n", 400_000, 4),
+            RawRow("row-1\n", 100_000),
+            RawRow("row-2\n", 200_000),
+            RawRow("row-3\n", 300_000),
+            RawRow("row-4\n", 400_000),
         ))
         val destination = File(root, "explicit.zip")
         CaptureArchiveExporter().export(
@@ -782,7 +773,6 @@ class CaptureArchiveTest {
         assertEquals("row-2\nrow-3\n", imported.logFile.readText())
         assertEquals(150_000L, imported.descriptor.timelineBaseElapsedMs)
         assertEquals(200_000L, imported.descriptor.timelineDurationMs)
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
         val gap = imported.timeline!!.availabilityIntervals.single()
         assertEquals(30_000L, gap.startElapsedMs)
         assertEquals(100_000L, gap.endElapsedMs)
@@ -794,8 +784,8 @@ class CaptureArchiveTest {
         val root = createTempDirectory("capture-preview-video").toFile()
         val session = session(root, recordVideo = true, manualOffsetMs = 100)
         writeCaptureInput(session, listOf(
-            RawRow("row-1\n", 100_000, 1),
-            RawRow("row-2\n", 400_000, 2),
+            RawRow("row-1\n", 100_000),
+            RawRow("row-2\n", 400_000),
         ))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
@@ -832,7 +822,7 @@ class CaptureArchiveTest {
     fun previewReportsFullVideoShortfallWhenGrowingVideoIsMissing() {
         val root = createTempDirectory("capture-preview-video-missing").toFile()
         val session = session(root, recordVideo = true)
-        writeCaptureInput(session, listOf(RawRow("row\n", 400_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 400_000)))
 
         val preview = CaptureArchiveExporter().preview(
             session,
@@ -860,9 +850,9 @@ class CaptureArchiveTest {
         val root = createTempDirectory("capture-preview-log-all").toFile()
         val session = session(root)
         writeCaptureInput(session, listOf(
-            RawRow("row-1\n", 10_000, 1),
-            RawRow("row-2\n", 20_000, 2),
-            RawRow("row-3\n", 30_000, 3),
+            RawRow("row-1\n", 10_000),
+            RawRow("row-2\n", 20_000),
+            RawRow("row-3\n", 30_000),
         ))
 
         val preview = CaptureArchiveExporter().preview(
@@ -883,9 +873,9 @@ class CaptureArchiveTest {
         val root = createTempDirectory("capture-preview-log-empty").toFile()
         val session = session(root).copy(logCheckpointMs = 30_000)
         writeCaptureInput(session, listOf(
-            RawRow("row-1\n", 10_000, 1),
-            RawRow("row-2\n", 20_000, 2),
-            RawRow("row-3\n", 30_000, 3),
+            RawRow("row-1\n", 10_000),
+            RawRow("row-2\n", 20_000),
+            RawRow("row-3\n", 30_000),
         ))
 
         val preview = CaptureArchiveExporter().preview(
@@ -901,7 +891,7 @@ class CaptureArchiveTest {
     fun sinceSaveRejectsAnEqualEndpointUnlessItsIndependentVideoCursorHasWork() {
         val root = createTempDirectory("capture-since-save-equal-endpoint").toFile()
         val session = session(root).copy(snapshotCheckpointMs = 30_000)
-        writeCaptureInput(session, listOf(RawRow("already saved\n", 30_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("already saved\n", 30_000)))
         val request = CaptureExportRequest(
             destination = File(root, "empty.zip"),
             range = CaptureRange.SINCE_SAVE,
@@ -922,7 +912,7 @@ class CaptureArchiveTest {
             videoCheckpointMs = 5_000,
             videoStartElapsedMs = 0,
         )
-        writeCaptureInput(session, listOf(RawRow("already saved\n", 8_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("already saved\n", 8_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1))
         val fakeVideo = CaptureVideoExporter { _, destination, start, end ->
@@ -952,7 +942,7 @@ class CaptureArchiveTest {
             videoCheckpointMs = 5_000,
             videoStartElapsedMs = 0,
         )
-        writeCaptureInput(session, listOf(RawRow("already saved\n", 8_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("already saved\n", 8_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1))
         val destination = File(root, "empty-video-only.zip")
@@ -972,7 +962,7 @@ class CaptureArchiveTest {
     fun sinceSaveRejectsAFirstSaveWithoutACanonicalOrLegacyCheckpoint() {
         val root = createTempDirectory("capture-since-save-without-checkpoint").toFile()
         val session = session(root)
-        writeCaptureInput(session, listOf(RawRow("row\n", 1_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("row\n", 1_000)))
         val request = CaptureExportRequest(
             destination = File(root, "missing-checkpoint.zip"),
             range = CaptureRange.SINCE_SAVE,
@@ -986,12 +976,12 @@ class CaptureArchiveTest {
     }
 
     @Test
-    fun exportBeforeVideoStartsSucceedsWithLogOnlyArchiveAndNoSyncAnchor() {
+    fun exportBeforeVideoStartsSucceedsWithALogOnlyArchive() {
         val root = createTempDirectory("capture-export-before-video").toFile()
         val session = session(root, recordVideo = true).copy(videoStartElapsedMs = 5_000, elapsedMs = 40_000)
         writeCaptureInput(session, listOf(
-            RawRow("row-before-1\n", 1_000, 1),
-            RawRow("row-before-2\n", 3_000, 2),
+            RawRow("row-before-1\n", 1_000),
+            RawRow("row-before-2\n", 3_000),
         ))
         val destination = File(root, "before-video.zip")
         val exporter = CaptureArchiveExporter(CaptureVideoExporter { _, _, _, _ -> error("must not remux") })
@@ -1005,23 +995,18 @@ class CaptureArchiveTest {
         assertTrue(result.message.startsWith("Capture exported; video has no usable coverage for this range"))
         assertNull(imported.videoFile)
         assertNull(imported.descriptor.video)
-        assertNull(imported.syncAnchor)
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
     }
 
-    // Archive v3: the anchor estimator must prefer a row whose PREDICTED video position actually
-    // falls inside the video's coverage over an earlier ordinal that would predict a negative
-    // position (a log row captured before recording started). Each row's ts is set so its
-    // millis-of-day tracks its host elapsedMs 1:1 (a constant, zero-jitter transport latency),
-    // matching how the OLD per-row mapping used to compute each row's own videoMs directly.
+    // Each row's timestamp tracks its capture-elapsed time, so every row resolves to the video position
+    // of its arrival, and a row logged before the video started has none.
     @Test
-    fun exportedVideoArchiveReopensWithASyncAnchorPreferringARowInsideVideoCoverage() {
+    fun exportedVideoArchiveReopensWithRowVideoPositions() {
         val root = createTempDirectory("capture-export-video-mapping").toFile()
         val session = session(root, recordVideo = true).copy(videoStartElapsedMs = 2_000, elapsedMs = 5_000)
         writeCaptureInput(session, listOf(
-            RawRow("01-01 10:00:01.000  1  1 I Tag: row-before-video\n", 1_000, 1),
-            RawRow("01-01 10:00:03.000  1  1 I Tag: row-in-video-1\n", 3_000, 2),
-            RawRow("01-01 10:00:05.000  1  1 I Tag: row-in-video-2\n", 5_000, 3),
+            RawRow("01-01 10:00:01.000  1  1 I Tag: row-before-video\n", 1_000),
+            RawRow("01-01 10:00:03.000  1  1 I Tag: row-in-video-1\n", 3_000),
+            RawRow("01-01 10:00:05.000  1  1 I Tag: row-in-video-2\n", 5_000),
         ))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
@@ -1039,15 +1024,12 @@ class CaptureArchiveTest {
 
         assertTrue(imported.videoFile?.isFile == true)
         assertEquals("screen.mp4", imported.descriptor.video?.path)
-        // Row 1 ("row-before-video") predicts a negative video position and is skipped; row 2 is
-        // the first row whose predicted position actually lands inside the video (matches exactly
-        // what the old mapping computed for that same row: videoMs = 1_000).
+        assertNull(resolvedTiming(imported).videoMsForOrdinal(1))
         assertEquals(1_000L, resolvedTiming(imported).videoMsForOrdinal(2))
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
     }
 
     @Test
-    fun finalizedCaptureReopensWithASyncAnchorAndNoMappingFile() {
+    fun finalizedCaptureReopensWithRowVideoPositionsFromItsSyncFile() {
         val root = createTempDirectory("capture-finalize-video-mapping").toFile()
         val session = session(root, recordVideo = true).copy(
             status = com.indagium.capture.CaptureStatus.STOPPED,
@@ -1055,8 +1037,8 @@ class CaptureArchiveTest {
             elapsedMs = 5_000,
         )
         writeCaptureInput(session, listOf(
-            RawRow("01-01 10:00:01.000  1  1 I Tag: row-before-video\n", 1_000, 1),
-            RawRow("01-01 10:00:03.000  1  1 I Tag: row-in-video\n", 3_000, 2),
+            RawRow("01-01 10:00:01.000  1  1 I Tag: row-before-video\n", 1_000),
+            RawRow("01-01 10:00:03.000  1  1 I Tag: row-in-video\n", 3_000),
         ))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(7, 8, 9))
@@ -1064,86 +1046,11 @@ class CaptureArchiveTest {
         val imported = CaptureArchiveExporter().finalizeSessionInPlace(session)
 
         assertEquals(session.videoFile, imported.videoFile)
-        assertNull(imported.descriptor.mapping)
         assertEquals("video/screen.mkv", imported.descriptor.video?.path)
-        assertEquals(2, requireNotNull(imported.timeline).rows.size)
-        // Same reasoning as exportedVideoArchiveReopensWithASyncAnchorPreferringARowInsideVideoCoverage:
-        // row 1 predicts a negative video position (raw/unremuxed video, so there is no clip upper
-        // bound — only the lower 0 bound applies) and is skipped in favor of row 2.
-        assertEquals(2, imported.syncAnchor?.row)
-        assertEquals(1_000L, imported.syncAnchor?.videoMs)
-    }
-
-    // A capture finalized before the anchor fix could pin its descriptor anchor to a row recorded
-    // BEFORE the video started (a buffered, earlier-day row). Reopening the finalized folder must
-    // replace that in memory with an anchor on a recorded row, without rewriting the descriptor.
-    @Test
-    fun reopeningAFolderWhoseDescriptorAnchorPointsBeforeTheVideoRecomputesItOnARecordedRow() {
-        val root = createTempDirectory("capture-stale-anchor").toFile()
-        val session = finalizedSessionWithThreeRows(root)
-        val descriptorFile = File(session.directory, CAPTURE_DESCRIPTOR_NAME)
-        setDescriptorAnchor(descriptorFile, row = 1, videoMs = 300)
-        val staleText = descriptorFile.readText()
-
-        val imported = CaptureArchiveReader.open(descriptorFile, File(root, "cache"))
-
-        assertEquals(2, imported.syncAnchor?.row)
-        assertEquals(1_000L, imported.syncAnchor?.videoMs)
-        assertEquals(com.indagium.capture.CaptureSyncAnchor(row = 1, videoMs = 300), imported.staleSyncAnchor)
-        assertEquals(1, imported.descriptor.syncAnchor?.row)
-        assertEquals(staleText, descriptorFile.readText(), "the descriptor on disk must not be rewritten")
-    }
-
-    @Test
-    fun reopeningAFolderWhoseDescriptorAnchorIsOnARecordedRowKeepsItUntouched() {
-        val root = createTempDirectory("capture-good-anchor").toFile()
-        val session = finalizedSessionWithThreeRows(root)
-        val descriptorFile = File(session.directory, CAPTURE_DESCRIPTOR_NAME)
-        setDescriptorAnchor(descriptorFile, row = 3, videoMs = 2_000)
-
-        val imported = CaptureArchiveReader.open(descriptorFile, File(root, "cache"))
-
-        assertEquals(com.indagium.capture.CaptureSyncAnchor(row = 3, videoMs = 2_000), imported.syncAnchor)
-        assertNull(imported.staleSyncAnchor)
-    }
-
-    @Test
-    fun aFolderWithoutItsIndexFileKeepsTheDescriptorAnchorAsIs() {
-        val root = createTempDirectory("capture-stale-anchor-no-index").toFile()
-        val session = finalizedSessionWithThreeRows(root)
-        val descriptorFile = File(session.directory, CAPTURE_DESCRIPTOR_NAME)
-        setDescriptorAnchor(descriptorFile, row = 1, videoMs = 300)
-        assertTrue(session.indexFile.delete())
-
-        val imported = CaptureArchiveReader.open(descriptorFile, File(root, "cache"))
-
-        assertEquals(com.indagium.capture.CaptureSyncAnchor(row = 1, videoMs = 300), imported.syncAnchor)
-        assertNull(imported.staleSyncAnchor)
-    }
-
-    // Video starts at elapsed 2_000; row 1 (elapsed 1_000) predates it, rows 2-3 are recorded.
-    private fun finalizedSessionWithThreeRows(root: File): CaptureSession {
-        val session = session(root, recordVideo = true).copy(
-            status = com.indagium.capture.CaptureStatus.STOPPED,
-            videoStartElapsedMs = 2_000,
-            elapsedMs = 5_000,
-        )
-        writeCaptureInput(session, listOf(
-            RawRow("01-01 10:00:01.000  1  1 I Tag: row-before-video\n", 1_000, 1),
-            RawRow("01-01 10:00:03.000  1  1 I Tag: row-in-video-1\n", 3_000, 2),
-            RawRow("01-01 10:00:05.000  1  1 I Tag: row-in-video-2\n", 5_000, 3),
-        ))
-        session.videoFile.parentFile.mkdirs()
-        session.videoFile.writeBytes(byteArrayOf(7, 8, 9))
-        CaptureArchiveExporter().finalizeSessionInPlace(session)
-        return session
-    }
-
-    private fun setDescriptorAnchor(descriptorFile: File, row: Int, videoMs: Long) {
-        val text = descriptorFile.readText()
-        val rewritten = text.replace(Regex("\"sync\":\\{[^}]*\\}"), "\"sync\":{\"row\":$row,\"videoMs\":$videoMs}")
-        assertTrue(text.contains("\"sync\":{"), "sync key not found in descriptor")
-        descriptorFile.writeText(rewritten, Charsets.UTF_8)
+        assertEquals("timeline/sync.json", imported.descriptor.sparseSync?.path)
+        assertEquals(2, requireNotNull(imported.sparseSyncMetadata).rowCount)
+        assertNull(resolvedTiming(imported).videoMsForOrdinal(1))
+        assertEquals(1_000L, resolvedTiming(imported).videoMsForOrdinal(2))
     }
 
     @Test
@@ -1154,9 +1061,9 @@ class CaptureArchiveTest {
             videoStartElapsedMs = 500,
         )
         writeCaptureInput(session, listOf(
-            RawRow("01-01 10:00:00.000  1  1 I Tag: row-1\n", 1_000, 1),
-            RawRow("----- separator\n", 1_500, null),
-            RawRow("01-01 10:00:01.000  1  1 I Tag: row-2\n", 2_000, 2),
+            RawRow("01-01 10:00:00.000  1  1 I Tag: row-1\n", 1_000),
+            RawRow("----- separator\n", 1_500),
+            RawRow("01-01 10:00:01.000  1  1 I Tag: row-2\n", 2_000),
         ))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(7, 8, 9))
@@ -1169,11 +1076,10 @@ class CaptureArchiveTest {
             "01-01 10:00:00.000  1  1 I Tag: row-1\n----- separator\n01-01 10:00:01.000  1  1 I Tag: row-2\n",
             imported.logFile.readText(),
         )
-        // Archive v3: no row-by-row mapping file any more (requirement 4) — a single sync anchor
-        // replaces it. Row 1 is the first (and here, only viable) candidate.
-        assertEquals(1, imported.syncAnchor?.row)
-        assertEquals(500L, imported.syncAnchor?.videoMs)
-        assertEquals(2, requireNotNull(imported.timeline).rows.size)
+        // The video started at 500 ms, so the two rows show 500 ms and 1500 ms into it.
+        assertEquals(500L, resolvedTiming(imported).videoMsForOrdinal(1))
+        assertEquals(1_500L, resolvedTiming(imported).videoMsForOrdinal(2))
+        assertEquals(2, requireNotNull(imported.sparseSyncMetadata).rowCount)
         assertEquals(File(session.directory, CAPTURE_DESCRIPTOR_NAME), imported.source)
         assertEquals(byteArrayOf(7, 8, 9).toList(), imported.videoFile?.readBytes()?.toList())
         assertFalse(File(session.directory, "mapping/log-video.jsonl").exists())
@@ -1193,8 +1099,8 @@ class CaptureArchiveTest {
             directory = File(root, "incomplete"),
             status = com.indagium.capture.CaptureStatus.INTERRUPTED,
         )
-        writeCaptureInput(incomplete, listOf(RawRow("row\n", 1_000, 1)))
-        incomplete.indexFile.appendText("{\"byteOffset\":0")
+        writeCaptureInput(incomplete, listOf(RawRow("row\n", 1_000)))
+        incomplete.blockIndexFile.appendText("{\"byteOffset\":0")
         assertFailsWith<CaptureArchiveException> { exporter.finalizeSessionInPlace(incomplete) }
         assertFalse(File(incomplete.directory, CAPTURE_DESCRIPTOR_NAME).exists())
         assertFalse(File(incomplete.directory, "mapping/log-video.jsonl").exists())
@@ -1285,7 +1191,7 @@ class CaptureArchiveTest {
     private fun exportBigLog(root: File): File {
         val session = session(root)
         val rows = (0 until BIG_LOG_ROWS).map { i ->
-            RawRow("01-01 10:00:%02d.%03d  1  1 I Tag: row $i value ${(i * 7919L) % 1_009}\n".format(i / 1_000 % 60, i % 1_000), 1_000L + i, i + 1)
+            RawRow("01-01 10:00:%02d.%03d  1  1 I Tag: row $i value ${(i * 7919L) % 1_009}\n".format(i / 1_000 % 60, i % 1_000), 1_000L + i)
         }
         writeCaptureInput(session, rows)
         return File(root, "capture-big.zip").also { destination ->
@@ -1344,9 +1250,8 @@ class CaptureArchiveTest {
         val future = File(root, "future.zip")
         rewriteZip(original, future) { name, bytes ->
             if (name == CAPTURE_DESCRIPTOR_NAME) {
-                // v3 writes "version", not the old "formatVersion" key (still read for a v1/v2
-                // archive) — parseDescriptor accepts 1..CAPTURE_ARCHIVE_VERSION, so "future" here
-                // must be one past whatever that is. A Logcat export writes CAPTURE_LOGCAT_ARCHIVE_VERSION.
+                // Any number above CAPTURE_ARCHIVE_VERSION is a future one. A Logcat export writes
+                // CAPTURE_LOGCAT_ARCHIVE_VERSION.
                 bytes.toString(Charsets.UTF_8)
                     .replace("\"version\":${com.indagium.capture.CAPTURE_LOGCAT_ARCHIVE_VERSION}", "\"version\":99")
                     .toByteArray()
@@ -1367,7 +1272,7 @@ class CaptureArchiveTest {
             logCheckpointMs = 12_000,
             videoCheckpointMs = 11_000,
         )
-        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 13_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 13_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1))
         val destination = File(root, "failed.zip")
@@ -1390,8 +1295,8 @@ class CaptureArchiveTest {
         val root = createTempDirectory("capture-archive-checkpoint").toFile()
         val session = session(root).copy(logCheckpointMs = 1_000)
         writeCaptureInput(session, listOf(
-            RawRow("01-01 10:00:00.000  1  1 I Tag: already saved\n", 1_000, 1),
-            RawRow("01-01 10:00:01.000  1  1 I Tag: new\n", 2_000, 2),
+            RawRow("01-01 10:00:00.000  1  1 I Tag: already saved\n", 1_000),
+            RawRow("01-01 10:00:01.000  1  1 I Tag: new\n", 2_000),
         ))
         val destination = File(root, "since-save.zip")
 
@@ -1404,9 +1309,6 @@ class CaptureArchiveTest {
         assertEquals("01-01 10:00:01.000  1  1 I Tag: new\n", imported.logFile.readText())
         assertEquals(2_000L, imported.descriptor.logStartMs)
         assertEquals(2_000L, imported.descriptor.logEndMs)
-        // No video in this session, so there is nothing to anchor.
-        assertNull(imported.syncAnchor)
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
     }
 
     @Test
@@ -1418,7 +1320,7 @@ class CaptureArchiveTest {
             CaptureVideoClip(actualStartMs = 900, coveredEndMs = end, durationMs = end - 900, framesEndMs = 1_000)
         }
         val base = session(root, recordVideo = true).copy(videoStartElapsedMs = 0)
-        writeCaptureInput(base, listOf(RawRow("01-01 10:00:03.000  1  1 I Tag: a\n", 3_000, 1)))
+        writeCaptureInput(base, listOf(RawRow("01-01 10:00:03.000  1  1 I Tag: a\n", 3_000)))
         base.videoFile.parentFile.mkdirs()
         base.videoFile.writeBytes(byteArrayOf(1))
         val destination = File(root, "held.zip")
@@ -1455,10 +1357,10 @@ class CaptureArchiveTest {
         }
         val base = session(root, recordVideo = true).copy(videoStartElapsedMs = 0)
         writeCaptureInput(base, listOf(
-            RawRow("01-01 10:00:01.000  1  1 I Tag: a\n", 1_000, 1),
-            RawRow("01-01 10:00:02.000  1  1 I Tag: b\n", 2_000, 2),
-            RawRow("01-01 10:00:03.000  1  1 I Tag: c\n", 3_000, 3),
-            RawRow("01-01 10:00:04.000  1  1 I Tag: d\n", 4_000, 4),
+            RawRow("01-01 10:00:01.000  1  1 I Tag: a\n", 1_000),
+            RawRow("01-01 10:00:02.000  1  1 I Tag: b\n", 2_000),
+            RawRow("01-01 10:00:03.000  1  1 I Tag: c\n", 3_000),
+            RawRow("01-01 10:00:04.000  1  1 I Tag: d\n", 4_000),
         ))
         base.videoFile.parentFile.mkdirs()
         base.videoFile.writeBytes(byteArrayOf(1))
@@ -1511,7 +1413,7 @@ class CaptureArchiveTest {
     fun waitForVideoCoverageRetriesUntilTheGrowingRecordingCatchesUpThenExports() {
         val root = createTempDirectory("capture-archive-wait-coverage").toFile()
         val session = session(root, recordVideo = true).copy(videoStartElapsedMs = 0)
-        writeCaptureInput(session, listOf(RawRow("01-01 10:00:03.000  1  1 I Tag: c\n", 3_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("01-01 10:00:03.000  1  1 I Tag: c\n", 3_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1))
         val fake = GrowthAwareCoverageFake(readyAtLength = 4L)
@@ -1541,7 +1443,7 @@ class CaptureArchiveTest {
     fun waitForVideoCoverageGivesUpAfterItsBoundAndExportsWhateverIsActuallyAvailable() {
         val root = createTempDirectory("capture-archive-wait-timeout").toFile()
         val session = session(root, recordVideo = true).copy(videoStartElapsedMs = 0)
-        writeCaptureInput(session, listOf(RawRow("01-01 10:00:03.000  1  1 I Tag: c\n", 3_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("01-01 10:00:03.000  1  1 I Tag: c\n", 3_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1))
         val fake = GrowthAwareCoverageFake(readyAtLength = 1_000)
@@ -1621,85 +1523,7 @@ class CaptureArchiveTest {
         val imported = CaptureArchiveReader.open(zip, File(root, "cache"))
         assertEquals(5, imported.descriptor.formatVersion)
         assertEquals("logcat.log", imported.descriptor.log.path)
-        assertNull(imported.descriptor.mapping)
-        assertNull(imported.syncAnchor, "exportLogOnly has no video, so there is nothing to anchor")
-        assertEquals(emptyList(), requireNotNull(imported.timeline).rows)
         assertEquals(1, requireNotNull(imported.sparseSyncMetadata).rowCount)
-    }
-
-    // Archive v3: the reader keeps parsing the old nested logs/video/mapping layout and
-    // {path,sizeBytes,sha256}-per-asset descriptor shape a pre-v3 build wrote — see
-    // CaptureArchiveDescriptorCodec.kt's parseDescriptorLegacy. v1 never had notes/markers keys at all.
-    @Test
-    fun v1LegacyNestedLayoutStillOpensWithNoNotes() {
-        val root = createTempDirectory("capture-archive-v1-legacy").toFile()
-        val logBytes = "01-01 10:00:00.000  1  1 I Tag: legacy row\n".toByteArray()
-        val mappingBytes = "{\"ordinal\":1,\"elapsedMs\":1000,\"videoMs\":null}\n".toByteArray()
-        val descriptorJson = """
-            {"format":"indagium-capture","formatVersion":1,"sessionId":"legacy-v1-session",
-             "device":{"serial":"serial","state":"device","model":"Pixel","emulator":false},
-             "settings":{"formatVersion":1},
-             "sessionStartedEpochMs":1700000000000,"exportedEpochMs":1700000001000,"range":"ALL",
-             "coverage":{"logStartMs":1000,"logEndMs":1000,"videoRequestedStartMs":null,"videoActualStartMs":null,"videoEndMs":null},
-             "mappingMetadata":{"quality":"estimated","uncertaintyMs":null,"manualOffsetMs":0},
-             "interruptions":[],
-             "log":{"path":"logs/logcat.log","sizeBytes":${logBytes.size},"sha256":"${sha256Hex(logBytes)}"},
-             "mapping":{"path":"mapping/log-video.jsonl","sizeBytes":${mappingBytes.size},"sha256":"${sha256Hex(mappingBytes)}"},
-             "video":null,"screenshots":[]}
-        """.trimIndent()
-        val zip = File(root, "legacy-v1.zip")
-        ZipOutputStream(zip.outputStream()).use { out ->
-            out.putNextEntry(ZipEntry(CAPTURE_DESCRIPTOR_NAME)); out.write(descriptorJson.toByteArray()); out.closeEntry()
-            out.putNextEntry(ZipEntry("logs/logcat.log")); out.write(logBytes); out.closeEntry()
-            out.putNextEntry(ZipEntry("mapping/log-video.jsonl")); out.write(mappingBytes); out.closeEntry()
-        }
-
-        val imported = CaptureArchiveReader.open(zip, File(root, "cache"))
-        assertEquals(1, imported.descriptor.formatVersion)
-        assertEquals("legacy-v1-session", imported.descriptor.sessionId)
-        assertEquals("logs/logcat.log", imported.descriptor.log.path)
-        assertEquals(1, requireNotNull(imported.timeline).rows.size)
-        assertNull(imported.syncAnchor)
-        assertNull(imported.videoFile)
-        assertNull(imported.descriptor.notes)
-        assertTrue(imported.descriptor.markers.isEmpty())
-    }
-
-    // v2 (Phase 4: snapshot archive + import) added the OPTIONAL notes/markers keys to the same
-    // nested v1 layout, still under the old per-asset-object shape (not v3's bare path + sha256 map).
-    @Test
-    fun v2LegacyNestedLayoutStillOpensWithNotesAndMarkers() {
-        val root = createTempDirectory("capture-archive-v2-legacy").toFile()
-        val logBytes = "01-01 10:00:00.000  1  1 I Tag: legacy row\n".toByteArray()
-        val mappingBytes = "{\"ordinal\":1,\"elapsedMs\":1000,\"videoMs\":null}\n".toByteArray()
-        val notesBytes = "n1|Plain legacy note".toByteArray()
-        val descriptorJson = """
-            {"format":"indagium-capture","formatVersion":2,"sessionId":"legacy-v2-session",
-             "device":{"serial":"serial","state":"device","model":"Pixel","emulator":false},
-             "settings":{"formatVersion":1},
-             "sessionStartedEpochMs":1700000000000,"exportedEpochMs":1700000001000,"range":"ALL",
-             "coverage":{"logStartMs":1000,"logEndMs":1000,"videoRequestedStartMs":null,"videoActualStartMs":null,"videoEndMs":null},
-             "mappingMetadata":{"quality":"estimated","uncertaintyMs":null,"manualOffsetMs":0},
-             "interruptions":[],
-             "log":{"path":"logs/logcat.log","sizeBytes":${logBytes.size},"sha256":"${sha256Hex(logBytes)}"},
-             "mapping":{"path":"mapping/log-video.jsonl","sizeBytes":${mappingBytes.size},"sha256":"${sha256Hex(mappingBytes)}"},
-             "video":null,"screenshots":[],
-             "notes":{"path":"notes/capture.ann","sizeBytes":${notesBytes.size},"sha256":"${sha256Hex(notesBytes)}"},
-             "markers":[{"noteBlockId":"n1","firstOrdinal":1,"lastOrdinal":1}]}
-        """.trimIndent()
-        val zip = File(root, "legacy-v2.zip")
-        ZipOutputStream(zip.outputStream()).use { out ->
-            out.putNextEntry(ZipEntry(CAPTURE_DESCRIPTOR_NAME)); out.write(descriptorJson.toByteArray()); out.closeEntry()
-            out.putNextEntry(ZipEntry("logs/logcat.log")); out.write(logBytes); out.closeEntry()
-            out.putNextEntry(ZipEntry("mapping/log-video.jsonl")); out.write(mappingBytes); out.closeEntry()
-            out.putNextEntry(ZipEntry("notes/capture.ann")); out.write(notesBytes); out.closeEntry()
-        }
-
-        val imported = CaptureArchiveReader.open(zip, File(root, "cache"))
-        assertEquals(2, imported.descriptor.formatVersion)
-        assertEquals(1, imported.descriptor.markers.size)
-        assertEquals("n1", imported.descriptor.markers.single().noteBlockId)
-        assertNull(imported.videoFile)
     }
 
     @Test
@@ -1715,7 +1539,7 @@ class CaptureArchiveTest {
         ).forEach { (status, expectedCall) ->
             val root = createTempDirectory("capture-archive-final-$status").toFile()
             val session = session(root, recordVideo = true).copy(status = status)
-            writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 10_000, 1)))
+            writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 10_000)))
             session.videoFile.parentFile.mkdirs()
             session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
             session.videoFile.setLastModified(System.currentTimeMillis() - 60_000L)
@@ -1741,7 +1565,7 @@ class CaptureArchiveTest {
         val calls = mutableListOf<String>()
         val root = createTempDirectory("capture-archive-stale-interrupted").toFile()
         val session = session(root, recordVideo = true).copy(status = com.indagium.capture.CaptureStatus.INTERRUPTED)
-        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 10_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 10_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         // Just written: the file was touched moments ago, i.e. a writer may still be appending to it.
@@ -1760,7 +1584,7 @@ class CaptureArchiveTest {
         val calls = mutableListOf<String>()
         val root = createTempDirectory("capture-archive-growing-interrupted").toFile()
         val session = session(root, recordVideo = true).copy(status = com.indagium.capture.CaptureStatus.INTERRUPTED)
-        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 10_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 10_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         session.videoFile.setLastModified(System.currentTimeMillis() - 60_000L)
@@ -1785,7 +1609,7 @@ class CaptureArchiveTest {
         val calls = mutableListOf<String>()
         val root = createTempDirectory("capture-archive-live-owner").toFile()
         val session = session(root, recordVideo = true).copy(status = com.indagium.capture.CaptureStatus.INTERRUPTED)
-        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 10_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 10_000)))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         session.videoFile.setLastModified(System.currentTimeMillis() - 60_000L)
@@ -1815,7 +1639,7 @@ class CaptureArchiveTest {
         val root = createTempDirectory("capture-archive-zip-levels").toFile()
         val session = session(root, recordVideo = true).copy(status = com.indagium.capture.CaptureStatus.STOPPED)
         val repetitiveRow = "01-01 10:00:00.000  1  1 I Tag: the same repetitive logcat line again and again\n"
-        writeCaptureInput(session, List(2_000) { RawRow(repetitiveRow, 10_000L + it, it + 1) })
+        writeCaptureInput(session, List(2_000) { RawRow(repetitiveRow, 10_000L + it) })
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1))
         // Random bytes stand in for H.264/Opus: DEFLATE cannot shrink them, it can only cost CPU.
@@ -1856,14 +1680,11 @@ class CaptureArchiveTest {
         }
     }
 
-    private fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
     private fun commonsZip(file: File) = org.apache.commons.compress.archivers.zip.ZipFile.builder().setFile(file).get()
 
     private fun exportLogOnly(root: File): File {
         val session = session(root)
-        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 1_000, 1)))
+        writeCaptureInput(session, listOf(RawRow("01-01 10:00:00.000  1  1 I Tag: row\n", 1_000)))
         return File(root, "capture.zip").also { destination ->
             CaptureArchiveExporter(CaptureVideoExporter { _, _, _, _ -> error("unused") }).export(
                 session,
@@ -1889,23 +1710,9 @@ class CaptureArchiveTest {
         manualOffsetMs = manualOffsetMs,
     )
 
-    private fun writeCaptureInput(session: CaptureSession, rows: List<RawRow>) {
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                rows.forEach { row ->
-                    val bytes = row.text.toByteArray()
-                    log.write(bytes)
-                    index.append("{\"byteOffset\":$offset,\"byteLength\":${bytes.size},\"elapsedMs\":${row.elapsedMs},\"rowOrdinal\":")
-                    index.append(row.ordinal?.toString() ?: "null")
-                    index.append("}\n")
-                    offset += bytes.size
-                }
-            }
-        }
-    }
+    // One block per row, so a row without a timestamp is still selected by exactly its own arrival time.
+    private fun writeCaptureInput(session: CaptureSession, rows: List<RawRow>) =
+        writeSparseCapture(session, rows.map { it.text to it.elapsedMs }, maxRows = 1)
 
     private fun rewriteZip(
         source: File,
@@ -1930,7 +1737,7 @@ class CaptureArchiveTest {
         }
     }
 
-    private data class RawRow(val text: String, val elapsedMs: Long, val ordinal: Int?)
+    private data class RawRow(val text: String, val elapsedMs: Long)
 
     /** A fake that reports coverage only once its backing file has grown to [readyAtLength] bytes,
      * for exercising CaptureArchiveExporter's waitForVideoCoverage against a genuinely growing

@@ -308,7 +308,6 @@ class StreamCaptureArchiveExporter(
             log = staged.log,
             logStartMs = coverage.startOffsetMs(manifest.startedEpochMs),
             logEndMs = coverage.endOffsetMs(manifest.startedEpochMs),
-            mapping = null,
             video = staged.video,
             videoStartMs = videoStartMs,
             videoEndMs = videoStartMs?.let { start -> staged.videoDurationMs?.let { start + it } },

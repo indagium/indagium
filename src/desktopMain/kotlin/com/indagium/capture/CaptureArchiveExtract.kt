@@ -7,7 +7,6 @@ import com.indagium.utils.toHex
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.IOException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -128,14 +127,12 @@ internal object CaptureArchiveExtractor {
         var published = false
         try {
             check(staging.mkdir()) { "Cannot create extraction folder: $staging" }
-            // The descriptor first: a legacy archive whose file changed since it was opened is refused before any copying.
-            val descriptorText = descriptorText(source)
             plan.items.forEach { item ->
                 val target = resolveSafe(staging, item.asset.path)
                 check(target.parentFile.isDirectory || target.parentFile.mkdirs()) { "Cannot create folder: ${target.parentFile}" }
                 copyVerified(item, target, progress)
             }
-            File(staging, CAPTURE_DESCRIPTOR_NAME).writeText(descriptorText, Charsets.UTF_8)
+            File(staging, CAPTURE_DESCRIPTOR_NAME).writeText(source.descriptor.toJson(), Charsets.UTF_8)
             File(staging, CAPTURED_WITH_INDAGIUM_NAME).writeText(extractedFolderBlurb(), Charsets.UTF_8)
             checkNotInterrupted()
             try {
@@ -179,24 +176,6 @@ internal object CaptureArchiveExtractor {
         } finally {
             if (!published) staging.delete()
         }
-    }
-
-    /** v3+ descriptors are re-serialized by the exporter's own writer; a v1/v2 one keeps the nested shape it shipped in. */
-    private fun descriptorText(source: CaptureExtractSource): String {
-        val descriptor = source.descriptor
-        if (descriptor.formatVersion >= FIRST_FLAT_DESCRIPTOR_VERSION) return descriptor.toJson()
-        // The cache holds no descriptor, so this reads the opened file again: the recipient may have moved or deleted it since.
-        val original = try {
-            CaptureArchiveReader.readDescriptorText(source.archive)
-        } catch (failure: IOException) {
-            throw IllegalArgumentException(
-                "Extracting all files from this older archive needs the opened file, which can no longer be read: " +
-                    "${source.archive.absolutePath}. Put it back, or open it again. Log only and Video only still work.",
-                failure,
-            )
-        }
-        require(parseDescriptor(original) == descriptor) { "The archive changed since it was opened; open it again to extract" }
-        return original
     }
 
     /** Names what is already at [destination], so a file is never reported as a folder (or the other way round). */
@@ -245,8 +224,6 @@ internal object CaptureArchiveExtractor {
         }
     }
 }
-
-private const val FIRST_FLAT_DESCRIPTOR_VERSION = 3
 
 /** The courtesy note of an extracted folder; unlike a ZIP's it has no zstd line (nothing in the folder is zstd any more). */
 private fun extractedFolderBlurb(): String =

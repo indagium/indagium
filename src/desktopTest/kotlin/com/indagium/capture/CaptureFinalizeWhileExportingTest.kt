@@ -17,7 +17,7 @@ class CaptureFinalizeWhileExportingTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         try {
-            val session = stoppedLegacySession(root)
+            val session = stoppedSession(root)
             val fakeVideo = CaptureVideoExporter { _, staged, start, end ->
                 staged.writeBytes(ByteArray(4096) { (it % 127).toByte() })
                 CaptureVideoClip(start.coerceAtMost(end - 1), end, end - start)
@@ -57,7 +57,7 @@ class CaptureFinalizeWhileExportingTest {
         }
     }
 
-    private fun stoppedLegacySession(root: File): CaptureSession {
+    private fun stoppedSession(root: File): CaptureSession {
         val session = CaptureSession(
             id = "session-1",
             directory = File(root, "session"),
@@ -68,11 +68,7 @@ class CaptureFinalizeWhileExportingTest {
             videoStartElapsedMs = 0,
             status = CaptureStatus.STOPPED,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        val raw = "01-01 10:00:00.000  1  1 I Tag: row\n".toByteArray()
-        session.logFile.writeBytes(raw)
-        session.indexFile.writeText("{\"byteOffset\":0,\"byteLength\":${raw.size},\"elapsedMs\":1000,\"rowOrdinal\":1}\n")
+        writeSparseCapture(session, listOf("01-01 10:00:00.000  1  1 I Tag: row" to 1_000L))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         return session

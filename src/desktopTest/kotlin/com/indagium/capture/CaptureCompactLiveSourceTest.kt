@@ -60,11 +60,7 @@ class CaptureCompactLiveSourceTest {
             videoStartElapsedMs = 0,
             status = status,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        val raw = "01-01 10:00:00.000  1  1 I Tag: row\n".toByteArray()
-        session.logFile.writeBytes(raw)
-        session.indexFile.writeText("{\"byteOffset\":0,\"byteLength\":${raw.size},\"elapsedMs\":1000,\"rowOrdinal\":1}\n")
+        writeSparseCapture(session, listOf("01-01 10:00:00.000  1  1 I Tag: row" to 1_000L))
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
         return session

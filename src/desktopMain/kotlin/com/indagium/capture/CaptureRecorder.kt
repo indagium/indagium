@@ -69,10 +69,9 @@ data class RecorderSnapshot(
 data class CaptureSessionBoundary(
     val session: CaptureSession,
     val logLength: Long,
-    val indexLength: Long,
+    /** Frozen block-index prefix length. */
+    val blockIndexBytes: Long,
     val elapsedMs: Long,
-    /** Frozen sparse-index prefix length; equals [indexLength] for legacy sessions. */
-    val blockIndexBytes: Long = indexLength,
 )
 
 /**
@@ -335,7 +334,6 @@ class CaptureRecorder internal constructor(
             settings = settings,
             startedEpochMs = startedEpochMs,
             deviceLoggingConfiguration = deviceLoggingConfiguration,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         // Taken before session.json first says RECORDING, so no recovery in another process can ever see this
         // session as an orphan. Null (no file locks, read-only folder) just leaves it unprotected like an old build's.
@@ -664,6 +662,14 @@ class CaptureRecorder internal constructor(
         }
     }
 
+    /**
+     * How many session folders [listSessions] leaves out because an older release wrote them (see
+     * [isUnreadableOldSession]). Nothing in them is ever read further, changed or deleted.
+     */
+    fun countUnreadableOldSessions(): Int = sessionsRoot.listFiles()
+        .orEmpty()
+        .count { it.isDirectory && isUnreadableOldSession(it) }
+
     fun listSessions(): List<CaptureSession> {
         sessionsRoot.mkdirs()
         return sessionsRoot.listFiles()
@@ -685,28 +691,15 @@ class CaptureRecorder internal constructor(
         if (LiveCaptureSessions.isLive(session.directory)) return@map session
         when (val attempt = CaptureRecordingLease.tryTakeOver(session.directory)) {
             CaptureRecordingLease.Attempt.Held -> session
-            CaptureRecordingLease.Attempt.Absent -> recoverOrphan(session)
+            CaptureRecordingLease.Attempt.Absent -> recoverSparseSession(session)
             // Liveness unknown: the destructive log/index surgery is skipped, the status flip is all that is safe.
-            CaptureRecordingLease.Attempt.Unavailable ->
-                if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) markInterruptedOnly(session) else recoverOrphan(session)
+            CaptureRecordingLease.Attempt.Unavailable -> markInterruptedOnly(session)
             is CaptureRecordingLease.Attempt.Acquired -> attempt.lease.use {
                 // The listing is stale by now: the owner may have stopped (and released the lease) since it was read.
                 val fresh = readSession(session.directory)
-                if (fresh == null || fresh.status != CaptureStatus.RECORDING) fresh ?: session else recoverOrphan(fresh)
+                if (fresh == null || fresh.status != CaptureStatus.RECORDING) fresh ?: session else recoverSparseSession(fresh)
             }
         }
-    }
-
-    private fun recoverOrphan(session: CaptureSession): CaptureSession {
-        if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) return recoverSparseSession(session)
-        val recoveredElapsed = maxOf(session.elapsedMs, lastIndexedElapsedMs(session.indexFile))
-        val recovered = session.copy(
-            elapsedMs = recoveredElapsed,
-            status = CaptureStatus.INTERRUPTED,
-            interruptions = (session.interruptions + "The app exited before this capture stopped.").takeLast(MAX_DIAGNOSTICS),
-        )
-        persistSession(recovered)
-        return recovered
     }
 
     private fun markInterruptedOnly(session: CaptureSession): CaptureSession {
@@ -908,10 +901,6 @@ class CaptureRecorder internal constructor(
         return deleted
     }
 
-    fun setManualOffset(sessionId: String, offsetMs: Long): CaptureSession {
-        return updateSession(sessionId) { it.copy(manualOffsetMs = offsetMs) }
-    }
-
     /** Persists UI-selected per-segment timing corrections on the retained capture descriptor. */
     fun updateManualSegmentAnchors(
         sessionId: String,
@@ -993,11 +982,11 @@ class CaptureRecorder internal constructor(
             frozenLogBytes = frozenLogBytes,
             frozenBlockIndexBytes = frozenIndexBytes,
         )
-        return CaptureSessionBoundary(durable, frozenLogBytes, frozenIndexBytes, elapsed, frozenIndexBytes)
+        return CaptureSessionBoundary(durable, frozenLogBytes, frozenIndexBytes, elapsed)
     }
 
     private fun snapshotSparseMetadata(session: CaptureSession, elapsed: Long, isActiveSession: Boolean): CaptureSyncMetadata? =
-        if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2 && isActiveSession) {
+        if (isActiveSession) {
             persistSparseSnapshotLocked(session, elapsed, finalize = false)
         } else {
             session.syncMetadataOverride ?: readSparseMetadata(session)
@@ -1009,14 +998,8 @@ class CaptureRecorder internal constructor(
     }
 
     private fun frozenIndexBytes(session: CaptureSession, isActiveSession: Boolean): Long =
-        if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-            if (isActiveSession) session.blockIndexFile.length()
-            else session.frozenBlockIndexBytes ?: session.blockIndexFile.length()
-        } else if (isActiveSession) {
-            session.indexFile.length()
-        } else {
-            session.frozenBlockIndexBytes ?: session.indexFile.length()
-        }
+        if (isActiveSession) session.blockIndexFile.length()
+        else session.frozenBlockIndexBytes ?: session.blockIndexFile.length()
 
     override fun close() {
         if (active.get() || synchronized(lock) { starting }) {
@@ -2353,9 +2336,7 @@ class CaptureRecorder internal constructor(
             currentSession = updated
             mutableSelectedSession.value = updated
             storageFailure = persistSessionOrRecordFailureLocked(updated)
-            if (old.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-                syncRecorder?.startNewSegment(rowOrdinal + 1, elapsed)
-            }
+            syncRecorder?.startNewSegment(rowOrdinal + 1, elapsed)
             addDiagnosticLocked("Device unavailable; waiting for the original device ${device.serial}.")
             if (device.wireless) {
                 addDiagnosticLocked("Wireless reconnect stays on ${device.serial}; a changed endpoint needs verified pairing to follow safely.")
@@ -2393,9 +2374,7 @@ class CaptureRecorder internal constructor(
             currentSession = updated
             mutableSelectedSession.value = updated
             storageFailure = persistSessionOrRecordFailureLocked(updated)
-            if (old.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-                syncRecorder?.startNewSegment(rowOrdinal + 1, elapsed)
-            }
+            syncRecorder?.startNewSegment(rowOrdinal + 1, elapsed)
             val duration = (elapsed - open.startElapsedMs).coerceAtLeast(0)
             val rebootText = when (reboot) {
                 true -> "; reboot confirmed"
@@ -2588,8 +2567,8 @@ class CaptureRecorder internal constructor(
                 guarded { logOutput?.flush(); logFileOutput?.fd?.sync() }
                 var finalSyncMetadata: CaptureSyncMetadata? = null
                 guarded {
-                    currentSession?.takeIf { it.storageVersion == CaptureStorageVersion.BLOCKS_V2 }?.let { sparse ->
-                        finalSyncMetadata = persistSparseSnapshotLocked(sparse, elapsedNow(), finalize = true)
+                    currentSession?.let { recording ->
+                        finalSyncMetadata = persistSparseSnapshotLocked(recording, elapsedNow(), finalize = true)
                     }
                 }
                 guarded { logOutput?.close() }
@@ -2614,7 +2593,7 @@ class CaptureRecorder internal constructor(
                     interruptions = interruptionList,
                     syncMetadataOverride = finalSyncMetadata ?: old.syncMetadataOverride,
                     frozenLogBytes = logBytes,
-                    frozenBlockIndexBytes = if (old.storageVersion == CaptureStorageVersion.BLOCKS_V2) old.blockIndexFile.length() else old.indexFile.length(),
+                    frozenBlockIndexBytes = old.blockIndexFile.length(),
                 )
                 currentSession = finished
                 mutableSelectedSession.value = finished
@@ -2793,9 +2772,7 @@ class CaptureRecorder internal constructor(
                     if (lastMetadataPersistMs == Long.MIN_VALUE ||
                         elapsed - lastMetadataPersistMs >= metadataPersistIntervalMs
                     ) {
-                        if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-                            persistSparseSnapshotLocked(session, elapsed, finalize = false)
-                        }
+                        persistSparseSnapshotLocked(session, elapsed, finalize = false)
                         val persisted = session.copy(elapsedMs = maxOf(session.elapsedMs, elapsed))
                         currentSession = persisted
                         if (mutableSelectedSession.value?.id == persisted.id) {
@@ -2856,7 +2833,6 @@ class CaptureRecorder internal constructor(
         elapsedMs: Long,
         finalize: Boolean,
     ): CaptureSyncMetadata {
-        require(session.storageVersion == CaptureStorageVersion.BLOCKS_V2)
         logOutput?.flush()
         logFileOutput?.fd?.sync()
         val index = requireNotNull(blockWriter) { "Sparse capture block writer is unavailable" }.freeze()
@@ -2874,7 +2850,7 @@ class CaptureRecorder internal constructor(
     }
 
     private fun readSparseMetadata(session: CaptureSession): CaptureSyncMetadata? {
-        if (session.storageVersion != CaptureStorageVersion.BLOCKS_V2 || !session.syncFile.isFile) return null
+        if (!session.syncFile.isFile) return null
         return CaptureSyncMetadata.parse(readTextShared(session.syncFile))
     }
 
@@ -2883,20 +2859,6 @@ class CaptureRecorder internal constructor(
         return runCatching { sessionFromJson(readTextShared(file), directory) }.getOrNull()
     }
 }
-
-/** Reads only complete, parseable index records so an interrupted final write is ignored. */
-private fun lastIndexedElapsedMs(indexFile: File): Long = runCatching {
-    if (!indexFile.isFile) return@runCatching 0L
-    var last = 0L
-    indexFile.bufferedReader(Charsets.UTF_8).useLines { lines ->
-        lines.forEach { line ->
-            runCatching {
-                Json.parseToJsonElement(line).jsonObject["elapsedMs"]?.jsonPrimitive?.longOrNull
-            }.getOrNull()?.let { last = maxOf(last, it) }
-        }
-    }
-    last
-}.getOrDefault(0L)
 
 private fun lastCompleteLineBytes(file: File): Long = runCatching {
     if (!file.isFile) return@runCatching 0L
@@ -2954,7 +2916,7 @@ private fun isSeparator(raw: ByteArray): Boolean =
 
 internal fun sessionJson(session: CaptureSession): String = buildJsonObject {
     put("formatVersion", 1)
-    put("storageVersion", session.storageVersion.value)
+    put("storageVersion", SESSION_STORAGE_VERSION)
     put("id", session.id)
     put("device", buildJsonObject {
         put("serial", session.device.serial)
@@ -3008,6 +2970,19 @@ internal fun sessionJson(session: CaptureSession): String = buildJsonObject {
     }
 }.toString()
 
+/** The `storageVersion` this build writes and reads: a raw log with a sparse block index and `timeline/sync.json`. */
+private const val SESSION_STORAGE_VERSION = 2
+
+/**
+ * Whether [directory] holds a session of Indagium 1.8.12 or earlier: its `session.json` has no `storageVersion`, or 1,
+ * and it indexes the log row by row. This build neither lists such a session nor writes anything into it.
+ */
+private fun isUnreadableOldSession(directory: File): Boolean = runCatching {
+    val root = Json.parseToJsonElement(readTextShared(File(directory, SESSION_FILE))).jsonObject
+    root["formatVersion"]?.jsonPrimitive?.intOrNull == 1 &&
+        (root["storageVersion"]?.jsonPrimitive?.intOrNull ?: 1) == 1
+}.getOrDefault(false)
+
 /**
  * Reads the `session.json` of one capture session [directory] without needing a recorder rooted at
  * its parent — for callers that already know the exact session (a restored tab whose log lives in
@@ -3020,12 +2995,12 @@ fun readCaptureSessionDirectory(directory: File): CaptureSession? = runCatching 
 private fun sessionFromJson(raw: String, directory: File): CaptureSession? = runCatching {
     val root = Json.parseToJsonElement(raw).jsonObject
     require(root["formatVersion"]?.jsonPrimitive?.intOrNull == 1)
-    val storageVersion = CaptureStorageVersion.from(root["storageVersion"]?.jsonPrimitive?.intOrNull)
+    require(root["storageVersion"]?.jsonPrimitive?.intOrNull == SESSION_STORAGE_VERSION)
     val syncFile = File(directory, "timeline/sync.json")
     // A damaged sync.json must not hide an otherwise intact session: treat it as absent so the session is still
     // listed and a RECORDING one is rebuilt from its log + block index by recoverSparseSession. A stopped one stays
     // listed with its log openable; only operations that need the timing fail (they parse the file themselves).
-    val syncMetadata = if (storageVersion == CaptureStorageVersion.BLOCKS_V2 && syncFile.isFile) {
+    val syncMetadata = if (syncFile.isFile) {
         runCatching { CaptureSyncMetadata.parse(readTextShared(syncFile)) }
             .onFailure { failure ->
                 runCatching { AppLogger.warn("capture", "Ignoring unreadable capture sync metadata: ${failure.message}") }
@@ -3067,7 +3042,6 @@ private fun sessionFromJson(raw: String, directory: File): CaptureSession? = run
         manualOffsetMs = root["manualOffsetMs"]?.jsonPrimitive?.longOrNull ?: 0,
         availabilityIntervals = root["availabilityIntervals"]?.jsonArray.orEmpty().mapNotNull(::availabilityIntervalFromJson),
         deviceLoggingConfiguration = root["deviceLoggingConfiguration"]?.let(::deviceLoggingConfigurationFromJson),
-        storageVersion = storageVersion,
         syncMetadataOverride = syncMetadata,
         manualSegmentAnchors = root["manualSegmentAnchors"]?.let { decodeCaptureSegmentManualAnchors(it.toString()) }.orEmpty(),
     )

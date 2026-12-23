@@ -15,6 +15,7 @@ import com.indagium.capture.CaptureTools
 import com.indagium.capture.CaptureVideoCodec
 import com.indagium.capture.ProcessBuilderCaptureRunner
 import com.indagium.capture.StreamingMkvWriter
+import com.indagium.capture.writeSparseCapture
 import com.indagium.waitUntil
 import org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_AV1
 import org.bytedeco.javacv.FFmpegFrameGrabber
@@ -129,18 +130,10 @@ class EmbeddedAv1DeviceSmokeTest {
 
     private fun createStoppedCapture(root: File, serial: String, video: File): CaptureSession {
         val directory = File(root, "archive-session")
-        val log = File(directory, "logs/logcat.log")
-        val index = File(directory, "mapping/capture-index.jsonl")
-        log.parentFile.mkdirs()
-        index.parentFile.mkdirs()
-        val row = "01-01 00:00:01.000  1  1 I Device: av1 smoke\n"
-        val rowBytes = row.toByteArray()
-        log.writeBytes(rowBytes)
-        index.writeText("{\"byteOffset\":0,\"byteLength\":${rowBytes.size},\"elapsedMs\":1000,\"rowOrdinal\":1}\n")
         val sessionVideo = File(directory, "video/screen.mkv")
         sessionVideo.parentFile.mkdirs()
         video.copyTo(sessionVideo, overwrite = true)
-        return CaptureSession(
+        val session = CaptureSession(
             id = "device-av1-smoke",
             directory = directory,
             device = CaptureDevice(serial, "device", "AV1 smoke device"),
@@ -153,6 +146,8 @@ class EmbeddedAv1DeviceSmokeTest {
             status = CaptureStatus.STOPPED,
             videoStartElapsedMs = 0,
         )
+        writeSparseCapture(session, listOf("01-01 00:00:01.000  1  1 I Device: av1 smoke" to 1_000L))
+        return session
     }
 
     private companion object {

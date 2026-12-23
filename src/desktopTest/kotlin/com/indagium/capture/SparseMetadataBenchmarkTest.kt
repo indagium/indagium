@@ -1,6 +1,5 @@
 package com.indagium.capture
 
-import com.indagium.model.LogEntry
 import com.indagium.utils.parseLogcat
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -40,7 +39,6 @@ class SparseMetadataBenchmarkTest {
             videoStartElapsedMs = 0L,
             logFileOverride = sourceLog,
             videoFileOverride = File(baseline, "screen.mkv"),
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         session.blockIndexFile.parentFile.mkdirs()
         var blockCount = 0
@@ -81,10 +79,8 @@ class SparseMetadataBenchmarkTest {
         session.syncFile.parentFile.mkdirs()
         session.syncFile.writeText(metadata.toJson())
         val frozen = session.copy(syncMetadataOverride = metadata)
-        val oldMetadataBytes = File(baseline, "capture-index.jsonl").length() + File(baseline, "rows.jsonl").length()
         val newMetadataBytes = session.blockIndexFile.length() + session.syncFile.length()
         assertTrue(newMetadataBytes < sourceLog.length() / 100)
-        assertTrue(newMetadataBytes <= oldMetadataBytes * 0.05)
 
         val destination = File(output, "million-rows-v5.zip")
         // Copy the same tiny video to isolate metadata work from transcoding performance.
@@ -114,13 +110,9 @@ class SparseMetadataBenchmarkTest {
             )
         }
         lateinit var opened: ImportedCapture
-        lateinit var legacyOpened: ImportedCapture
         val cacheRoot = File(output, "cache-${System.nanoTime()}")
         val openNs = measureNanoTime {
             opened = CaptureArchiveReader.open(destination, File(cacheRoot, "v5"))
-        }
-        val legacyOpenNs = measureNanoTime {
-            legacyOpened = CaptureArchiveReader.open(File(baseline, "legacy-v4.zip"), File(cacheRoot, "v4"))
         }
         val selected = CaptureArchiveReader.open(selectedDestination, File(cacheRoot, "selection"))
         val selectedLines = selected.logFile.readLines()
@@ -130,10 +122,8 @@ class SparseMetadataBenchmarkTest {
         assertEquals(sourceLog.length(), opened.logFile.length())
         lateinit var resolver: CaptureTimingResolver
         lateinit var navigation: CaptureTimelineIndex
-        lateinit var parsedEntries: List<LogEntry>
         val parseAndPrepareNs = measureNanoTime {
             val entries = parseLogcat(opened.logFile)
-            parsedEntries = entries
             assertEquals(rowCount, entries.size)
             val timeline = requireNotNull(opened.timeline)
             resolver = CaptureTimingResolver.forTimeline(entries, timeline)
@@ -151,57 +141,24 @@ class SparseMetadataBenchmarkTest {
             }
         }
         assertTrue(checksum > 0)
-        lateinit var legacySnapshot: ImportedCaptureSnapshot
-        val legacyPrepareNs = measureNanoTime {
-            legacySnapshot = importedCaptureSnapshot(
-                imported = legacyOpened,
-                source = File(baseline, "legacy-v4.zip"),
-                parsedLog = parsedEntries,
-                indexDirectory = File(cacheRoot, "legacy-adapter"),
-                checkpointDirectory = File(cacheRoot, "legacy-cursors"),
-            )
-        }
-        val legacyReexport = File(output, "million-rows-upgraded-v5.zip")
-        val legacyReexportNs = measureNanoTime {
-            CaptureArchiveExporter(video).export(
-                legacySnapshot.session,
-                CaptureExportRequest(legacyReexport, cutoffElapsedMs = durationMs, overwriteExisting = true),
-            )
-        }
-        val upgraded = CaptureArchiveReader.open(legacyReexport, File(cacheRoot, "upgraded"))
-        val upgradedTimeline = requireNotNull(upgraded.timeline)
-        assertTrue(upgradedTimeline.syncSegments.any { it.reliability == CaptureSyncReliability.RELIABLE })
-        assertEquals(499_999L, CaptureTimingResolver.forTimeline(parsedEntries, upgradedTimeline).videoMsForOrdinal(500_000))
-        assertTrue(legacySnapshot.session.blockIndexFile.length() < sourceLog.length() / 100)
         ZipFile(destination).use { archive ->
             assertEquals(null, archive.getEntry("timeline/rows.jsonl"))
         }
         val archived = archiveStats(destination, setOf("timeline/sync.json", "mapping/blocks.jsonl"))
-        val legacyArchived = archiveStats(File(baseline, "legacy-v4.zip"), setOf("timeline/rows.jsonl"))
         val metrics = buildJsonObject {
             put("rows", rowCount)
             put("blocks", blockCount)
             put("raw_log_bytes", sourceLog.length())
-            put("legacy_combined_metadata_bytes", oldMetadataBytes)
             put("new_retained_metadata_bytes", newMetadataBytes)
             put("new_archive_unpacked_metadata_bytes", archived.metadataBytes)
             put("new_archive_compressed_metadata_bytes", archived.compressedMetadataBytes)
-            put("legacy_archive_unpacked_metadata_bytes", legacyArchived.metadataBytes)
-            put("legacy_archive_compressed_metadata_bytes", legacyArchived.compressedMetadataBytes)
-            put("legacy_archive_unpacked_total_bytes", legacyArchived.unpackedBytes)
             put("new_archive_unpacked_total_bytes", archived.unpackedBytes)
             put("metadata_percent_of_log", 100.0 * newMetadataBytes / sourceLog.length())
-            put("metadata_savings_percent", 100.0 * (1.0 - newMetadataBytes.toDouble() / oldMetadataBytes))
-            put("legacy_v4_archive_bytes", File(baseline, "legacy-v4.zip").length())
             put("new_v5_archive_bytes", destination.length())
             put("block_index_build_ms", indexingNs / 1_000_000.0)
             put("v5_export_ms", exportNs / 1_000_000.0)
             put("hundred_selected_rows_export_ms", selectedExportNs / 1_000_000.0)
             put("hundred_selected_rows_archive_bytes", selectedDestination.length())
-            put("v4_reader_open_ms", legacyOpenNs / 1_000_000.0)
-            put("v4_snapshot_adapter_prepare_ms", legacyPrepareNs / 1_000_000.0)
-            put("v4_to_v5_export_ms", legacyReexportNs / 1_000_000.0)
-            put("v4_to_v5_archive_bytes", legacyReexport.length())
             put("v5_reader_open_ms", openNs / 1_000_000.0)
             put("v5_parse_and_timing_prepare_ms", parseAndPrepareNs / 1_000_000.0)
             put("navigation_queries", lookupCount * 2)

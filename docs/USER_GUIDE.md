@@ -1523,13 +1523,12 @@ stores one synchronization anchor per continuous clock segment. A row's timestam
 anchor determine its position; the archive does not store a JSON timing record for every row.
 `mapping/blocks.jsonl` provides small checkpoints for locating ranges in the log. New retained
 sessions use the same small timing/index files alongside their raw log, video, and session metadata.
-These files replace the large `timeline/rows.jsonl` and `mapping/capture-index.jsonl` in new captures.
 
-Versions 1–4 remain readable with their existing timing behavior. Original captures are not
-rewritten automatically; exporting one again produces version 5. New version-5 captures require
-an updated Indagium reader. This format change applies to both ZIP and Compact exports.
-If an old per-row mapping cannot be represented reliably by clock anchors, its re-export reports
-uncertain synchronization and keeps the affected logs available without guessed video positions.
+Recordings saved by Indagium 1.8.12 or earlier (archive versions 1–4) can no longer be opened as captures. To convert one,
+open it in Indagium 1.10.1 and save it again. Indagium tells you this when you open such a file, then opens it as an
+ordinary ZIP so you can still read the log; a tab you already had keeps its log and notes. Recording sessions those
+releases left in the capture folder are no longer listed, and Indagium never changes or deletes their files.
+This format applies to both ZIP and Compact exports.
 
 When reliable timing is unavailable, the log remains available for analysis and explicit row
 selection. A time-range export includes overlapping capture-time blocks and reports that boundary

@@ -78,7 +78,6 @@ internal fun writeStreamArchiveFolder(
         log = logAsset,
         logStartMs = 0L,
         logEndMs = 0L,
-        mapping = null,
         video = videoAsset,
         videoStartMs = null,
         videoEndMs = null,

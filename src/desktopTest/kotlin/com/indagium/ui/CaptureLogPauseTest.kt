@@ -1,9 +1,11 @@
 package com.indagium.ui
 
+import com.indagium.capture.CaptureClockReference
 import com.indagium.capture.CaptureDevice
 import com.indagium.capture.CaptureExecutable
-import com.indagium.capture.CaptureMappingRow
 import com.indagium.capture.CaptureSettings
+import com.indagium.capture.CaptureSyncReliability
+import com.indagium.capture.CaptureSyncSegment
 import com.indagium.capture.CaptureTimeline
 import com.indagium.capture.CaptureTools
 import com.indagium.capture.FakeCaptureRunner
@@ -216,12 +218,19 @@ class CaptureLogPauseTest {
         }
     }
 
-    // A paused-then-stopped tab is a strict prefix of the capture's own row index. Every ordinal
-    // lookup must tolerate timeline rows beyond logData.size (CaptureTimelineIndex ignores them).
+    // A paused-then-stopped tab holds only the first rows of the capture, while its timeline covers all of them.
     @Test
     fun videoMappingOfATruncatedCaptureTabClampsToTheRowsItHolds() {
-        val rows = (1..6).map { CaptureMappingRow(it, elapsedMs = it * 1_000L, videoMs = it * 1_000L) }
         val entries = (1..3).map { LogEntry(it, "10:00:0$it.000", LogLevel.I, "Tag", "row $it") }
+        val segment = CaptureSyncSegment(
+            id = 0,
+            firstRow = 1,
+            lastRowExclusive = 7,
+            anchorLogTimeMs = 36_001_000L,
+            anchorCaptureElapsedMs = 1_000L,
+            reliability = CaptureSyncReliability.RELIABLE,
+            clockReference = CaptureClockReference(36_001_000L, 0, 2026),
+        )
         val tab = LogTab(
             id = "capture",
             filename = "capture.log",
@@ -233,7 +242,7 @@ class CaptureLogPauseTest {
                 captureSourcePath = "/tmp/capture.zip",
                 doubleClickSeekEnabled = true,
             ),
-            captureTimeline = CaptureTimeline(rows),
+            captureTimeline = CaptureTimeline(timelineDurationMs = 10_000L, videoOriginElapsedMs = 0L, syncSegments = listOf(segment)),
             tailPausedAtRow = 3,
         )
         val state = AppState().also {
@@ -242,8 +251,7 @@ class CaptureLogPauseTest {
         }
 
         assertEquals(2_000L, state.logIdToVideoMs(tab, 2), "rows the tab holds still map")
-        // A playhead on a row the tab never loaded (ordinal 5) resolves to "after the last row the tab
-        // holds" (the index ignores timeline rows beyond logData.size) instead of indexing past it.
+        // A playhead past the last row the tab holds resolves to "after the last row" instead of indexing past it.
         assertNull(state.followTargetVisibleLogId(tab.id, 5_000))
         assertEquals(FollowMappingStatus.AFTER_LAST, state.videoFollowMapping(tab.id, 5_000).status)
         assertEquals(3, state.followTargetVisibleLogId(tab.id, 3_000))
@@ -253,7 +261,7 @@ class CaptureLogPauseTest {
     }
 
     @Test
-    fun attachFinalizedCaptureKeepsTheTruncationMarkerAndToleratesAnAnchorBeyondTheTab() {
+    fun attachFinalizedCaptureKeepsTheTruncationMarkerOfATabWithoutRows() {
         val root = tempDir()
         val session = com.indagium.capture.CaptureSession(
             id = "s",
@@ -264,10 +272,7 @@ class CaptureLogPauseTest {
             elapsedMs = 3_000,
             status = com.indagium.capture.CaptureStatus.STOPPED,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        session.logFile.writeText(logLine(1) + "\n")
-        session.indexFile.writeText("{\"byteOffset\":0,\"byteLength\":${session.logFile.length()},\"elapsedMs\":1000,\"rowOrdinal\":1}\n")
+        com.indagium.capture.writeSparseCapture(session, listOf(logLine(1) to 1_000L))
         val imported = com.indagium.capture.CaptureArchiveExporter().finalizeSessionInPlace(session)
         val truncated = LogTab(
             id = "t1",

@@ -25,7 +25,7 @@ class ImportedInPlaceFolderTest {
         assertEquals(finalized.logFile.canonicalFile, opened.logFile.canonicalFile)
 
         val snapshot = importedCaptureSnapshot(
-            opened, session.directory, parseLogcat(opened.logFile), File(root, "indexes"), File(root, "cursors"),
+            opened, session.directory, File(root, "cursors"),
         )
         assertEquals(
             File(session.directory, "mapping/blocks.jsonl").canonicalFile,
@@ -53,7 +53,6 @@ class ImportedInPlaceFolderTest {
             startedEpochMs = Instant.parse("2026-10-21T10:00:00Z").toEpochMilli(),
             elapsedMs = 10_000,
             status = CaptureStatus.STOPPED,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         session.logFile.parentFile.mkdirs()
         var offset = 0L

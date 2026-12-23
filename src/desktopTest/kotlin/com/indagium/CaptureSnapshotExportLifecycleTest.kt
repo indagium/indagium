@@ -18,6 +18,7 @@ import com.indagium.capture.CaptureStatus
 import com.indagium.capture.CaptureVideoClip
 import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.CaptureVideoExporter
+import com.indagium.capture.writeSparseCapture
 import com.indagium.ui.AppState
 import com.indagium.ui.FileView
 import com.indagium.ui.captureExportStatusFor
@@ -261,26 +262,11 @@ class CaptureSnapshotExportLifecycleTest {
             status = CaptureStatus.STOPPED,
             videoStartElapsedMs = if (withVideo) 0L else null,
         )
-        sourceSession.logFile.parentFile.mkdirs()
-        sourceSession.indexFile.parentFile.mkdirs()
         val lines = listOf(
             "09-19 12:00:01.000  100  101 I Tag: row one\n",
             "09-19 12:00:02.000  100  101 I Tag: row two\n",
         )
-        var offset = 0L
-        sourceSession.logFile.outputStream().use { log ->
-            sourceSession.indexFile.bufferedWriter().use { index ->
-                lines.forEachIndexed { rowIndex, line ->
-                    val bytes = line.toByteArray()
-                    log.write(bytes)
-                    index.appendLine(
-                        "{\"byteOffset\":$offset,\"byteLength\":${bytes.size}," +
-                            "\"elapsedMs\":${(rowIndex + 1) * 1_000L},\"rowOrdinal\":${rowIndex + 1}}",
-                    )
-                    offset += bytes.size
-                }
-            }
-        }
+        writeSparseCapture(sourceSession, lines.mapIndexed { rowIndex, line -> line to (rowIndex + 1) * 1_000L })
         val archiveExporter = if (withVideo) {
             createVideoFixture(sourceSession.videoFile)
             CaptureArchiveExporter(

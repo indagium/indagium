@@ -18,7 +18,6 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -129,8 +128,6 @@ class CaptureRecorderTest {
             val boundary = recorder.snapshotForExport(session.id)
             assertEquals(raw.toByteArray().size.toLong(), boundary.logLength)
             assertEquals(raw, session.logFile.readText())
-            assertEquals(CaptureStorageVersion.BLOCKS_V2, session.storageVersion)
-            assertFalse(session.indexFile.exists(), "new recordings must not recreate the per-row index")
             val blocks = CaptureBlockIndex.read(
                 session.blockIndexFile,
                 session.logFile,
@@ -1682,9 +1679,9 @@ class CaptureRecorderTest {
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             recorder.stop()
-            val updated = recorder.setManualOffset(session.id, -275)
+            val stopped = assertNotNull(recorder.selectSession(session.id))
+            File(stopped.directory, "session.json").writeText(sessionJson(stopped.copy(manualOffsetMs = -275)))
 
-            assertNotEquals(session.manualOffsetMs, updated.manualOffsetMs)
             assertEquals(-275, CaptureRecorder(root).listSessions().single().manualOffsetMs)
             assertNotNull(recorder.selectSession(session.id))
         } finally {

@@ -1,7 +1,5 @@
 package com.indagium
 
-import com.indagium.capture.CaptureSyncSample
-import com.indagium.capture.estimateCaptureSyncAnchor
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.model.LogTab
@@ -359,46 +357,6 @@ class LogDateAwareTimeTest {
     }
 
     // ── Capture / video mapping ─────────────────────────────────────────────
-
-    @Test
-    fun captureAnchorAndMappingTreatBufferedOtherDayRowsAsOutsideTheVideo() {
-        // The shape of a capture with earlier device logs: buffered rows on 09-29, then the recorded
-        // session on 09-30. Session row i is at 12:15:28 + i*100 ms; the video starts 984 ms in.
-        val bufferedCount = 200
-        val lines = (0 until bufferedCount).map { i ->
-            val total = millisOf("11:06:00.000") + i * 2 * minuteMs
-            "09-29 %02d:%02d:%02d.000  1000  1001 I Buffered: row $i".format(
-                total / hourMs, total % hourMs / minuteMs, total % minuteMs / 1000,
-            )
-        } + (0 until 300).map { j ->
-            val ms = millisOf("12:15:28.000") + j * 100L
-            "09-30 12:15:%02d.%03d  1000  1001 I Session: row $j".format(ms % minuteMs / 1000, ms % 1000)
-        }
-        val entries = parseLogcatLines(lines.asSequence())
-        assertEquals(bufferedCount + 300, entries.size)
-
-        val elapsedById = unrollLogTimeline(entries).byId
-        val sessionStartElapsed = elapsedById.getValue(bufferedCount + 1)
-        val samples = entries.map { e ->
-            val isSession = e.id > bufferedCount
-            val videoMs = (elapsedById.getValue(e.id) - sessionStartElapsed - 984L + 40L).takeIf { isSession && it >= 0 }
-            CaptureSyncSample(e.id, elapsedById[e.id], videoMs)
-        }
-        val anchor = assertNotNull(estimateCaptureSyncAnchor(samples, videoDurationMs = 30_000L))
-        assertTrue(anchor.row > bufferedCount, "anchor must be a recorded session row, got ${anchor.row}")
-
-        // Every buffered row predicts a position far before the video start (more than 18 h), so
-        // none of them can land inside 0..duration; session rows are all in range.
-        val anchorElapsed = elapsedById.getValue(anchor.row)
-        for (e in entries) {
-            val predicted = anchor.videoMs + (elapsedById.getValue(e.id) - anchorElapsed)
-            if (e.id <= bufferedCount) {
-                assertTrue(predicted < -hourMs, "buffered row ${e.id} predicted $predicted ms")
-            } else {
-                assertTrue(predicted in -1_000L..30_000L, "session row ${e.id} predicted $predicted ms")
-            }
-        }
-    }
 
     @Test
     fun manualAnchorOnASessionRowMapsYesterdaysRowsOutsideTheKnownDuration() {

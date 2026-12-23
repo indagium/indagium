@@ -2,6 +2,7 @@ package com.indagium
 
 import androidx.compose.ui.graphics.ImageBitmap
 import com.indagium.capture.*
+import com.indagium.capture.writeSparseCapture
 import com.indagium.debug.IndagiumToolOperations
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
@@ -165,26 +166,14 @@ class CaptureAppRoundTripTest {
                 status = CaptureStatus.STOPPED,
                 videoStartElapsedMs = 0L,
             )
-            source.logFile.parentFile.mkdirs()
-            source.indexFile.parentFile.mkdirs()
             source.videoFile.parentFile.mkdirs()
             source.videoFile.writeText("synthetic source video")
-            var offset = 0L
-            source.logFile.outputStream().use { log ->
-                source.indexFile.bufferedWriter().use { index ->
-                    for (ordinal in 1..20) {
-                        val elapsed = ordinal * 60_000L
-                        val line = "09-19 12:${ordinal.toString().padStart(2, '0')}:00.000  100  101 I Tag: row $ordinal\n"
-                        val bytes = line.toByteArray()
-                        log.write(bytes)
-                        index.appendLine(
-                            "{\"byteOffset\":$offset,\"byteLength\":${bytes.size}," +
-                                "\"elapsedMs\":$elapsed,\"rowOrdinal\":$ordinal}",
-                        )
-                        offset += bytes.size
-                    }
-                }
-            }
+            writeSparseCapture(
+                source,
+                (1..20).map { ordinal ->
+                    "09-19 12:${ordinal.toString().padStart(2, '0')}:00.000  100  101 I Tag: row $ordinal" to ordinal * 60_000L
+                },
+            )
             val sourceArchive = CaptureArchiveExporter(CaptureVideoExporter { _, destination, start, end ->
                 destination.writeText("synthetic exported video")
                 CaptureVideoClip(start, end, end - start)
@@ -592,7 +581,7 @@ class CaptureAppRoundTripTest {
                 restored.startPendingRestoredTabLoads()
                 withTimeout(WAIT_TIMEOUT_MS) { while (restored.isLoadInFlight(id)) delay(POLL_INTERVAL_MS) }
                 assertNull(restored.tab(id)?.captureTimeline)
-                // The damaged video prevents restoring v4 timing metadata. The readable log must
+                // The damaged video prevents restoring the capture's timing metadata. The readable log must
                 // remain available while the bad asset disables seeking and capture synchronization.
                 val restoredTab = assertNotNull(restored.tab(id))
                 assertEquals(FIXTURE_ROW_COUNT, restoredTab.logData.size, "the checksum-valid log remains restored")
@@ -719,22 +708,10 @@ class CaptureAppRoundTripTest {
             elapsedMs = FIXTURE_ROW_COUNT * ROW_INTERVAL_MS,
             status = CaptureStatus.STOPPED,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                for (i in FIRST_ROW_ORDINAL..FIXTURE_ROW_COUNT) {
-                    val bytes = "09-19 12:00:00.000  100  101 I Tag: row $i\n".toByteArray()
-                    log.write(bytes)
-                    index.appendLine(
-                        "{\"byteOffset\":$offset,\"byteLength\":${bytes.size}," +
-                            "\"elapsedMs\":${i * ROW_INTERVAL_MS},\"rowOrdinal\":$i}",
-                    )
-                    offset += bytes.size
-                }
-            }
-        }
+        writeSparseCapture(
+            session,
+            (FIRST_ROW_ORDINAL..FIXTURE_ROW_COUNT).map { i -> "09-19 12:00:00.000  100  101 I Tag: row $i" to i * ROW_INTERVAL_MS },
+        )
         writeRetainedSessionMetadata(session)
         return session
     }
@@ -745,6 +722,7 @@ class CaptureAppRoundTripTest {
     private fun writeRetainedSessionMetadata(session: CaptureSession) {
         val json = buildJsonObject {
             put("formatVersion", 1)
+            put("storageVersion", 2)
             put("id", session.id)
             put("device", buildJsonObject {
                 put("serial", session.device.serial)
@@ -796,30 +774,13 @@ class CaptureAppRoundTripTest {
             status = CaptureStatus.STOPPED,
             videoStartElapsedMs = VIDEO_START_MS,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeText("fixture")
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                for (i in FIRST_ROW_ORDINAL..FIXTURE_ROW_COUNT) {
-                    // Archive v3 (single sync anchor, no per-row mapping file): every row's video
-                    // position is now derived from this ts via slope-1 arithmetic (see
-                    // Model.kt's VideoAnchor doc), so each row needs its OWN, distinct device
-                    // timestamp — one second apart, matching ROW_INTERVAL_MS's own host-elapsedMs
-                    // spacing (a zero-jitter fixture) — rather than the repeated timestamp the old
-                    // per-row-mapping-file archive could get away with.
-                    val bytes = "09-19 12:00:0${i - 1}.000  100  101 I Tag: row $i\n".toByteArray()
-                    log.write(bytes)
-                    index.appendLine(
-                        "{\"byteOffset\":$offset,\"byteLength\":${bytes.size}," +
-                            "\"elapsedMs\":${i * ROW_INTERVAL_MS},\"rowOrdinal\":$i}",
-                    )
-                    offset += bytes.size
-                }
-            }
-        }
+        // Each row has its own device timestamp, one second apart like its capture time, so one sync segment holds them all.
+        writeSparseCapture(
+            session,
+            (FIRST_ROW_ORDINAL..FIXTURE_ROW_COUNT).map { i -> "09-19 12:00:0${i - 1}.000  100  101 I Tag: row $i" to i * ROW_INTERVAL_MS },
+        )
         val exporter = CaptureArchiveExporter(CaptureVideoExporter { _, destination, _, _ ->
             destination.writeText("synthetic-video")
             CaptureVideoClip(VIDEO_CLIP_START_MS, VIDEO_CLIP_END_MS, VIDEO_CLIP_END_MS)

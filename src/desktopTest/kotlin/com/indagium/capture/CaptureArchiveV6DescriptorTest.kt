@@ -100,7 +100,10 @@ class CaptureArchiveV6DescriptorTest {
         val asset = CaptureArchiveAsset("mapping/blocks.jsonl", -1L, "0".repeat(SHA_LENGTH))
         assertRejected(root, "Logcat timing assets") { it.copy(blocks = asset) }
         assertRejected(root, "Logcat timing assets") { it.copy(sparseSync = asset.copy(path = "timeline/sync.json")) }
-        assertRejected(root, "sync anchor", withVideo = true) { it.copy(syncAnchor = CaptureSyncAnchor(1, 0L)) }
+        // No writer can produce one, so it is put into the JSON itself.
+        val anchored = streamDescriptorText(root, withVideo = true).replace(""""sync":null""", """"sync":{"row":1,"videoMs":0}""")
+        val failure = assertFailsWith<CaptureArchiveException> { parseDescriptor(anchored) }
+        assertTrue("sync anchor" in failure.message.orEmpty(), failure.message)
     }
 
     @Test

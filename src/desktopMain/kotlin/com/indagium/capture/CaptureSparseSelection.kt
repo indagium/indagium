@@ -91,16 +91,13 @@ internal fun mergeManualAnchors(
 }
 
 internal fun sparseTimelineForSession(session: CaptureSession, metadata: CaptureSyncMetadata): CaptureTimeline = CaptureTimeline(
-    rows = emptyList(),
     quality = if (metadata.segments.any { it.reliability == CaptureSyncReliability.RELIABLE }) "estimated" else "uncertain",
-    manualOffsetMs = 0L,
     availabilityIntervals = session.availabilityIntervals,
     timelineBaseElapsedMs = metadata.timelineBaseElapsedMs,
     timelineDurationMs = metadata.timelineDurationMs,
     videoOriginElapsedMs = session.videoStartElapsedMs?.let {
         runCatching { Math.addExact(it, metadata.timelineBaseElapsedMs) }.getOrNull()?.minus(session.manualOffsetMs)
     },
-    sparseTiming = true,
     sourceStartedEpochMs = session.startedEpochMs,
 )
 

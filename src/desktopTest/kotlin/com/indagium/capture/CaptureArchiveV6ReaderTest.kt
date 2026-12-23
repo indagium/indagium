@@ -44,7 +44,6 @@ class CaptureArchiveV6ReaderTest {
                 assertEquals(dltProfile.id, imported.logProfile?.id)
                 assertNull(imported.lineTiming)
                 assertNull(imported.timeline)
-                assertNull(imported.syncAnchor)
                 assertNull(imported.videoFile)
                 assertEquals("capture.dlt", imported.logFile.name)
                 assertContentEquals(log, imported.logFile.readBytes())

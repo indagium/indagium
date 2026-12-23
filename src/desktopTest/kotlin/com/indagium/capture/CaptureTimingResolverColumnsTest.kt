@@ -23,7 +23,6 @@ class CaptureTimingResolverColumnsTest {
         LogEntry(ordinal * 10, if (ordinal == 3) "" else clockText(ordinal * 100L), LogLevel.I, "Tag", "row $ordinal")
     }
     private val timeline = CaptureTimeline(
-        rows = emptyList(),
         timelineDurationMs = 2_000,
         videoOriginElapsedMs = 200L,
         syncSegments = listOf(
@@ -32,7 +31,6 @@ class CaptureTimingResolverColumnsTest {
             segment(2, 10, 13, anchorClockMs = 1_000L, anchorElapsedMs = 1_100L),
         ),
         videoDurationMs = 1_000,
-        sparseTiming = true,
     )
     private val metadata = CaptureSyncMetadata(0L, entries.size, 0L, 2_000L, timeline.syncSegments)
 
@@ -93,33 +91,6 @@ class CaptureTimingResolverColumnsTest {
         for (ordinal in 1..rowCount) assertEquals((ordinal - 1) / 2, metadata.segmentContaining(ordinal)?.id)
         assertNull(metadata.segmentContaining(0))
         assertNull(metadata.segmentContaining(rowCount + 1))
-    }
-
-    @Test
-    fun legacyRowsResolveFromTheTimelineIncludingDuplicatesAndClippedPositions() {
-        val legacy = CaptureTimeline(
-            rows = listOf(
-                CaptureMappingRow(1, 0, 0),
-                CaptureMappingRow(2, 100, null),
-                CaptureMappingRow(3, 200, -5),
-                CaptureMappingRow(4, 300, 900),
-                CaptureMappingRow(4, 310, 950),
-                CaptureMappingRow(5, 400, 2_000),
-                CaptureMappingRow(9, 500, 10),
-            ),
-            videoDurationMs = 1_000,
-        )
-        val resolver = CaptureTimingResolver.forTimeline(entries.take(5), legacy)
-
-        assertEquals(CaptureTimingPoint(1, 0, 0, null, reliable = true), resolver.pointForOrdinal(1))
-        assertEquals(CaptureTimingPoint(2, 100, null, null, reliable = true), resolver.pointForOrdinal(2))
-        assertEquals(CaptureTimingPoint(3, 200, null, null, reliable = true), resolver.pointForOrdinal(3))
-        assertEquals(CaptureTimingPoint(4, 310, 950, null, reliable = true), resolver.pointForOrdinal(4))
-        assertEquals(CaptureTimingPoint(5, 400, null, null, reliable = true), resolver.pointForOrdinal(5))
-        assertNull(resolver.pointForOrdinal(9))
-        assertEquals(950L, resolver.playheadKeyForOrdinal(4))
-        assertNull(resolver.playheadKeyForOrdinal(5))
-        assertNull(resolver.segmentIdForOrdinal(1))
     }
 
     @Test

@@ -1,8 +1,11 @@
 package com.indagium
 
-import com.indagium.capture.CaptureMappingRow
+import com.indagium.capture.CaptureClockReference
+import com.indagium.capture.CaptureSyncReliability
+import com.indagium.capture.CaptureSyncSegment
 import com.indagium.capture.CaptureTimeline
 import com.indagium.capture.CaptureTimelineIndex
+import com.indagium.capture.CaptureTimingResolver
 import com.indagium.model.Filter
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
@@ -13,6 +16,8 @@ import com.indagium.ui.FollowMappingStatus
 import com.indagium.ui.VideoMappingKind
 import com.indagium.ui.summarizeItems
 import com.indagium.utils.computeItems
+import com.indagium.utils.parseMillisOfDay
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -20,9 +25,50 @@ import kotlin.test.assertNull
 class CaptureVideoMappingTest {
     private fun entry(id: Int, ts: String): LogEntry = LogEntry(id, ts, LogLevel.I, "Tag", "row $id")
 
+    private fun clockText(ms: Long): String = "10:00:%02d.%03d".format(ms / 1_000, ms % 1_000)
+
+    private fun entriesFor(videoMs: List<Long?>): List<LogEntry> =
+        videoMs.mapIndexed { index, video -> entry((index + 1) * 10, clockText(video ?: (index * 1_000L))) }
+
+    /**
+     * A timeline whose row N shows at video position `videoMs[N - 1]`. Each run of positions is one
+     * clock segment anchored on its first row, and a null is a row in a segment with no usable clock.
+     */
+    private fun timeline(videoMs: List<Long?>, entries: List<LogEntry>): CaptureTimeline {
+        val segments = mutableListOf<CaptureSyncSegment>()
+        var first = 0
+        while (first < videoMs.size) {
+            val mapped = videoMs[first] != null
+            var end = first + 1
+            while (end < videoMs.size && (videoMs[end] != null) == mapped) end++
+            val clock = parseMillisOfDay(entries[first].ts)
+            segments += if (mapped) {
+                CaptureSyncSegment(
+                    id = segments.size,
+                    firstRow = first + 1,
+                    lastRowExclusive = end + 1,
+                    anchorLogTimeMs = Instant.parse("2026-01-01T00:00:00Z").toEpochMilli() + clock,
+                    anchorCaptureElapsedMs = videoMs[first],
+                    reliability = CaptureSyncReliability.RELIABLE,
+                    clockReference = CaptureClockReference(clock, null, 2026),
+                )
+            } else {
+                CaptureSyncSegment(segments.size, first + 1, end + 1, null, null, CaptureSyncReliability.UNCERTAIN)
+            }
+            first = end
+        }
+        return CaptureTimeline(
+            quality = "estimated",
+            uncertaintyMs = 120L,
+            timelineDurationMs = 10_000,
+            videoOriginElapsedMs = 0L,
+            syncSegments = segments,
+        )
+    }
+
     private fun tab(
-        rows: List<CaptureMappingRow>,
-        entries: List<LogEntry> = rows.map { entry(it.ordinal * 10, "23:59:${it.ordinal.toString().padStart(2, '0')}.000") },
+        videoMs: List<Long?>,
+        entries: List<LogEntry> = entriesFor(videoMs),
         offsetMs: Long = 0L,
     ): LogTab = LogTab(
         id = "capture",
@@ -36,22 +82,17 @@ class CaptureVideoMappingTest {
             captureOffsetMs = offsetMs,
             doubleClickSeekEnabled = true,
         ),
-        captureTimeline = CaptureTimeline(rows, quality = "estimated", uncertaintyMs = 120L),
+        captureTimeline = timeline(videoMs, entries),
     )
 
     @Test
-    fun forwardAndInverseUseCaptureOrdinalsInsteadOfWallClockTimestamps() {
-        val rows = listOf(
-            CaptureMappingRow(1, elapsedMs = 0, videoMs = 100),
-            CaptureMappingRow(2, elapsedMs = 1_000, videoMs = 1_100),
-            CaptureMappingRow(3, elapsedMs = 2_000, videoMs = 2_100),
-        )
+    fun forwardAndInverseFollowTheClockAcrossMidnight() {
         val entries = listOf(
             entry(41, "23:59:59.500"),
             entry(99, "00:00:00.500"),
-            entry(120, "23:59:58.000"),
+            entry(120, "00:00:01.500"),
         )
-        val tab = tab(rows, entries)
+        val tab = tab(listOf(100L, 1_100L, 2_100L), entries)
         val state = AppState()
 
         assertEquals(1_100L, state.logIdToVideoMs(tab, 99))
@@ -62,14 +103,7 @@ class CaptureVideoMappingTest {
 
     @Test
     fun unmappedRowsAndVideoGapsAreNeverInterpolated() {
-        val rows = listOf(
-            CaptureMappingRow(1, 0, 0),
-            CaptureMappingRow(2, 1_000, 1_000),
-            CaptureMappingRow(3, 2_000, null),
-            CaptureMappingRow(4, 3_000, 4_000),
-            CaptureMappingRow(5, 4_000, 5_000),
-        )
-        val tab = tab(rows)
+        val tab = tab(listOf(0L, 1_000L, null, 4_000L, 5_000L))
         val state = AppState().also {
             it.tabs = listOf(tab)
             it.noteVisibleItems(tab.id, summarizeItems(computeItems(tab, applyFilter = true)))
@@ -83,13 +117,7 @@ class CaptureVideoMappingTest {
 
     @Test
     fun duplicateVideoPositionsResolveToTheLastCapturedRowForFollow() {
-        val rows = listOf(
-            CaptureMappingRow(1, 0, 0),
-            CaptureMappingRow(2, 1_000, 1_000),
-            CaptureMappingRow(3, 1_000, 1_000),
-            CaptureMappingRow(4, 2_000, 2_000),
-        )
-        val tab = tab(rows)
+        val tab = tab(listOf(0L, 1_000L, 1_000L, 2_000L))
         val state = AppState().also {
             it.tabs = listOf(tab)
             it.noteVisibleItems(tab.id, summarizeItems(computeItems(tab, applyFilter = true)))
@@ -100,18 +128,10 @@ class CaptureVideoMappingTest {
 
     @Test
     fun sharedVideoBoundaryUsesEarlierSegmentWhileTheGapStaysUnmapped() {
-        val index = CaptureTimelineIndex(
-            CaptureTimeline(
-                listOf(
-                    CaptureMappingRow(1, 0, 0),
-                    CaptureMappingRow(2, 1_000, 1_000),
-                    CaptureMappingRow(3, 2_000, null),
-                    CaptureMappingRow(4, 3_000, 1_000),
-                    CaptureMappingRow(5, 4_000, 2_000),
-                ),
-            ),
-            logRowCount = 5,
-        )
+        val videoMs = listOf(0L, 1_000L, null, 1_000L, 2_000L)
+        val entries = entriesFor(videoMs)
+        val timeline = timeline(videoMs, entries)
+        val index = CaptureTimelineIndex(timeline, entries.size, CaptureTimingResolver.forTimeline(entries, timeline))
 
         assertEquals(2, index.floor(1_000).point?.ordinal)
         assertEquals(CaptureTimelineIndex.CapturePositionKind.GAP, index.floor(1_500).kind)
@@ -119,19 +139,13 @@ class CaptureVideoMappingTest {
 
     @Test
     fun filteredSecondSegmentDoesNotClampFollowAcrossAnUnmappedGap() {
-        val rows = listOf(
-            CaptureMappingRow(1, 0, 0),
-            CaptureMappingRow(2, 1_000, 1_000),
-            CaptureMappingRow(3, 2_000, null),
-            CaptureMappingRow(4, 3_000, 4_000),
-        )
         val entries = listOf(
             LogEntry(10, "10:00:00.000", LogLevel.I, "early", "one"),
             LogEntry(20, "10:00:01.000", LogLevel.I, "early", "two"),
             LogEntry(30, "10:00:02.000", LogLevel.I, "gap", "three"),
             LogEntry(40, "10:00:03.000", LogLevel.I, "later", "four"),
         )
-        val tab = tab(rows, entries).copy(filter = Filter(excludeTags = setOf("later")))
+        val tab = tab(listOf(0L, 1_000L, null, 4_000L), entries).copy(filter = Filter(excludeTags = setOf("later")))
         val state = AppState().also {
             it.tabs = listOf(tab)
             it.noteVisibleItems(tab.id, summarizeItems(computeItems(tab, applyFilter = true)))
@@ -142,27 +156,17 @@ class CaptureVideoMappingTest {
     }
 
     @Test
-    fun persistedOffsetShiftsBothDirectionsAndLinkActionRecalibratesIt() {
-        val rows = listOf(
-            CaptureMappingRow(1, 0, 0),
-            CaptureMappingRow(2, 1_000, 1_000),
-        )
-        val initial = tab(rows, offsetMs = 500)
+    fun persistedOffsetShiftsBothDirections() {
+        val initial = tab(listOf(0L, 1_000L), offsetMs = 500)
         val state = AppState().also { it.tabs = listOf(initial) }
 
         assertEquals(1_500L, state.logIdToVideoMs(initial, 20))
         assertEquals(20, state.followTargetVisibleLogId(initial.id, 1_500))
-
-        state.setVideoAnchor(initial.id, videoMs = 2_500, logId = 20)
-        val calibrated = state.tab(initial.id)!!
-        assertNull(calibrated.attachedVideo?.anchor)
-        assertEquals(1_500L, calibrated.attachedVideo?.captureOffsetMs)
-        assertEquals(2_500L, state.logIdToVideoMs(calibrated, 20))
     }
 
     @Test
     fun captureFollowReportsEstimatedMappingWithoutLegacyAnchor() {
-        val tab = tab(listOf(CaptureMappingRow(1, 42, 100)))
+        val tab = tab(listOf(100L))
         val state = AppState().also {
             it.tabs = listOf(tab)
             it.noteVisibleItems(tab.id, summarizeItems(computeItems(tab, applyFilter = true)))

@@ -5,7 +5,6 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.indagium.capture.CaptureAvailabilityInterval
-import com.indagium.capture.CaptureMappingRow
 import com.indagium.model.Filter
 import com.indagium.model.IssueCategorySelection
 import com.indagium.model.LogEntry
@@ -79,13 +78,12 @@ class CaptureDeviceEventsTest {
     }
 
     @Test
-    fun importedChildTimelineUsesRebasedRowsAndAbsoluteMarkerClock() {
+    fun childTimelineMatchesTheAbsoluteMarkerClockAndPairsReconnectsByOrder() {
         val intervals = listOf(CaptureAvailabilityInterval(500, 3_500, rebootConfirmed = true))
-        val rows = listOf(CaptureMappingRow(4, 500, null), CaptureMappingRow(9, 3_500, null))
         val markers = listOf(
-            // LogEntry IDs are intentionally unrelated to timeline ordinals. The raw elapsed value
-            // is from the original capture and differs from this child's base+local elapsed.
-            CaptureDeviceEventMarker(104, 4, CaptureDeviceEventMarkerKind.UNAVAILABLE, captureElapsedMs = 99_999),
+            // LogEntry IDs are intentionally unrelated to row ordinals. The raw elapsed value is the
+            // original capture's, which is this child's base plus its local elapsed.
+            CaptureDeviceEventMarker(104, 4, CaptureDeviceEventMarkerKind.UNAVAILABLE, captureElapsedMs = 10_500),
             CaptureDeviceEventMarker(
                 entryId = 908,
                 rowOrdinal = 9,
@@ -101,7 +99,6 @@ class CaptureDeviceEventsTest {
             captureDeviceEventLogTargets(
                 intervals = intervals,
                 timelineBaseElapsedMs = 10_000,
-                timelineRows = rows,
                 markers = markers,
             ),
         )
@@ -131,18 +128,18 @@ class CaptureDeviceEventsTest {
 
         assertEquals(
             listOf(CaptureDeviceEventLogTargets(20, 30), CaptureDeviceEventLogTargets(50, 60)),
-            captureDeviceEventLogTargets(intervals, 0, emptyList(), markers),
+            captureDeviceEventLogTargets(intervals, 0, markers),
         )
         assertEquals(
             listOf(CaptureDeviceEventLogTargets(20, null), CaptureDeviceEventLogTargets(50, null)),
-            captureDeviceEventLogTargets(intervals, 0, emptyList(), markers.dropLast(1)),
+            captureDeviceEventLogTargets(intervals, 0, markers.dropLast(1)),
         )
         val forged = markers.map { marker ->
             if (marker.entryId == 30) marker.copy(rebootEvidence = true) else marker
         }
         assertEquals(
             listOf(CaptureDeviceEventLogTargets(20, null), CaptureDeviceEventLogTargets(50, 60)),
-            captureDeviceEventLogTargets(intervals, 0, emptyList(), forged),
+            captureDeviceEventLogTargets(intervals, 0, forged),
         )
     }
 
@@ -175,11 +172,7 @@ class CaptureDeviceEventsTest {
     }
 
     @Test
-    fun timelineLookupAndPrefixChecksAvoidAssumingLogEntryIdsAreOrdinals() {
-        val rows = (1..10_000).map { ordinal -> CaptureMappingRow(ordinal, ordinal * 10L, null) }
-        assertEquals(CaptureMappingRow(9_999, 99_990, null), timelineRowAtOrdinal(rows, 9_999))
-        assertNull(timelineRowAtOrdinal(rows, 10_001))
-
+    fun prefixChecksAvoidAssumingLogEntryIdsAreOrdinals() {
         val source = (1..10_000).map { marker(it * 10, "ordinary row $it") }
         val samples = captureDeviceEventPrefixSamples(source, source.size)
         assertEquals(true, captureDeviceEventPrefixUnchanged(source + marker(999_999, "appended"), source.size, samples))

@@ -11,7 +11,6 @@ import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSessionBoundary
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStatus
-import com.indagium.capture.CaptureStorageVersion
 import com.indagium.capture.CaptureSyncMetadata
 import com.indagium.capture.DEFAULT_VIDEO_COVERAGE_WAIT_MS
 import com.indagium.capture.RecorderState
@@ -215,11 +214,8 @@ internal class AppLaneCapture(
         return laneDiskBoundary(local)
     }
 
-    /** A stopped/local sparse session may have an unindexed tail; only its coherent checkpoint is copied. */
+    /** A stopped/local session may have an unindexed tail; only its coherent checkpoint is copied. */
     private fun laneDiskBoundary(session: CaptureSession): CaptureSessionBoundary {
-        if (session.storageVersion == CaptureStorageVersion.LEGACY_DENSE) {
-            return CaptureSessionBoundary(session, session.logFile.length(), session.indexFile.length(), session.elapsedMs)
-        }
         val metadata = session.syncMetadataOverride ?: CaptureSyncMetadata.parse(session.syncFile.readText())
         val allBlocks = CaptureBlockIndex.read(
             session.blockIndexFile,
@@ -237,7 +233,7 @@ internal class AppLaneCapture(
             frozenLogBytes = metadata.logBytes,
             frozenBlockIndexBytes = blockBytes,
         )
-        return CaptureSessionBoundary(frozen, metadata.logBytes, 0L, session.elapsedMs, blockIndexBytes = blockBytes)
+        return CaptureSessionBoundary(frozen, metadata.logBytes, blockBytes, session.elapsedMs)
     }
 
     override suspend fun addMarker(request: LaneMarkerRequest): LaneMarkerOutcome = withContext(Dispatchers.IO) {
@@ -366,7 +362,6 @@ internal class AppLaneCapture(
         val localRoot = handle.laneSession.directory.canonicalFile
         require(localRoot.toPath().startsWith(laneDir.canonicalFile.toPath())) { "Lane evidence escaped its run directory" }
         copyBorrowedPrefix(source.logFile, File(localRoot, "logs/logcat.log"), boundary.logLength, localRoot, required = true)
-        val sparse = source.storageVersion == CaptureStorageVersion.BLOCKS_V2
         val frozenMetadata = copyBorrowedTiming(boundary, localRoot)
         val blockBytes = source.frozenBlockIndexBytes ?: boundary.blockIndexBytes
         copyBorrowedPrefix(source.videoFile, File(localRoot, "video/screen.mkv"), videoLength, localRoot)
@@ -390,12 +385,11 @@ internal class AppLaneCapture(
                 source.interruptions
             },
             logFileOverride = File(localRoot, "logs/logcat.log"),
-            indexFileOverride = if (sparse) null else File(localRoot, "mapping/capture-index.jsonl"),
-            blockIndexFileOverride = if (sparse) File(localRoot, "mapping/blocks.jsonl") else null,
+            blockIndexFileOverride = File(localRoot, "mapping/blocks.jsonl"),
             videoFileOverride = File(localRoot, "video/screen.mkv"),
             syncMetadataOverride = frozenMetadata,
-            frozenLogBytes = if (sparse) boundary.logLength else null,
-            frozenBlockIndexBytes = if (sparse) blockBytes else null,
+            frozenLogBytes = boundary.logLength,
+            frozenBlockIndexBytes = blockBytes,
         )
         val destination = File(localRoot, CAPTURE_SESSION_FILE_NAME)
         val temporary = File(localRoot, "$CAPTURE_SESSION_FILE_NAME.tmp")
@@ -405,12 +399,8 @@ internal class AppLaneCapture(
         return localBoundary()
     }
 
-    private fun copyBorrowedTiming(boundary: CaptureSessionBoundary, localRoot: File): CaptureSyncMetadata? {
+    private fun copyBorrowedTiming(boundary: CaptureSessionBoundary, localRoot: File): CaptureSyncMetadata {
         val source = boundary.session
-        if (source.storageVersion != CaptureStorageVersion.BLOCKS_V2) {
-            copyBorrowedPrefix(source.indexFile, File(localRoot, "mapping/capture-index.jsonl"), boundary.indexLength, localRoot, required = true)
-            return null
-        }
         val metadata = source.syncMetadataOverride ?: CaptureSyncMetadata.parse(source.syncFile.readText())
         require(metadata.logBytes == boundary.logLength) { "Borrowed capture timing is not frozen with its log" }
         val blockBytes = source.frozenBlockIndexBytes ?: boundary.blockIndexBytes

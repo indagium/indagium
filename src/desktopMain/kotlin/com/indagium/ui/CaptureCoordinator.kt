@@ -7,7 +7,6 @@ import com.indagium.capture.AdbMdnsService
 import com.indagium.capture.AdbRootOutcome
 import com.indagium.capture.CAPTURE_DESCRIPTOR_NAME
 import com.indagium.capture.CaptureArchiveExporter
-import com.indagium.capture.CaptureArchiveReader
 import com.indagium.capture.CaptureCommandResult
 import com.indagium.capture.CaptureDevice
 import com.indagium.capture.CaptureExportPreview
@@ -21,7 +20,6 @@ import com.indagium.capture.CaptureSessionBoundary
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureSnapshotCheckpointLocks
 import com.indagium.capture.CaptureStatus
-import com.indagium.capture.CaptureStorageVersion
 import com.indagium.capture.CaptureToolResolver
 import com.indagium.capture.CaptureToolValidation
 import com.indagium.capture.CaptureTools
@@ -778,11 +776,25 @@ internal class CaptureService(
         // independently — an INTERRUPTED session under one root must not stop the other root's
         // sessions from being read.
         val recovered = mergeCaptureSessions(existingRoots().map { CaptureRecorder(it).use { r -> r.recoverSessions() } })
-        // Earlier builds (and a crashed legacy export) left `.sparse-source-*` conversions beside the sessions; the
-        // sweep only looks at direct children of the root older than an hour, never inside a session.
-        existingRoots().forEach { root -> runCatching { com.indagium.capture.sweepStaleLegacySparseSources(root) } }
+        // An older release can leave `.sparse-source-*` work folders beside the sessions; the sweep only looks at direct
+        // children of the root older than an hour, never inside a session.
+        existingRoots().forEach { root -> runCatching { com.indagium.capture.sweepStaleSparseSourceFolders(root) } }
+        warnAboutOldSessionsOnce()
         sessions = recovered
         return recovered
+    }
+
+    private val oldSessionsReported = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** The sessions of an older release are left out of every list, so say once how many; no paths or device names. */
+    private fun warnAboutOldSessionsOnce() {
+        val count = existingRoots().sumOf { root -> CaptureRecorder(root).use { it.countUnreadableOldSessions() } }
+        if (count > 0 && oldSessionsReported.compareAndSet(false, true)) {
+            AppLogger.warn(
+                "capture",
+                "Skipped $count retained capture sessions saved by Indagium 1.8.12 or earlier; their files are untouched",
+            )
+        }
     }
 
     fun listSessions(): List<CaptureSession> {
@@ -901,28 +913,6 @@ internal class CaptureService(
         error = message
     }
 
-    internal fun applyCalibration(sourcePath: String, additionalOffsetMs: Long) {
-        scope.launch {
-            try {
-                runInterruptible {
-                    // Only the descriptor is read, so the extraction claim goes right back.
-                    val descriptor = CaptureArchiveReader.open(File(sourcePath), File(sessionsRoot(), "calibration-cache"))
-                        .use { it.descriptor }
-                    val session = listSessions().firstOrNull { it.id == descriptor.sessionId }
-                        ?: return@runInterruptible
-                    CaptureRecorder(session.directory.parentFile).use { recorder ->
-                        recorder.setManualOffset(session.id, descriptor.manualOffsetMs + additionalOffsetMs)
-                    }
-                    updateSessions()
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                error = "Alignment could not be saved: ${failure.message}"
-            }
-        }
-    }
-
     /** Only an in-place retained session is mutable; portable captures keep corrections in their tab/export. */
     internal fun applySegmentCalibration(
         sourcePath: String,
@@ -941,7 +931,6 @@ internal class CaptureService(
                         else -> return@runInterruptible
                     }
                     val session = readCaptureSessionDirectory(directory) ?: return@runInterruptible
-                    if (session.storageVersion != CaptureStorageVersion.BLOCKS_V2) return@runInterruptible
                     synchronized(CaptureSnapshotCheckpointLocks.forSession(session)) {
                         if (segmentCalibrationRevisions[revisionKey] != revision) return@synchronized
                         val current = readCaptureSessionDirectory(directory) ?: return@synchronized
@@ -1124,13 +1113,9 @@ internal class TabCaptureController(
     }
 
     /**
-     * Previously read `session.indexFile`/`logFile` straight from [selectedSession] without
-     * flushing the recorder's [java.io.BufferedOutputStream]s first — unlike [export], which
-     * flushes+fsyncs via [CaptureRecorder.snapshotForExport]. In the steady state the recorder's
-     * watchdog flushes every ~250ms anyway, but a preview opened right after a burst of writes
-     * (or right after Stop) could see a shorter on-disk index than what was actually recorded.
-     * Route through the same flushed boundary export uses so preview and export agree on what
-     * "the current data" is.
+     * Reads through the same flushed boundary [export] uses ([CaptureRecorder.snapshotForExport]), so preview and
+     * export agree on what "the current data" is. The recorder's writers are buffered: without the flush, a preview
+     * opened right after a burst of writes (or right after Stop) would see less than what was recorded.
      */
     fun preview(request: CaptureExportRequest): CaptureExportPreview {
         val session = requireNotNull(selectedSession.value) { "Capture has no session to preview" }

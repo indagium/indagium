@@ -1,18 +1,18 @@
 package com.indagium.capture
 
 /**
- * Search index over a portable capture's row mapping.
+ * Search index over a capture log's rows as [timingResolver] times them.
  *
- * Null video positions split the mapping into independent segments. Queries deliberately never
- * bridge those segments: a playhead inside an interruption returns [CapturePositionKind.GAP]
- * instead of inventing a clock-based relationship between the rows on either side. If the first
- * video position after an interruption repeats the previous segment's end, the later segment is
- * also treated as ambiguous for playhead queries; its exact rows remain available by ordinal.
+ * Clock segments are searched independently. Queries deliberately never bridge them: a playhead
+ * between two segments returns [CapturePositionKind.GAP] instead of inventing a clock-based
+ * relationship between the rows on either side. If the first video position of a segment repeats
+ * the previous segment's end, the later segment is also treated as ambiguous for playhead queries;
+ * its exact rows remain available by ordinal.
  */
 class CaptureTimelineIndex(
     private val timeline: CaptureTimeline,
     private val logRowCount: Int,
-    private val timingResolver: CaptureTimingResolver? = null,
+    private val timingResolver: CaptureTimingResolver,
 ) {
     data class Point(val ordinal: Int, val elapsedMs: Long, val videoMs: Long, val segmentFirstOrdinal: Int)
 
@@ -27,21 +27,18 @@ class CaptureTimelineIndex(
         val lastVideoMs: Long,
     )
 
-    /**
-     * The retained rows, by row index. Nothing is copied per row: with a resolver the row's values
-     * are read through it ([ordinals] only exists when some rows were dropped, see below), and
-     * without one they are read straight from [CaptureTimeline.rows].
-     */
-    private val legacyRows: List<CaptureMappingRow>? = if (timingResolver == null) timeline.rows else null
     private val rowCount: Int
 
-    /** Null while row index `i` is ordinal `i + 1`, which is every row unless a hole was dropped. */
+    /**
+     * Null while row index `i` is ordinal `i + 1`, which is every row unless a hole was dropped. Nothing else is
+     * copied per row: a row's values are read through the resolver.
+     */
     private val ordinals: IntArray?
 
     /**
      * Each row's video position as the playhead search orders it (the playhead key, null = not
      * searchable), made non-decreasing inside each clock segment; the binary searches run over this.
-     * The raw, unrepaired key is read through [rowKeyAt]. For a v5 clock segment the raw key is the
+     * The raw, unrepaired key is read through [rowKeyAt]. The raw key is the
      * unclamped position, so rows logged just before the video started (negative) still precede the
      * first frame; see [CaptureTimingResolver.playheadKeyForOrdinal].
      */
@@ -55,14 +52,12 @@ class CaptureTimelineIndex(
     private val maxVideoMs: Long
 
     init {
-        val capacity = timingResolver?.let { logRowCount } ?: timeline.rows.size
+        val capacity = logRowCount
         val keys = LongArray(capacity)
         var retainedOrdinals: IntArray? = null
         var count = 0
         val built = ArrayList<Segment>()
         var start = -1
-        var previousOrdinal = -1
-        var previousKey = Long.MIN_VALUE
         var previousClockSegmentId: Int? = null
 
         fun finish(endInclusive: Int) {
@@ -77,53 +72,32 @@ class CaptureTimelineIndex(
         }
 
         for (position in 0 until capacity) {
-            val ordinal: Int
-            val key: Long
-            val clockSegmentId: Int?
-            if (timingResolver != null) {
-                ordinal = position + 1
-                key = timingResolver.playheadKeyForOrdinal(ordinal) ?: NOT_SEARCHABLE
-                clockSegmentId = timingResolver.segmentIdForOrdinal(ordinal)
-                // A hole inside a v5 clock segment (a row with no timestamp, one outside the video)
-                // is not an interruption: the clock keeps running across it. Dropping the row keeps
-                // it from splitting the segment into pieces whose in-between playhead positions
-                // would read as unmapped.
-                if (key == NOT_SEARCHABLE && clockSegmentId != null) {
-                    if (retainedOrdinals == null) {
-                        retainedOrdinals = IntArray(capacity)
-                        for (retained in 0 until count) retainedOrdinals[retained] = retained + 1
-                    }
-                    continue
+            val ordinal = position + 1
+            val key = timingResolver.playheadKeyForOrdinal(ordinal) ?: NOT_SEARCHABLE
+            val clockSegmentId = timingResolver.segmentIdForOrdinal(ordinal)
+            // A hole inside a clock segment (a row with no timestamp, one outside the video) is not an
+            // interruption: the clock keeps running across it. Dropping the row keeps it from splitting
+            // the segment into pieces whose in-between playhead positions would read as unmapped.
+            if (key == NOT_SEARCHABLE && clockSegmentId != null) {
+                if (retainedOrdinals == null) {
+                    retainedOrdinals = IntArray(capacity)
+                    for (retained in 0 until count) retainedOrdinals[retained] = retained + 1
                 }
-            } else {
-                val row = timeline.rows[position]
-                ordinal = row.ordinal
-                key = row.videoMs ?: NOT_SEARCHABLE
-                clockSegmentId = null
+                continue
             }
             val index = count++
             keys[index] = key
             retainedOrdinals?.set(index, ordinal)
 
-            val valid = ordinal in 1..logRowCount && key != NOT_SEARCHABLE
-            // Inside one v5 clock segment, rows are logged by several processes and buffers, so a
-            // row stamped a few milliseconds before its predecessor is routine and says nothing
-            // about the recording: the segment goes on and the search order is repaired below. For
-            // legacy arrival-time rows a backwards step is the only sign of an interruption.
-            val continues = valid && start >= 0 && clockSegmentId == previousClockSegmentId &&
-                (clockSegmentId != null || (ordinal == previousOrdinal + 1 && key >= previousKey))
+            val valid = key != NOT_SEARCHABLE
+            // Inside one clock segment, rows are logged by several processes and buffers, so a row
+            // stamped a few milliseconds before its predecessor is routine and says nothing about the
+            // recording: the segment goes on and the search order is repaired below.
+            val continues = valid && start >= 0 && clockSegmentId == previousClockSegmentId
             if (!valid || (start >= 0 && !continues)) finish(index - 1)
             if (valid && start < 0) start = index
-            if (valid) {
-                if (continues && clockSegmentId != null) keys[index] = maxOf(key, keys[index - 1])
-                previousOrdinal = ordinal
-                previousKey = key
-                previousClockSegmentId = clockSegmentId
-            } else {
-                previousOrdinal = -1
-                previousKey = Long.MIN_VALUE
-                previousClockSegmentId = null
-            }
+            if (valid && continues) keys[index] = maxOf(key, keys[index - 1])
+            previousClockSegmentId = clockSegmentId.takeIf { valid }
         }
         finish(count - 1)
         rowCount = count
@@ -141,18 +115,14 @@ class CaptureTimelineIndex(
         maxVideoMs = segments.maxOfOrNull(Segment::lastVideoMs) ?: 0L
     }
 
-    private fun ordinalAt(index: Int): Int =
-        legacyRows?.get(index)?.ordinal ?: ordinals?.get(index) ?: (index + 1)
+    private fun ordinalAt(index: Int): Int = ordinals?.get(index) ?: (index + 1)
 
     /** The row's own video position for the playhead search, before the in-segment order repair. */
-    private fun rowKeyAt(index: Int): Long = legacyRows?.get(index)?.let { it.videoMs ?: NOT_SEARCHABLE }
-        ?: (timingResolver?.playheadKeyForOrdinal(ordinalAt(index)) ?: NOT_SEARCHABLE)
+    private fun rowKeyAt(index: Int): Long = timingResolver.playheadKeyForOrdinal(ordinalAt(index)) ?: NOT_SEARCHABLE
 
-    private fun elapsedAt(index: Int): Long =
-        legacyRows?.get(index)?.elapsedMs ?: (timingResolver?.elapsedMsForOrdinal(ordinalAt(index)) ?: 0L)
+    private fun elapsedAt(index: Int): Long = timingResolver.elapsedMsForOrdinal(ordinalAt(index)) ?: 0L
 
-    private fun videoAt(index: Int): Long? =
-        if (legacyRows != null) legacyRows[index].videoMs else timingResolver?.videoMsForOrdinal(ordinalAt(index))
+    private fun videoAt(index: Int): Long? = timingResolver.videoMsForOrdinal(ordinalAt(index))
 
     /** True when the playhead search can land on [ordinal]'s row (it has a video position in some segment). */
     fun isPlayheadSearchable(ordinal: Int): Boolean {
@@ -161,7 +131,7 @@ class CaptureTimelineIndex(
     }
 
     private fun rowIndexForOrdinal(ordinal: Int): Int {
-        if (legacyRows == null && ordinals == null) return if (ordinal in 1..rowCount) ordinal - 1 else -1
+        if (ordinals == null) return if (ordinal in 1..rowCount) ordinal - 1 else -1
         var lo = 0
         var hi = rowCount - 1
         while (lo <= hi) {
@@ -188,7 +158,7 @@ class CaptureTimelineIndex(
     fun videoMsForOrdinal(ordinal: Int, offsetMs: Long = 0L): Long? = pointForOrdinal(ordinal, offsetMs)?.videoMs
 
     /** Sparse uncertain rows still belong to a segment even when they have no automatic mapping. */
-    fun segmentIdForOrdinal(ordinal: Int): Int? = timingResolver?.segmentIdForOrdinal(ordinal)
+    fun segmentIdForOrdinal(ordinal: Int): Int? = timingResolver.segmentIdForOrdinal(ordinal)
         ?: timeline.syncSegments.firstOrNull { it.contains(ordinal) }?.id
 
     /** Last captured row at or before [videoMs], constrained to its continuous mapped segment. */

@@ -58,7 +58,6 @@ class CaptureTimelineIndexBenchmarkTest {
     }
 
     private fun singleSegmentTimeline(rowCount: Int) = CaptureTimeline(
-        rows = emptyList(),
         timelineDurationMs = rowCount.toLong(),
         videoOriginElapsedMs = 0L,
         syncSegments = listOf(
@@ -73,6 +72,5 @@ class CaptureTimelineIndexBenchmarkTest {
             ),
         ),
         videoDurationMs = rowCount.toLong(),
-        sparseTiming = true,
     )
 }

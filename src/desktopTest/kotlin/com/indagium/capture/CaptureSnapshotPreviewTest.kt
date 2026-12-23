@@ -21,7 +21,6 @@ class CaptureSnapshotPreviewTest {
     @BeforeTest
     fun reset() {
         CaptureExportPreviewCache.clear()
-        LegacySparseAdapterCache.clear()
         CapturePreviewDiagnostics.envelopeEnabled = true
     }
 
@@ -112,46 +111,17 @@ class CaptureSnapshotPreviewTest {
     }
 
     @Test
-    fun aLegacySessionPreviewReusesOneConversionAndCreatesNothingInTheCaptureRoot() = withFixture { root ->
-        val session = legacySession(root, rows = 6)
-        val before = root.list().orEmpty().sorted()
-        val sessionFilesBefore = session.directory.walkTopDown().map { it.relativeTo(root).path }.sorted().toList()
-        val conversions = CapturePreviewDiagnostics.legacyConversions.get()
-
-        val all = CaptureArchiveExporter().preview(
-            session,
-            CaptureExportRequest(File(root, "a.zip"), CaptureRange.ALL, includeVideo = false, cutoffElapsedMs = 6_000),
-        )
-        // A different range cannot come from the preview memo, but the converted index is reused.
-        CaptureArchiveExporter().preview(
-            session,
-            CaptureExportRequest(File(root, "b.zip"), CaptureRange.LAST_FIVE, includeVideo = false, cutoffElapsedMs = 6_000),
-        )
-
-        assertNotNull(all.logStartMs)
-        assertEquals(conversions + 1, CapturePreviewDiagnostics.legacyConversions.get(), "the conversion is cached")
-        assertEquals(before, root.list().orEmpty().sorted(), "nothing may be created in the capture root")
-        assertEquals(sessionFilesBefore, session.directory.walkTopDown().map { it.relativeTo(root).path }.sorted().toList())
-    }
-
-    @Test
-    fun staleSparseSourceDirectoriesAreSweptFromACaptureRootButFreshAndLiveOnesSurvive() = withFixture { root ->
+    fun staleSparseSourceDirectoriesAreSweptFromACaptureRootButFreshOnesSurvive() = withFixture { root ->
         val stale = File(root, ".sparse-source-aaa").apply { mkdirs() }
         File(stale, "mapping").mkdirs()
         File(stale, "mapping/blocks.jsonl").writeText("x")
         val fresh = File(root, ".sparse-source-bbb").apply { mkdirs() }
-        val inUse = File(root, ".sparse-source-ccc").apply { mkdirs() }
         val session = File(root, "20260101-session").apply { mkdirs() }
         File(session, ".sparse-source-inside").mkdirs()
         val old = System.currentTimeMillis() - 2 * 60 * 60 * 1000L
-        listOf(stale, File(stale, "mapping"), File(stale, "mapping/blocks.jsonl"), inUse, File(session, ".sparse-source-inside"))
+        listOf(stale, File(stale, "mapping"), File(stale, "mapping/blocks.jsonl"), File(session, ".sparse-source-inside"))
             .forEach { it.setLastModified(old) }
-        registerLegacyAdapterDirectory(inUse)
-        try {
-            assertEquals(1, sweepStaleLegacySparseSources(root))
-        } finally {
-            releaseLegacyAdapterDirectory(inUse)
-        }
+        assertEquals(1, sweepStaleSparseSourceFolders(root))
 
         assertFalse(stale.exists())
         assertTrue(fresh.exists(), "younger than the grace period")
@@ -160,7 +130,7 @@ class CaptureSnapshotPreviewTest {
 
     private fun sparseSession(root: File, rows: Int, rowsPerBlock: Int): CaptureSession {
         val directory = File(root, "session").apply { mkdirs() }
-        val session = baseSession(directory, CaptureStorageVersion.BLOCKS_V2, elapsedMs = rows * 1_000L)
+        val session = baseSession(directory, elapsedMs = rows * 1_000L)
         session.logFile.parentFile.mkdirs()
         var offset = 0L
         CaptureBlockWriter(session.blockIndexFile, maxRows = rowsPerBlock).use { writer ->
@@ -186,26 +156,7 @@ class CaptureSnapshotPreviewTest {
         return session
     }
 
-    private fun legacySession(root: File, rows: Int): CaptureSession {
-        val directory = File(root, "session").apply { mkdirs() }
-        val session = baseSession(directory, CaptureStorageVersion.LEGACY_DENSE, elapsedMs = rows * 1_000L)
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                repeat(rows) { ordinal ->
-                    val raw = (line(ordinal) + "\n").toByteArray()
-                    log.write(raw)
-                    index.appendLine("{\"byteOffset\":$offset,\"byteLength\":${raw.size},\"elapsedMs\":${ordinal * 1_000L},\"rowOrdinal\":${ordinal + 1}}")
-                    offset += raw.size
-                }
-            }
-        }
-        return session
-    }
-
-    private fun baseSession(directory: File, storage: CaptureStorageVersion, elapsedMs: Long) = CaptureSession(
+    private fun baseSession(directory: File, elapsedMs: Long) = CaptureSession(
         id = "session",
         directory = directory,
         device = CaptureDevice("test-device", "device"),
@@ -213,7 +164,6 @@ class CaptureSnapshotPreviewTest {
         startedEpochMs = Instant.parse("2026-10-21T10:00:00Z").toEpochMilli(),
         elapsedMs = elapsedMs,
         status = CaptureStatus.STOPPED,
-        storageVersion = storage,
     )
 
     private fun writeSessionJson(directory: File, session: CaptureSession) {

@@ -25,7 +25,7 @@ class CaptureArchiveZipWriterTest {
             assertTrue(zip.getEntry("screen.mp4").compressedSize >= fixture.videoBytes.size)
             assertTrue(zip.getEntry("screen.mp4").compressedSize < fixture.videoBytes.size + 1_024)
             assertTrue(zip.getEntry("screenshots/1-screenshot-1000.png").compressedSize >= fixture.screenshotBytes.size)
-            assertEquals(fixture.timelineBytes.size.toLong(), zip.getEntry("timeline/rows.jsonl").size)
+            assertEquals(fixture.timelineBytes.size.toLong(), zip.getEntry("timeline/sync.json").size)
             zip.entries().asSequence().forEach { assertEquals(java.util.zip.ZipEntry.DEFLATED, it.method, it.name) }
             // time = 0 keeps archives byte-reproducible: every entry carries the same fixed DOS timestamp.
             assertEquals(1, zip.entries().asSequence().map { it.lastModifiedTime }.distinct().count())
@@ -59,7 +59,7 @@ class CaptureArchiveZipWriterTest {
             assertTrue(log.compressedSize < log.size / 15, "zstd must beat deflate on repetitive logcat: ${log.compressedSize}/${log.size}")
             val roundTripped = zip.getInputStream(log).use { it.readBytes() }
             assertTrue(fixture.logBytes.contentEquals(roundTripped))
-            listOf(CAPTURE_DESCRIPTOR_NAME, CAPTURED_WITH_INDAGIUM_NAME, "timeline/rows.jsonl", "screen.mp4", "screenshots/1-screenshot-1000.png")
+            listOf(CAPTURE_DESCRIPTOR_NAME, CAPTURED_WITH_INDAGIUM_NAME, "timeline/sync.json", "screen.mp4", "screenshots/1-screenshot-1000.png")
                 .forEach { assertEquals(ZipMethod.DEFLATED.code, zip.getEntry(it).method, it) }
             assertTrue(zip.getEntry("screen.mp4").compressedSize >= fixture.videoBytes.size)
         }
@@ -103,7 +103,7 @@ class CaptureArchiveZipWriterTest {
     private fun writeFixture(prefix: String): Fixture {
         val root = createTempDirectory(prefix).toFile()
         val work = File(root, "work").apply { mkdirs() }
-        File(work, CAPTURE_DESCRIPTOR_NAME).writeText("portable descriptor v4\n")
+        File(work, CAPTURE_DESCRIPTOR_NAME).writeText("portable descriptor\n")
         File(work, CAPTURED_WITH_INDAGIUM_NAME).writeText("Open this archive in Indagium\n")
         val logBytes = (1..800).joinToString("") { "01-01 10:00:%02d.000  1  1 I Tag: repeated capture row ${it % 7}\n".format(it % 60) }.toByteArray()
         val videoBytes = ByteArray(512_000).also { java.util.Random(22).nextBytes(it) }
@@ -115,12 +115,12 @@ class CaptureArchiveZipWriterTest {
             parentFile.mkdirs()
             writeBytes(screenshotBytes)
         }
-        File(work, "timeline/rows.jsonl").apply {
+        File(work, "timeline/sync.json").apply {
             parentFile.mkdirs()
             writeBytes(timelineBytes)
         }
         val descriptor = CaptureArchiveDescriptor(
-            formatVersion = 4,
+            formatVersion = CAPTURE_LOGCAT_ARCHIVE_VERSION,
             app = "Indagium test",
             sessionId = "counter-test",
             device = CaptureArchiveDevice("serial", "device", "Pixel", false),
@@ -132,14 +132,13 @@ class CaptureArchiveZipWriterTest {
             log = asset("logcat.log", logBytes),
             logStartMs = 0,
             logEndMs = 1_000,
-            mapping = null,
             video = asset("screen.mp4", videoBytes),
             videoStartMs = 0,
             videoEndMs = 1_000,
             screenshots = listOf(asset("screenshots/1-screenshot-1000.png", screenshotBytes)),
             notes = null,
             markers = emptyList(),
-            timeline = asset("timeline/rows.jsonl", timelineBytes),
+            sparseSync = asset("timeline/sync.json", timelineBytes),
         )
         return Fixture(root, work, descriptor, logBytes, videoBytes, screenshotBytes, timelineBytes)
     }

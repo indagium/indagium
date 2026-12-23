@@ -1393,7 +1393,12 @@ internal sealed class RestoredTabSource {
         override val largeFileMode: Boolean = persistedCandidate?.sizeBytes?.let { it >= LARGE_FILE_MODE_BYTES } ?: false
     }
 
-    data class CaptureSource(val archiveFile: File, val logEntryPath: String?) : RestoredTabSource() {
+    data class CaptureSource(
+        val archiveFile: File,
+        val logEntryPath: String?,
+        /** The tab's persisted source, for loading its log when the archive cannot be opened as a capture. */
+        val logSourcePath: String? = null,
+    ) : RestoredTabSource() {
         override val largeFileMode: Boolean = false // recomputed from the extracted log on the IO load path
 
         companion object {
@@ -1401,7 +1406,7 @@ internal sealed class RestoredTabSource {
             fun restore(archivePath: String, logSourcePath: String?): CaptureSource? {
                 val bangIndex = logSourcePath?.indexOf('!') ?: -1
                 val logEntryPath = logSourcePath?.substring(bangIndex + 1)?.takeIf { bangIndex > 0 && it.isNotBlank() }
-                return File(archivePath).let { CaptureSource(it, logEntryPath) }
+                return File(archivePath).let { CaptureSource(it, logEntryPath, logSourcePath) }
             }
         }
     }

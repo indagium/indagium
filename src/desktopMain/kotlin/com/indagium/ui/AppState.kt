@@ -703,23 +703,12 @@ internal fun attachFinalizedCapture(
     imported: com.indagium.capture.ImportedCapture,
     enableDoubleClickSeek: Boolean,
 ): LogTab {
-    // Archive v3 (no per-row mapping file): finalizeSessionInPlace ships a single sync anchor
-    // instead of a CaptureTimeline — see ImportedCapture.syncAnchor's own doc. Resolved against
-    // THIS tab's own already-tailed logData (never imported.logFile — the whole point of this
-    // function is reusing the live tab's rows instead of reparsing) since finalization keeps every
-    // session row, so its export-local ordinal is exactly the tab's own row order. A row that
-    // cannot be resolved (e.g. a test fixture with no logData at all) simply leaves the attachment
-    // unanchored rather than failing the whole attach.
-    val anchor = imported.syncAnchor?.let { syncAnchor ->
-        tab.logData.getOrNull(syncAnchor.row - 1)?.id?.let { logId -> VideoAnchor(syncAnchor.videoMs, logId) }
-    }
     val attachment = imported.videoFile?.let { video ->
         VideoAttachment(
             source = VideoSource.LocalFile(video.absolutePath),
             sourceLabel = "${imported.source.name}/${video.name}",
             captureSourcePath = imported.source.absolutePath,
             doubleClickSeekEnabled = enableDoubleClickSeek,
-            anchor = anchor,
         )
     }
     return tab.copy(
@@ -3430,7 +3419,7 @@ class AppState(
         val session = controller?.selectedSession?.value
             ?: captureSnapshotSessionFor(resolvedTabId)
             ?: error("$resolvedTabId is not a capture tab")
-        val storageBytesUsed = listOf(session.logFile, session.indexFile, session.blockIndexFile, session.syncFile, session.videoFile)
+        val storageBytesUsed = listOf(session.logFile, session.blockIndexFile, session.syncFile, session.videoFile)
             .filter { it.isFile }
             .sumOf { it.length() }
         val markers = tabNow.annotations.blocks.filterIsInstance<AnnBlock.Note>().mapNotNull { block ->
@@ -4656,7 +4645,6 @@ class AppState(
         val session = captureControllerFor(tabId)?.snapshot?.value?.session ?: return null
         val videoOrigin = session.videoStartElapsedMs?.minus(session.manualOffsetMs)
         return CaptureTimeline(
-            rows = emptyList(),
             availabilityIntervals = session.availabilityIntervals,
             timelineBaseElapsedMs = 0L,
             timelineDurationMs = session.elapsedMs.coerceAtLeast(0L),
@@ -4728,10 +4716,6 @@ class AppState(
         captureExportPreview = null
         captureExportPreviewKey = null
         captureExportPreviewError = null
-    }
-
-    internal fun updateCaptureSessionCalibration(sourcePath: String, additionalOffsetMs: Long) {
-        captureService.applyCalibration(sourcePath, additionalOffsetMs)
     }
 
     /** Settings-only capture hooks; they intentionally do not open the legacy workspace. */
@@ -11234,11 +11218,7 @@ class AppState(
                 if (captureIndex != null) {
                     val ordinal = t.logData.indexOfEntryId(logId).takeIf { index -> index >= 0 }?.plus(1)
                         ?: return@let t
-                    val timeline = t.captureTimeline
-                    if (timeline != null && (timeline.sparseTiming || timeline.syncSegments.isNotEmpty())) {
-                        return@let linkSparseCaptureSegment(tabId, t, it, captureIndex, ordinal, videoMs)
-                    }
-                    return@let linkCaptureOffset(t, it, captureIndex, ordinal, videoMs)
+                    return@let linkCaptureSegment(tabId, t, it, captureIndex, ordinal, videoMs)
                 }
                 if (deferred != null) return@let t
                 t.copy(
@@ -11257,8 +11237,8 @@ class AppState(
         autosaveNow()
     }
 
-    /** The sparse-timing branch of [applyVideoAnchor]: a per-segment manual anchor, or [tab] unchanged if none can be made. */
-    private fun linkSparseCaptureSegment(
+    /** The capture branch of [applyVideoAnchor]: a per-segment manual anchor, or [tab] unchanged if none can be made. */
+    private fun linkCaptureSegment(
         tabId: String,
         tab: LogTab,
         video: VideoAttachment,
@@ -11275,29 +11255,6 @@ class AppState(
             attachedVideo = video.copy(
                 anchor = null,
                 captureSegmentAnchors = anchors,
-                doubleClickSeekEnabled = settings.enableDoubleClickVideoSeekOnLink,
-                linkCleared = false,
-            ),
-        )
-    }
-
-    /** The dense-timing branch of [applyVideoAnchor]: a whole-recording capture offset, or [tab] unchanged if none can be made. */
-    private fun linkCaptureOffset(
-        tab: LogTab,
-        video: VideoAttachment,
-        captureIndex: CaptureTimelineIndex,
-        ordinal: Int,
-        videoMs: Long,
-    ): LogTab {
-        val importedVideoMs = captureIndex.videoMsForOrdinal(ordinal) ?: return tab
-        val calibratedOffsetMs = videoMs - importedVideoMs
-        video.captureSourcePath?.let { sourcePath ->
-            updateCaptureSessionCalibration(sourcePath, calibratedOffsetMs)
-        }
-        return tab.copy(
-            attachedVideo = video.copy(
-                anchor = null,
-                captureOffsetMs = calibratedOffsetMs,
                 doubleClickSeekEnabled = settings.enableDoubleClickVideoSeekOnLink,
                 linkCleared = false,
             ),
@@ -14425,8 +14382,6 @@ class AppState(
                 val snapshotSource = if (retained == null) importedCaptureSnapshot(
                     imported = imported,
                     source = file,
-                    parsedLog = logData,
-                    indexDirectory = File(archiveCacheDir, "imported-snapshot-index"),
                     checkpointDirectory = File(notesDir, "capture-snapshot-cursors"),
                 ) else null
                 unstoredSnapshot = snapshotSource
@@ -14434,16 +14389,6 @@ class AppState(
                     imported.logFile.absolutePath
                 } else {
                     "${file.absolutePath}!${imported.descriptor.log.path}"
-                }
-                // Archive v3 (no per-row mapping file): imported.syncAnchor carries the single
-                // log-row <-> video-position pin the export estimated (see
-                // com.indagium.capture.estimateCaptureSyncAnchor) — turned into an ordinary
-                // VideoAnchor here, against the log this coroutine just parsed, so it's synced
-                // exactly the way a manual link is (AppState.logIdToVideoMs/followTargetVisibleLogId
-                // fall back to that arithmetic whenever captureTimeline is null). v1/v2 archives
-                // have no syncAnchor and instead populate imported.timeline below.
-                val syncAnchor = imported.syncAnchor?.let { anchor ->
-                    logData.getOrNull(anchor.row - 1)?.id?.let { logId -> VideoAnchor(anchor.videoMs, logId) }
                 }
                 val video = imported.videoFile?.let { localVideo ->
                     val videoSource = if (file.name == "capture.indagium.json") {
@@ -14456,7 +14401,6 @@ class AppState(
                         sourceLabel = "${file.name}/${localVideo.name}",
                         captureSourcePath = file.absolutePath,
                         doubleClickSeekEnabled = settings.enableDoubleClickVideoSeekOnLink,
-                        anchor = syncAnchor,
                     )
                 }
                 // Phase 4: imported.notes is still numbered against the ORIGINAL capture session
@@ -14512,7 +14456,7 @@ class AppState(
                 throw error
             } catch (error: Exception) {
                 showOpenError("Capture link could not be opened", file.absolutePath,
-                    "${error.message}. You can open the log and video separately without automatic synchronization.")
+                    "${error.message?.trimEnd('.')}. You can open the log and video separately without automatic synchronization.")
                 if (file.name != "capture.indagium.json") openZipFile(file, ignoreCaptureDescriptor = true)
             } finally {
                 unstoredSnapshot?.close()
@@ -14640,14 +14584,20 @@ class AppState(
      * whose export notes the earlier `existing != null` short-circuit never reads) can be applied
      * straight away with no prompt. Reopening the archive fully here (off the UI thread) is paid on
      * every reopen rather than only when something is already known to be protected — cheap next to
-     * silently losing markers, since a v3 archive's log/mapping/notes assets are all still small.
+     * silently losing markers, since an archive's log/notes assets are all still small.
      */
     private fun offerCaptureNotesReimportIfNeeded(existing: LogTab, file: File) {
         val legacyPreferences = legacyLogRefPreferences()
         ioScope.launch {
-            val imported = runCatching {
+            val opened = runCatching {
                 com.indagium.capture.CaptureArchiveReader.open(file, File(archiveCacheDir, "captures"))
-            }.getOrNull() ?: return@launch
+            }
+            // A tab restored from an archive of an old format still shows its log, so reopening the file must say why
+            // nothing more comes of it.
+            (opened.exceptionOrNull() as? com.indagium.capture.CaptureArchiveTooOldException)?.let { tooOld ->
+                showOpenError("Capture link could not be opened", file.absolutePath, tooOld.message.orEmpty())
+            }
+            val imported = opened.getOrNull() ?: return@launch
             // Only the notes are read; the extraction claim is not needed past this point.
             val notes = imported.notes.also { imported.close() } ?: return@launch
             val reanchored = com.indagium.capture.reanchorImportedCaptureNotes(
@@ -14704,8 +14654,6 @@ class AppState(
                     importedCaptureSnapshot(
                         imported = imported,
                         source = File(path),
-                        parsedLog = loaded.logData,
-                        indexDirectory = File(archiveCacheDir, "imported-snapshot-index"),
                         checkpointDirectory = File(notesDir, "capture-snapshot-cursors"),
                     ),
                 )
@@ -14719,41 +14667,19 @@ class AppState(
                     current.captureArchivePath != initial.captureArchivePath ||
                     currentVideo?.captureSourcePath != initial.attachedVideo?.captureSourcePath
                 ) return@upTab current
-                // Archive v3 (no per-row mapping file): unlike a v1/v2 CaptureTimeline — too large
-                // to persist, so it must be rehydrated from the reopened archive on every restore —
-                // a v3 VideoAnchor is small enough that it's already part of the restored tab token
-                // (see AutosaveCodec's anchorVideoMs/anchorLogId fields) and may since have been
-                // manually recalibrated (AppState.setVideoAnchor). Only fall back to the archive's
-                // own estimated anchor when nothing was restored at all, so a restart never silently
-                // discards a manual re-link.
-                //
-                // One exception: a capture finalized before the anchor fix can have autosaved its
-                // stale descriptor anchor (pinned to a buffered, pre-recording row) into the tab.
-                // When the archive reports that exact anchor as corrected on load and the restored
-                // one is still identical to it, it was never touched by the user — take the
-                // corrected one instead of resurrecting the wrong row.
-                //
-                // An explicitly unlinked recording (clearVideoAnchor) opts out of all of this: the
-                // archive stays associated for export/snapshot purposes, but neither its timeline
-                // nor its sync anchor is re-applied to the attachment.
+                // An explicitly unlinked recording (clearVideoAnchor) keeps the archive associated for export and
+                // snapshots, but its timeline is not re-applied to the attachment. The timeline is too large to
+                // autosave, so every restore takes it from the reopened archive; a restored manual anchor stays.
                 if (currentVideo?.linkCleared == true) {
                     return@upTab current.copy(
                         captureSourceSessionId = imported.descriptor.sessionId,
                         captureArchivePath = path,
                     )
                 }
-                val stale = imported.staleSyncAnchor?.let { stale ->
-                    val staleId = current.logData.getOrNull(stale.row - 1)?.id
-                    currentVideo?.anchor?.takeIf { it.logId == staleId && it.videoMs == stale.videoMs }
-                }
-                val anchor = currentVideo?.anchor?.takeIf { stale == null } ?: imported.syncAnchor?.let { syncAnchor ->
-                    current.logData.getOrNull(syncAnchor.row - 1)?.id?.let { logId -> VideoAnchor(syncAnchor.videoMs, logId) }
-                }
                 current.copy(
                     captureTimeline = imported.timeline,
                     captureSourceSessionId = imported.descriptor.sessionId,
                     captureArchivePath = path,
-                    attachedVideo = currentVideo?.copy(anchor = anchor),
                 )
             }
             prefetchCaptureIndex(tabId)
@@ -14761,7 +14687,7 @@ class AppState(
             upTab(tabId) { current -> current.copy(captureTimeline = null,
                 attachedVideo = current.attachedVideo?.copy(doubleClickSeekEnabled = false)) }
             showOpenError("Capture synchronization unavailable", path,
-                "${error.message}. The log remains open; automatic video linking is disabled.")
+                "${error.message?.trimEnd('.')}. The log remains open; automatic video linking is disabled.")
         } finally {
             openedHere?.close()
         }
@@ -14845,9 +14771,11 @@ class AppState(
         val result = com.indagium.capture.CaptureExtractionCache.sweep(
             capturesDir, nowMs, maxUnusedMs, budgetBytes, graceMs, isReferenced = ::capturePathsReferenceDirectory,
         )
+        // Older releases built indexes for imported captures here; nothing reads the folder now.
+        val oldIndexes = File(archiveCacheDir, "imported-snapshot-index")
         val leftovers = com.indagium.capture.CaptureExtractionCache.sweepRestoreLogLeftovers(
             File(archiveCacheDir, "capture-log-restore"), nowMs, graceMs,
-        ) + com.indagium.capture.sweepLegacyImportedIndexFiles(File(archiveCacheDir, "imported-snapshot-index"))
+        ) + if (oldIndexes.isDirectory && oldIndexes.deleteRecursively()) 1 else 0
         if (result.deletedTotal > 0 || leftovers > 0) {
             AppLogger.info(
                 "capture",
@@ -14891,12 +14819,17 @@ class AppState(
         if (bang <= 0) return null
         val archive = File(sourcePath.substring(0, bang))
         val entryPath = sourcePath.substring(bang + 1)
-        val imported = runCatching {
+        val opened = runCatching {
             com.indagium.capture.CaptureArchiveReader.open(archive, File(archiveCacheDir, "captures"))
-        }.getOrNull()
+        }
+        val imported = opened.getOrNull()
         // A probe: only the descriptor is compared, so the extraction claim goes right back.
         imported?.close()
-        return archive.absolutePath.takeIf { imported?.descriptor?.log?.path == entryPath }
+        // An archive too old to open still counts, so restoring its tab says why there is no video link.
+        val isCaptureLog = imported?.descriptor?.log?.path == entryPath ||
+            opened.exceptionOrNull() is com.indagium.capture.CaptureArchiveTooOldException &&
+            entryPath == com.indagium.capture.IN_PLACE_LOG_PATH
+        return archive.absolutePath.takeIf { isCaptureLog }
     }
 
     private fun legacyRetainedCaptureDescriptorPath(sourcePath: String): String? {
@@ -14907,17 +14840,15 @@ class AppState(
         if (sourceFile.name != "logcat.log" || sourceFile.parentFile?.name != "logs") return null
         val sessionDirectory = sourceFile.parentFile?.parentFile ?: return null
         val descriptor = File(sessionDirectory, com.indagium.capture.CAPTURE_DESCRIPTOR_NAME)
-        if (descriptor.isFile) {
-            val imported = runCatching {
-                com.indagium.capture.CaptureArchiveReader.open(descriptor, File(archiveCacheDir, "captures"))
-            }.getOrNull()
-            imported?.close()
-            if (imported != null && runCatching {
-                    imported.logFile.canonicalFile == sourceFile.canonicalFile
-                }.getOrDefault(false)
-            ) return descriptor.absolutePath
+        if (!descriptor.isFile) return null
+        val opened = runCatching {
+            com.indagium.capture.CaptureArchiveReader.open(descriptor, File(archiveCacheDir, "captures"))
         }
-        return null
+        val imported = opened.getOrNull()
+        imported?.close()
+        val isCaptureLog = opened.exceptionOrNull() is com.indagium.capture.CaptureArchiveTooOldException ||
+            imported != null && runCatching { imported.logFile.canonicalFile == sourceFile.canonicalFile }.getOrDefault(false)
+        return descriptor.absolutePath.takeIf { isCaptureLog }
     }
 
     private fun retainedCaptureSessionForArchive(
@@ -17678,10 +17609,6 @@ class AppState(
                 when (entry.name) {
                     "captures" -> clearUnusedCaptureExtractions(entry)
                     "videos" -> pruneUnreferencedArchiveVideos(archiveCacheDir, referencedArchiveVideoFileNames())
-                    "imported-snapshot-index" -> {
-                        val open = importedCaptureSnapshots.values.mapTo(HashSet()) { it.identity }
-                        entry.listFiles().orEmpty().filterNot { it.name in open }.forEach { it.deleteRecursively() }
-                    }
                     // A restore in progress is parsing its copy: only old leftovers go.
                     "capture-log-restore" -> com.indagium.capture.CaptureExtractionCache.sweepRestoreLogLeftovers(entry)
                     else -> entry.deleteRecursively()
@@ -18350,13 +18277,18 @@ class AppState(
     }
 
     private fun loadRestoredCaptureSource(source: RestoredTabSource.CaptureSource, profile: LogFormatProfile?): RestoredTabLoadResult {
-        val imported = runCatching {
+        val opened = runCatching {
             com.indagium.capture.CaptureArchiveReader.open(
                 source.archiveFile,
                 File(archiveCacheDir, "captures"),
             )
-        }.getOrNull()
+        }
+        val imported = opened.getOrNull()
         if (imported == null) {
+            // An archive too old to open as a capture is still an ordinary ZIP or folder around the log the tab showed.
+            if (opened.exceptionOrNull() is com.indagium.capture.CaptureArchiveTooOldException) {
+                source.logSourcePath?.restoredTabSource()?.let { return loadRestoredTab(it, profile) }
+            }
             return loadVerifiedRestoreLog(
                 source.archiveFile,
                 source.logEntryPath,
@@ -18377,17 +18309,21 @@ class AppState(
                 com.indagium.capture.CaptureArchiveReader.isCaptureArchive(source.archiveFile)
             }.getOrDefault(false)
         ) {
-            val imported = runCatching {
+            val opened = runCatching {
                 com.indagium.capture.CaptureArchiveReader.open(
                     source.archiveFile,
                     File(archiveCacheDir, "captures"),
                 )
-            }.getOrNull()
-            if (imported == null || imported.descriptor.log.path != source.entryPath) {
-                imported?.close()
-                return loadVerifiedRestoreLog(source.archiveFile, source.entryPath, source.entryPath, profile)
             }
-            return loadedImportedCapture(imported, profile)
+            val imported = opened.getOrNull()
+            // An archive too old to open as a capture is read below like any other ZIP.
+            if (opened.exceptionOrNull() !is com.indagium.capture.CaptureArchiveTooOldException) {
+                if (imported == null || imported.descriptor.log.path != source.entryPath) {
+                    imported?.close()
+                    return loadVerifiedRestoreLog(source.archiveFile, source.entryPath, source.entryPath, profile)
+                }
+                return loadedImportedCapture(imported, profile)
+            }
         }
         val currentCandidate = runCatching { restoredArchiveCandidateResolver(source.archiveFile, source.entryPath) }
             .getOrNull()

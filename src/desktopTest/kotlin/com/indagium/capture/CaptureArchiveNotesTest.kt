@@ -20,9 +20,7 @@ import com.indagium.utils.parseLogcat
 import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import java.io.File
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -32,7 +30,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Spacing between the fixture's synthetic rows on the capture clock — one row per second. */
-private const val FIXTURE_ROW_INTERVAL_MS = 1_000
+private const val FIXTURE_ROW_INTERVAL_MS = 1_000L
 
 /**
  * Phase 4 (snapshot archive and import): CaptureArchiveExporter.export's `notes` parameter and the
@@ -91,23 +89,10 @@ class CaptureArchiveNotesTest {
             startedEpochMs = 1_700_000_000_000,
             elapsedMs = 6_000,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                for (ordinal in 1..6) {
-                    val text = "01-01 10:00:0$ordinal.000  1  1 I Tag: row-$ordinal\n"
-                    val bytes = text.toByteArray()
-                    log.write(bytes)
-                    index.append(
-                        "{\"byteOffset\":$offset,\"byteLength\":${bytes.size}," +
-                            "\"elapsedMs\":${ordinal * FIXTURE_ROW_INTERVAL_MS},\"rowOrdinal\":$ordinal}\n",
-                    )
-                    offset += bytes.size
-                }
-            }
-        }
+        writeSparseCapture(
+            session,
+            (1..6).map { ordinal -> "01-01 10:00:0$ordinal.000  1  1 I Tag: row-$ordinal" to ordinal * FIXTURE_ROW_INTERVAL_MS },
+        )
         val destination = File(root, destinationName)
         CaptureArchiveExporter(CaptureVideoExporter { _, _, _, _ -> error("unused") }).export(
             session,
@@ -294,21 +279,6 @@ class CaptureArchiveNotesTest {
     }
 
     @Test
-    fun v1ArchiveWithoutNotesKeyStillOpens() {
-        val root = createTempDirectory("capture-notes-v1").toFile()
-        val destination = exportWithNotes(root, "v2.zip", notes = null)
-        val downgraded = File(root, "v1.zip")
-        rewriteDescriptorEntry(destination, downgraded) { json ->
-            json.replace("\"formatVersion\":$CAPTURE_ARCHIVE_VERSION", "\"formatVersion\":1")
-        }
-
-        val imported = CaptureArchiveReader.open(downgraded, File(root, "cache"))
-        assertNull(imported.notes)
-        assertNull(imported.descriptor.notes)
-        assertTrue(imported.descriptor.markers.isEmpty())
-    }
-
-    @Test
     fun markerNotesInSnapshotFalseProducesNoNotesEntry() {
         val root = createTempDirectory("capture-notes-disabled").toFile()
         val destination = exportWithNotes(
@@ -344,15 +314,9 @@ class CaptureArchiveNotesTest {
             elapsedMs = 60_000,
             videoStartElapsedMs = 2_000L,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
-        val logBytes = "01-01 10:00:40.000  1  1 I Tag: row\n".toByteArray()
-        session.logFile.writeBytes(logBytes)
-        session.indexFile.writeText(
-            "{\"byteOffset\":0,\"byteLength\":${logBytes.size},\"elapsedMs\":40000,\"rowOrdinal\":1}\n",
-        )
+        writeSparseCapture(session, listOf("01-01 10:00:40.000  1  1 I Tag: row" to 40_000L))
 
         val liveFrame = VideoFrameReference(
             source = VideoSource.LocalFile(session.videoFile.absolutePath),
@@ -413,15 +377,9 @@ class CaptureArchiveNotesTest {
             elapsedMs = 60_000,
             videoStartElapsedMs = 2_000L,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1, 2, 3))
-        val logBytes = "01-01 10:00:05.000  1  1 I Tag: row\n".toByteArray()
-        session.logFile.writeBytes(logBytes)
-        session.indexFile.writeText(
-            "{\"byteOffset\":0,\"byteLength\":${logBytes.size},\"elapsedMs\":5000,\"rowOrdinal\":1}\n",
-        )
+        writeSparseCapture(session, listOf("01-01 10:00:05.000  1  1 I Tag: row" to 5_000L))
         // Live position 3s of source video — before the clip's own 10s start, so entirely outside it.
         val liveFrame = VideoFrameReference(
             source = VideoSource.LocalFile(session.videoFile.absolutePath),
@@ -452,27 +410,5 @@ class CaptureArchiveNotesTest {
         val imported = CaptureArchiveReader.open(destination, File(root, "cache"))
         val exportedImage = (requireNotNull(imported.notes).blocks.single()) as AnnBlock.Image
         assertNull(exportedImage.videoFrame, "a frame outside the exported clip must be detached, not left pointing at the wrong moment")
-    }
-
-    /** Rewrites only [CAPTURE_DESCRIPTOR_NAME]'s bytes, copying every other entry unchanged — same
-     *  pattern CaptureArchiveTest.kt's own `rewriteZip` uses, kept local to avoid cross-file coupling
-     *  between the two capture-archive test suites. */
-    private fun rewriteDescriptorEntry(source: File, destination: File, transform: (String) -> String) {
-        ZipFile(source).use { input ->
-            ZipOutputStream(destination.outputStream()).use { output ->
-                input.entries().asSequence().forEach { entry ->
-                    val bytes = input.getInputStream(entry).use { it.readBytes() }
-                    output.putNextEntry(ZipEntry(entry.name))
-                    output.write(
-                        if (entry.name == CAPTURE_DESCRIPTOR_NAME) {
-                            transform(bytes.toString(Charsets.UTF_8)).toByteArray()
-                        } else {
-                            bytes
-                        },
-                    )
-                    output.closeEntry()
-                }
-            }
-        }
     }
 }

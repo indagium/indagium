@@ -1,6 +1,5 @@
 package com.indagium.capture
 
-import com.indagium.utils.parseLogcat
 import java.io.File
 import java.util.zip.ZipFile
 import kotlin.io.path.createTempDirectory
@@ -72,19 +71,7 @@ class CaptureArchiveScreenshotReexportTest {
             "01-01 10:00:03.000  1  1 I Tag: two\n" to 3_000L,
             "01-01 10:00:04.000  1  1 I Tag: three\n" to 4_000L,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                rows.forEachIndexed { i, (text, elapsed) ->
-                    val bytes = text.toByteArray()
-                    log.write(bytes)
-                    index.append("{\"byteOffset\":$offset,\"byteLength\":${bytes.size},\"elapsedMs\":$elapsed,\"rowOrdinal\":${i + 1}}\n")
-                    offset += bytes.size
-                }
-            }
-        }
+        writeSparseCapture(session, rows)
         File(session.directory, "screenshots").mkdirs()
         File(session.directory, "screenshots/screenshot-500.png").writeBytes(byteArrayOf(9, 9))
         File(session.directory, "screenshots/screenshot-3500.png").writeBytes(shotBytes)
@@ -106,7 +93,7 @@ class CaptureArchiveScreenshotReexportTest {
     private fun importSnapshot(root: File, archive: File, tag: String): ImportedCaptureSnapshot {
         val opened = CaptureArchiveReader.open(archive, File(root, "cache-$tag"))
         return importedCaptureSnapshot(
-            opened, archive, parseLogcat(opened.logFile), File(root, "indexes-$tag"), File(root, "cursors-$tag"),
+            opened, archive, File(root, "cursors-$tag"),
         )
     }
 

@@ -94,7 +94,6 @@ class SparseCaptureMarkerWindowTest {
             device = CaptureDevice("test", "device"),
             settings = CaptureSettings(recordVideo = false),
             startedEpochMs = started,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         source.logFile.parentFile.mkdirs()
         var offset = 0L

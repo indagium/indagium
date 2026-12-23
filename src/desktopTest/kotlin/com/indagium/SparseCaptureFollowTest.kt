@@ -8,7 +8,6 @@ import com.indagium.capture.CaptureExportRequest
 import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStatus
-import com.indagium.capture.CaptureStorageVersion
 import com.indagium.capture.CaptureSyncMetadata
 import com.indagium.capture.CaptureSyncReliability
 import com.indagium.capture.CaptureSyncSegment
@@ -141,12 +140,10 @@ class SparseCaptureFollowTest {
                 doubleClickSeekEnabled = true,
             ),
             captureTimeline = CaptureTimeline(
-                rows = emptyList(),
                 timelineDurationMs = 2_000,
                 videoOriginElapsedMs = 200L,
                 syncSegments = listOf(segment),
                 videoDurationMs = 1_000,
-                sparseTiming = true,
             ),
         )
     }
@@ -163,7 +160,6 @@ class SparseCaptureFollowTest {
             elapsedMs = ROW_COUNT * ROW_INTERVAL_MS,
             status = CaptureStatus.STOPPED,
             videoStartElapsedMs = VIDEO_START_ELAPSED_MS,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         val elapsed = (0 until ROW_COUNT).map { it * ROW_INTERVAL_MS + ROW_PHASE_MS }
         val lines = elapsed.mapIndexed { index, arrivalMs ->
@@ -237,7 +233,7 @@ class SparseCaptureFollowTest {
                 val tabId = state.openCaptureFile(archive)
                 withTimeout(LOAD_TIMEOUT_MS) { while (state.isLoadInFlight(tabId)) delay(POLL_MS) }
                 val tab = assertNotNull(state.tab(tabId), state.openError?.message)
-                assertTrue(assertNotNull(tab.captureTimeline).sparseTiming, "the archive must exercise the v5 mapping")
+                assertTrue(assertNotNull(tab.captureTimeline).syncSegments.isNotEmpty(), "the archive must exercise the v5 mapping")
                 assertEquals(ROW_COUNT, tab.logData.size)
                 // The LogViewer reports what it shows; the Follow floor index reads this.
                 state.noteVisibleItems(tabId, summarizeItems(computeItems(tab, applyFilter = true)))

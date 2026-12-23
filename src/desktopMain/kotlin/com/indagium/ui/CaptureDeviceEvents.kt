@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.indagium.capture.CaptureAvailabilityInterval
-import com.indagium.capture.CaptureMappingRow
 import com.indagium.capture.CaptureTimeline
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
@@ -115,7 +114,6 @@ internal data class CaptureDeviceEventsModel(
     val intervals: List<CaptureAvailabilityInterval>,
     val timelineBaseElapsedMs: Long,
     val timelineDurationMs: Long,
-    val timelineRows: List<CaptureMappingRow>,
     val targets: List<CaptureDeviceEventLogTargets>,
     val summary: CaptureDeviceEventSummary,
     val markerEnabled: Boolean?,
@@ -208,47 +206,32 @@ private fun parseCaptureDeviceEventMarker(entryId: Int, rowOrdinal: Int, message
 }
 
 /**
- * Resolve only transition lines that can be tied to structured interval timing. Imported v4 row
- * mappings are export-local, so compare them directly to the clipped interval; the header's base
- * is used only to match the absolute elapsed value embedded in an unavailable marker. Live rows
- * have no mapping yet, so reconnect lines are paired by capture order only when the complete set
+ * Resolve only transition lines that can be tied to structured interval timing. The base is used to
+ * match the absolute elapsed value embedded in an unavailable marker. A reconnect line carries no
+ * time of its own, so reconnect lines are paired by capture order, and only when the complete set
  * of closed intervals and reconnect markers is present.
  */
 internal fun captureDeviceEventLogTargets(
     intervals: List<CaptureAvailabilityInterval>,
     timelineBaseElapsedMs: Long,
-    timelineRows: List<CaptureMappingRow>,
     markers: List<CaptureDeviceEventMarker>,
 ): List<CaptureDeviceEventLogTargets> {
     if (intervals.isEmpty()) return emptyList()
-    val rowsAreAuthoritative = timelineRows.isNotEmpty()
     val unavailableMarkers = markers.filter { it.kind == CaptureDeviceEventMarkerKind.UNAVAILABLE }.sortedBy { it.rowOrdinal }
     val reconnectMarkers = markers.filter { it.kind == CaptureDeviceEventMarkerKind.RECONNECTED }.sortedBy { it.rowOrdinal }
     val closed = intervals.filter { it.endElapsedMs != null }
-    val canPairLiveReconnects = !rowsAreAuthoritative && reconnectMarkers.size == closed.size
+    val canPairReconnects = reconnectMarkers.size == closed.size
     var closedIndex = 0
 
     return intervals.map { interval ->
         val localStart = interval.startElapsedMs
         val absoluteStart = captureDeviceEventSourceElapsedMs(localStart, timelineBaseElapsedMs)
         val unavailable = unavailableMarkers.singleOrNull { marker ->
-            if (rowsAreAuthoritative) {
-                marker.captureElapsedMs != null && timelineRowAtOrdinal(timelineRows, marker.rowOrdinal)?.elapsedMs == localStart
-            } else {
-                absoluteStart != null && marker.captureElapsedMs == absoluteStart
-            }
+            absoluteStart != null && marker.captureElapsedMs == absoluteStart
         }?.entryId
 
         val localEnd = interval.endElapsedMs
-        val reconnected = if (localEnd == null) {
-            null
-        } else if (rowsAreAuthoritative) {
-            reconnectMarkers.singleOrNull { marker ->
-                marker.unavailableMs == (localEnd - localStart).coerceAtLeast(0L) &&
-                    markerEvidenceMatches(marker, interval.rebootConfirmed) &&
-                    timelineRowAtOrdinal(timelineRows, marker.rowOrdinal)?.elapsedMs == localEnd
-            }?.entryId
-        } else if (canPairLiveReconnects) {
+        val reconnected = if (localEnd != null && canPairReconnects) {
             val marker = reconnectMarkers.getOrNull(closedIndex++)
             marker?.takeIf {
                 it.unavailableMs == (localEnd - localStart).coerceAtLeast(0L) &&
@@ -259,22 +242,6 @@ internal fun captureDeviceEventLogTargets(
         }
         CaptureDeviceEventLogTargets(unavailable, reconnected)
     }
-}
-
-/** Timeline rows are stored by ordinal; binary search avoids allocating a map for large archives. */
-internal fun timelineRowAtOrdinal(rows: List<CaptureMappingRow>, ordinal: Int): CaptureMappingRow? {
-    var low = 0
-    var high = rows.lastIndex
-    while (low <= high) {
-        val middle = (low + high) ushr 1
-        val row = rows[middle]
-        when {
-            row.ordinal < ordinal -> low = middle + 1
-            row.ordinal > ordinal -> high = middle - 1
-            else -> return row
-        }
-    }
-    return null
 }
 
 private fun markerEvidenceMatches(marker: CaptureDeviceEventMarker, rebootConfirmed: Boolean?): Boolean =
@@ -312,12 +279,6 @@ private class CaptureLogRowsSignal(
     override fun hashCode(): Int = 31 * System.identityHashCode(rows) + (sourcePath?.hashCode() ?: 0)
 }
 
-private class CaptureRowsIdentity(val rows: List<CaptureMappingRow>) {
-    override fun equals(other: Any?): Boolean = other is CaptureRowsIdentity && rows === other.rows
-
-    override fun hashCode(): Int = System.identityHashCode(rows)
-}
-
 internal fun captureDeviceEventPrefixSamples(rows: List<LogEntry>, size: Int): List<Pair<Int, LogEntry>> {
     if (size <= 0) return emptyList()
     val positions = listOf(0, size / 4, size / 2, size * 3 / 4, size - 1).distinct()
@@ -336,7 +297,6 @@ internal fun rememberCaptureDeviceEvents(state: AppState, tab: LogTab): CaptureD
     val session = liveSnapshot?.session ?: state.captureSnapshotSessionFor(tab.id)
     val timeline = state.captureTimelineFor(tab.id) ?: session?.let { current ->
         CaptureTimeline(
-            rows = emptyList(),
             availabilityIntervals = current.availabilityIntervals,
             timelineBaseElapsedMs = 0L,
             timelineDurationMs = current.elapsedMs.coerceAtLeast(0L),
@@ -388,8 +348,8 @@ internal fun rememberCaptureDeviceEvents(state: AppState, tab: LogTab): CaptureD
             }
     }
 
-    val targets = remember(intervals, activeTimeline.timelineBaseElapsedMs, CaptureRowsIdentity(activeTimeline.rows), markers) {
-        captureDeviceEventLogTargets(intervals, activeTimeline.timelineBaseElapsedMs, activeTimeline.rows, markers)
+    val targets = remember(intervals, activeTimeline.timelineBaseElapsedMs, markers) {
+        captureDeviceEventLogTargets(intervals, activeTimeline.timelineBaseElapsedMs, markers)
     }
     val summary = remember(intervals) { captureDeviceEventSummary(intervals) }
     val isImported = state.isImportedCaptureSnapshot(tab.id)
@@ -398,7 +358,6 @@ internal fun rememberCaptureDeviceEvents(state: AppState, tab: LogTab): CaptureD
         intervals,
         activeTimeline.timelineBaseElapsedMs,
         activeTimeline.timelineDurationMs,
-        CaptureRowsIdentity(activeTimeline.rows),
         targets,
         summary,
         markerEnabled,
@@ -407,7 +366,6 @@ internal fun rememberCaptureDeviceEvents(state: AppState, tab: LogTab): CaptureD
             intervals = intervals,
             timelineBaseElapsedMs = activeTimeline.timelineBaseElapsedMs,
             timelineDurationMs = activeTimeline.timelineDurationMs,
-            timelineRows = activeTimeline.rows,
             targets = targets,
             summary = summary,
             markerEnabled = markerEnabled,

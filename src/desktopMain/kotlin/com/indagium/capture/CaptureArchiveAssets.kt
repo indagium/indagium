@@ -11,7 +11,6 @@ internal const val MAX_MAPPING_BYTES = MAX_ARCHIVE_ENTRY_BYTES
 internal const val MAX_MAPPING_ROWS = 10_000_000
 internal const val MAX_TIMELINE_BYTES = 1024L * 1024L * 1024L
 internal const val MAX_PROFILE_BYTES = 1024L * 1024L
-internal const val MAX_MAPPING_LINE_BYTES = 64 * 1024
 private const val MAX_SCREENSHOT_BYTES = 100 * 1024 * 1024L
 internal const val MAX_SCREENSHOTS_BYTES = 500 * 1024 * 1024L
 
@@ -68,8 +67,6 @@ private val SCREENSHOT_NAME = Regex("screenshot-(\\d+)\\.[A-Za-z0-9]{1,8}")
 
 internal fun assetLimit(descriptor: CaptureArchiveDescriptor, asset: CaptureArchiveAsset): Long = when (asset) {
     descriptor.log -> MAX_ARCHIVE_ENTRY_BYTES
-    descriptor.mapping -> MAX_MAPPING_BYTES
-    descriptor.timeline -> MAX_TIMELINE_BYTES
     descriptor.blocks -> MAX_MAPPING_BYTES
     descriptor.sparseSync -> MAX_TIMELINE_BYTES
     descriptor.logProfile -> MAX_PROFILE_BYTES

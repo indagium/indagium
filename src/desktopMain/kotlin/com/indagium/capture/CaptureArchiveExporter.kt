@@ -102,21 +102,12 @@ class CaptureArchiveExporter(
         }
         if (unfinalizable != null) throw CaptureArchiveException(unfinalizable)
         requireRegularCaptureFile(session.logFile, "Capture log")
-        if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-            requireRegularCaptureFile(session.blockIndexFile, "Capture block index")
-            requireRegularCaptureFile(session.syncFile, "Capture sync metadata")
-        } else {
-            requireRegularCaptureFile(session.indexFile, "Capture index")
-        }
+        requireRegularCaptureFile(session.blockIndexFile, "Capture block index")
+        requireRegularCaptureFile(session.syncFile, "Capture sync metadata")
         require(session.logFile.length() <= MAX_ARCHIVE_ENTRY_BYTES) {
             "Capture log exceeds the size limit"
         }
-        val mappingLength = if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-            session.blockIndexFile.length()
-        } else {
-            session.indexFile.length()
-        }
-        require(mappingLength <= MAX_MAPPING_BYTES) {
+        require(session.blockIndexFile.length() <= MAX_MAPPING_BYTES) {
             "Capture mapping exceeds the size limit"
         }
 
@@ -140,141 +131,24 @@ class CaptureArchiveExporter(
      *
      * This deliberately does not create a ZIP, remux the MKV, or copy any raw asset. The
      * recorder's files are already the canonical extracted capture; finalization only derives
-     * the portable log-to-video mapping and descriptor, then re-opens that directory through the
-     * normal reader so callers receive exactly the same validation as imported archives.
+     * the descriptor, then re-opens that directory through the normal reader so callers receive
+     * exactly the same validation as imported archives.
      *
      * Serialized on [finalizeLock], NOT on this exporter's monitor ([export]/[preview] hold that one for the
      * whole of a Compact encode, which can take minutes, and Stop must not wait for it). That is safe because
      * the two never write the same file: an export only reads the session's frozen log/index prefix, sync
      * metadata, video and screenshots and writes into its own temp/work directories next to the destination
      * (plus [coverageProbeCache], which finalization never touches), while finalization only reads those same
-     * files and writes the session's own descriptor (`capture.indagium.json`, and for a legacy session
-     * `timeline/rows.jsonl`, which no export reads) from a `.finalize-` staging directory of its own.
+     * files and writes the session's own descriptor (`capture.indagium.json`).
      */
-    @Suppress("ThrowsCount", "TooGenericExceptionCaught")
     fun finalizeSessionInPlace(session: CaptureSession): ImportedCapture = synchronized(finalizeLock) {
         finalizeSessionInPlaceLocked(session)
     }
 
-    @Suppress("ThrowsCount", "TooGenericExceptionCaught")
-    private fun finalizeSessionInPlaceLocked(session: CaptureSession): ImportedCapture {
-        val videoFile = requireFinalizableSession(session)
-
-        if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-            return finalizeSparseSessionInPlace(session, videoFile)
-        }
-
-        val input = validateFinalizationInput(session)
-        val staging = Files.createTempDirectory(session.directory.toPath(), ".finalize-").toFile()
-        val stagingSelection = File(staging, ".selected-index.jsonl")
-        val stagingDescriptor = File(staging, CAPTURE_DESCRIPTOR_NAME)
-        val descriptorFile = File(session.directory, CAPTURE_DESCRIPTOR_NAME)
-        try {
-            val frozenRecordCount = freezeSelection(
-                indexFile = session.indexFile,
-                frozenBytes = session.indexFile.length(),
-                frozenLogBytes = session.logFile.length(),
-                destination = stagingSelection,
-            )
-            require(frozenRecordCount >= input.indexRecordCount) {
-                "Capture index changed while finalizing"
-            }
-            // Archive v3: no row-by-row mapping file is published any more (see this file's module
-            // doc and estimateCaptureSyncAnchor) — a stopped/finalized-in-place session references
-            // the raw, unremuxed MKV, so there is no clip to bound the anchor's video coverage
-            // (includeRawVideo=true, clip=null, same as the old writeMapping call this replaces).
-            val syncAnchor = computeCaptureSyncAnchor(
-                logFile = session.logFile,
-                selectionIndex = stagingSelection,
-                session = session,
-                clip = null,
-                includeRawVideo = videoFile != null,
-            )
-            val clippedAvailability = clipAvailabilityIntervals(
-                session.availabilityIntervals,
-                baseElapsedMs = 0L,
-                endElapsedMs = session.elapsedMs.coerceAtLeast(0L),
-            )
-            val stagedTimeline = File(staging, "timeline/rows.jsonl").apply { parentFile?.mkdirs() }
-            writeTimelineRows(
-                session.indexFile,
-                session.indexFile.length(),
-                stagedTimeline,
-                baseElapsedMs = 0L,
-                durationMs = session.elapsedMs.coerceAtLeast(0L),
-                availabilityIntervals = clippedAvailability,
-            )
-            val timelineAsset = asset("timeline/rows.jsonl", stagedTimeline)
-
-            val logAsset = asset("logs/logcat.log", session.logFile)
-            val videoAsset = videoFile?.let { asset("video/screen.mkv", it) }
-            val videoStart = session.videoStartElapsedMs
-            val videoActualStart = if (videoAsset != null && videoStart != null) {
-                videoStart - session.manualOffsetMs
-            } else {
-                null
-            }
-            val descriptor = CaptureArchiveDescriptor(
-                // Legacy retained sessions are never rewritten into the new layout just because
-                // this build can emit v5. Keep their established v4 files and row timeline intact.
-                formatVersion = 4,
-                app = "Indagium ${BuildInfo.APP_VERSION}",
-                sessionId = session.id,
-                device = CaptureArchiveDevice(
-                    session.device.serial,
-                    session.device.state,
-                    session.device.model,
-                    session.device.emulator,
-                ),
-                sessionStartedEpochMs = session.startedEpochMs,
-                exportedEpochMs = System.currentTimeMillis(),
-                range = CaptureRange.ALL,
-                manualOffsetMs = session.manualOffsetMs,
-                interruptions = session.interruptions,
-                log = logAsset,
-                logStartMs = input.firstElapsedMs ?: 0L,
-                logEndMs = input.lastElapsedMs ?: session.elapsedMs.coerceAtLeast(0L),
-                mapping = null,
-                video = videoAsset,
-                videoStartMs = videoActualStart,
-                videoEndMs = if (videoAsset != null) input.lastVideoElapsedMs else null,
-                screenshots = emptyList(),
-                // finalizeSessionInPlace publishes the recorder's own directory in place, never a
-                // snapshot .zip — there's no "notes as of this snapshot" concept here, only the live
-                // tab's own (unexported) Notes, which stay exactly where they already are.
-                notes = null,
-                markers = emptyList(),
-                syncAnchor = syncAnchor,
-                timeline = timelineAsset,
-                availabilityIntervals = clippedAvailability,
-                timelineBaseElapsedMs = 0L,
-                timelineDurationMs = session.elapsedMs.coerceAtLeast(0L),
-                availabilityFramesRendered = false,
-                showUnavailableFrames = session.settings.showUnavailableFrames,
-            )
-            publishReplacing(stagedTimeline, File(session.directory, "timeline/rows.jsonl"))
-            stagingDescriptor.writeText(descriptor.toJson(), Charsets.UTF_8)
-
-            publishReplacing(stagingDescriptor, descriptorFile)
-
-            return CaptureArchiveReader.open(descriptorFile, session.directory)
-        } catch (failure: CaptureArchiveException) {
-            throw failure
-        } catch (failure: InterruptedException) {
-            throw failure
-        } catch (failure: Exception) {
-            throw CaptureArchiveException(
-                "Capture finalization failed: ${failure.message ?: failure::class.simpleName}",
-                failure,
-            )
-        } finally {
-            deleteTree(staging)
-        }
-    }
-
     /** Publishes the sparse recorder files directly; no per-row index or timeline is staged. */
     @Suppress("TooGenericExceptionCaught") // Filesystem and archive-reader failures become one contextual finalization error.
-    private fun finalizeSparseSessionInPlace(session: CaptureSession, videoFile: File?): ImportedCapture {
+    private fun finalizeSessionInPlaceLocked(session: CaptureSession): ImportedCapture {
+        val videoFile = requireFinalizableSession(session)
         val descriptorFile = File(session.directory, CAPTURE_DESCRIPTOR_NAME)
         try {
             val input = validateFinalizationInput(session)
@@ -318,14 +192,12 @@ class CaptureArchiveExporter(
                 log = logAsset,
                 logStartMs = input.firstElapsedMs ?: 0L,
                 logEndMs = input.lastElapsedMs ?: session.elapsedMs.coerceAtLeast(0L),
-                mapping = null,
                 video = videoAsset,
                 videoStartMs = videoActualStart,
                 videoEndMs = if (videoAsset != null) input.lastVideoElapsedMs else null,
                 screenshots = emptyList(),
                 notes = null,
                 markers = emptyList(),
-                timeline = null,
                 availabilityIntervals = clippedAvailability,
                 timelineBaseElapsedMs = metadata.timelineBaseElapsedMs,
                 timelineDurationMs = metadata.timelineDurationMs,
@@ -363,97 +235,90 @@ class CaptureArchiveExporter(
      * ([CaptureExportPreviewCache]) so a stopped session is only ever scanned once.
      */
     @Suppress("CyclomaticComplexMethod") // Coordinates the frozen log prefix with an independent video-coverage preview.
-    private fun previewSparseV5(originalSession: CaptureSession, request: CaptureExportRequest): CaptureExportPreview {
+    private fun previewSparseV5(session: CaptureSession, request: CaptureExportRequest): CaptureExportPreview {
         checkNotInterrupted()
         require(request.customMinutes > 0) { "Custom capture range must be positive" }
-        val key = CaptureExportPreviewKey.of(originalSession, request, videoExporter)
+        val key = CaptureExportPreviewKey.of(session, request, videoExporter)
         val destinationExists = request.destination.absoluteFile.exists()
         CaptureExportPreviewCache.get(key)?.let { return it.copy(destinationExists = destinationExists) }
-        val lease = if (originalSession.storageVersion == CaptureStorageVersion.BLOCKS_V2) null
-        else LegacySparseAdapterCache.acquire(originalSession)
-        try {
-            CapturePreviewDiagnostics.computations.incrementAndGet()
-            val session = lease?.adapter?.session ?: originalSession
-            val checkpoint = requireSnapshotCheckpoint(session, request)
-            require(session.logFile.isFile && session.blockIndexFile.isFile) { "Capture log or block index is missing" }
-            val frozenLogBytes = session.frozenLogBytes ?: session.logFile.length()
-            val frozenBlockBytes = session.frozenBlockIndexBytes ?: session.blockIndexFile.length()
-            require(frozenLogBytes in 0..session.logFile.length()) { "Capture log is shorter than its frozen boundary" }
-            val metadata = mergeManualAnchors(
-                session.syncMetadataOverride ?: CaptureSyncMetadata.parse(readTextShared(session.syncFile)),
-                session.manualSegmentAnchors + request.captureSegmentAnchors,
-            )
-            require(metadata.logBytes == frozenLogBytes) { "Capture sync metadata does not match the frozen log boundary" }
-            val index = CaptureBlockIndex.read(
-                session.blockIndexFile,
-                session.logFile,
-                maxIndexBytes = frozenBlockBytes,
-                maxLogBytes = frozenLogBytes,
-                verifyByteRange = 0L..-1L,
-            )
-            require(index.indexedRows == metadata.rowCount && index.indexedLogBytes == metadata.logBytes) {
-                "Capture block index does not match the frozen sync metadata"
-            }
-            val timing = sparseTimelineForSession(session, metadata)
-            val selection = if (request.range == CaptureRange.SELECTION) {
-                val first = requireNotNull(request.selectedFirstRowOrdinal) { "Selection export requires a first row" }
-                val last = requireNotNull(request.selectedLastRowOrdinal) { "Selection export requires a last row" }
-                require(first > 0 && first <= last && last <= metadata.rowCount) {
-                    "Selection export row bounds must be positive, ordered, and inside the frozen capture"
-                }
-                findSparseSelectionBounds(session, metadata, timing, index, frozenBlockBytes, frozenLogBytes, first, last, verifyBlocks = false)
-            } else {
-                null
-            }
-            val start = selection?.firstElapsedMs ?: requestedRangeStartMs(request, checkpoint)
-            val end = selection?.lastElapsedMs ?: requestedRangeEndMs(request)
-            val cursorByte = session.logCheckpointByteOffset.takeIf {
-                request.range == CaptureRange.SINCE_SAVE && it >= 0L
-            }
-            require(cursorByte == null || cursorByte <= frozenLogBytes) { "Saved byte cursor is beyond the frozen log boundary" }
-            require(cursorByte == null || session.logCheckpointRowOrdinal <= metadata.rowCount) {
-                "Saved row cursor is beyond the frozen capture"
-            }
-            val logBounds = selection ?: findSparseRangeBounds(
-                SparseScanContext(session, metadata, timing, index, frozenBlockBytes, frozenLogBytes, verifyBlocks = false),
-                SparseRangeQuery(
-                    start, end, request.range == CaptureRange.SINCE_SAVE && checkpoint >= 0L,
-                    cursorByte, session.logCheckpointRowOrdinal.takeIf { cursorByte != null },
-                ),
-                previewEnvelope = CapturePreviewDiagnostics.envelopeEnabled,
-            )
-            val videoStart = selection?.firstElapsedMs ?: requestedRangeStartMs(
-                request,
-                if (request.range == CaptureRange.SINCE_SAVE) session.effectiveVideoCheckpointMs else checkpoint,
-            )
-            val videoEnd = selection?.lastElapsedMs ?: end
-            val includeVideo = session.settings.recordVideo && request.includeVideo
-            val availabilityStart = videoStart.takeUnless { it == Long.MIN_VALUE } ?: 0L
-            val renderAvailability = includeVideo && session.settings.showUnavailableFrames &&
-                videoExporter is CaptureAvailabilityVideoExporter &&
-                hasAvailabilityMetadataInRange(session, availabilityStart, videoEnd)
-            val coverage = if (!includeVideo) {
-                null
-            } else if (renderAvailability) {
-                PreviewVideoCoverage(videoEnd, 0L)
-            } else {
-                previewVideoCoverage(session, videoStart, videoEnd)
-            }
-            val preview = CaptureExportPreview(
-                logStartMs = logBounds?.firstElapsedMs,
-                logEndMs = logBounds?.lastElapsedMs,
-                videoCoveredEndMs = coverage?.coveredEndMs,
-                videoShortfallMs = coverage?.shortfallMs,
-                selectedFirstRowOrdinal = request.selectedFirstRowOrdinal,
-                selectedLastRowOrdinal = request.selectedLastRowOrdinal,
-                destinationExists = destinationExists,
-                includeVideo = includeVideo,
-            )
-            CaptureExportPreviewCache.put(key, preview)
-            return preview
-        } finally {
-            lease?.close()
+        CapturePreviewDiagnostics.computations.incrementAndGet()
+        val checkpoint = requireSnapshotCheckpoint(session, request)
+        require(session.logFile.isFile && session.blockIndexFile.isFile) { "Capture log or block index is missing" }
+        val frozenLogBytes = session.frozenLogBytes ?: session.logFile.length()
+        val frozenBlockBytes = session.frozenBlockIndexBytes ?: session.blockIndexFile.length()
+        require(frozenLogBytes in 0..session.logFile.length()) { "Capture log is shorter than its frozen boundary" }
+        val metadata = mergeManualAnchors(
+            session.syncMetadataOverride ?: CaptureSyncMetadata.parse(readTextShared(session.syncFile)),
+            session.manualSegmentAnchors + request.captureSegmentAnchors,
+        )
+        require(metadata.logBytes == frozenLogBytes) { "Capture sync metadata does not match the frozen log boundary" }
+        val index = CaptureBlockIndex.read(
+            session.blockIndexFile,
+            session.logFile,
+            maxIndexBytes = frozenBlockBytes,
+            maxLogBytes = frozenLogBytes,
+            verifyByteRange = 0L..-1L,
+        )
+        require(index.indexedRows == metadata.rowCount && index.indexedLogBytes == metadata.logBytes) {
+            "Capture block index does not match the frozen sync metadata"
         }
+        val timing = sparseTimelineForSession(session, metadata)
+        val selection = if (request.range == CaptureRange.SELECTION) {
+            val first = requireNotNull(request.selectedFirstRowOrdinal) { "Selection export requires a first row" }
+            val last = requireNotNull(request.selectedLastRowOrdinal) { "Selection export requires a last row" }
+            require(first > 0 && first <= last && last <= metadata.rowCount) {
+                "Selection export row bounds must be positive, ordered, and inside the frozen capture"
+            }
+            findSparseSelectionBounds(session, metadata, timing, index, frozenBlockBytes, frozenLogBytes, first, last, verifyBlocks = false)
+        } else {
+            null
+        }
+        val start = selection?.firstElapsedMs ?: requestedRangeStartMs(request, checkpoint)
+        val end = selection?.lastElapsedMs ?: requestedRangeEndMs(request)
+        val cursorByte = session.logCheckpointByteOffset.takeIf {
+            request.range == CaptureRange.SINCE_SAVE && it >= 0L
+        }
+        require(cursorByte == null || cursorByte <= frozenLogBytes) { "Saved byte cursor is beyond the frozen log boundary" }
+        require(cursorByte == null || session.logCheckpointRowOrdinal <= metadata.rowCount) {
+            "Saved row cursor is beyond the frozen capture"
+        }
+        val logBounds = selection ?: findSparseRangeBounds(
+            SparseScanContext(session, metadata, timing, index, frozenBlockBytes, frozenLogBytes, verifyBlocks = false),
+            SparseRangeQuery(
+                start, end, request.range == CaptureRange.SINCE_SAVE && checkpoint >= 0L,
+                cursorByte, session.logCheckpointRowOrdinal.takeIf { cursorByte != null },
+            ),
+            previewEnvelope = CapturePreviewDiagnostics.envelopeEnabled,
+        )
+        val videoStart = selection?.firstElapsedMs ?: requestedRangeStartMs(
+            request,
+            if (request.range == CaptureRange.SINCE_SAVE) session.effectiveVideoCheckpointMs else checkpoint,
+        )
+        val videoEnd = selection?.lastElapsedMs ?: end
+        val includeVideo = session.settings.recordVideo && request.includeVideo
+        val availabilityStart = videoStart.takeUnless { it == Long.MIN_VALUE } ?: 0L
+        val renderAvailability = includeVideo && session.settings.showUnavailableFrames &&
+            videoExporter is CaptureAvailabilityVideoExporter &&
+            hasAvailabilityMetadataInRange(session, availabilityStart, videoEnd)
+        val coverage = if (!includeVideo) {
+            null
+        } else if (renderAvailability) {
+            PreviewVideoCoverage(videoEnd, 0L)
+        } else {
+            previewVideoCoverage(session, videoStart, videoEnd)
+        }
+        val preview = CaptureExportPreview(
+            logStartMs = logBounds?.firstElapsedMs,
+            logEndMs = logBounds?.lastElapsedMs,
+            videoCoveredEndMs = coverage?.coveredEndMs,
+            videoShortfallMs = coverage?.shortfallMs,
+            selectedFirstRowOrdinal = request.selectedFirstRowOrdinal,
+            selectedLastRowOrdinal = request.selectedLastRowOrdinal,
+            destinationExists = destinationExists,
+            includeVideo = includeVideo,
+        )
+        CaptureExportPreviewCache.put(key, preview)
+        return preview
     }
 
     /**
@@ -640,7 +505,7 @@ class CaptureArchiveExporter(
 
     @Suppress("CyclomaticComplexMethod", "LongMethod", "TooGenericExceptionCaught")
     private fun exportSparseV5(
-        originalSession: CaptureSession,
+        session: CaptureSession,
         request: CaptureExportRequest,
         onWaitingForVideo: (() -> Unit)?,
         notes: Annotations?,
@@ -652,384 +517,374 @@ class CaptureArchiveExporter(
         require(request.overwriteExisting || !destination.exists()) { "Capture destination already exists: $destination" }
         val parent = destination.parentFile ?: File(".").absoluteFile
         require(parent.mkdirs() || parent.isDirectory) { "Cannot create capture destination directory: $parent" }
-        val adapter = if (originalSession.storageVersion == CaptureStorageVersion.BLOCKS_V2) null
-        else buildLegacySparseAdapter(originalSession, parent)
-        val session = adapter?.session ?: originalSession
-        try {
-            val snapshotCheckpoint = requireSnapshotCheckpoint(session, request)
-            require(session.logFile.isFile) { "Capture log is missing: ${session.logFile}" }
-            require(session.blockIndexFile.isFile) { "Capture block index is missing: ${session.blockIndexFile}" }
-            val frozenLogBytes = session.frozenLogBytes ?: session.logFile.length()
-            val frozenBlockBytes = session.frozenBlockIndexBytes ?: session.blockIndexFile.length()
-            require(frozenLogBytes in 0..session.logFile.length()) { "Capture log is shorter than its frozen boundary" }
-            val sourceMetadata = (session.syncMetadataOverride ?: CaptureSyncMetadata.parse(readTextShared(session.syncFile)))
-            val metadata = mergeManualAnchors(sourceMetadata, session.manualSegmentAnchors + request.captureSegmentAnchors)
-            require(metadata.logBytes == frozenLogBytes) { "Capture sync metadata does not match the frozen log boundary" }
-            val blockIndex = CaptureBlockIndex.read(
-                session.blockIndexFile,
-                session.logFile,
-                maxIndexBytes = frozenBlockBytes,
-                maxLogBytes = frozenLogBytes,
-                verifyByteRange = 0L..-1L,
+        val snapshotCheckpoint = requireSnapshotCheckpoint(session, request)
+        require(session.logFile.isFile) { "Capture log is missing: ${session.logFile}" }
+        require(session.blockIndexFile.isFile) { "Capture block index is missing: ${session.blockIndexFile}" }
+        val frozenLogBytes = session.frozenLogBytes ?: session.logFile.length()
+        val frozenBlockBytes = session.frozenBlockIndexBytes ?: session.blockIndexFile.length()
+        require(frozenLogBytes in 0..session.logFile.length()) { "Capture log is shorter than its frozen boundary" }
+        val sourceMetadata = (session.syncMetadataOverride ?: CaptureSyncMetadata.parse(readTextShared(session.syncFile)))
+        val metadata = mergeManualAnchors(sourceMetadata, session.manualSegmentAnchors + request.captureSegmentAnchors)
+        require(metadata.logBytes == frozenLogBytes) { "Capture sync metadata does not match the frozen log boundary" }
+        val blockIndex = CaptureBlockIndex.read(
+            session.blockIndexFile,
+            session.logFile,
+            maxIndexBytes = frozenBlockBytes,
+            maxLogBytes = frozenLogBytes,
+            verifyByteRange = 0L..-1L,
+        )
+        require(blockIndex.indexedRows == metadata.rowCount && blockIndex.indexedLogBytes == metadata.logBytes) {
+            "Capture block index does not match the frozen sync metadata"
+        }
+        val timing = sparseTimelineForSession(session, metadata)
+        val selectionBounds = if (request.range == CaptureRange.SELECTION) {
+            val first = requireNotNull(request.selectedFirstRowOrdinal) { "Selection export requires a first row" }
+            val last = requireNotNull(request.selectedLastRowOrdinal) { "Selection export requires a last row" }
+            require(first > 0 && first <= last && last <= metadata.rowCount) {
+                "Selection export row bounds must be positive, ordered, and inside the frozen capture"
+            }
+            findSparseSelectionBounds(session, metadata, timing, blockIndex, frozenBlockBytes, frozenLogBytes, first, last)
+        } else {
+            null
+        }
+        val requestedLogStartMs = selectionBounds?.firstElapsedMs ?: requestedRangeStartMs(request, snapshotCheckpoint)
+        val selectedEndMs = selectionBounds?.lastElapsedMs ?: requestedRangeEndMs(request)
+        val sourceCursorByteOffset = session.logCheckpointByteOffset.takeIf {
+            request.range == CaptureRange.SINCE_SAVE && it >= 0L
+        }
+        val sourceCursorRowOrdinal = session.logCheckpointRowOrdinal.takeIf { sourceCursorByteOffset != null }
+        require(sourceCursorByteOffset == null || sourceCursorByteOffset <= frozenLogBytes) {
+            "Saved byte cursor is beyond the frozen log boundary"
+        }
+        require(sourceCursorByteOffset == null || requireNotNull(sourceCursorRowOrdinal) <= metadata.rowCount) {
+            "Saved row cursor is beyond the frozen capture"
+        }
+        val logBounds = selectionBounds ?: findSparseRangeBounds(
+            SparseScanContext(session, metadata, timing, blockIndex, frozenBlockBytes, frozenLogBytes),
+            SparseRangeQuery(
+                requestedLogStartMs, selectedEndMs, request.range == CaptureRange.SINCE_SAVE && snapshotCheckpoint >= 0L,
+                sourceCursorByteOffset, sourceCursorRowOrdinal,
+            ),
+        )
+        val logStartMs = logBounds?.firstElapsedMs ?: requestedLogStartMs
+        val videoRangeStartMs = selectionBounds?.firstElapsedMs
+            ?: requestedRangeStartMs(request, if (request.range == CaptureRange.SINCE_SAVE) session.effectiveVideoCheckpointMs else snapshotCheckpoint)
+        val requestedTimelineBaseLocalMs = when {
+            request.range == CaptureRange.ALL -> 0L
+            request.range == CaptureRange.SELECTION -> selectionBounds?.firstElapsedMs ?: 0L
+            request.range == CaptureRange.SINCE_SAVE -> sinceSaveTimelineBaseElapsedMs(
+                snapshotCheckpoint,
+                session.effectiveVideoCheckpointMs,
+                request.includeVideo,
+                session.settings.recordVideo,
             )
-            require(blockIndex.indexedRows == metadata.rowCount && blockIndex.indexedLogBytes == metadata.logBytes) {
-                "Capture block index does not match the frozen sync metadata"
-            }
-            val timing = sparseTimelineForSession(session, metadata)
-            val selectionBounds = if (request.range == CaptureRange.SELECTION) {
-                val first = requireNotNull(request.selectedFirstRowOrdinal) { "Selection export requires a first row" }
-                val last = requireNotNull(request.selectedLastRowOrdinal) { "Selection export requires a last row" }
-                require(first > 0 && first <= last && last <= metadata.rowCount) {
-                    "Selection export row bounds must be positive, ordered, and inside the frozen capture"
-                }
-                findSparseSelectionBounds(session, metadata, timing, blockIndex, frozenBlockBytes, frozenLogBytes, first, last)
+            requestedLogStartMs != Long.MIN_VALUE -> requestedLogStartMs
+            else -> 0L
+        }
+        val timelineBaseLocalMs = if (sourceCursorByteOffset != null && logBounds != null) {
+            minOf(requestedTimelineBaseLocalMs, logBounds.firstElapsedMs)
+        } else {
+            requestedTimelineBaseLocalMs
+        }
+        val videoConfigured = session.settings.recordVideo && request.includeVideo
+        val videoStartElapsed = session.videoStartElapsedMs
+        val requestedSourceStart = selectionBounds?.firstVideoMs?.coerceAtLeast(0L) ?: videoStartElapsed?.let {
+            if (videoRangeStartMs == Long.MIN_VALUE) 0L else (videoRangeStartMs - it + session.manualOffsetMs).coerceAtLeast(0L)
+        }
+        val requestedSourceEnd = selectionBounds?.lastVideoMs?.coerceAtLeast(requestedSourceStart ?: 0L) ?: videoStartElapsed?.let {
+            (selectedEndMs - it + session.manualOffsetMs).coerceAtLeast(requestedSourceStart ?: 0L)
+        }
+        val normalVideoRange = videoConfigured && videoStartElapsed != null && session.videoFile.isFile &&
+            session.videoFile.length() > 0L && requestedSourceStart != null && requestedSourceEnd != null &&
+            requestedSourceEnd > requestedSourceStart
+        val availabilityStart = videoRangeStartMs.takeUnless { it == Long.MIN_VALUE } ?: 0L
+        val renderAvailability = videoConfigured && session.settings.showUnavailableFrames &&
+            videoExporter is CaptureAvailabilityVideoExporter &&
+            hasAvailabilityMetadataInRange(session, availabilityStart, selectedEndMs)
+        val hasOfflineMetadata = hasAvailabilityMetadataInRange(session, availabilityStart, selectedEndMs)
+        val includeVideo = normalVideoRange || renderAvailability
+        val screenshotStartMs = selectionBounds?.firstElapsedMs ?: requestedLogStartMs
+        val screenshots = snapshotScreenshots(
+            session,
+            screenshotStartMs,
+            selectedEndMs,
+            timelineBaseElapsedMs = metadata.timelineBaseElapsedMs,
+        )
+        require(screenshots.sumOf { it.length } <= MAX_SCREENSHOTS_BYTES) { "Capture screenshots exceed the combined size limit" }
+        val preflightCandidates = sparseCandidateBlocks(
+            blockIndex = blockIndex,
+            metadata = metadata,
+            selectedStartMs = logStartMs,
+            selectedEndMs = selectedEndMs,
+            selectedFirstRowOrdinal = request.selectedFirstRowOrdinal.takeIf { request.range == CaptureRange.SELECTION },
+            selectedLastRowOrdinal = request.selectedLastRowOrdinal.takeIf { request.range == CaptureRange.SELECTION },
+            sourceCursorByteOffset = sourceCursorByteOffset,
+        )
+        val estimatedLogBytes = preflightCandidates.fold(0L) { total, block ->
+            saturatingAdd(total, block.byteEnd - block.byteStart)
+        }
+        val estimatedIndexBytes = preflightCandidates.fold(metadata.toJson().toByteArray(Charsets.UTF_8).size.toLong()) { total, block ->
+            saturatingAdd(
+                total,
+                block.toJson().toString().toByteArray(Charsets.UTF_8).size.toLong() + SPARSE_INDEX_RECORD_OVERHEAD_BYTES,
+            )
+        }
+        preflight(
+            destination = destination,
+            reserveBytes = session.settings.freeSpaceReserveBytes,
+            logBytes = estimatedLogBytes,
+            videoBytes = if (includeVideo) session.videoFile.length() else 0L,
+            screenshotsBytes = screenshots.sumOf { it.length },
+            timelineBytes = estimatedIndexBytes,
+            // Compact reserve: a second copy of the log plus a transcoded video. It also covers the zstd
+            // temp file in `work` (zstd worst case is input + ~0.4%, and normally a small fraction of it).
+            extraWorkingBytes = if (request.format == CaptureExportFormat.COMPACT) {
+                saturatingAdd(
+                    saturatingAdd(estimatedLogBytes, if (includeVideo) session.videoFile.length() else 0L),
+                    if (includeVideo) session.videoFile.length() else 0L,
+                )
             } else {
-                null
+                0L
+            },
+        )
+        val work = Files.createTempDirectory(parent.toPath(), ".${safeStem(destination.name)}-export-").toFile()
+        val archiveTemp = File(parent, ".${destination.name}.tmp-${UUID.randomUUID()}")
+        var published = false
+        try {
+            val markerRanges = if (session.settings.markerNotesInSnapshot && notes != null) {
+                notes.blocks.filterIsInstance<AnnBlock.Note>().mapNotNull { note ->
+                    parseMarkerHeader(note.text)?.copy(noteBlockId = note.id)
+                }
+            } else {
+                emptyList()
             }
-            val requestedLogStartMs = selectionBounds?.firstElapsedMs ?: requestedRangeStartMs(request, snapshotCheckpoint)
-            val selectedEndMs = selectionBounds?.lastElapsedMs ?: requestedRangeEndMs(request)
-            val sourceCursorByteOffset = session.logCheckpointByteOffset.takeIf {
-                request.range == CaptureRange.SINCE_SAVE && it >= 0L
-            }
-            val sourceCursorRowOrdinal = session.logCheckpointRowOrdinal.takeIf { sourceCursorByteOffset != null }
-            require(sourceCursorByteOffset == null || sourceCursorByteOffset <= frozenLogBytes) {
-                "Saved byte cursor is beyond the frozen log boundary"
-            }
-            require(sourceCursorByteOffset == null || requireNotNull(sourceCursorRowOrdinal) <= metadata.rowCount) {
-                "Saved row cursor is beyond the frozen capture"
-            }
-            val logBounds = selectionBounds ?: findSparseRangeBounds(
-                SparseScanContext(session, metadata, timing, blockIndex, frozenBlockBytes, frozenLogBytes),
-                SparseRangeQuery(
-                    requestedLogStartMs, selectedEndMs, request.range == CaptureRange.SINCE_SAVE && snapshotCheckpoint >= 0L,
-                    sourceCursorByteOffset, sourceCursorRowOrdinal,
+            val staged = stageSparseSelection(
+                SparseStageRequest(
+                    scan = SparseScanContext(session, metadata, timing, blockIndex, frozenBlockBytes, frozenLogBytes),
+                    filter = SparseLineFilter(
+                        selectedStartMs = selectionBounds?.firstElapsedMs ?: requestedLogStartMs,
+                        selectedEndMs = selectedEndMs,
+                        selectedFirstRowOrdinal = request.selectedFirstRowOrdinal.takeIf { request.range == CaptureRange.SELECTION },
+                        selectedLastRowOrdinal = request.selectedLastRowOrdinal.takeIf { request.range == CaptureRange.SELECTION },
+                        sourceCursorByteOffset = sourceCursorByteOffset,
+                        sourceCursorRowOrdinal = sourceCursorRowOrdinal,
+                    ),
+                    excludeStart = request.range == CaptureRange.SINCE_SAVE && snapshotCheckpoint >= 0,
+                    timelineBaseLocalMs = timelineBaseLocalMs,
+                    markerRanges = markerRanges,
+                    work = work,
                 ),
             )
-            val logStartMs = logBounds?.firstElapsedMs ?: requestedLogStartMs
-            val videoRangeStartMs = selectionBounds?.firstElapsedMs
-                ?: requestedRangeStartMs(request, if (request.range == CaptureRange.SINCE_SAVE) session.effectiveVideoCheckpointMs else snapshotCheckpoint)
-            val requestedTimelineBaseLocalMs = when {
-                request.range == CaptureRange.ALL -> 0L
-                request.range == CaptureRange.SELECTION -> selectionBounds?.firstElapsedMs ?: 0L
-                request.range == CaptureRange.SINCE_SAVE -> sinceSaveTimelineBaseElapsedMs(
-                    snapshotCheckpoint,
-                    session.effectiveVideoCheckpointMs,
-                    request.includeVideo,
-                    session.settings.recordVideo,
-                )
-                requestedLogStartMs != Long.MIN_VALUE -> requestedLogStartMs
-                else -> 0L
-            }
-            val timelineBaseLocalMs = if (sourceCursorByteOffset != null && logBounds != null) {
-                minOf(requestedTimelineBaseLocalMs, logBounds.firstElapsedMs)
-            } else {
-                requestedTimelineBaseLocalMs
-            }
-            val videoConfigured = session.settings.recordVideo && request.includeVideo
-            val videoStartElapsed = session.videoStartElapsedMs
-            val requestedSourceStart = selectionBounds?.firstVideoMs?.coerceAtLeast(0L) ?: videoStartElapsed?.let {
-                if (videoRangeStartMs == Long.MIN_VALUE) 0L else (videoRangeStartMs - it + session.manualOffsetMs).coerceAtLeast(0L)
-            }
-            val requestedSourceEnd = selectionBounds?.lastVideoMs?.coerceAtLeast(requestedSourceStart ?: 0L) ?: videoStartElapsed?.let {
-                (selectedEndMs - it + session.manualOffsetMs).coerceAtLeast(requestedSourceStart ?: 0L)
-            }
-            val normalVideoRange = videoConfigured && videoStartElapsed != null && session.videoFile.isFile &&
-                session.videoFile.length() > 0L && requestedSourceStart != null && requestedSourceEnd != null &&
-                requestedSourceEnd > requestedSourceStart
-            val availabilityStart = videoRangeStartMs.takeUnless { it == Long.MIN_VALUE } ?: 0L
-            val renderAvailability = videoConfigured && session.settings.showUnavailableFrames &&
-                videoExporter is CaptureAvailabilityVideoExporter &&
-                hasAvailabilityMetadataInRange(session, availabilityStart, selectedEndMs)
-            val hasOfflineMetadata = hasAvailabilityMetadataInRange(session, availabilityStart, selectedEndMs)
-            val includeVideo = normalVideoRange || renderAvailability
-            val screenshotStartMs = selectionBounds?.firstElapsedMs ?: requestedLogStartMs
-            val screenshots = snapshotScreenshots(
-                session,
-                screenshotStartMs,
-                selectedEndMs,
-                timelineBaseElapsedMs = metadata.timelineBaseElapsedMs,
-            )
-            require(screenshots.sumOf { it.length } <= MAX_SCREENSHOTS_BYTES) { "Capture screenshots exceed the combined size limit" }
-            val preflightCandidates = sparseCandidateBlocks(
-                blockIndex = blockIndex,
-                metadata = metadata,
-                selectedStartMs = logStartMs,
-                selectedEndMs = selectedEndMs,
-                selectedFirstRowOrdinal = request.selectedFirstRowOrdinal.takeIf { request.range == CaptureRange.SELECTION },
-                selectedLastRowOrdinal = request.selectedLastRowOrdinal.takeIf { request.range == CaptureRange.SELECTION },
-                sourceCursorByteOffset = sourceCursorByteOffset,
-            )
-            val estimatedLogBytes = preflightCandidates.fold(0L) { total, block ->
-                saturatingAdd(total, block.byteEnd - block.byteStart)
-            }
-            val estimatedIndexBytes = preflightCandidates.fold(metadata.toJson().toByteArray(Charsets.UTF_8).size.toLong()) { total, block ->
-                saturatingAdd(
-                    total,
-                    block.toJson().toString().toByteArray(Charsets.UTF_8).size.toLong() + SPARSE_INDEX_RECORD_OVERHEAD_BYTES,
-                )
+            require(staged.recordCount > 0 || (request.range == CaptureRange.SINCE_SAVE && includeVideo) || hasOfflineMetadata) {
+                "The selected capture range contains no complete log lines"
             }
             preflight(
                 destination = destination,
                 reserveBytes = session.settings.freeSpaceReserveBytes,
-                logBytes = estimatedLogBytes,
+                logBytes = staged.logBytes,
                 videoBytes = if (includeVideo) session.videoFile.length() else 0L,
                 screenshotsBytes = screenshots.sumOf { it.length },
-                timelineBytes = estimatedIndexBytes,
-                // Compact reserve: a second copy of the log plus a transcoded video. It also covers the zstd
-                // temp file in `work` (zstd worst case is input + ~0.4%, and normally a small fraction of it).
+                timelineBytes = staged.blockIndexFile.length() + staged.syncFile.length(),
+                // Same Compact reserve as above, zstd log temp file included.
                 extraWorkingBytes = if (request.format == CaptureExportFormat.COMPACT) {
                     saturatingAdd(
-                        saturatingAdd(estimatedLogBytes, if (includeVideo) session.videoFile.length() else 0L),
+                        saturatingAdd(staged.logBytes, if (includeVideo) session.videoFile.length() else 0L),
                         if (includeVideo) session.videoFile.length() else 0L,
                     )
                 } else {
                     0L
                 },
             )
-            val work = Files.createTempDirectory(parent.toPath(), ".${safeStem(destination.name)}-export-").toFile()
-            val archiveTemp = File(parent, ".${destination.name}.tmp-${UUID.randomUUID()}")
-            var published = false
-            try {
-                val markerRanges = if (session.settings.markerNotesInSnapshot && notes != null) {
-                    notes.blocks.filterIsInstance<AnnBlock.Note>().mapNotNull { note ->
-                        parseMarkerHeader(note.text)?.copy(noteBlockId = note.id)
+            val clippedAvailability = clipAvailabilityIntervals(
+                session.availabilityIntervals,
+                baseElapsedMs = timelineBaseLocalMs,
+                endElapsedMs = selectedEndMs,
+            )
+            val requestedContainer = session.settings.videoContainer
+            val capturesAudio = session.settings.audio || session.settings.microphoneDeviceId != MICROPHONE_OFF_ID
+            val container = if (requestedContainer == CaptureVideoContainer.MP4 && capturesAudio) CaptureVideoContainer.MKV else requestedContainer
+            val containerFellBackForAudio = container != requestedContainer
+            val videoEntryName = "screen.${container.extension}"
+            val stagedVideo = if (includeVideo) File(work, videoEntryName) else null
+            var videoUnavailableForRange = videoConfigured && !includeVideo
+            var availabilityFramesRendered = false
+            val clip = if (stagedVideo != null && renderAvailability) {
+                try {
+                    val source = session.videoFile.takeIf { it.isFile && it.length() > 0L }
+                    if (source != null && session.status == CaptureStatus.RECORDING && requestedSourceStart != null && requestedSourceEnd != null) {
+                        waitForVideoCoverage(source, requestedSourceStart, requestedSourceEnd, onWaitingForVideo)
                     }
-                } else {
-                    emptyList()
+                    (videoExporter as CaptureAvailabilityVideoExporter).exportWithAvailability(
+                        source = source,
+                        destination = stagedVideo,
+                        timelineStartElapsedMs = availabilityStart,
+                        timelineEndElapsedMs = selectedEndMs,
+                        sourceElapsedOriginMs = (videoStartElapsed ?: timelineBaseLocalMs) - session.manualOffsetMs,
+                        availabilityIntervals = session.availabilityIntervals,
+                        sourceIsFinal = source != null && isVideoFinal(session),
+                    ).also { availabilityFramesRendered = true }
+                } catch (failure: Exception) {
+                    if (!isNoUsableVideoInterval(failure)) throw failure
+                    videoUnavailableForRange = true
+                    null
                 }
-                val staged = stageSparseSelection(
-                    SparseStageRequest(
-                        scan = SparseScanContext(session, metadata, timing, blockIndex, frozenBlockBytes, frozenLogBytes),
-                        filter = SparseLineFilter(
-                            selectedStartMs = selectionBounds?.firstElapsedMs ?: requestedLogStartMs,
-                            selectedEndMs = selectedEndMs,
-                            selectedFirstRowOrdinal = request.selectedFirstRowOrdinal.takeIf { request.range == CaptureRange.SELECTION },
-                            selectedLastRowOrdinal = request.selectedLastRowOrdinal.takeIf { request.range == CaptureRange.SELECTION },
-                            sourceCursorByteOffset = sourceCursorByteOffset,
-                            sourceCursorRowOrdinal = sourceCursorRowOrdinal,
-                        ),
-                        excludeStart = request.range == CaptureRange.SINCE_SAVE && snapshotCheckpoint >= 0,
-                        timelineBaseLocalMs = timelineBaseLocalMs,
-                        markerRanges = markerRanges,
-                        work = work,
-                    ),
+            } else if (stagedVideo != null && requestedSourceStart != null && requestedSourceEnd != null) {
+                try {
+                    if (session.status == CaptureStatus.RECORDING) {
+                        waitForVideoCoverage(session.videoFile, requestedSourceStart, requestedSourceEnd, onWaitingForVideo)
+                    }
+                    if (isVideoFinal(session)) videoExporter.exportFinal(session.videoFile, stagedVideo, requestedSourceStart, requestedSourceEnd)
+                    else videoExporter.export(session.videoFile, stagedVideo, requestedSourceStart, requestedSourceEnd)
+                } catch (failure: Exception) {
+                    if (!isNoUsableVideoInterval(failure)) throw failure
+                    videoUnavailableForRange = true
+                    null
+                }
+            } else {
+                null
+            }
+            checkNotInterrupted()
+            val videoAvailable = stagedVideo?.let { it.isFile && it.length() > 0L } == true
+            val effectiveClip = clip.takeIf { videoAvailable }
+            if (request.range == CaptureRange.SINCE_SAVE) {
+                val hasUsableVideo = effectiveClip?.durationMs?.let { it > 0L } == true
+                require(staged.rowCount > 0 || hasUsableVideo || hasOfflineMetadata) {
+                    "Nothing new to save: this Since last save range has no complete log rows, usable video coverage, or device-availability records"
+                }
+            }
+            val isCompact = request.format == CaptureExportFormat.COMPACT
+            // Only the video can differ in size between ZIP and Compact (every other entry is
+            // identical), so the choice is made here, once, before any notes/descriptor are built.
+            val liveSource = session.status == CaptureStatus.RECORDING || LiveCaptureSessions.isLive(session.directory)
+            val compactChoice = if (isCompact) {
+                chooseCompactVideo(
+                    compactVideoTranscoder, stagedVideo?.takeIf { videoAvailable }, work, COMPACT_VIDEO_ENTRY_NAME, onStatus, liveSource,
                 )
-                require(staged.recordCount > 0 || (request.range == CaptureRange.SINCE_SAVE && includeVideo) || hasOfflineMetadata) {
-                    "The selected capture range contains no complete log lines"
+            } else {
+                null
+            }
+            val shippedVideoFile = if (compactChoice != null) compactChoice.file else stagedVideo?.takeIf { videoAvailable }
+            val shippedVideoEntryName = if (compactChoice != null) compactChoice.entryName else videoEntryName.takeIf { videoAvailable }
+            val outputVideoOrigin = when {
+                !videoAvailable -> null
+                availabilityFramesRendered -> Math.addExact(sourceMetadata.timelineBaseElapsedMs, availabilityStart)
+                else -> {
+                    val sourceOrigin = Math.subtractExact(
+                        Math.addExact(
+                            session.videoStartElapsedMs ?: 0L,
+                            sourceMetadata.timelineBaseElapsedMs,
+                        ),
+                        session.manualOffsetMs,
+                    )
+                    Math.addExact(sourceOrigin, effectiveClip?.actualStartMs ?: 0L)
                 }
-                preflight(
-                    destination = destination,
-                    reserveBytes = session.settings.freeSpaceReserveBytes,
-                    logBytes = staged.logBytes,
-                    videoBytes = if (includeVideo) session.videoFile.length() else 0L,
-                    screenshotsBytes = screenshots.sumOf { it.length },
-                    timelineBytes = staged.blockIndexFile.length() + staged.syncFile.length(),
-                    // Same Compact reserve as above, zstd log temp file included.
-                    extraWorkingBytes = if (request.format == CaptureExportFormat.COMPACT) {
-                        saturatingAdd(
-                            saturatingAdd(staged.logBytes, if (includeVideo) session.videoFile.length() else 0L),
-                            if (includeVideo) session.videoFile.length() else 0L,
-                        )
-                    } else {
-                        0L
+            }
+            val sourceVideoOrigin = if (videoAvailable) {
+                val sourceElapsedOrigin = Math.subtractExact(videoStartElapsed ?: timelineBaseLocalMs, session.manualOffsetMs)
+                Math.addExact(sourceMetadata.timelineBaseElapsedMs, sourceElapsedOrigin)
+            } else {
+                null
+            }
+            val manualVideoShift = if (sourceVideoOrigin != null && outputVideoOrigin != null) {
+                Math.subtractExact(sourceVideoOrigin, outputVideoOrigin)
+            } else {
+                null
+            }
+            if (manualVideoShift != null) {
+                val rebased = staged.metadata.copy(
+                    segments = staged.metadata.segments.map { segment ->
+                        val anchor = segment.manualAnchor ?: return@map segment
+                        segment.copy(manualAnchor = anchor.copy(videoMs = Math.addExact(anchor.videoMs, manualVideoShift)))
                     },
                 )
-                val clippedAvailability = clipAvailabilityIntervals(
-                    session.availabilityIntervals,
-                    baseElapsedMs = timelineBaseLocalMs,
-                    endElapsedMs = selectedEndMs,
-                )
-                val requestedContainer = session.settings.videoContainer
-                val capturesAudio = session.settings.audio || session.settings.microphoneDeviceId != MICROPHONE_OFF_ID
-                val container = if (requestedContainer == CaptureVideoContainer.MP4 && capturesAudio) CaptureVideoContainer.MKV else requestedContainer
-                val containerFellBackForAudio = container != requestedContainer
-                val videoEntryName = "screen.${container.extension}"
-                val stagedVideo = if (includeVideo) File(work, videoEntryName) else null
-                var videoUnavailableForRange = videoConfigured && !includeVideo
-                var availabilityFramesRendered = false
-                val clip = if (stagedVideo != null && renderAvailability) {
-                    try {
-                        val source = session.videoFile.takeIf { it.isFile && it.length() > 0L }
-                        if (source != null && session.status == CaptureStatus.RECORDING && requestedSourceStart != null && requestedSourceEnd != null) {
-                            waitForVideoCoverage(source, requestedSourceStart, requestedSourceEnd, onWaitingForVideo)
-                        }
-                        (videoExporter as CaptureAvailabilityVideoExporter).exportWithAvailability(
-                            source = source,
-                            destination = stagedVideo,
-                            timelineStartElapsedMs = availabilityStart,
-                            timelineEndElapsedMs = selectedEndMs,
-                            sourceElapsedOriginMs = (videoStartElapsed ?: timelineBaseLocalMs) - session.manualOffsetMs,
-                            availabilityIntervals = session.availabilityIntervals,
-                            sourceIsFinal = source != null && isVideoFinal(session),
-                        ).also { availabilityFramesRendered = true }
-                    } catch (failure: Exception) {
-                        if (!isNoUsableVideoInterval(failure)) throw failure
-                        videoUnavailableForRange = true
-                        null
-                    }
-                } else if (stagedVideo != null && requestedSourceStart != null && requestedSourceEnd != null) {
-                    try {
-                        if (session.status == CaptureStatus.RECORDING) {
-                            waitForVideoCoverage(session.videoFile, requestedSourceStart, requestedSourceEnd, onWaitingForVideo)
-                        }
-                        if (isVideoFinal(session)) videoExporter.exportFinal(session.videoFile, stagedVideo, requestedSourceStart, requestedSourceEnd)
-                        else videoExporter.export(session.videoFile, stagedVideo, requestedSourceStart, requestedSourceEnd)
-                    } catch (failure: Exception) {
-                        if (!isNoUsableVideoInterval(failure)) throw failure
-                        videoUnavailableForRange = true
-                        null
-                    }
-                } else {
-                    null
-                }
-                checkNotInterrupted()
-                val videoAvailable = stagedVideo?.let { it.isFile && it.length() > 0L } == true
-                val effectiveClip = clip.takeIf { videoAvailable }
-                if (request.range == CaptureRange.SINCE_SAVE) {
-                    val hasUsableVideo = effectiveClip?.durationMs?.let { it > 0L } == true
-                    require(staged.rowCount > 0 || hasUsableVideo || hasOfflineMetadata) {
-                        "Nothing new to save: this Since last save range has no complete log rows, usable video coverage, or device-availability records"
-                    }
-                }
-                val isCompact = request.format == CaptureExportFormat.COMPACT
-                // Only the video can differ in size between ZIP and Compact (every other entry is
-                // identical), so the choice is made here, once, before any notes/descriptor are built.
-                val liveSource = originalSession.status == CaptureStatus.RECORDING || LiveCaptureSessions.isLive(originalSession.directory)
-                val compactChoice = if (isCompact) {
-                    chooseCompactVideo(
-                        compactVideoTranscoder, stagedVideo?.takeIf { videoAvailable }, work, COMPACT_VIDEO_ENTRY_NAME, onStatus, liveSource,
-                    )
-                } else {
-                    null
-                }
-                val shippedVideoFile = if (compactChoice != null) compactChoice.file else stagedVideo?.takeIf { videoAvailable }
-                val shippedVideoEntryName = if (compactChoice != null) compactChoice.entryName else videoEntryName.takeIf { videoAvailable }
-                val outputVideoOrigin = when {
-                    !videoAvailable -> null
-                    availabilityFramesRendered -> Math.addExact(sourceMetadata.timelineBaseElapsedMs, availabilityStart)
-                    else -> {
-                        val sourceOrigin = Math.subtractExact(
-                            Math.addExact(
-                                session.videoStartElapsedMs ?: 0L,
-                                sourceMetadata.timelineBaseElapsedMs,
-                            ),
-                            session.manualOffsetMs,
-                        )
-                        Math.addExact(sourceOrigin, effectiveClip?.actualStartMs ?: 0L)
-                    }
-                }
-                val sourceVideoOrigin = if (videoAvailable) {
-                    val sourceElapsedOrigin = Math.subtractExact(videoStartElapsed ?: timelineBaseLocalMs, session.manualOffsetMs)
-                    Math.addExact(sourceMetadata.timelineBaseElapsedMs, sourceElapsedOrigin)
-                } else {
-                    null
-                }
-                val manualVideoShift = if (sourceVideoOrigin != null && outputVideoOrigin != null) {
-                    Math.subtractExact(sourceVideoOrigin, outputVideoOrigin)
-                } else {
-                    null
-                }
-                if (manualVideoShift != null) {
-                    val rebased = staged.metadata.copy(
-                        segments = staged.metadata.segments.map { segment ->
-                            val anchor = segment.manualAnchor ?: return@map segment
-                            segment.copy(manualAnchor = anchor.copy(videoMs = Math.addExact(anchor.videoMs, manualVideoShift)))
+                staged.syncFile.writeText(rebased.toJson(), Charsets.UTF_8)
+            }
+            val stagedScreenshots = stageScreenshots(screenshots, work)
+            val (notesAsset, markerAssets) = stageNotes(work, session, notes, effectiveClip, shippedVideoEntryName, staged.markerClips)
+            val logCodec = if (isCompact && zstdAvailable()) CaptureArchiveLogCodec.ZSTD else CaptureArchiveLogCodec.DEFLATE
+            writeCapturedWithIndagiumBlurb(work, compact = isCompact, zstdLog = logCodec == CaptureArchiveLogCodec.ZSTD)
+            val logAsset = asset("logcat.log", staged.logFile)
+            val videoAsset = shippedVideoFile?.let { asset(requireNotNull(shippedVideoEntryName), it) }
+            val screenshotAssets = stagedScreenshots.map { (path, file) -> asset(path, file) }
+            val descriptorBase = Math.addExact(sourceMetadata.timelineBaseElapsedMs, timelineBaseLocalMs)
+            val descriptor = CaptureArchiveDescriptor(
+                formatVersion = CAPTURE_LOGCAT_ARCHIVE_VERSION,
+                app = "Indagium ${BuildInfo.APP_VERSION}",
+                sessionId = session.id,
+                device = CaptureArchiveDevice(session.device.serial, session.device.state, session.device.model, session.device.emulator),
+                sessionStartedEpochMs = session.startedEpochMs,
+                exportedEpochMs = System.currentTimeMillis(),
+                range = request.range,
+                manualOffsetMs = session.manualOffsetMs,
+                interruptions = session.interruptions,
+                log = logAsset,
+                logStartMs = staged.firstElapsedMs ?: timelineBaseLocalMs,
+                logEndMs = staged.lastElapsedMs ?: selectedEndMs,
+                video = videoAsset,
+                videoStartMs = outputVideoOrigin,
+                videoEndMs = outputVideoOrigin?.let { origin ->
+                    effectiveClip?.let { origin + it.durationMs }
+                        ?: if (availabilityFramesRendered) origin + (selectedEndMs - availabilityStart) else null
+                },
+                screenshots = screenshotAssets,
+                notes = notesAsset,
+                markers = markerAssets,
+                availabilityIntervals = clippedAvailability,
+                timelineBaseElapsedMs = descriptorBase,
+                timelineDurationMs = staged.metadata.timelineDurationMs,
+                availabilityFramesRendered = availabilityFramesRendered,
+                showUnavailableFrames = session.settings.showUnavailableFrames,
+                blocks = asset("mapping/blocks.jsonl", staged.blockIndexFile),
+                sparseSync = asset("timeline/sync.json", staged.syncFile),
+            )
+            File(work, CAPTURE_DESCRIPTOR_NAME).writeText(descriptor.toJson(), Charsets.UTF_8)
+            writeZip(work, archiveTemp, descriptor, logCodec)
+            checkNotInterrupted()
+            runCatching { onStatus?.invoke(if (request.format == CaptureExportFormat.COMPACT) "Publishing Compact archive…" else "Publishing ZIP…") }
+            checkNotInterrupted()
+            if (request.overwriteExisting) publishReplacing(archiveTemp, destination) else publishWithoutOverwrite(archiveTemp, destination)
+            published = true
+            // The descriptor's video times sit on the archive's absolute time base (they include the
+            // source session's timelineBaseElapsedMs), but the result feeds the source session's
+            // local Since-last-save cursors, like logCoveredEndMs: report them session-local.
+            val videoCoveredEndMs = descriptor.videoEndMs?.let { Math.subtractExact(it, sourceMetadata.timelineBaseElapsedMs) }
+            // A held picture (see CaptureVideoClip.framesEndMs) is no proof of video: the cursor stays where the frames end.
+            val heldMs = effectiveClip?.let { clip -> clip.coveredEndMs - clip.framesEndMs } ?: 0L
+            return CaptureExportResult(
+                file = destination,
+                logCoveredEndMs = staged.lastElapsedMs ?: selectedEndMs,
+                videoCoveredEndMs = videoCoveredEndMs,
+                videoActualStartMs = descriptor.videoStartMs?.let { Math.subtractExact(it, sourceMetadata.timelineBaseElapsedMs) },
+                message = buildString {
+                    append(
+                        if (compactChoice != null) {
+                            compactMessage(compactChoice.outcome, videoUnavailableForRange)
+                        } else {
+                            when {
+                                videoAsset != null -> "Capture exported with video"
+                                videoUnavailableForRange -> "Capture exported; video has no usable coverage for this range"
+                                else -> "Capture exported"
+                            }
                         },
                     )
-                    staged.syncFile.writeText(rebased.toJson(), Charsets.UTF_8)
-                }
-                val stagedScreenshots = stageScreenshots(screenshots, work)
-                val (notesAsset, markerAssets) = stageNotes(work, session, notes, effectiveClip, shippedVideoEntryName, staged.markerClips)
-                val logCodec = if (isCompact && zstdAvailable()) CaptureArchiveLogCodec.ZSTD else CaptureArchiveLogCodec.DEFLATE
-                writeCapturedWithIndagiumBlurb(work, compact = isCompact, zstdLog = logCodec == CaptureArchiveLogCodec.ZSTD)
-                val logAsset = asset("logcat.log", staged.logFile)
-                val videoAsset = shippedVideoFile?.let { asset(requireNotNull(shippedVideoEntryName), it) }
-                val screenshotAssets = stagedScreenshots.map { (path, file) -> asset(path, file) }
-                val descriptorBase = Math.addExact(sourceMetadata.timelineBaseElapsedMs, timelineBaseLocalMs)
-                val descriptor = CaptureArchiveDescriptor(
-                    formatVersion = CAPTURE_LOGCAT_ARCHIVE_VERSION,
-                    app = "Indagium ${BuildInfo.APP_VERSION}",
-                    sessionId = session.id,
-                    device = CaptureArchiveDevice(session.device.serial, session.device.state, session.device.model, session.device.emulator),
-                    sessionStartedEpochMs = session.startedEpochMs,
-                    exportedEpochMs = System.currentTimeMillis(),
-                    range = request.range,
-                    manualOffsetMs = session.manualOffsetMs,
-                    interruptions = session.interruptions,
-                    log = logAsset,
-                    logStartMs = staged.firstElapsedMs ?: timelineBaseLocalMs,
-                    logEndMs = staged.lastElapsedMs ?: selectedEndMs,
-                    mapping = null,
-                    video = videoAsset,
-                    videoStartMs = outputVideoOrigin,
-                    videoEndMs = outputVideoOrigin?.let { origin ->
-                        effectiveClip?.let { origin + it.durationMs }
-                            ?: if (availabilityFramesRendered) origin + (selectedEndMs - availabilityStart) else null
-                    },
-                    screenshots = screenshotAssets,
-                    notes = notesAsset,
-                    markers = markerAssets,
-                    syncAnchor = null,
-                    timeline = null,
-                    availabilityIntervals = clippedAvailability,
-                    timelineBaseElapsedMs = descriptorBase,
-                    timelineDurationMs = staged.metadata.timelineDurationMs,
-                    availabilityFramesRendered = availabilityFramesRendered,
-                    showUnavailableFrames = session.settings.showUnavailableFrames,
-                    blocks = asset("mapping/blocks.jsonl", staged.blockIndexFile),
-                    sparseSync = asset("timeline/sync.json", staged.syncFile),
-                )
-                File(work, CAPTURE_DESCRIPTOR_NAME).writeText(descriptor.toJson(), Charsets.UTF_8)
-                writeZip(work, archiveTemp, descriptor, logCodec)
-                checkNotInterrupted()
-                runCatching { onStatus?.invoke(if (request.format == CaptureExportFormat.COMPACT) "Publishing Compact archive…" else "Publishing ZIP…") }
-                checkNotInterrupted()
-                if (request.overwriteExisting) publishReplacing(archiveTemp, destination) else publishWithoutOverwrite(archiveTemp, destination)
-                published = true
-                // The descriptor's video times sit on the archive's absolute time base (they include the
-                // source session's timelineBaseElapsedMs), but the result feeds the source session's
-                // local Since-last-save cursors, like logCoveredEndMs: report them session-local.
-                val videoCoveredEndMs = descriptor.videoEndMs?.let { Math.subtractExact(it, sourceMetadata.timelineBaseElapsedMs) }
-                // A held picture (see CaptureVideoClip.framesEndMs) is no proof of video: the cursor stays where the frames end.
-                val heldMs = effectiveClip?.let { clip -> clip.coveredEndMs - clip.framesEndMs } ?: 0L
-                return CaptureExportResult(
-                    file = destination,
-                    logCoveredEndMs = staged.lastElapsedMs ?: selectedEndMs,
-                    videoCoveredEndMs = videoCoveredEndMs,
-                    videoActualStartMs = descriptor.videoStartMs?.let { Math.subtractExact(it, sourceMetadata.timelineBaseElapsedMs) },
-                    message = buildString {
-                        append(
-                            if (compactChoice != null) {
-                                compactMessage(compactChoice.outcome, videoUnavailableForRange)
-                            } else {
-                                when {
-                                    videoAsset != null -> "Capture exported with video"
-                                    videoUnavailableForRange -> "Capture exported; video has no usable coverage for this range"
-                                    else -> "Capture exported"
-                                }
-                            },
-                        )
-                        val originalVideoShips = videoAsset != null && (compactChoice == null || compactChoice.shipsOriginalVideo)
-                        if (originalVideoShips && containerFellBackForAudio) {
-                            append(" (used .mkv: audio export to .mp4 is not supported)")
-                        }
-                        if (isCompact && logCodec == CaptureArchiveLogCodec.DEFLATE) {
-                            append(" (log stored with DEFLATE: zstd is unavailable on this system)")
-                        }
-                        if (staged.uncertainBoundary) {
-                            append(". Some capture timing is uncertain; boundary log rows may extend beyond the requested time range.")
-                        }
-                    },
-                    logCoveredEndByteOffset = staged.sourceEndByteOffset,
-                    logCoveredEndRowOrdinal = staged.sourceEndRowOrdinal,
-                    videoCheckpointMs = videoCoveredEndMs?.let { it - heldMs },
-                )
-            } finally {
-                deleteTree(work)
-                if (!published) archiveTemp.delete()
-            }
+                    val originalVideoShips = videoAsset != null && (compactChoice == null || compactChoice.shipsOriginalVideo)
+                    if (originalVideoShips && containerFellBackForAudio) {
+                        append(" (used .mkv: audio export to .mp4 is not supported)")
+                    }
+                    if (isCompact && logCodec == CaptureArchiveLogCodec.DEFLATE) {
+                        append(" (log stored with DEFLATE: zstd is unavailable on this system)")
+                    }
+                    if (staged.uncertainBoundary) {
+                        append(". Some capture timing is uncertain; boundary log rows may extend beyond the requested time range.")
+                    }
+                },
+                logCoveredEndByteOffset = staged.sourceEndByteOffset,
+                logCoveredEndRowOrdinal = staged.sourceEndRowOrdinal,
+                videoCheckpointMs = videoCoveredEndMs?.let { it - heldMs },
+            )
         } finally {
-            adapter?.directory?.let(::releaseLegacyAdapterDirectory)
+            deleteTree(work)
+            if (!published) archiveTemp.delete()
         }
     }
 }

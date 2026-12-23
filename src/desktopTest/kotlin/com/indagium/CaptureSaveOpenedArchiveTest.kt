@@ -11,6 +11,7 @@ import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStatus
 import com.indagium.capture.captureSettingsToJson
+import com.indagium.capture.writeSparseCapture
 import com.indagium.ui.AppState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -160,6 +161,7 @@ class CaptureSaveOpenedArchiveTest {
         File(session.directory, "session.json").writeText(
             buildJsonObject {
                 put("formatVersion", 1)
+                put("storageVersion", 2)
                 put("id", session.id)
                 put("device", buildJsonObject {
                     put("serial", session.device.serial)
@@ -186,21 +188,7 @@ class CaptureSaveOpenedArchiveTest {
     )
 
     private fun writeSessionFiles(session: CaptureSession, rows: Int) {
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                for (i in 1..rows) {
-                    val bytes = "09-19 12:00:0${i - 1}.000  100  101 I Tag: row $i\n".toByteArray()
-                    log.write(bytes)
-                    index.appendLine(
-                        "{\"byteOffset\":$offset,\"byteLength\":${bytes.size},\"elapsedMs\":${i * ROW_STEP_MS},\"rowOrdinal\":$i}",
-                    )
-                    offset += bytes.size
-                }
-            }
-        }
+        writeSparseCapture(session, (1..rows).map { i -> "09-19 12:00:0${i - 1}.000  100  101 I Tag: row $i" to i * ROW_STEP_MS })
     }
 
     private suspend fun waitLoaded(app: AppState, id: String) {

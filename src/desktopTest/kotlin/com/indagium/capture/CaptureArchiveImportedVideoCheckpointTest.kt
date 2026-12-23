@@ -1,6 +1,5 @@
 package com.indagium.capture
 
-import com.indagium.utils.parseLogcat
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -32,7 +31,7 @@ class CaptureArchiveImportedVideoCheckpointTest {
             val opened = CaptureArchiveReader.open(parentArchive, File(root, "cache"))
             assertEquals(2_000L, opened.descriptor.timelineBaseElapsedMs)
             val snapshot = importedCaptureSnapshot(
-                opened, parentArchive, parseLogcat(opened.logFile), File(root, "indexes"), File(root, "cursors"),
+                opened, parentArchive, File(root, "cursors"),
             )
             requests.clear()
             call = 0
@@ -91,19 +90,7 @@ class CaptureArchiveImportedVideoCheckpointTest {
             "01-01 10:00:03.000  1  1 I Tag: two\n" to 3_000L,
             "01-01 10:00:04.000  1  1 I Tag: three\n" to 4_000L,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        var offset = 0L
-        session.logFile.outputStream().use { log ->
-            session.indexFile.bufferedWriter().use { index ->
-                rows.forEachIndexed { i, (text, elapsed) ->
-                    val bytes = text.toByteArray()
-                    log.write(bytes)
-                    index.append("{\"byteOffset\":$offset,\"byteLength\":${bytes.size},\"elapsedMs\":$elapsed,\"rowOrdinal\":${i + 1}}\n")
-                    offset += bytes.size
-                }
-            }
-        }
+        writeSparseCapture(session, rows)
         session.videoFile.parentFile.mkdirs()
         session.videoFile.writeBytes(byteArrayOf(1))
         val archive = File(root, "a.zip")

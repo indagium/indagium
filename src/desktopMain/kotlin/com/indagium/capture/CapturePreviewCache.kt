@@ -1,21 +1,16 @@
 package com.indagium.capture
 
-import com.indagium.utils.AppLogger
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.ReentrantLock
 
-/** Counters the tests read to prove a preview was answered without rescanning or re-converting anything. */
+/** Counters the tests read to prove a preview was answered without rescanning anything. */
 internal object CapturePreviewDiagnostics {
     /** Previews computed from scratch (cache misses). */
     val computations = AtomicInteger()
 
     /** Raw-log blocks read by a sparse scan, preview and export alike. */
     val blockReads = AtomicInteger()
-
-    /** Legacy per-row indexes converted into a temporary sparse index for a preview. */
-    val legacyConversions = AtomicInteger()
 
     /** Test switch: false makes previews read every candidate block, the reference the envelope shortcut must match. */
     @Volatile var envelopeEnabled = true
@@ -47,9 +42,7 @@ internal data class CaptureExportPreviewKey(
                 request = request.copy(destination = IGNORED_DESTINATION, overwriteExisting = false, format = CaptureExportFormat.ZIP),
                 canonicalLog = runCatching { session.logFile.canonicalPath }.getOrDefault(session.logFile.absolutePath),
                 logStamp = CaptureFileStamp.of(session.logFile),
-                mappingStamp = CaptureFileStamp.of(
-                    if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) session.blockIndexFile else session.indexFile,
-                ),
+                mappingStamp = CaptureFileStamp.of(session.blockIndexFile),
                 syncStamp = CaptureFileStamp.of(session.syncFile),
                 videoStamp = CaptureFileStamp.of(session.videoFile),
                 exporter = exporter.javaClass,
@@ -90,174 +83,27 @@ internal object CaptureExportPreviewCache {
     fun clear() = entries.clear()
 }
 
-/**
- * Directories of legacy sparse adapters that an export in this process is still using. They live next to the export
- * destination and are deleted when it ends; [sweepStaleLegacySparseSources] must never take one from a running export.
- */
-private val activeLegacyAdapterDirectories: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-
-internal fun registerLegacyAdapterDirectory(directory: File) {
-    activeLegacyAdapterDirectories += directory.absolutePath
-}
-
-internal fun releaseLegacyAdapterDirectory(directory: File) {
-    activeLegacyAdapterDirectories -= directory.absolutePath
-    directory.deleteRecursively()
-}
-
-internal const val LEGACY_ADAPTER_DIRECTORY_PREFIX = ".sparse-source-"
-internal const val DEFAULT_STALE_ADAPTER_AGE_MS = 60L * 60 * 1000
+internal const val SPARSE_SOURCE_DIRECTORY_PREFIX = ".sparse-source-"
+internal const val DEFAULT_STALE_SPARSE_SOURCE_AGE_MS = 60L * 60 * 1000
 
 /**
- * Removes `.sparse-source-*` directories that earlier builds (every preview) or a crashed export left directly in a
- * capture [root], once nothing in them has changed for [graceMs]. Only direct children of [root] are examined, so
- * no session directory is ever entered, and an adapter an export of this process is using is always kept.
- * Returns the number removed.
+ * Removes `.sparse-source-*` work folders that an export of an older release left directly in a capture [root], once
+ * nothing in them has changed for [graceMs] (an older app running beside this one may still be using a newer one).
+ * Only direct children of [root] are examined, so no session directory is ever entered. Returns the number removed.
  */
-internal fun sweepStaleLegacySparseSources(
+internal fun sweepStaleSparseSourceFolders(
     root: File,
     nowMs: Long = System.currentTimeMillis(),
-    graceMs: Long = DEFAULT_STALE_ADAPTER_AGE_MS,
+    graceMs: Long = DEFAULT_STALE_SPARSE_SOURCE_AGE_MS,
 ): Int = root.listFiles().orEmpty().count { directory ->
     directory.isDirectory && !Files.isSymbolicLink(directory.toPath()) &&
-        directory.name.startsWith(LEGACY_ADAPTER_DIRECTORY_PREFIX) &&
-        directory.absolutePath !in activeLegacyAdapterDirectories &&
+        directory.name.startsWith(SPARSE_SOURCE_DIRECTORY_PREFIX) &&
         nowMs - newestModification(directory) >= graceMs &&
         run { directory.deleteRecursively(); !directory.exists() }
 }
 
 private fun newestModification(directory: File): Long =
     runCatching { directory.walkTopDown().maxOf(File::lastModified) }.getOrDefault(directory.lastModified())
-
-/**
- * Preview-only cache of legacy sessions converted into a temporary sparse index. A stopped legacy session previews
- * every second while its popover is open, and converting costs one seek and read per row, so the conversion is kept
- * (keyed by everything it is derived from) in a directory under the system temp folder, never in the capture root.
- * An entry in use by a running preview is deleted only after that preview releases it.
- */
-internal object LegacySparseAdapterCache {
-    private const val MAX_ENTRIES = 4
-    private const val INITIAL_CAPACITY = 8
-    private const val LOAD_FACTOR = 0.75f
-    private val lock = ReentrantLock()
-
-    private data class Key(
-        val logPath: String,
-        val logStamp: CaptureFileStamp,
-        val indexPath: String,
-        val indexStamp: CaptureFileStamp,
-        val frozenLogBytes: Long?,
-        val frozenIndexBytes: Long?,
-        val startedEpochMs: Long,
-        val elapsedMs: Long,
-        val checkpointMs: Long,
-        val cursorByteOffset: Long,
-        val cursorRowOrdinal: Int,
-    )
-
-    internal class Entry(val adapter: LegacySparseAdapter) {
-        var users = 0
-        var evicted = false
-    }
-
-    private val entries = LinkedHashMap<Key, Entry>(INITIAL_CAPACITY, LOAD_FACTOR, true)
-    private var baseDirectory: File? = null
-
-    /** A converted adapter held for the duration of one preview; closing it lets an evicted adapter be deleted. */
-    class Lease internal constructor(val adapter: LegacySparseAdapter, private val entry: Entry) : AutoCloseable {
-        override fun close() = release(entry)
-    }
-
-    @Throws(InterruptedException::class)
-    fun acquire(session: CaptureSession): Lease {
-        lock.lockInterruptibly()
-        try {
-            val key = keyOf(session)
-            // The OS temp cleaner (or another instance's stale sweep) may have removed a cached conversion: rebuild it.
-            val cached = entries[key]?.takeIf { it.adapter.session.blockIndexFile.isFile } ?: run {
-                entries.remove(key)?.let { gone ->
-                    gone.evicted = true
-                    if (gone.users <= 0) releaseLegacyAdapterDirectory(gone.adapter.directory)
-                }
-                null
-            }
-            val entry = if (cached != null) {
-                cached
-            } else {
-                CapturePreviewDiagnostics.legacyConversions.incrementAndGet()
-                Entry(buildLegacySparseAdapter(session, base())).also { created ->
-                    entries[key] = created
-                    evictOverflow()
-                }
-            }
-            entry.users++
-            return Lease(entry.adapter, entry)
-        } finally {
-            lock.unlock()
-        }
-    }
-
-    private fun release(entry: Entry) {
-        lock.lock()
-        try {
-            entry.users--
-            if (entry.evicted && entry.users <= 0) releaseLegacyAdapterDirectory(entry.adapter.directory)
-        } finally {
-            lock.unlock()
-        }
-    }
-
-    private fun evictOverflow() {
-        val iterator = entries.entries.iterator()
-        while (entries.size > MAX_ENTRIES && iterator.hasNext()) {
-            val eldest = iterator.next().value
-            iterator.remove()
-            eldest.evicted = true
-            if (eldest.users <= 0) releaseLegacyAdapterDirectory(eldest.adapter.directory)
-        }
-    }
-
-    /** Drops every cached adapter that no preview is using (tests; the JVM exit hook). */
-    fun clear() {
-        lock.lock()
-        try {
-            entries.values.forEach { entry ->
-                entry.evicted = true
-                if (entry.users <= 0) releaseLegacyAdapterDirectory(entry.adapter.directory)
-            }
-            entries.clear()
-        } finally {
-            lock.unlock()
-        }
-    }
-
-    /** The directory conversions are built in, outside every capture root; stale leftovers of a crash are swept once. */
-    private fun base(): File = baseDirectory ?: File(System.getProperty("java.io.tmpdir"), "indagium-legacy-sparse").also { directory ->
-        directory.mkdirs()
-        sweepStale(directory)
-        Runtime.getRuntime().addShutdownHook(Thread({ clear() }, "legacy-sparse-adapter-cleanup"))
-        baseDirectory = directory
-    }
-
-    private fun sweepStale(directory: File) {
-        val removed = runCatching { sweepStaleLegacySparseSources(directory) }.getOrDefault(0)
-        if (removed > 0) runCatching { AppLogger.info("capture", "Removed $removed stale legacy preview conversions") }
-    }
-
-    private fun keyOf(session: CaptureSession) = Key(
-        logPath = runCatching { session.logFile.canonicalPath }.getOrDefault(session.logFile.absolutePath),
-        logStamp = CaptureFileStamp.of(session.logFile),
-        indexPath = runCatching { session.indexFile.canonicalPath }.getOrDefault(session.indexFile.absolutePath),
-        indexStamp = CaptureFileStamp.of(session.indexFile),
-        frozenLogBytes = session.frozenLogBytes,
-        frozenIndexBytes = session.frozenBlockIndexBytes,
-        startedEpochMs = session.startedEpochMs,
-        elapsedMs = session.elapsedMs,
-        checkpointMs = session.effectiveSnapshotCheckpointMs,
-        cursorByteOffset = session.logCheckpointByteOffset,
-        cursorRowOrdinal = session.logCheckpointRowOrdinal,
-    )
-}
 
 /**
  * Whether [block] can stand for all of its rows in a preview: it holds rows, they were all resolved through their

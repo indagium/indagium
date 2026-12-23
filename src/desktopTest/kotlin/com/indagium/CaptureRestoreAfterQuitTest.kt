@@ -7,6 +7,7 @@ import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStatus
 import com.indagium.capture.sessionJson
+import com.indagium.capture.writeSparseCapture
 import com.indagium.ui.AppState
 import com.indagium.ui.unfinalizedStoppedCaptureForLog
 import kotlinx.coroutines.delay
@@ -41,14 +42,9 @@ class CaptureRestoreAfterQuitTest {
             status = status,
             videoStartElapsedMs = if (recordVideo) 0L else null,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        val first = "09-19 12:00:00.000  1  1 I Tag: first row\n"
-        val second = "09-19 12:00:01.000  1  1 I Tag: second row\n"
-        session.logFile.writeText(first + second)
-        session.indexFile.writeText(
-            "{\"byteOffset\":0,\"byteLength\":${first.length},\"elapsedMs\":1000,\"rowOrdinal\":1}\n" +
-                "{\"byteOffset\":${first.length},\"byteLength\":${second.length},\"elapsedMs\":2000,\"rowOrdinal\":2}\n",
+        writeSparseCapture(
+            session,
+            listOf("09-19 12:00:00.000  1  1 I Tag: first row" to 1_000L, "09-19 12:00:01.000  1  1 I Tag: second row" to 2_000L),
         )
         if (recordVideo) {
             session.videoFile.parentFile.mkdirs()

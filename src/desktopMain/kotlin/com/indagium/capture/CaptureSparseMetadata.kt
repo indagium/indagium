@@ -33,21 +33,6 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.BitSet
 
-/** Persistent layout version used by newly-created captures. Missing in old session.json means v1. */
-enum class CaptureStorageVersion(val value: Int) {
-    LEGACY_DENSE(1),
-    BLOCKS_V2(2),
-    ;
-
-    companion object {
-        fun from(value: Int?): CaptureStorageVersion = when (value) {
-            null -> LEGACY_DENSE
-            else -> entries.firstOrNull { it.value == value }
-                ?: throw IllegalArgumentException("Unsupported retained capture storage version $value")
-        }
-    }
-}
-
 enum class CaptureSyncReliability { RELIABLE, UNCERTAIN }
 
 /** Clock fields are a compact, persistent context for resolving rows even when an export omits
@@ -532,10 +517,11 @@ data class CaptureTimingPoint(
     val reliable: Boolean,
 )
 
-/** The shared resolver for v5 segments and legacy dense timelines. */
+/** Resolves the capture time and video position of a log's rows from its v5 sync segments. */
 class CaptureTimingResolver private constructor(
     private val entries: List<LogEntry>,
-    private val timeline: CaptureTimeline?,
+    private val timeline: CaptureTimeline,
+    /** Null when the timeline has no sync segments, so no row has a time. */
     private val sparse: CaptureSyncMetadata?,
 ) {
     /**
@@ -543,9 +529,8 @@ class CaptureTimingResolver private constructor(
      * reference slot each, retained for the life of the tab): a 5M-row log costs ~80 MB here and
      * cost several hundred before. [pointForOrdinal] materializes a point on demand.
      *
-     * [keys] is the playhead key for v5 clock segments (see [playheadKeyForOrdinal]) and the plain
-     * video position for the legacy mapping; [NO_PLAYHEAD_KEY] marks none. The
-     * row's [CaptureTimingPoint.videoMs] is that key when it is not negative: for a v5 row the only
+     * [keys] is the playhead key (see [playheadKeyForOrdinal]); [NO_PLAYHEAD_KEY] marks none. The
+     * row's [CaptureTimingPoint.videoMs] is that key when it is not negative: the only
      * difference between the two is that the key keeps the negative positions.
      */
     private class TimingColumns(size: Int) {
@@ -617,31 +602,12 @@ class CaptureTimingResolver private constructor(
         resolved.keys[index].takeIf { it != NO_PLAYHEAD_KEY && it >= 0L }
 
     private fun buildColumns(): TimingColumns {
-        if (sparse != null) return sparseColumns(sparse)
-        if (timeline != null) return legacyTimelineColumns(timeline)
-        return TimingColumns(entries.size)
-    }
-
-    private fun sparseColumns(metadata: CaptureSyncMetadata): TimingColumns {
         val result = TimingColumns(entries.size)
+        val metadata = sparse ?: return result
         for (index in entries.indices) {
             val timing = sparseTiming(entries[index], index + 1, metadata, timeline)
             timing.point?.let { result.set(index, it) }
             timing.playheadKeyMs?.let { result.keys[index] = it }
-        }
-        return result
-    }
-
-    private fun legacyTimelineColumns(currentTimeline: CaptureTimeline): TimingColumns {
-        val result = TimingColumns(entries.size)
-        val videoDuration = currentTimeline.videoDurationMs
-        currentTimeline.rows.forEach { row ->
-            if (row.ordinal !in 1..entries.size) return@forEach
-            val index = row.ordinal - 1
-            // Legacy exported row positions already include the descriptor's manual offset.
-            val video = row.videoMs?.takeIf { it >= 0L && (videoDuration == null || it <= videoDuration) }
-            result.set(index, CaptureTimingPoint(row.ordinal, row.elapsedMs, video, null, reliable = true))
-            result.keys[index] = video ?: NO_PLAYHEAD_KEY
         }
         return result
     }
@@ -673,25 +639,23 @@ class CaptureTimingResolver private constructor(
             return CaptureTimingResolver(entries, timeline, withOverrides)
         }
 
-        fun legacyRows(entries: List<LogEntry>, timeline: CaptureTimeline): CaptureTimingResolver =
-            CaptureTimingResolver(entries, timeline, null)
-
         fun forTimeline(
             entries: List<LogEntry>,
             timeline: CaptureTimeline,
             manualAnchors: List<CaptureSegmentManualAnchor> = emptyList(),
         ): CaptureTimingResolver =
-            if (timeline.sparseTiming || timeline.syncSegments.isNotEmpty()) {
+            if (timeline.syncSegments.isNotEmpty()) {
                 val metadata = CaptureSyncMetadata(
                     logBytes = 0L,
-                    rowCount = entries.size,
+                    // A tab whose tail was paused holds only the first rows of the capture its segments cover.
+                    rowCount = maxOf(entries.size, timeline.syncSegments.last().lastRowExclusive - 1),
                     timelineBaseElapsedMs = timeline.timelineBaseElapsedMs,
                     timelineDurationMs = timeline.timelineDurationMs,
                     segments = timeline.syncSegments,
                 )
                 sparse(entries, metadata, timeline, manualAnchors)
             } else {
-                legacyRows(entries, timeline)
+                CaptureTimingResolver(entries, timeline, null)
             }
     }
 }
@@ -827,18 +791,6 @@ class CaptureSyncRecorder(
     ): Int {
         val approximateEpoch = runCatching { Math.addExact(startedEpochMs, captureElapsedMs) }.getOrDefault(startedEpochMs)
         return observeReference(rowOrdinal, parseCaptureClockReference(text, approximateEpoch), captureElapsedMs, eligibleForAnchor)
-    }
-
-    /** In-memory legacy-import adapter for parsed rows whose original raw text is no longer held. */
-    @Synchronized
-    fun observeParsedEntry(
-        rowOrdinal: Int,
-        entry: LogEntry,
-        captureElapsedMs: Long,
-        eligibleForAnchor: Boolean,
-    ): Int {
-        val approximateEpoch = runCatching { Math.addExact(startedEpochMs, captureElapsedMs) }.getOrDefault(startedEpochMs)
-        return observeReference(rowOrdinal, captureClockReference(entry, approximateEpoch), captureElapsedMs, eligibleForAnchor)
     }
 
     @Synchronized
@@ -1242,11 +1194,6 @@ private fun sha256Range(file: File, start: Long, end: Long): String {
 private fun saturatingSubtract(left: Long, right: Long): Long =
     runCatching { Math.subtractExact(left, right) }.getOrElse { if (left < right) Long.MIN_VALUE else Long.MAX_VALUE }
 
-internal fun captureTimingsDiffer(leftMs: Long, rightMs: Long): Boolean {
-    val difference = runCatching { Math.subtractExact(leftMs, rightMs) }.getOrNull() ?: return true
-    return difference > LEGACY_SYNC_TIMING_TOLERANCE_MS || difference < -LEGACY_SYNC_TIMING_TOLERANCE_MS
-}
-
 private const val BLOCK_INDEX_VERSION = 1
 private const val SYNC_METADATA_VERSION = 1
 private const val MAX_BLOCK_INDEX_LINE_CHARS = 16 * 1024
@@ -1254,7 +1201,6 @@ private const val MAX_BLOCK_INDEX_BYTES = 256L * 1024L * 1024L
 private const val MAX_BLOCK_ROWS = 1024
 private const val MAX_BLOCK_BYTES = 1024L * 1024L
 private const val MAX_BLOCK_DURATION_MS = 1_000L
-internal const val LEGACY_SYNC_TIMING_TOLERANCE_MS = 1_000L
 private const val MIN_CAPTURE_CLOCK_YEAR = 1970
 private const val MAX_CAPTURE_CLOCK_YEAR = 9999
 private const val MAX_DAY_OF_YEAR = 365

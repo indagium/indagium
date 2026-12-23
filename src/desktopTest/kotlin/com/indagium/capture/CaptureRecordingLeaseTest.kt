@@ -203,7 +203,6 @@ class CaptureRecordingLeaseTest {
             startedEpochMs = Instant.parse("2026-10-21T10:00:00Z").toEpochMilli(),
             elapsedMs = 10_000,
             status = CaptureStatus.RECORDING,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         session.logFile.parentFile.mkdirs()
         var offset = 0L

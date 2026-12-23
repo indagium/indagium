@@ -14,7 +14,7 @@ import java.io.IOException
 
 /*
  * The v6 "stream" kind of the capture archive (DLT TCP and script recordings): descriptor keys, parsing, validation and
- * the reader's validation. The Logcat kinds (v1-v5) never reach any of this, so their descriptors and opens are unchanged.
+ * the reader's validation. The Logcat kind (v5) never reaches any of this, so its descriptors and opens are unchanged.
  */
 
 private const val STREAM_KIND_NAME = "stream"
@@ -94,7 +94,7 @@ private fun JsonObject.toStreamSource(): CaptureArchiveStreamSource {
 }
 
 /**
- * The kind/version pairing and, for a stream archive, the keys only it carries. Logcat archives are v1-v5 and
+ * The kind/version pairing and, for a stream archive, the keys only it carries. Logcat archives are v5 and
  * carry none of the stream keys; a stream archive is exactly v6 and none of the Logcat timing assets.
  */
 internal fun validateArchiveKind(descriptor: CaptureArchiveDescriptor) {
@@ -110,10 +110,9 @@ internal fun validateArchiveKind(descriptor: CaptureArchiveDescriptor) {
     require(descriptor.logProfile != null) { "Stream capture archive is missing its log profile" }
     val source = descriptor.streamSource ?: error("Stream capture archive is missing its source")
     require(source.endpoint == null || source.type == StreamCaptureKind.DLT_TCP) { "Only a DLT capture has an endpoint" }
-    require(descriptor.mapping == null && descriptor.timeline == null && descriptor.blocks == null && descriptor.sparseSync == null) {
+    require(descriptor.blocks == null && descriptor.sparseSync == null) {
         "Stream capture archive cannot contain Logcat timing assets"
     }
-    require(descriptor.syncAnchor == null) { "Stream capture archive cannot contain a sync anchor" }
     require(descriptor.video != null || descriptor.videoStartEpochMs == null) { "Stream capture archive has a video start but no video" }
     require((descriptor.recordCount ?: 0) >= 0) { "Stream capture archive has an invalid record count" }
     val start = descriptor.logStartEpochMs

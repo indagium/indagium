@@ -24,7 +24,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import com.indagium.capture.CaptureAvailabilityInterval
-import com.indagium.capture.CaptureMappingRow
+import com.indagium.capture.CaptureClockReference
+import com.indagium.capture.CaptureSyncReliability
+import com.indagium.capture.CaptureSyncSegment
 import com.indagium.capture.CaptureTimeline
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
@@ -64,9 +66,16 @@ class CaptureRawVideoSeekUiTest {
             LogEntry(2, "10:00:05.000", LogLevel.I, "App", "recording resumes"),
         )
         val timeline = CaptureTimeline(
-            rows = listOf(
-                CaptureMappingRow(1, elapsedMs = 0L, videoMs = 0L),
-                CaptureMappingRow(2, elapsedMs = 5_000L, videoMs = 5_000L),
+            syncSegments = listOf(
+                CaptureSyncSegment(
+                    id = 0,
+                    firstRow = 1,
+                    lastRowExclusive = 3,
+                    anchorLogTimeMs = java.time.Instant.parse("2026-01-01T10:00:00Z").toEpochMilli(),
+                    anchorCaptureElapsedMs = 0L,
+                    reliability = CaptureSyncReliability.RELIABLE,
+                    clockReference = CaptureClockReference(36_000_000L, null, 2026),
+                ),
             ),
             availabilityIntervals = listOf(
                 CaptureAvailabilityInterval(1_000L, 4_000L, rebootConfirmed = true),

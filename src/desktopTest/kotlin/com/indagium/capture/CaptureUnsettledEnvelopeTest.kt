@@ -112,7 +112,6 @@ class CaptureUnsettledEnvelopeTest {
             startedEpochMs = startedEpochMs,
             elapsedMs = SESSION_END_MS,
             status = CaptureStatus.STOPPED,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         session.logFile.parentFile.mkdirs()
         val tracker = CaptureSyncRecorder(startedEpochMs)

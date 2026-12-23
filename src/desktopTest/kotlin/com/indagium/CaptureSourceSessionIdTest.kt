@@ -5,6 +5,7 @@ import com.indagium.capture.CaptureDevice
 import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStatus
+import com.indagium.capture.writeSparseCapture
 import com.indagium.codec.tokenFields
 import com.indagium.ui.attachFinalizedCapture
 import com.indagium.ui.mkTab
@@ -42,10 +43,7 @@ class CaptureSourceSessionIdTest {
             status = CaptureStatus.STOPPED,
             videoStartElapsedMs = if (recordVideo) 0 else null,
         )
-        session.logFile.parentFile.mkdirs()
-        session.indexFile.parentFile.mkdirs()
-        session.logFile.writeText("09-19 12:00:00.000  1  1 I Tag: row\n")
-        session.indexFile.writeText("{\"byteOffset\":0,\"byteLength\":${session.logFile.length()},\"elapsedMs\":1000,\"rowOrdinal\":1}\n")
+        writeSparseCapture(session, listOf("09-19 12:00:00.000  1  1 I Tag: row" to 1_000L))
         if (recordVideo) {
             session.videoFile.parentFile.mkdirs()
             session.videoFile.writeBytes(byteArrayOf(1, 2, 3))

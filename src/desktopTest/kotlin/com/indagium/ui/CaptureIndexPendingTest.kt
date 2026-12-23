@@ -263,12 +263,10 @@ class CaptureIndexPendingTest {
                 doubleClickSeekEnabled = true,
             ),
             captureTimeline = CaptureTimeline(
-                rows = emptyList(),
                 timelineDurationMs = 2_000,
                 videoOriginElapsedMs = 200L,
                 syncSegments = listOf(segment),
                 videoDurationMs = 1_000,
-                sparseTiming = true,
             ),
         )
     }

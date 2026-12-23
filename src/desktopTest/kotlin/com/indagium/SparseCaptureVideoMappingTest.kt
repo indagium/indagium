@@ -1,7 +1,6 @@
 package com.indagium
 
 import com.indagium.capture.CaptureClockReference
-import com.indagium.capture.CaptureMappingRow
 import com.indagium.capture.CaptureSyncReliability
 import com.indagium.capture.CaptureSyncSegment
 import com.indagium.capture.CaptureTimeline
@@ -21,20 +20,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class SparseCaptureVideoMappingTest {
-    @Test
-    fun legacyAdapterDoesNotApplyBakedDescriptorOffsetTwice() = withState { state ->
-        val initial = tab(uncertainSecondSegment = false).copy(
-            captureTimeline = CaptureTimeline(
-                rows = listOf(CaptureMappingRow(1, 0, 100), CaptureMappingRow(2, 1_000, 1_100)),
-                manualOffsetMs = 300,
-            ),
-        )
-        state.tabs = listOf(initial)
-        assertEquals(100L, state.logIdToVideoMs(initial, 10))
-        assertEquals(1_100L, state.logIdToVideoMs(initial, 20))
-        assertEquals(20, state.followTargetVisibleLogId(initial.id, 1_100))
-    }
-
     @Test
     fun manualLinkCorrectsOnlyTheSelectedClockSegment() = withState { state ->
         val initial = tab(uncertainSecondSegment = false)
@@ -172,12 +157,10 @@ class SparseCaptureVideoMappingTest {
                 doubleClickSeekEnabled = true,
             ),
             captureTimeline = CaptureTimeline(
-                rows = emptyList(),
                 timelineDurationMs = 30_000,
                 videoOriginElapsedMs = 0L,
                 syncSegments = segments,
                 videoDurationMs = 30_000,
-                sparseTiming = true,
             ),
         )
     }

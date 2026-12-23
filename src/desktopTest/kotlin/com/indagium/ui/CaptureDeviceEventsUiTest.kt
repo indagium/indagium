@@ -34,7 +34,6 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.capture.CaptureAvailabilityInterval
-import com.indagium.capture.CaptureMappingRow
 import com.indagium.capture.CaptureTimeline
 import com.indagium.model.CrashCategory
 import com.indagium.model.CrashKind
@@ -82,10 +81,6 @@ class CaptureDeviceEventsUiTest {
             LogEntry(199, "10-15 09:00:06.000", LogLevel.W, "IndagiumCapture", "Device reconnected; unavailableMs=3000; reboot=true"),
         )
         val timeline = CaptureTimeline(
-            rows = listOf(
-                CaptureMappingRow(3, 1_000, null),
-                CaptureMappingRow(8, 4_000, null),
-            ),
             availabilityIntervals = listOf(CaptureAvailabilityInterval(1_000, 4_000, rebootConfirmed = true)),
             timelineBaseElapsedMs = 10_000,
             timelineDurationMs = 5_000,
@@ -193,7 +188,6 @@ class CaptureDeviceEventsUiTest {
             intervals = listOf(interval),
             timelineBaseElapsedMs = 0,
             timelineDurationMs = 5_000,
-            timelineRows = emptyList(),
             targets = listOf(CaptureDeviceEventLogTargets()),
             summary = CaptureDeviceEventSummary(disconnectCount = 1, confirmedRebootCount = 1, waitingCount = 0),
             markerEnabled = true,

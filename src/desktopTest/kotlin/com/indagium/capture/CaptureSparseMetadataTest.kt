@@ -101,9 +101,7 @@ class CaptureSparseMetadataTest {
         assertEquals(CaptureSyncReliability.UNCERTAIN, metadata.segments[1].reliability)
         assertEquals(CaptureSyncReliability.RELIABLE, metadata.segments[2].reliability)
         val timeline = CaptureTimeline(
-            rows = emptyList(),
             timelineDurationMs = 4000,
-            sparseTiming = true,
             syncSegments = metadata.segments,
         )
         val transitionEntry = parseLogcatLines(sequenceOf(logLine(startedAt + 2000 + 5000))).single()

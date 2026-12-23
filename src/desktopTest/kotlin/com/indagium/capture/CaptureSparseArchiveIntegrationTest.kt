@@ -175,29 +175,30 @@ class CaptureSparseArchiveIntegrationTest {
     }
 
     @Test
-    fun legacyAdapterUsesFrozenLogAndIndexPrefixesWhileSourceFilesContinueGrowing() {
-        val root = createTempDirectory("capture-legacy-frozen-prefix").toFile()
-        val directory = File(root, "legacy").apply { mkdirs() }
+    fun exportUsesFrozenLogAndBlockIndexPrefixesWhileSourceFilesContinueGrowing() {
+        val root = createTempDirectory("capture-frozen-prefix").toFile()
         val session = CaptureSession(
-            id = "legacy-prefix",
-            directory = directory,
+            id = "frozen-prefix",
+            directory = File(root, "source").apply { mkdirs() },
             device = CaptureDevice("serial", "device", "fixture"),
             settings = CaptureSettings(recordVideo = false, freeSpaceReserveBytes = 0),
             startedEpochMs = SESSION_STARTED_EPOCH_MS,
             elapsedMs = 2_000,
             status = CaptureStatus.STOPPED,
         )
-        val first = "first row\n".toByteArray(Charsets.UTF_8)
-        val second = "later appended row\n".toByteArray(Charsets.UTF_8)
-        session.logFile.parentFile.mkdirs()
-        session.logFile.writeBytes(first + second)
-        session.indexFile.parentFile.mkdirs()
-        val firstRecord = "{\"byteOffset\":0,\"byteLength\":${first.size},\"elapsedMs\":1000,\"rowOrdinal\":1}\n"
-        val secondRecord = "{\"byteOffset\":${first.size},\"byteLength\":${second.size},\"elapsedMs\":2000,\"rowOrdinal\":2}\n"
-        session.indexFile.writeText(firstRecord + secondRecord)
+        val first = "01-01 10:00:01.000  1  1 I Tag: first row\n"
+        val second = "01-01 10:00:02.000  1  1 I Tag: later appended row\n"
+        writeSparseCapture(session, listOf(first to 1_000L, second to 2_000L), maxRows = 1)
+        val metadata = CaptureSyncMetadata.parse(session.syncFile.readText())
+        val firstBytes = first.toByteArray(Charsets.UTF_8).size.toLong()
         val frozen = session.copy(
-            frozenLogBytes = first.size.toLong(),
-            frozenBlockIndexBytes = firstRecord.toByteArray(Charsets.UTF_8).size.toLong(),
+            frozenLogBytes = firstBytes,
+            frozenBlockIndexBytes = session.blockIndexFile.readLines().first().toByteArray(Charsets.UTF_8).size + 1L,
+            syncMetadataOverride = metadata.copy(
+                logBytes = firstBytes,
+                rowCount = 1,
+                segments = listOf(metadata.segments.first().copy(lastRowExclusive = 2)),
+            ),
         )
         val destination = File(root, "frozen.zip")
 
@@ -206,7 +207,7 @@ class CaptureSparseArchiveIntegrationTest {
             CaptureExportRequest(destination, cutoffElapsedMs = 1_000, includeVideo = false),
         )
 
-        assertEquals("first row\n", CaptureArchiveReader.open(destination, File(root, "frozen-cache")).logFile.readText())
+        assertEquals(first, CaptureArchiveReader.open(destination, File(root, "frozen-cache")).logFile.readText())
     }
 
     @Test
@@ -289,7 +290,6 @@ class CaptureSparseArchiveIntegrationTest {
             elapsedMs = elapsed.maxOrNull() ?: 0L,
             status = CaptureStatus.STOPPED,
             videoStartElapsedMs = videoStartMs,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         val bytes = lines.joinToString("").toByteArray(Charsets.UTF_8)
         session.logFile.parentFile.mkdirs()
@@ -351,7 +351,6 @@ class CaptureSparseArchiveIntegrationTest {
             availabilityIntervals = imported.descriptor.availabilityIntervals,
             logFileOverride = imported.logFile,
             videoFileOverride = imported.videoFile,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
             blockIndexFileOverride = blocks,
             syncMetadataOverride = metadata,
             manualSegmentAnchors = metadata.segments.mapNotNull { it.manualAnchor },

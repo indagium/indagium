@@ -42,7 +42,7 @@ data class CaptureSettings(
     val buffers: List<String> = listOf("main", "system", "crash"),
     // Off by default: with it on, logcat dumps everything the device's ring buffers hold before
     // streaming (often hours, sometimes a previous day), and logcat's date-less timestamps then
-    // make the log<->video sync ambiguous — see estimateCaptureSyncAnchor. A user who wants the
+    // make the log<->video sync ambiguous. A user who wants the
     // pre-Start history opts in; stored settings keep whatever the user chose, and settings that
     // never saved this key pick up this default.
     val includeBufferedLogs: Boolean = false,
@@ -306,7 +306,6 @@ data class CaptureSession(
     val availabilityIntervals: List<CaptureAvailabilityInterval> = emptyList(),
     /** Optional immutable imported assets used by range exports without copying a large archive. */
     val logFileOverride: File? = null,
-    val indexFileOverride: File? = null,
     val videoFileOverride: File? = null,
     /** Original tab source identity used to rebase portable marker frames from imported archives. */
     val snapshotVideoSource: VideoSource? = null,
@@ -317,9 +316,7 @@ data class CaptureSession(
      * under live recorder names (an imported archive). Null means the live recorder layout is scanned.
      */
     val screenshotsOverride: List<CaptureSessionScreenshot>? = null,
-    /** Missing on disk means the original per-row capture-index.jsonl layout. */
-    val storageVersion: CaptureStorageVersion = CaptureStorageVersion.LEGACY_DENSE,
-    /** Optional source block index for retained v2 sessions or imported v5 archives. */
+    /** Optional source block index of an imported archive; a recorded session uses `mapping/blocks.jsonl`. */
     val blockIndexFileOverride: File? = null,
     /** Frozen/immutable timing metadata supplied by a live snapshot or imported v5 archive. */
     val syncMetadataOverride: CaptureSyncMetadata? = null,
@@ -339,7 +336,6 @@ data class CaptureSession(
     }
 
     val logFile: File get() = logFileOverride ?: File(directory, "logs/logcat.log")
-    val indexFile: File get() = indexFileOverride ?: File(directory, "mapping/capture-index.jsonl")
     val blockIndexFile: File get() = blockIndexFileOverride ?: File(directory, "mapping/blocks.jsonl")
     val syncFile: File get() = File(directory, "timeline/sync.json")
     val videoFile: File get() = videoFileOverride ?: File(directory, "video/screen.mkv")
@@ -388,9 +384,6 @@ internal object CaptureSnapshotCheckpointLocks {
         return locks.computeIfAbsent("$directory\u0000${session.id}") { Any() }
     }
 }
-
-/** One complete raw line; separators have no parsed ordinal. Elapsed time uses a monotonic clock. */
-data class CaptureLogIndexRecord(val byteOffset: Long, val byteLength: Int, val elapsedMs: Long, val rowOrdinal: Int?)
 
 /** A screenshot file and its elapsed time on the owning [CaptureSession]'s own time base. */
 data class CaptureSessionScreenshot(val file: File, val elapsedMs: Long)
@@ -483,62 +476,33 @@ data class CaptureExportPreview(
     val includeVideo: Boolean,
 )
 
-/** Null video positions deliberately represent rows outside the readable recording. */
-data class CaptureMappingRow(val ordinal: Int, val elapsedMs: Long, val videoMs: Long?)
-
 data class CaptureTimeline(
-    val rows: List<CaptureMappingRow>,
     val quality: String = "estimated",
     val uncertaintyMs: Long? = null,
-    val manualOffsetMs: Long = 0,
-    /** Capture-relative offline windows shipped by archive v4. */
+    /** Capture-relative offline windows. */
     val availabilityIntervals: List<CaptureAvailabilityInterval> = emptyList(),
-    /** Elapsed origin of the exported/live timeline represented by row/video position zero. */
+    /** Elapsed origin of the exported/live timeline represented by position zero. */
     val timelineBaseElapsedMs: Long = 0L,
     /** Full elapsed span, including trailing offline time after the last log row or video frame. */
-    val timelineDurationMs: Long = rows.lastOrNull()?.elapsedMs ?: 0L,
+    val timelineDurationMs: Long = 0L,
     /** Capture elapsed time represented by video PTS zero, already adjusted for manual offset. */
     val videoOriginElapsedMs: Long? = null,
     /** True when unavailable cards have already been baked into the attached video. */
     val availabilityFramesRendered: Boolean = false,
-    /** Frozen capture preference; null is reserved for legacy attachments without this setting. */
+    /** Frozen capture preference; null when the capture does not record it. */
     val showUnavailableFrames: Boolean? = null,
-    /** Compact v5 synchronization segments; rows remain empty and are resolved from the opened log. */
+    /** Compact v5 synchronization segments, resolved against the rows of the opened log. */
     val syncSegments: List<CaptureSyncSegment> = emptyList(),
     /** Duration of the clip in video PTS; null when it was not probed or no video exists. */
     val videoDurationMs: Long? = null,
-    /** Distinguishes an empty new v5 sync map from legacy timing that should be inferred. */
-    val sparseTiming: Boolean = false,
     /** Source recording's UTC start, used to choose the right year for manual row calibration. */
     val sourceStartedEpochMs: Long? = null,
 ) {
-    private val videoAnchors: List<CaptureMappingRow> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        rows.asSequence().filter { it.videoMs != null }.sortedBy { it.videoMs }.toList()
-    }
-
     /** Maps a video playhead back to export-local elapsed time and returns its offline window. */
     fun unavailableIntervalAtVideoMs(videoMs: Long): CaptureAvailabilityInterval? {
         if (availabilityIntervals.isEmpty()) return null
         val origin = videoOriginElapsedMs
-        if (origin != null) return intervalAtLocalElapsed(videoMs, origin)
-        if (videoAnchors.isEmpty()) return intervalAtLocalElapsed(videoMs, timelineBaseElapsedMs)
-        var low = 0
-        var high = videoAnchors.lastIndex
-        while (low < high) {
-            val mid = (low + high) ushr 1
-            if (requireNotNull(videoAnchors[mid].videoMs) < videoMs) low = mid + 1 else high = mid
-        }
-        val later = videoAnchors[low]
-        val earlier = videoAnchors.getOrNull((low - 1).coerceAtLeast(0))
-        val anchor = when {
-            earlier == null -> later
-            absDistance(requireNotNull(earlier.videoMs), videoMs) <= absDistance(requireNotNull(later.videoMs), videoMs) -> earlier
-            else -> later
-        }
-        val elapsedMs = runCatching {
-            Math.addExact(anchor.elapsedMs, Math.subtractExact(videoMs, requireNotNull(anchor.videoMs)))
-        }.getOrNull() ?: return null
-        return availabilityIntervals.firstOrNull { interval -> elapsedMs in interval.startElapsedMs..(interval.endElapsedMs ?: Long.MAX_VALUE) }
+        return intervalAtLocalElapsed(videoMs, origin ?: timelineBaseElapsedMs)
     }
 
     private fun intervalAtLocalElapsed(videoMs: Long, absoluteOriginElapsedMs: Long): CaptureAvailabilityInterval? {
@@ -547,11 +511,6 @@ data class CaptureTimeline(
         return availabilityIntervals.firstOrNull { interval ->
             elapsedMs >= interval.startElapsedMs && (interval.endElapsedMs == null || elapsedMs <= interval.endElapsedMs)
         }
-    }
-
-    private fun absDistance(left: Long, right: Long): Long {
-        val difference = runCatching { Math.subtractExact(left, right) }.getOrDefault(Long.MIN_VALUE)
-        return if (difference == Long.MIN_VALUE) Long.MAX_VALUE else kotlin.math.abs(difference)
     }
 }
 

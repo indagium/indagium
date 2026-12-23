@@ -7,13 +7,10 @@ import com.indagium.utils.moveWithoutReplacing
 import com.indagium.utils.openLogTextReader
 import com.indagium.utils.readTextShared
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.jsonObject
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipFile
-import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -49,10 +46,7 @@ object CaptureArchiveReader {
         }
     }.getOrDefault(false)
 
-    /**
-     * The descriptor JSON exactly as [source] ships it (a ZIP/`.ind`, an extracted folder, or its descriptor file). Extract uses
-     * it for a v1/v2 archive, whose nested shape [toJson] (the v3+ writer) cannot reproduce.
-     */
+    /** The descriptor JSON exactly as [source] ships it: a ZIP/`.ind`, an extracted folder, or its descriptor file. */
     internal fun readDescriptorText(source: File): String = when {
         source.isDirectory -> readSmallFile(descriptorFile(source))
         source.isFile && source.name == CAPTURE_DESCRIPTOR_NAME -> readSmallFile(source)
@@ -323,63 +317,6 @@ object CaptureArchiveReader {
         return validateImported(root, descriptor, source)
     }
 
-    private fun timelineFromRows(
-        root: File,
-        descriptor: CaptureArchiveDescriptor,
-        timelineAsset: CaptureArchiveAsset,
-        parsedLogCount: Int,
-    ): CaptureTimeline {
-        val elapsedRows = readTimelineRows(
-            resolveSafe(root, timelineAsset.path),
-            parsedLogCount,
-            descriptor.timelineBaseElapsedMs,
-            descriptor.timelineDurationMs,
-            descriptor.availabilityIntervals,
-        )
-        val anchor = descriptor.syncAnchor
-        val anchorElapsed = anchor?.let { elapsedRows.getOrNull(it.row - 1)?.second }
-        val videoDurationMs = if (descriptor.videoStartMs != null && descriptor.videoEndMs != null) {
-            (descriptor.videoEndMs - descriptor.videoStartMs).coerceAtLeast(0L)
-        } else {
-            null
-        }
-        val rows = elapsedRows.mapIndexed { index, (ordinal, elapsedMs) ->
-            val videoMs = if (anchor != null && anchorElapsed != null && descriptor.video != null) {
-                runCatching {
-                    Math.addExact(anchor.videoMs, Math.subtractExact(elapsedMs, anchorElapsed))
-                }.getOrNull()?.takeIf { position ->
-                    position >= 0L && (videoDurationMs == null || position <= videoDurationMs)
-                }
-            } else {
-                null
-            }
-            require(elapsedMs <= descriptor.timelineDurationMs) { "Capture timeline row exceeds its declared duration" }
-            CaptureMappingRow(index + 1, elapsedMs, videoMs)
-        }
-        return CaptureTimeline(
-            rows = rows,
-            quality = if (anchor != null) "estimated" else "unmapped",
-            availabilityIntervals = descriptor.availabilityIntervals,
-            timelineBaseElapsedMs = descriptor.timelineBaseElapsedMs,
-            timelineDurationMs = descriptor.timelineDurationMs,
-            // The row anchor is authoritative for the PTS-to-capture mapping. In particular,
-            // it preserves the manual calibration already reflected in the rows instead of
-            // deriving a subtly different origin from the descriptor's coverage edge.
-            videoOriginElapsedMs = if (anchor != null && anchorElapsed != null) {
-                runCatching {
-                    Math.addExact(
-                        descriptor.timelineBaseElapsedMs,
-                        Math.subtractExact(anchorElapsed, anchor.videoMs),
-                    )
-                }.getOrNull()
-            } else {
-                descriptor.videoStartMs
-            },
-            availabilityFramesRendered = descriptor.availabilityFramesRendered,
-            showUnavailableFrames = descriptor.showUnavailableFrames,
-        )
-    }
-
     private fun timelineFromSparse(
         root: File,
         descriptor: CaptureArchiveDescriptor,
@@ -422,7 +359,6 @@ object CaptureArchiveReader {
             null
         }
         val timeline = CaptureTimeline(
-            rows = emptyList(),
             quality = if (metadata.segments.any { it.reliability == CaptureSyncReliability.RELIABLE }) "estimated" else "uncertain",
             availabilityIntervals = descriptor.availabilityIntervals,
             timelineBaseElapsedMs = descriptor.timelineBaseElapsedMs,
@@ -432,30 +368,9 @@ object CaptureArchiveReader {
             showUnavailableFrames = descriptor.showUnavailableFrames,
             syncSegments = metadata.segments,
             videoDurationMs = videoDurationMs,
-            sparseTiming = true,
             sourceStartedEpochMs = descriptor.sessionStartedEpochMs,
         )
         return timeline to metadata
-    }
-
-    private fun timelineFromLegacyMapping(
-        root: File,
-        descriptor: CaptureArchiveDescriptor,
-        mappingAsset: CaptureArchiveAsset,
-        parsedLogCount: Int,
-    ): CaptureTimeline {
-        val rows = readMapping(resolveSafe(root, mappingAsset.path))
-        require(rows.size == parsedLogCount) {
-            "Capture mapping row count ${rows.size} does not match parsed log row count $parsedLogCount"
-        }
-        return CaptureTimeline(
-            rows = rows,
-            manualOffsetMs = descriptor.manualOffsetMs,
-            timelineDurationMs = rows.lastOrNull()?.elapsedMs ?: 0L,
-            videoOriginElapsedMs = rows.firstNotNullOfOrNull { row ->
-                row.videoMs?.let { row.elapsedMs - it }
-            },
-        )
     }
 
     private fun validateImported(root: File, descriptor: CaptureArchiveDescriptor, source: File): ImportedCapture {
@@ -468,24 +383,11 @@ object CaptureArchiveReader {
                 trimmed.isNotEmpty() && !trimmed.startsWith("-----")
             } }
         }
-        // v1/v2: a full row-by-row mapping file to validate and rehydrate into a CaptureTimeline.
-        // v3: no mapping file at all — descriptor.mapping is null (see its own doc) and there is
-        // nothing here to read; AppState instead turns descriptor.syncAnchor into a plain
-        // VideoAnchor once it has parsed the log itself.
-        val sparseTimeline = if (descriptor.formatVersion >= 5) timelineFromSparse(root, descriptor, parsedLogCount, logFile) else null
-        val timeline = sparseTimeline?.first
-            ?: descriptor.timeline?.let { timelineAsset -> timelineFromRows(root, descriptor, timelineAsset, parsedLogCount) }
-            ?: descriptor.mapping?.let { mappingAsset -> timelineFromLegacyMapping(root, descriptor, mappingAsset, parsedLogCount) }
-        descriptor.syncAnchor?.let { anchor ->
-            require(anchor.row in 1..parsedLogCount) {
-                "Capture sync anchor row ${anchor.row} is outside the parsed log ($parsedLogCount rows)"
-            }
-        }
-        val correctedAnchor = recomputeStaleInPlaceSyncAnchor(root, descriptor, logFile)
+        val (timeline, sparseMetadata) = timelineFromSparse(root, descriptor, parsedLogCount, logFile)
         // Decoded but NOT re-anchored here — see ImportedCapture.notes' own doc for why that's the
         // caller's job (it needs the actually-parsed `List<LogEntry>`, which this layer never builds).
         // A malformed/corrupt notes.ann degrades to "no notes" rather than failing the whole import;
-        // the log/video/mapping this function exists to validate are unaffected either way.
+        // the log and video this function exists to validate are unaffected either way.
         val notes = descriptor.notes?.let { asset ->
             runCatching { resolveSafe(root, asset.path).readText(Charsets.UTF_8).annotationsFromToken() }.getOrNull()
         }
@@ -496,61 +398,14 @@ object CaptureArchiveReader {
             descriptor = descriptor,
             source = source,
             notes = notes,
-            syncAnchor = if (correctedAnchor != null) correctedAnchor.anchor else descriptor.syncAnchor,
-            staleSyncAnchor = correctedAnchor?.let { descriptor.syncAnchor },
             screenshotFiles = descriptor.screenshots.map { resolveSafe(root, it.path) },
-            sparseSyncMetadata = sparseTimeline?.second,
+            sparseSyncMetadata = sparseMetadata,
             root = root,
         )
     }
 }
 
-/** The result of [recomputeStaleInPlaceSyncAnchor]: a recomputed [anchor], which may be null when
- *  no row of the capture can be anchored at all. */
-private class CorrectedSyncAnchor(val anchor: CaptureSyncAnchor?)
-
-/**
- * Load-time guard for captures finalized before [estimateCaptureSyncAnchor] restricted its anchor
- * candidates to rows recorded while the video was running. Such a capture's descriptor can pin the
- * anchor to a buffered, pre-recording row (see that function's doc for how), which shifts the whole
- * log hours away from the video. Returns the recomputed anchor when [descriptor]'s anchor points at
- * a row whose index `elapsedMs` precedes the video's start, and null when the anchor is fine or
- * cannot be checked.
- *
- * Only an in-place finalized capture folder can be checked: it still carries the recorder's own
- * `mapping/capture-index.jsonl` (per-row host `elapsedMs`) next to the raw log and video, which a
- * snapshot `.zip` export never includes — that one is left exactly as written. The descriptor on
- * disk is not rewritten; the correction lives in the returned [ImportedCapture] only, and any
- * failure to read the index degrades to "keep the anchor as is".
- */
-private fun recomputeStaleInPlaceSyncAnchor(
-    root: File,
-    descriptor: CaptureArchiveDescriptor,
-    logFile: File,
-): CorrectedSyncAnchor? {
-    val anchor = descriptor.syncAnchor ?: return null
-    val videoStart = descriptor.videoStartMs ?: return null
-    if (descriptor.log.path != IN_PLACE_LOG_PATH || descriptor.video?.path != IN_PLACE_VIDEO_PATH) return null
-    val indexFile = File(root, IN_PLACE_INDEX_PATH)
-    if (!indexFile.isFile || Files.isSymbolicLink(indexFile.toPath()) || indexFile.length() > MAX_MAPPING_BYTES) return null
-    return runCatching {
-        var anchorElapsedMs: Long? = null
-        forEachSelectedRecord(indexFile) { record ->
-            if (record.rowOrdinal == anchor.row) anchorElapsedMs = record.elapsedMs
-        }
-        val elapsed = anchorElapsedMs ?: return@runCatching null
-        if (elapsed >= videoStart) return@runCatching null
-        // videoStartMs is already `videoStartElapsedMs - manualOffsetMs` (see finalizeSessionInPlace),
-        // so a zero manual offset here reproduces the session's own `elapsed - videoStartMs` math.
-        CorrectedSyncAnchor(
-            computeCaptureSyncAnchor(logFile, indexFile, videoStart, 0L, clip = null, includeRawVideo = true),
-        )
-    }.getOrNull()
-}
-
-private const val IN_PLACE_LOG_PATH = "logs/logcat.log"
-private const val IN_PLACE_VIDEO_PATH = "video/screen.mkv"
-private const val IN_PLACE_INDEX_PATH = "mapping/capture-index.jsonl"
+internal const val IN_PLACE_LOG_PATH = "logs/logcat.log"
 
 /** Detection deliberately accepts future versions so [open] can report the supported-version error. */
 private fun isCaptureDescriptor(raw: String): Boolean = runCatching {
@@ -579,7 +434,7 @@ private data class ZipEntryScan(
     // by its normalized name (ZipFile — random-access mode, unlike a streaming ZipInputStream —
     // always knows this from the central directory without reading entry bytes). Used for
     // [requireExtractionSpace]'s preflight and the screenshots-combined limit instead of any
-    // per-asset declared size, which v3's own JSON no longer carries — see [CaptureArchiveAsset]'s
+    // per-asset declared size, which the descriptor JSON does not carry — see [CaptureArchiveAsset]'s
     // own doc.
     val entrySizes: Map<String, Long>,
 )
@@ -607,88 +462,6 @@ private fun scanZipEntries(zip: ZipFile): ZipEntryScan {
         }
     }
     return ZipEntryScan(descriptor, entrySizes)
-}
-
-private fun readMapping(file: File): List<CaptureMappingRow> {
-    require(file.length() <= MAX_MAPPING_BYTES) { "Capture mapping exceeds the size limit" }
-    val rows = ArrayList<CaptureMappingRow>()
-    file.inputStream().use { input ->
-        forEachCompleteLine(BufferedInputStream(input), MAX_MAPPING_LINE_BYTES, rejectTrailingPartial = true) { line ->
-            require(rows.size < MAX_MAPPING_ROWS) { "Capture mapping has too many rows" }
-            val root = Json.parseToJsonElement(line).jsonObject
-            val ordinal = root.int("ordinal") ?: error("Capture mapping row is missing ordinal")
-            require(ordinal == rows.size + 1) { "Capture mapping ordinals are not contiguous" }
-            val elapsed = root.long("elapsedMs") ?: error("Capture mapping row is missing elapsedMs")
-            val previous = rows.lastOrNull()
-            require(previous == null || elapsed >= previous.elapsedMs) { "Capture mapping times are not ordered" }
-            val videoElement = root["videoMs"]
-            val video = if (videoElement == null || videoElement is JsonNull) null else (videoElement as? JsonPrimitive)?.content?.toLongOrNull()
-                ?: error("Capture mapping row has invalid videoMs")
-            require(video == null || video >= 0) { "Capture mapping contains a negative video position" }
-            rows += CaptureMappingRow(ordinal, elapsed, video)
-        }
-    }
-    return rows
-}
-
-private fun readTimelineRows(
-    file: File,
-    expectedRowCount: Int,
-    expectedBaseElapsedMs: Long,
-    expectedDurationMs: Long,
-    expectedAvailability: List<CaptureAvailabilityInterval>,
-): List<Pair<Int, Long>> {
-    require(file.length() <= MAX_TIMELINE_BYTES) { "Capture timeline exceeds the size limit" }
-    val rows = ArrayList<Pair<Int, Long>>(expectedRowCount.coerceAtMost(MAX_MAPPING_ROWS))
-    var timelineHeaderSeen = false
-    var headerBaseElapsedMs: Long? = null
-    var headerDurationMs: Long? = null
-    val availability = ArrayList<CaptureAvailabilityInterval>()
-    file.inputStream().use { input ->
-        forEachCompleteLine(BufferedInputStream(input), MAX_MAPPING_LINE_BYTES, rejectTrailingPartial = true) { line ->
-            val root = Json.parseToJsonElement(line).jsonObject
-            when (root.string("type")) {
-                "captureTimeline" -> {
-                    require(!timelineHeaderSeen && rows.isEmpty() && availability.isEmpty()) {
-                        "Capture timeline metadata header is misplaced or duplicated"
-                    }
-                    timelineHeaderSeen = true
-                    headerBaseElapsedMs = root.long("baseElapsedMs")
-                        ?: error("Capture timeline metadata is missing its base time")
-                    headerDurationMs = root.long("durationMs")
-                        ?: error("Capture timeline metadata is missing its duration")
-                    return@forEachCompleteLine
-                }
-                "availability" -> {
-                    require(timelineHeaderSeen && rows.isEmpty()) { "Capture timeline availability is misplaced" }
-                    require(availability.size < MAX_MAPPING_ROWS) { "Capture timeline has too many availability intervals" }
-                    availability += root.toAvailabilityInterval()
-                    return@forEachCompleteLine
-                }
-                null -> Unit // Headerless v4 assets from early development builds remain readable.
-                else -> error("Capture timeline has an unknown record type")
-            }
-            require(rows.size < MAX_MAPPING_ROWS) { "Capture timeline has too many rows" }
-            val ordinal = root.int("row") ?: error("Capture timeline row is missing its local ordinal")
-            require(ordinal == rows.size + 1) { "Capture timeline ordinals are not contiguous" }
-            val elapsed = root.long("elapsedMs") ?: error("Capture timeline row is missing elapsedMs")
-            require(elapsed >= 0L) { "Capture timeline contains a negative elapsed time" }
-            require(rows.lastOrNull()?.second?.let { elapsed >= it } != false) { "Capture timeline times are not ordered" }
-            rows += ordinal to elapsed
-        }
-    }
-    require(rows.size == expectedRowCount) {
-        "Capture timeline row count ${rows.size} does not match parsed log row count $expectedRowCount"
-    }
-    if (timelineHeaderSeen) {
-        require(headerBaseElapsedMs == expectedBaseElapsedMs && headerDurationMs == expectedDurationMs) {
-            "Capture timeline metadata does not match the capture descriptor"
-        }
-        require(availability == expectedAvailability) {
-            "Capture timeline availability does not match the capture descriptor"
-        }
-    }
-    return rows
 }
 
 private fun requireExtractionSpace(cacheDirectory: File, requiredBytes: Long) {

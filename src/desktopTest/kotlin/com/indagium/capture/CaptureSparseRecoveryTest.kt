@@ -38,7 +38,6 @@ class CaptureSparseRecoveryTest {
         assertNull(sparseCaptureTimingPoint(entries[1], 2, metadata))
         val reopened = CaptureRecorder(root).use { it.recoverSessions().single() }
         assertEquals(metadata, reopened.syncMetadataOverride)
-        assertFalse(recovered.indexFile.exists())
     }
 
     @Test
@@ -143,7 +142,6 @@ class CaptureSparseRecoveryTest {
             startedEpochMs = Instant.parse("2026-10-21T10:00:00Z").toEpochMilli(),
             elapsedMs = 10_000,
             status = status,
-            storageVersion = CaptureStorageVersion.BLOCKS_V2,
         )
         session.logFile.parentFile.mkdirs()
         var offset = 0L

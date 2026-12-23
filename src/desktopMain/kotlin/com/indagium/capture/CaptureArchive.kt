@@ -9,23 +9,15 @@ import java.io.IOException
 
 const val CAPTURE_DESCRIPTOR_NAME = "capture.indagium.json"
 
-/** v3's flat layout replaces the old `notes/capture.ann`; the boilerplate line naming both is kept
- *  here (rather than inlined at every call site) since [captureWithIndagiumBlurb] and the allowlist
- *  in [validateEntriesAndFindDescriptor] must always agree on the exact filename. */
+/** The note every exported archive carries beside its assets. [captureWithIndagiumBlurb] and the entry allowlist in
+ *  [validateEntriesAndFindDescriptor] must agree on this exact filename. */
 const val CAPTURED_WITH_INDAGIUM_NAME = "captured_with_indagium.txt"
 
-// v3 (archive v3: flat layout) bumped this 2 -> 3 for the flattened directory layout (no more
-// logs/, video/, mapping/, notes/ subfolders — see this file's own module doc) and the simplified
-// descriptor shape (drops the full settings dump, quality/uncertainty, requested-vs-actual video
-// starts, and per-asset sizeBytes in favor of one sha256 map). parseDescriptor still reads v1's
-// nested logs/video/mapping/notes/capture.ann layout and v2's optional notes/markers keys — see
-// its own doc for exactly which reads stay conditional on `version`. Bumping this on every
-// backward-incompatible WRITER change (not on every new optional field) is what makes an old build
-// fail with an honest "unsupported/newer archive version" instead of a confusing "unreferenced
-// file" error.
+// Bump a writer's version on every change an older build cannot read (not on every new optional field), so that build
+// says "Unsupported capture archive version" instead of a confusing "unreferenced file".
 //
-// This is the READER's maximum. Writers choose their own version: Logcat exports keep writing
-// [CAPTURE_LOGCAT_ARCHIVE_VERSION] so every older Indagium still opens them, and stream (DLT and
+// This is the READER's maximum. Writers choose their own version: Logcat exports write
+// [CAPTURE_LOGCAT_ARCHIVE_VERSION] so every older Indagium that knows it still opens them, and stream (DLT and
 // script) exports write [CAPTURE_STREAM_ARCHIVE_VERSION], which an older build rejects with its
 // own "Unsupported capture archive version" message.
 const val CAPTURE_ARCHIVE_VERSION = 6
@@ -36,9 +28,8 @@ const val CAPTURE_LOGCAT_ARCHIVE_VERSION = 5
 /** The version of a stream-kind archive (DLT TCP and script captures). */
 const val CAPTURE_STREAM_ARCHIVE_VERSION = 6
 
-/** [sizeBytes]/[sha256] are always populated in memory (computed from the staged file at export
- *  time, or from the zip entry + sha256 map at import time) even though v3's own JSON no longer
- *  writes a per-asset size — see [CaptureArchiveDescriptor.toJson]/[parseDescriptor]. */
+/** [sha256] comes from the descriptor's one path-to-checksum map. [sizeBytes] is known only for an asset staged for
+ *  export; the JSON carries no per-asset size, so a parsed descriptor holds -1. */
 data class CaptureArchiveAsset(val path: String, val sizeBytes: Long, val sha256: String)
 
 data class CaptureArchiveDevice(
@@ -49,15 +40,8 @@ data class CaptureArchiveDevice(
 )
 
 /**
- * v3 (archive v3: flat and simpler): the JSON descriptor's own shape shrank a lot, but this
- * in-memory type stays close to its v1/v2 predecessor — [parseDescriptor] fills every field the
- * same way regardless of which version it read, so nothing downstream needs to branch on
- * [formatVersion]. Dropped entirely relative to v1/v2 (per the archive-v3 plan): the full
- * [CaptureSettings] dump (nothing outside the archive code ever read `descriptor.settings` back), `quality`/
- * `uncertaintyMs` (same — only ever fed straight into [CaptureTimeline], which is happy to default
- * them), and the coverage object's `videoRequestedStartMs` (display-only, never read back either).
- * [app] is the writer's own version string ("Indagium 1.8.6"); empty for a v1/v2 archive, which
- * never recorded one.
+ * What `capture.indagium.json` holds, for the sparse Logcat layout (v5) and the stream layout (v6) alike.
+ * [app] is the writer's own version string ("Indagium 1.8.15").
  */
 data class CaptureArchiveDescriptor(
     val formatVersion: Int,
@@ -72,43 +56,28 @@ data class CaptureArchiveDescriptor(
     val log: CaptureArchiveAsset,
     val logStartMs: Long,
     val logEndMs: Long,
-    // Non-null only for a v1/v2 archive's row-by-row mapping file. v3 replaced the whole mapping
-    // file with a single sync anchor instead — see [syncAnchor] and
-    // com.indagium.capture.estimateCaptureSyncAnchor.
-    val mapping: CaptureArchiveAsset?,
     val video: CaptureArchiveAsset?,
     val videoStartMs: Long?,
     val videoEndMs: Long?,
     val screenshots: List<CaptureArchiveAsset>,
-    // Both optional on read (parseDescriptor), so a v1 archive — which has neither key at all —
-    // still opens: null/empty is exactly what "this session had no Mark issue notes, or
-    // markerNotesInSnapshot was off" already means for a v2/v3 archive built the same way.
+    // Null and empty when the session had no Mark issue notes, or markerNotesInSnapshot was off.
     val notes: CaptureArchiveAsset?,
     val markers: List<CaptureArchiveMarker>,
-    // v3 only, appended last per this class's own convention (see CaptureSettings's comment on the
-    // same pattern): the single log-row <-> video-position pin this export's writer estimated in
-    // place of the old per-row mapping file — see estimateCaptureSyncAnchor. Null for a v1/v2
-    // archive (which instead has a non-null [mapping]), and also null for a v3 archive exported/
-    // finalized with no video, or with no row that had both a parseable log timestamp and a known
-    // video position.
-    val syncAnchor: CaptureSyncAnchor? = null,
-    /** v4 bounded JSONL row timing asset; row ordinals restart at one for every archive cut. */
-    val timeline: CaptureArchiveAsset? = null,
-    /** v4 device-offline intervals, relative to the export's first elapsed millisecond. */
+    /** Device-offline intervals, relative to the export's first elapsed millisecond. */
     val availabilityIntervals: List<CaptureAvailabilityInterval> = emptyList(),
-    /** Session elapsed value represented by timeline row 0; every child archive cut rebases this. */
+    /** Session elapsed value represented by position zero of this archive; every child archive cut rebases this. */
     val timelineBaseElapsedMs: Long = 0L,
     /** Timeline duration from [timelineBaseElapsedMs], including trailing periods without log rows. */
     val timelineDurationMs: Long = 0L,
     /** Whether unavailable cards are already part of the exported media track. */
     val availabilityFramesRendered: Boolean = false,
-    /** Frozen record-time preference; null only for legacy archives. */
+    /** Frozen record-time preference; null for a stream archive. */
     val showUnavailableFrames: Boolean? = null,
-    /** v5 sparse raw-log block index; per-row timelines are not written by this format. */
+    /** v5 sparse raw-log block index. */
     val blocks: CaptureArchiveAsset? = null,
     /** v5 checksummed anchor/segment metadata. */
     val sparseSync: CaptureArchiveAsset? = null,
-    /** v6: [CaptureArchiveKind.STREAM] for a DLT or script capture; every older archive is [CaptureArchiveKind.LOGCAT]. */
+    /** v6: [CaptureArchiveKind.STREAM] for a DLT or script capture; a v5 archive is [CaptureArchiveKind.LOGCAT]. */
     val kind: CaptureArchiveKind = CaptureArchiveKind.LOGCAT,
     /** v6 stream only: `profile.json`, the pinned log format profile (`logFormatProfileJson`). */
     val logProfile: CaptureArchiveAsset? = null,
@@ -129,16 +98,15 @@ data class CaptureArchiveDescriptor(
     val firstLogOutputEpochMs: Long? = null,
 )
 
-/** What an archive holds: a Logcat capture session (v1-v5) or a DLT/script stream recording (v6). */
+/** What an archive holds: a Logcat capture session (v5) or a DLT/script stream recording (v6). */
 enum class CaptureArchiveKind { LOGCAT, STREAM }
 
 /** The origin of a stream archive: [endpoint] (`host:port`) only for [StreamCaptureKind.DLT_TCP]. */
 data class CaptureArchiveStreamSource(val type: StreamCaptureKind, val title: String, val endpoint: String? = null)
 
 /**
- * One marker's EXPORT-LOCAL ordinal window — the numbering `forEachSelectedRecord` assigns this
- * export's own rows (one increment per row that carries a `rowOrdinal`) and the reopened tab's own
- * LogParser reproduces 1:1 (see CaptureMarkerCodec's doc on why
+ * One marker's EXPORT-LOCAL ordinal window — the numbering this export gives its own rows (one
+ * increment per parsed log row), which the reopened tab's own LogParser reproduces 1:1 (see CaptureMarkerCodec's doc on why
  * "ordinal" always means that), already clipped to whatever this export actually kept. A marker
  * whose window shares no row with the export is simply absent from [CaptureArchiveDescriptor.markers]
  * — see `SparseStageAccumulator.markerClips` (export side) and [reanchorImportedCaptureNotes] (import side, which
@@ -153,34 +121,21 @@ data class CaptureArchiveMarker(
 data class ImportedCapture(
     val logFile: File,
     val videoFile: File?,
-    // Non-null only for a v1/v2 archive's row-by-row mapping. v3 exposes [syncAnchor] instead — see
-    // CaptureArchiveDescriptor.mapping/syncAnchor for which one a given formatVersion populates.
+    // The sparse Logcat timing; null for a stream archive, whose video sits on the host clock.
     val timeline: CaptureTimeline?,
     val descriptor: CaptureArchiveDescriptor,
     /** The archive, descriptor, or extracted directory supplied by the caller. */
     val source: File,
-    // Appended last (Phase 4). The RAW notes decoded straight from the notes asset (`notes.ann` in
-    // v3, `notes/capture.ann` in v1/v2) — still numbered against the ORIGINAL capture session, not
-    // this archive's own freshly parsed log. Callers that
-    // actually open the log (AppState.openCaptureFile has the only production `logData`) must run
-    // this through [reanchorImportedCaptureNotes] before showing it; capture does not do that itself
-    // here because it has no parsed log to re-anchor against, only the raw log FILE. Null for a v1
-    // archive, or when the exporting session had markerNotesInSnapshot off.
+    // Appended last (Phase 4). The RAW notes decoded straight from the `notes.ann` asset — still numbered against
+    // the ORIGINAL capture session, not this archive's own freshly parsed log. Callers that actually open the log
+    // (AppState.openCaptureFile has the only production `logData`) must run this through
+    // [reanchorImportedCaptureNotes] before showing it; capture does not do that itself here because it has no parsed
+    // log to re-anchor against, only the raw log FILE. Null when the archive carries no notes.
     val notes: Annotations? = null,
-    // v3 only, appended last per this class's own convention above. AppState turns this straight
-    // into a plain VideoAnchor(videoMs, logData[row-1].id) — see AppState.openCaptureFile/
-    // restoreCaptureLink/attachFinalizedCapture — rather than rehydrating a CaptureTimeline. Null
-    // for v1/v2 (which populate [timeline] instead) and for a v3 archive with no usable estimate.
-    val syncAnchor: CaptureSyncAnchor? = null,
-    // Appended last. Non-null only when the load-time guard (recomputeStaleInPlaceSyncAnchor)
-    // replaced a descriptor anchor that pointed at a pre-recording row: this is that original,
-    // wrong anchor, so a caller that persisted it elsewhere (a restored tab's autosaved VideoAnchor)
-    // can tell "untouched stale anchor" from a deliberate manual re-link.
-    val staleSyncAnchor: CaptureSyncAnchor? = null,
     // Appended last. The descriptor's screenshot assets resolved inside the opened archive root, in
     // descriptor order; the imported snapshot session re-exports them from here.
     val screenshotFiles: List<File> = emptyList(),
-    /** Parsed v5 segment manifest; null for all older archive versions. */
+    /** Parsed v5 segment manifest; null for a stream archive. */
     val sparseSyncMetadata: CaptureSyncMetadata? = null,
     /**
      * The directory every descriptor asset path is relative to: the folder that holds `capture.indagium.json`
@@ -205,4 +160,13 @@ data class ImportedCapture(
     }
 }
 
-class CaptureArchiveException(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class CaptureArchiveException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/**
+ * The archive or folder is in a format this build does not read. It is still an ordinary ZIP or folder around a log,
+ * so a caller that only needs the log can read it that way; [message] tells the user how to convert the recording.
+ */
+class CaptureArchiveTooOldException : CaptureArchiveException(
+    "This recording was saved by Indagium 1.8.12 or earlier, and this version can no longer open it. " +
+        "Open it in Indagium 1.10.1 and save it again to convert it.",
+)
