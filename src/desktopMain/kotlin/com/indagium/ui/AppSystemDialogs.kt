@@ -82,25 +82,25 @@ internal fun AppStartupDialogs(state: AppState, windowSize: IntSize, onLicenseDe
 
     // The setup assistant waits behind the license and update dialogs; the support popup
     // in turn waits for the assistant so a first run isn't greeted by two dialogs at once.
-    if (state.setupAssistantOpen && !state.needsLicenseAcceptance && !state.updateDialogVisible) {
+    if (state.setupAssistantManager.setupAssistantOpen && !state.needsLicenseAcceptance && !state.updateManager.updateDialogVisible) {
         Dialog(
-            onDismissRequest = { state.skipSetupAssistant() },
+            onDismissRequest = { state.setupAssistantManager.skipSetupAssistant() },
             properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
         ) {
             SetupAssistantDialog(state)
         }
     }
 
-    val startupAnnouncementsBlocked = state.needsLicenseAcceptance || state.updateDialogVisible || state.setupAssistantOpen
-    if (state.releaseAnnouncementStep != null && !startupAnnouncementsBlocked) {
+    val startupAnnouncementsBlocked = state.needsLicenseAcceptance || state.updateManager.updateDialogVisible || state.setupAssistantManager.setupAssistantOpen
+    if (state.releaseAnnouncementManager.releaseAnnouncementStep != null && !startupAnnouncementsBlocked) {
         ReleaseAnnouncementDialog(state)
     }
 
-    if (state.supportDialogOpen && !startupAnnouncementsBlocked && state.releaseAnnouncementStep == null) {
+    if (state.supportPromptManager.supportDialogOpen && !startupAnnouncementsBlocked && state.releaseAnnouncementManager.releaseAnnouncementStep == null) {
         SupportDialog(state)
     }
 
-    if (state.updateDialogVisible) {
+    if (state.updateManager.updateDialogVisible) {
         UpdateDialog(state)
     }
 }

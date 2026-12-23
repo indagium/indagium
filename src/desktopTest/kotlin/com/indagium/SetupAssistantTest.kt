@@ -41,29 +41,29 @@ class SetupAssistantTest {
     @Test
     fun startupRoutesFreshAndOlderCompletedUsersAndLeavesCurrentRevisionClosed() {
         val fresh = AppState()
-        fresh.maybeShowSetupAssistantOnStartup()
-        assertTrue(fresh.setupAssistantOpen)
-        assertFalse(fresh.shouldSetupAssistantStartAtSearch())
+        fresh.setupAssistantManager.maybeShowSetupAssistantOnStartup()
+        assertTrue(fresh.setupAssistantManager.setupAssistantOpen)
+        assertFalse(fresh.setupAssistantManager.shouldSetupAssistantStartAtSearch())
 
         val olderDone = AppState()
         olderDone.updateSettings { it.copy(setupAssistantDone = true, setupAssistantRevision = 1) }
-        olderDone.maybeShowSetupAssistantOnStartup()
-        assertTrue(olderDone.setupAssistantOpen)
-        assertTrue(olderDone.shouldSetupAssistantStartAtSearch())
+        olderDone.setupAssistantManager.maybeShowSetupAssistantOnStartup()
+        assertTrue(olderDone.setupAssistantManager.setupAssistantOpen)
+        assertTrue(olderDone.setupAssistantManager.shouldSetupAssistantStartAtSearch())
         // The app can temporarily unmount the wizard while license/update dialogs are shown.
-        assertTrue(olderDone.shouldSetupAssistantStartAtSearch(), "The route survives a temporary remount")
-        olderDone.skipSetupAssistant()
-        assertFalse(olderDone.shouldSetupAssistantStartAtSearch(), "Closing the wizard clears its startup route")
+        assertTrue(olderDone.setupAssistantManager.shouldSetupAssistantStartAtSearch(), "The route survives a temporary remount")
+        olderDone.setupAssistantManager.skipSetupAssistant()
+        assertFalse(olderDone.setupAssistantManager.shouldSetupAssistantStartAtSearch(), "Closing the wizard clears its startup route")
 
         val current = AppState()
         current.updateSettings { it.copy(setupAssistantDone = true, setupAssistantRevision = 2) }
-        current.maybeShowSetupAssistantOnStartup()
-        assertFalse(current.setupAssistantOpen)
+        current.setupAssistantManager.maybeShowSetupAssistantOnStartup()
+        assertFalse(current.setupAssistantManager.setupAssistantOpen)
 
         val future = AppState()
         future.updateSettings { it.copy(setupAssistantDone = true, setupAssistantRevision = 9) }
-        future.maybeShowSetupAssistantOnStartup()
-        assertFalse(future.setupAssistantOpen)
+        future.setupAssistantManager.maybeShowSetupAssistantOnStartup()
+        assertFalse(future.setupAssistantManager.setupAssistantOpen)
     }
 
     @Test
@@ -73,13 +73,13 @@ class SetupAssistantTest {
             val autosave = File(dir, "autosave.cache")
             try {
                 val state = AppState(autosaveFile = autosave, restoreOnCreate = false)
-                state.maybeShowSetupAssistantOnStartup()
+                state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
                 state.updateSettings {
                     it.copy(openNewFilesWithUnfiltered = true, openUnfilteredOnCtrlF = true)
                 }
-                if (finish) state.finishSetupAssistant() else state.skipSetupAssistant()
+                if (finish) state.setupAssistantManager.finishSetupAssistant() else state.setupAssistantManager.skipSetupAssistant()
 
-                assertFalse(state.setupAssistantOpen, "finish=$finish")
+                assertFalse(state.setupAssistantManager.setupAssistantOpen, "finish=$finish")
                 assertTrue(state.settings.setupAssistantDone, "finish=$finish")
                 assertEquals(2, state.settings.setupAssistantRevision, "finish=$finish")
                 state.autosaveNow()
@@ -87,8 +87,8 @@ class SetupAssistantTest {
 
                 val restored = AppState(autosaveFile = autosave, restoreOnCreate = true)
                 try {
-                    restored.maybeShowSetupAssistantOnStartup()
-                    assertFalse(restored.setupAssistantOpen, "finish=$finish")
+                    restored.setupAssistantManager.maybeShowSetupAssistantOnStartup()
+                    assertFalse(restored.setupAssistantManager.setupAssistantOpen, "finish=$finish")
                     assertTrue(restored.settings.setupAssistantDone, "finish=$finish")
                     assertEquals(2, restored.settings.setupAssistantRevision, "finish=$finish")
                     assertTrue(restored.settings.openNewFilesWithUnfiltered, "finish=$finish")
@@ -106,9 +106,9 @@ class SetupAssistantTest {
     fun dismissingAssistantPreservesARevisionHigherThanTheCurrentOne() {
         val state = AppState()
         state.updateSettings { it.copy(setupAssistantRevision = 12) }
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
 
-        state.skipSetupAssistant()
+        state.setupAssistantManager.skipSetupAssistant()
 
         assertTrue(state.settings.setupAssistantDone)
         assertEquals(12, state.settings.setupAssistantRevision)
@@ -121,11 +121,11 @@ class SetupAssistantTest {
         state.updateSettings { it.copy(setupAssistantDone = true) }
         state.settingsOpen = true
 
-        state.rerunSetupAssistant()
+        state.setupAssistantManager.rerunSetupAssistant()
 
-        assertTrue(state.setupAssistantOpen)
+        assertTrue(state.setupAssistantManager.setupAssistantOpen)
         assertFalse(state.settingsOpen)
-        assertFalse(state.shouldSetupAssistantStartAtSearch(), "Manual reruns always start at Workspace")
+        assertFalse(state.setupAssistantManager.shouldSetupAssistantStartAtSearch(), "Manual reruns always start at Workspace")
     }
 
     @Test
@@ -153,17 +153,17 @@ class SetupAssistantTest {
 
     // ---- the assistant saves "My setup" when the choices differ ------------------------------------------------------
 
-    private fun freshAssistant(): AppState = AppState().also { it.maybeShowSetupAssistantOnStartup() }
+    private fun freshAssistant(): AppState = AppState().also { it.setupAssistantManager.maybeShowSetupAssistantOnStartup() }
 
     private fun AppState.applyAssistantProfile(profile: WorkspaceProfile) =
-        applySetupAssistantProfile(profile.resolved(settings.customLogViewLayouts))
+        setupAssistantManager.applySetupAssistantProfile(profile.resolved(settings.customLogViewLayouts))
 
     @Test
     fun pickingABuiltInAndChangingNothingElseCreatesNoProfileAndKeepsTheBuiltInSelected() {
         val state = freshAssistant()
         state.applyAssistantProfile(WorkspaceProfile.MINIMAL) // what leaving step 1 does
 
-        state.finishSetupAssistant()
+        state.setupAssistantManager.finishSetupAssistant()
 
         assertTrue(state.settings.customWorkspaceProfiles.isEmpty())
         assertEquals("minimal", state.settings.workspaceProfileId)
@@ -173,10 +173,10 @@ class SetupAssistantTest {
     fun reapplyingTheSameClassicIdComparesAgainstTheProfileActuallyApplied() {
         val state = AppState()
         state.updateSettings { it.copy(setupAssistantDone = true, workspaceProfileId = "classic", theme = ThemePreset.DRACULA) }
-        state.rerunSetupAssistant()
+        state.setupAssistantManager.rerunSetupAssistant()
 
         state.applyAssistantProfile(WorkspaceProfile.CLASSIC)
-        state.finishSetupAssistant()
+        state.setupAssistantManager.finishSetupAssistant()
 
         assertTrue(state.settings.customWorkspaceProfiles.isEmpty(), "same-ID reapply is still tracked as the selected profile")
         assertEquals("classic", state.settings.workspaceProfileId)
@@ -188,7 +188,7 @@ class SetupAssistantTest {
         state.applyAssistantProfile(WorkspaceProfile.MINIMAL)
         val selectedLook = state.settings.theme
 
-        state.finishSetupAssistant(keepCurrent = true)
+        state.setupAssistantManager.finishSetupAssistant(keepCurrent = true)
 
         val created = state.settings.customWorkspaceProfiles.single()
         assertEquals("My setup", created.name)
@@ -201,9 +201,9 @@ class SetupAssistantTest {
         val state = freshAssistant()
         val imported = state.saveCurrentAsWorkspaceProfile("Imported")
         state.applyResolvedProfile(imported.resolved())
-        state.recordSetupAssistantProfileApplied(imported.resolved())
+        state.setupAssistantManager.recordSetupAssistantProfileApplied(imported.resolved())
 
-        state.finishSetupAssistant()
+        state.setupAssistantManager.finishSetupAssistant()
 
         assertEquals(listOf("Imported"), state.settings.customWorkspaceProfiles.map { it.name })
         assertEquals(imported.id, state.settings.workspaceProfileId)
@@ -213,7 +213,7 @@ class SetupAssistantTest {
     fun closingWithoutAnyChoiceCreatesNoProfile() {
         val state = freshAssistant()
 
-        state.skipSetupAssistant()
+        state.setupAssistantManager.skipSetupAssistant()
 
         assertTrue(state.settings.customWorkspaceProfiles.isEmpty())
         assertEquals(null, state.settings.workspaceProfileId)
@@ -235,7 +235,7 @@ class SetupAssistantTest {
             state.updateSettings(change)
             val chosen = state.settings
 
-            state.finishSetupAssistant()
+            state.setupAssistantManager.finishSetupAssistant()
 
             val created = state.settings.customWorkspaceProfiles.single()
             assertEquals("My setup", created.name, "change $index")
@@ -253,7 +253,7 @@ class SetupAssistantTest {
         state.applyAssistantProfile(WorkspaceProfile.MINIMAL)
         assertEquals(ThemePreset.GRAPHITE_DIM, state.settings.theme)
 
-        state.finishSetupAssistant()
+        state.setupAssistantManager.finishSetupAssistant()
 
         assertTrue(state.settings.customWorkspaceProfiles.isEmpty())
     }
@@ -263,17 +263,17 @@ class SetupAssistantTest {
         val state = freshAssistant()
         state.applyAssistantProfile(WorkspaceProfile.CLASSIC)
         state.updateSettings { it.copy(ctrlFTarget = CtrlFTarget.TAGS) }
-        state.finishSetupAssistant()
+        state.setupAssistantManager.finishSetupAssistant()
         assertEquals(listOf("My setup"), state.settings.customWorkspaceProfiles.map { it.name })
 
         // A rerun that changes nothing keeps the profile it started with.
-        state.rerunSetupAssistant()
-        state.finishSetupAssistant()
+        state.setupAssistantManager.rerunSetupAssistant()
+        state.setupAssistantManager.finishSetupAssistant()
         assertEquals(listOf("My setup"), state.settings.customWorkspaceProfiles.map { it.name })
 
-        state.rerunSetupAssistant()
+        state.setupAssistantManager.rerunSetupAssistant()
         state.updateSettings { it.copy(searchScopeBehavior = SearchScopeBehavior.UNFILTERED) }
-        state.finishSetupAssistant()
+        state.setupAssistantManager.finishSetupAssistant()
 
         assertEquals(listOf("My setup", "My setup (2)"), state.settings.customWorkspaceProfiles.map { it.name })
         assertEquals(state.settings.customWorkspaceProfiles.last().id, state.settings.workspaceProfileId)
@@ -285,10 +285,10 @@ class SetupAssistantTest {
         val mine = state.saveCurrentAsWorkspaceProfile("Mine")
         state.applyAssistantProfile(WorkspaceProfile.CLASSIC)
         state.updateSettings { it.copy(setupAssistantDone = true) }
-        state.rerunSetupAssistant()
+        state.setupAssistantManager.rerunSetupAssistant()
 
-        state.applySetupAssistantProfile(state.resolveWorkspaceProfile(mine.id)!!) // leaving step 1 with that card picked
-        state.finishSetupAssistant()
+        state.setupAssistantManager.applySetupAssistantProfile(state.resolveWorkspaceProfile(mine.id)!!) // leaving step 1 with that card picked
+        state.setupAssistantManager.finishSetupAssistant()
 
         assertEquals(listOf("Mine"), state.settings.customWorkspaceProfiles.map { it.name })
         assertEquals(mine.id, state.settings.workspaceProfileId)

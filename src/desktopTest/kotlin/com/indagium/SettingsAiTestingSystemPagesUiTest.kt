@@ -261,12 +261,12 @@ class SettingsAiTestingSystemPagesUiTest {
 
         rule.onNodeWithTag("settings-footer-setup-assistant").performClick()
         rule.waitForIdle()
-        assertFalse(state.setupAssistantOpen, "the assistant waits for the answer")
+        assertFalse(state.setupAssistantManager.setupAssistantOpen, "the assistant waits for the answer")
         rule.onNodeWithText("Save").performClick()
         rule.waitForIdle()
 
         assertTrue(state.settings.aiProviderProfiles.any { "-edited" in it.displayName })
-        assertTrue(state.setupAssistantOpen)
+        assertTrue(state.setupAssistantManager.setupAssistantOpen)
         assertFalse(state.settingsOpen)
         assertEquals(0, dismissed, "the assistant closes Settings itself")
     }
@@ -285,7 +285,7 @@ class SettingsAiTestingSystemPagesUiTest {
         rule.waitForIdle()
 
         assertEquals(namesBefore, state.settings.aiProviderProfiles.map { it.displayName })
-        assertTrue(state.setupAssistantOpen)
+        assertTrue(state.setupAssistantManager.setupAssistantOpen)
     }
 
     @Test
@@ -300,7 +300,7 @@ class SettingsAiTestingSystemPagesUiTest {
         rule.waitForIdle()
         rule.onNodeWithText("Cancel").performClick()
         rule.waitForIdle()
-        assertFalse(state.setupAssistantOpen)
+        assertFalse(state.setupAssistantManager.setupAssistantOpen)
         rule.onNodeWithTag(AiPageTags.PROFILE_NAME).assertExists()
 
         // The cancelled request is forgotten: Done's own prompt only closes Settings.
@@ -309,7 +309,7 @@ class SettingsAiTestingSystemPagesUiTest {
         rule.onNodeWithText("Discard").performClick()
         rule.waitForIdle()
         assertEquals(1, dismissed)
-        assertFalse(state.setupAssistantOpen)
+        assertFalse(state.setupAssistantManager.setupAssistantOpen)
     }
 
     @Test
@@ -559,9 +559,9 @@ class SettingsAiTestingSystemPagesUiTest {
         val state = newState()
         openPage(state, SettingsPage.About)
 
-        assertFalse(state.supportDialogOpen)
+        assertFalse(state.supportPromptManager.supportDialogOpen)
         click(SystemPageTags.ABOUT_SUPPORT)
-        assertTrue(state.supportDialogOpen)
+        assertTrue(state.supportPromptManager.supportDialogOpen)
 
         assertFalse(state.licenseAgreementOpen)
         click(SystemPageTags.ABOUT_LICENSE)
@@ -575,7 +575,7 @@ class SettingsAiTestingSystemPagesUiTest {
         assertEquals(0, updateChecks.get())
 
         click(SystemPageTags.ABOUT_CHECK_UPDATES)
-        waitUntil { updateChecks.get() == 1 && state.updateCheckStatus is UpdateStatus.Failed }
+        waitUntil { updateChecks.get() == 1 && state.updateManager.updateCheckStatus is UpdateStatus.Failed }
         rule.onNodeWithTag(SystemPageTags.ABOUT_UPDATE_STATUS).assertExists()
         rule.onNodeWithText("Couldn't reach GitHub").assertExists()
 

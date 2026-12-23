@@ -212,7 +212,7 @@ private fun runApplication(
             }
             onDispose { appState.stopControlServerForShutdown() }
         }
-        // One-shot startup update check (see update/UpdateChecker.kt, AppState.checkForUpdates).
+        // One-shot startup update check (see update/UpdateChecker.kt, UpdateManager.checkForUpdates).
         DisposableEffect(Unit) {
             maybeAutoCheckForUpdates(appState, isPackaged)
             // Heap watchdog (JMX GC listener), once per process; AppState.close() stops it.
@@ -220,12 +220,12 @@ private fun runApplication(
             // Not gated on isPackaged (unlike the update check above) so the "Do you like
             // Indagium?" popup can be exercised with desktopRun too — the sponsor fetch it may
             // trigger only happens once the dialog actually opens.
-            appState.maybeShowSupportPromptOnStartup()
-            appState.maybeShowSetupAssistantOnStartup()
+            appState.supportPromptManager.maybeShowSupportPromptOnStartup()
+            appState.setupAssistantManager.maybeShowSetupAssistantOnStartup()
             if (!isPackaged && System.getProperty("indagium.previewRelease") == "true") {
-                appState.previewReleaseAnnouncement()
+                appState.releaseAnnouncementManager.previewReleaseAnnouncement()
             } else {
-                appState.maybeShowReleaseAnnouncementOnStartup()
+                appState.releaseAnnouncementManager.maybeShowReleaseAnnouncementOnStartup()
             }
             onDispose {}
         }
@@ -356,7 +356,7 @@ private fun installDebugInputListenerIfEnabled() {
 // check stays silent; Settings' "Check now" still works either way. Split out from main() to keep
 // it under detekt's cyclomatic-complexity threshold.
 private fun maybeAutoCheckForUpdates(appState: AppState, isPackaged: Boolean) {
-    if (isPackaged && appState.settings.autoCheckUpdates) appState.checkForUpdates(manual = false)
+    if (isPackaged && appState.settings.autoCheckUpdates) appState.updateManager.checkForUpdates(manual = false)
 }
 
 // New spelling first, legacy OPENLOG_DEBUG_INPUT kept working for shells/run-configs that still

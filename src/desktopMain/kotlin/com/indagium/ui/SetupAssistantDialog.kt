@@ -54,7 +54,7 @@ import com.indagium.ui.holiday.withRegularTheme
 // First-run setup assistant: five short steps that apply the same choices Settings offers, through
 // the same AppState functions (applyWorkspaceProfile, updateSettings, pickSaveFolder, ...), so there
 // is no draft to keep in sync. Skipping (button, Esc, closing) and finishing both mark it done —
-// AppState.finishSetupAssistant/skipSetupAssistant. Existing users see it once too, with a "Keep my
+// SetupAssistantManager.finishSetupAssistant/skipSetupAssistant. Existing users see it once too, with a "Keep my
 // current setup" choice preselected so simply clicking through changes nothing. It is as wide as
 // Settings (884dp) so the theme gallery fits five cards per row.
 
@@ -80,7 +80,7 @@ internal fun SetupAssistantDialog(state: AppState) {
     val tc = tc()
     val shape = RoundedCornerShape(8.dp)
     val steps = SetupStep.entries
-    val startAtSearch = remember { state.shouldSetupAssistantStartAtSearch() }
+    val startAtSearch = remember { state.setupAssistantManager.shouldSetupAssistantStartAtSearch() }
     val startingStep = if (startAtSearch) SetupStep.Search.ordinal else 0
     var step by remember { mutableStateOf(startingStep) }
     var visited by remember { mutableStateOf(setOf(startingStep)) }
@@ -101,7 +101,7 @@ internal fun SetupAssistantDialog(state: AppState) {
     fun applyChoiceIfNeeded() {
         val picked = (choice as? WorkspaceChoice.Profile)?.profile ?: return
         if (picked.id != applied) {
-            state.applySetupAssistantProfile(picked)
+            state.setupAssistantManager.applySetupAssistantProfile(picked)
             applied = picked.id
         }
     }
@@ -115,7 +115,7 @@ internal fun SetupAssistantDialog(state: AppState) {
 
     fun finish() {
         applyChoiceIfNeeded()
-        state.finishSetupAssistant(keepCurrent = choice == WorkspaceChoice.KeepCurrent)
+        state.setupAssistantManager.finishSetupAssistant(keepCurrent = choice == WorkspaceChoice.KeepCurrent)
     }
 
     fun next() {
@@ -129,7 +129,7 @@ internal fun SetupAssistantDialog(state: AppState) {
             .clip(shape).background(tc.p).border(1.dp, tc.br, shape)
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
-                    state.skipSetupAssistant(keepCurrent = choice == WorkspaceChoice.KeepCurrent)
+                    state.setupAssistantManager.skipSetupAssistant(keepCurrent = choice == WorkspaceChoice.KeepCurrent)
                     true
                 } else {
                     false
@@ -162,7 +162,7 @@ internal fun SetupAssistantDialog(state: AppState) {
                 }
                 AppButton(
                     "Skip for now",
-                    onClick = { state.skipSetupAssistant(keepCurrent = choice == WorkspaceChoice.KeepCurrent) },
+                    onClick = { state.setupAssistantManager.skipSetupAssistant(keepCurrent = choice == WorkspaceChoice.KeepCurrent) },
                     variant = ButtonVariant.Ghost,
                 )
             }
@@ -198,7 +198,7 @@ internal fun SetupAssistantDialog(state: AppState) {
                             onImported = { imported ->
                                 choice = WorkspaceChoice.Profile(imported)
                                 applied = imported.id
-                                state.recordSetupAssistantProfileApplied(imported)
+                                state.setupAssistantManager.recordSetupAssistantProfileApplied(imported)
                             },
                         )
                         SetupStep.Look -> LookStep(state, ::reclaimFocus)

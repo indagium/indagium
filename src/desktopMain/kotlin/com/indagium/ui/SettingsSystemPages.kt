@@ -629,7 +629,7 @@ internal fun AboutSettingsSection(state: AppState, reclaimFocus: () -> Unit = {}
             }
             SettingsButton(
                 "Check for updates",
-                onClick = { state.checkForUpdates(manual = true) },
+                onClick = { state.updateManager.checkForUpdates(manual = true) },
                 variant = ButtonVariant.Secondary,
                 modifier = Modifier.testTag(SystemPageTags.ABOUT_CHECK_UPDATES),
             )
@@ -651,7 +651,7 @@ internal fun AboutSettingsSection(state: AppState, reclaimFocus: () -> Unit = {}
             "Ways to help keep Indagium going.",
             Icons.Outlined.ChevronRight,
             SystemPageTags.ABOUT_SUPPORT,
-        ) { state.openSupportDialog() }
+        ) { state.supportPromptManager.openSupportDialog() }
         LinkRow(
             Icons.Outlined.Gavel,
             "License agreement",

@@ -109,16 +109,11 @@ import com.indagium.testing.run.videoScriptFingerprintKey
 import com.indagium.testing.script.HostCommandSpec
 import com.indagium.testing.script.ProcessBuilderHostCommandRunner
 import com.indagium.ui.holiday.effectiveThemeColors
-import com.indagium.ui.holiday.holidayThemesFor
-import com.indagium.update.ReleaseInfo
-import com.indagium.update.RuntimePackage
 import com.indagium.update.SponsorChecker
-import com.indagium.update.UpdateCheckResult
 import com.indagium.update.UpdateChecker
 import com.indagium.update.assetForCurrentOs
 import com.indagium.update.openFolderInFileManager
 import com.indagium.update.revealInFileManager
-import com.indagium.update.runtimePackageForCurrentProcess
 import com.indagium.utils.AppendOnlyLogList
 import com.indagium.utils.ArchiveBudgetExceededException
 import com.indagium.utils.ArchiveFormat
@@ -376,12 +371,6 @@ private const val HEAP_TRIM_CLOSED_ROWS = 50_000L
  */
 private const val CLOSED_TAB_ROWS_RELEASE_DELAY_MS = 1_500L
 
-/** Bump when setup gains a section that completed users should see once on their next launch. */
-private const val SETUP_ASSISTANT_CURRENT_REVISION = 2
-
-/** The name of the custom profile the setup assistant saves when its choices differ from the profile picked (made unique if taken). */
-internal const val SETUP_PROFILE_NAME = "My setup"
-
 /**
  * A reader's claim on a tab's row store (see [AppState.pinRows]): while any pin on a store is open,
  * closing the tab does not release the rows (they stay readable); the last [close] performs the
@@ -465,10 +454,6 @@ private fun rowReleaseTarget(tab: LogTab): RowReleaseTarget? = when (val rows = 
 
 private const val RELEASED_ROWS_TRIM_REASON = "released closed capture rows"
 private const val CLOSED_TAB_TRIM_REASON = "closed large or capture tab"
-
-// Minimum gap between two "Do you like Indagium?" support popups (see supportPromptDue,
-// maybeShowSupportPromptOnStartup below).
-private const val SUPPORT_PROMPT_INTERVAL_MS = 10L * 24 * 60 * 60 * 1000
 
 // Auto-export runs on Dispatchers.IO, whose workers can finish two consecutive edits out of order.
 // Keep one write lane per output file and let a queued newer snapshot supersede an older one before
@@ -1982,7 +1967,7 @@ internal class MemoryOpenBudget(private var remainingBytes: Long) {
 }
 
 // Update-check status shown next to Settings' "Check now" button (Settings › General, UpdateCheckSetting).
-// Deliberately has no "an update is available" case of its own — AppState.availableUpdate already
+// Deliberately has no "an update is available" case of its own — UpdateManager.availableUpdate already
 // carries that (and drives the update dialog), so a caller checks availableUpdate first and only
 // falls back to this for the plain checked-and-current / still-checking / failed states.
 sealed interface UpdateStatus {
@@ -1992,12 +1977,12 @@ sealed interface UpdateStatus {
 
     data class UpToDate(val version: String) : UpdateStatus
 
-    /** Only ever set for a manual check (AppState.checkForUpdates) — a silent startup check that
+    /** Only ever set for a manual check (UpdateManager.checkForUpdates) — a silent startup check that
      *  fails leaves this at [Idle] instead, so it never surfaces an error the user didn't ask for. */
     data class Failed(val reason: String) : UpdateStatus
 }
 
-/** Download progress for the release asset picked by [assetForCurrentOs], driven by [AppState.downloadUpdate]. */
+/** Download progress for the release asset picked by [assetForCurrentOs], driven by [UpdateManager.downloadUpdate]. */
 sealed interface UpdateDownloadState {
     data object Idle : UpdateDownloadState
 
@@ -9018,349 +9003,17 @@ class AppState(
         updateSettings { it.copy(acceptedLicenseVersion = LICENSE_VERSION) }
     }
 
-    // ── Update check (see update/UpdateChecker.kt) ─────────────────────
-    var availableUpdate by mutableStateOf<ReleaseInfo?>(null)
-    var updateCheckStatus by mutableStateOf<UpdateStatus>(UpdateStatus.Idle)
-    var updateDownload by mutableStateOf<UpdateDownloadState>(UpdateDownloadState.Idle)
+    // ── Update check (ui/UpdateManager.kt) ─────────────────────────
+    internal val updateManager = UpdateManager(this, updateChecker, updateSavePicker, fileRevealer)
 
-    // skipUpdate() only records the skipped version — it never clears availableUpdate — so this
-    // stays the single source of truth for whether the popup should be showing right now, both
-    // right after a check and after the app restarts with a still-current availableUpdate.
-    val updateDialogVisible: Boolean
-        get() = availableUpdate?.let { it.version != settings.skippedUpdateVersion } == true
+    // ── Support popup (ui/SupportPromptManager.kt) ──────────────────
+    internal val supportPromptManager = SupportPromptManager(this, sponsorChecker)
 
-    // manual distinguishes a user-initiated "Check now" (Settings) from the silent startup check
-    // (Main.kt): only a manual check surfaces a failure via updateCheckStatus, so a flaky network
-    // at launch never shows the user an error they didn't ask about.
-    fun checkForUpdates(manual: Boolean) {
-        updateCheckStatus = UpdateStatus.Checking
-        ioScope.launch {
-            when (val result = updateChecker.fetchLatest()) {
-                is UpdateCheckResult.Available -> {
-                    availableUpdate = result.release
-                    // The "an update exists" fact lives in availableUpdate itself (and drives the
-                    // dialog); status returns to Idle rather than a misleading "UpToDate".
-                    updateCheckStatus = UpdateStatus.Idle
-                    AppLogger.info("update", "Update available: v${result.release.version}")
-                }
-                UpdateCheckResult.UpToDate -> {
-                    availableUpdate = null
-                    updateCheckStatus = UpdateStatus.UpToDate(BuildInfo.APP_VERSION)
-                    AppLogger.info("update", "Up to date (v${BuildInfo.APP_VERSION})")
-                }
-                is UpdateCheckResult.Unavailable -> {
-                    updateCheckStatus = if (manual) UpdateStatus.Failed(result.reason) else UpdateStatus.Idle
-                    AppLogger.error("update", "Update check failed: ${result.reason}")
-                }
-            }
-        }
-    }
+    // ── Versioned release announcements (ui/ReleaseAnnouncementManager.kt) ──
+    internal val releaseAnnouncementManager = ReleaseAnnouncementManager(this)
 
-    fun skipUpdate() {
-        updateSettings { it.copy(skippedUpdateVersion = availableUpdate?.version) }
-        availableUpdate = null
-    }
-
-    fun dismissUpdateForNow() {
-        availableUpdate = null
-    }
-
-    // No OS-matching asset (assetForCurrentOs), including a Flatpak package-manager install, is a
-    // no-op here. UpdateDialog shows Flatpak's update command rather than a release download.
-    fun downloadUpdate() {
-        if (runtimePackageForCurrentProcess() == RuntimePackage.FLATPAK) return
-        val release = availableUpdate ?: return
-        val asset = assetForCurrentOs(release.assets) ?: return
-        // A native FileDialog.SAVE prompt for ONE file, seeded with the asset's own name — see
-        // pickSaveFile's doc comment for why this needs no directory-only picker the way other
-        // folder-choosing flows do. A cancel surfaces as null here (pickSaveFile already collapses
-        // AWT's null-file/null-directory cancel signals into a single null).
-        //
-        // Resolved through initialDirectoryForPicker (not passed raw) so a legacy updateDownloadDir
-        // left over from before this seam existed — which could hold a FILE path rather than a
-        // directory — still seeds the dialog with a real folder instead of silently falling back to
-        // whatever default AWT picks for a non-directory `directory`. Done here, at the call site,
-        // rather than inside pickSaveFile itself: the updateSavePicker seam is exactly what tests
-        // substitute a fake for (bypassing pickSaveFile entirely), so resolving downstream of the
-        // seam would leave that fake path — and this exact regression — uncovered.
-        val initialDir = initialDirectoryForPicker(settings.updateDownloadDir?.let(::File))
-        val chosenFile = updateSavePicker("Save Update", asset.name, initialDir) ?: return
-        val chosenDir = chosenFile.parentFile ?: return
-        updateSettings { it.copy(updateDownloadDir = chosenDir.absolutePath) }
-        updateDownload = UpdateDownloadState.InProgress(0f)
-        AppLogger.info("update", "Update download started")
-        ioScope.launch {
-            runCatching {
-                updateChecker.downloadAsset(asset, chosenFile) { bytesRead, total ->
-                    val fraction = if (total > 0) (bytesRead.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                    updateDownload = UpdateDownloadState.InProgress(fraction)
-                }
-            }.onSuccess { file ->
-                updateDownload = UpdateDownloadState.Done(file)
-                AppLogger.info("update", "Update download completed")
-                fileRevealer(file)
-            }.onFailure { error ->
-                if (error is CancellationException) throw error
-                updateDownload = UpdateDownloadState.Failed(error.message ?: "Download failed.")
-                AppLogger.error("update", "Update download failed", error)
-            }
-        }
-    }
-
-    // ── Support popup ("Do you like Indagium?", see ui/SupportDialog.kt) ──────
-    var supportDialogOpen by mutableStateOf(false)
-
-    // Null until openSupportDialog()'s one-shot fetch resolves; stays null (no Sponsor button)
-    // when FUNDING.yml doesn't exist yet or the fetch fails.
-    var sponsorUrl by mutableStateOf<String?>(null)
-
-    // Guards the one-shot sponsor fetch to once per session (not once per dialog open) — the
-    // manual "Support project" link in Settings and an auto-shown popup both call openSupportDialog,
-    // and after the first successful (or failed) check there's nothing new to learn until restart.
-    private var sponsorCheckStarted = false
-
-    /** Pure and testable on its own: due once [now] is at least [SUPPORT_PROMPT_INTERVAL_MS] past
-     *  [last], and never due before any prompt has ever been recorded ([last] == 0). */
-    internal fun supportPromptDue(now: Long, last: Long): Boolean =
-        last > 0 && now - last >= SUPPORT_PROMPT_INTERVAL_MS
-
-    /**
-     * Called once at startup (see Main.kt). First run ever just records [now] as a baseline and
-     * never opens the popup, so the first prompt lands a full interval after first use rather than
-     * greeting a brand-new user immediately. Otherwise opens only when due AND the license gate
-     * isn't blocking the UI yet.
-     */
-    fun maybeShowSupportPromptOnStartup(now: Long = System.currentTimeMillis()) {
-        if (settings.suppressSupportPrompt) return
-        val last = settings.lastSupportPromptAt
-        if (last == 0L) {
-            updateSettings { it.copy(lastSupportPromptAt = now) }
-            return
-        }
-        if (supportPromptDue(now, last) && !needsLicenseAcceptance) {
-            openSupportDialog()
-            updateSettings { it.copy(lastSupportPromptAt = now) }
-        }
-    }
-
-    // ── Versioned release announcements ──────────────────────────────────────────
-    internal var releaseAnnouncement by mutableStateOf<ReleaseAnnouncement?>(null)
-        private set
-    internal var releaseAnnouncementStep by mutableStateOf<ReleaseAnnouncementStep?>(null)
-        private set
-    internal var releaseAnnouncementPage by mutableIntStateOf(0)
-        private set
-    internal var releaseAnnouncementPreviewPack by mutableStateOf<HolidayPack?>(null)
-        private set
-
-    /** The mode of the previewed card: true for its dark version, false for the light one (meaningful while a pack is previewed). */
-    internal var releaseAnnouncementPreviewDark by mutableStateOf(false)
-        private set
-
-    private fun canUseAnnounced(pack: HolidayPack, release: ReleaseAnnouncement): Boolean =
-        pack in release.themes && pack in holidayThemesFor(editionService.current.value)
-
-    /** Previews [pack] in its light or [dark] version (not one this edition has locked): the whole app re-themes, the settings stay untouched. */
-    internal fun previewAnnouncedTheme(pack: HolidayPack, dark: Boolean) {
-        if (releaseAnnouncementStep == ReleaseAnnouncementStep.HOLIDAY_THEMES && releaseAnnouncement?.let { canUseAnnounced(pack, it) } == true) {
-            releaseAnnouncementPreviewPack = pack
-            releaseAnnouncementPreviewDark = dark
-        }
-    }
-
-    internal fun settingsForReleaseThemePreview(): AppSettings =
-        releaseAnnouncementPreviewPack?.let { pack ->
-            settings.copy(holiday = settings.holiday.applyAnnouncedTheme(pack, announcedLightness(releaseAnnouncementPreviewDark)))
-        } ?: settings
-
-    internal fun maybeShowReleaseAnnouncementOnStartup(release: ReleaseAnnouncement = loadReleaseAnnouncement()) {
-        val step = initialReleaseStep(release, settings.lastSeenWhatsNewVersion, settings.lastSeenHolidayAnnouncementVersion)
-        releaseAnnouncement = release.takeIf { step != null }
-        releaseAnnouncementStep = step
-        releaseAnnouncementPage = 0
-        releaseAnnouncementPreviewPack = null
-        releaseAnnouncementPreviewDark = false
-    }
-
-    internal fun previewReleaseAnnouncement() {
-        releaseAnnouncement = releaseAnnouncementPreview()
-        releaseAnnouncementStep = ReleaseAnnouncementStep.WHATS_NEW
-        releaseAnnouncementPage = 0
-        releaseAnnouncementPreviewPack = null
-        releaseAnnouncementPreviewDark = false
-    }
-
-    internal fun releaseAnnouncementPrevious() {
-        releaseAnnouncementPage = (releaseAnnouncementPage - 1).coerceAtLeast(0)
-    }
-
-    internal fun releaseAnnouncementNext() {
-        val release = releaseAnnouncement ?: return
-        if (releaseAnnouncementStep != ReleaseAnnouncementStep.WHATS_NEW) return
-        if (releaseAnnouncementPage < release.pages.lastIndex) {
-            releaseAnnouncementPage++
-        } else {
-            finishWhatsNew()
-        }
-    }
-
-    internal fun finishWhatsNew() {
-        val release = releaseAnnouncement ?: return
-        if (releaseAnnouncementStep != ReleaseAnnouncementStep.WHATS_NEW) return
-        if (!release.preview) updateSettings { it.copy(lastSeenWhatsNewVersion = release.version) }
-        releaseAnnouncementPage = 0
-        releaseAnnouncementStep = if (release.preview && release.themes.isNotEmpty() ||
-            themeAnnouncementDue(release, settings.lastSeenHolidayAnnouncementVersion)
-        ) {
-            ReleaseAnnouncementStep.HOLIDAY_THEMES
-        } else {
-            null
-        }
-        if (releaseAnnouncementStep == null) releaseAnnouncement = null
-    }
-
-    /**
-     * Closes the theme step: [pack] (when it was announced and this edition has it) is switched on with [lightness] (null keeps the user's own);
-     * null [pack] is Skip.
-     */
-    internal fun finishHolidayAnnouncement(pack: HolidayPack? = null, lightness: HolidayLightness? = null) {
-        val release = releaseAnnouncement ?: return
-        if (releaseAnnouncementStep != ReleaseAnnouncementStep.HOLIDAY_THEMES) return
-        val validPack = pack?.takeIf { canUseAnnounced(it, release) }
-        if (!release.preview || validPack != null) {
-            updateSettings { current ->
-                current.copy(
-                    holiday = validPack?.let { current.holiday.applyAnnouncedTheme(it, lightness) } ?: current.holiday,
-                    lastSeenHolidayAnnouncementVersion = if (release.preview) current.lastSeenHolidayAnnouncementVersion else release.version,
-                )
-            }
-        }
-        releaseAnnouncementStep = null
-        releaseAnnouncement = null
-        releaseAnnouncementPreviewPack = null
-        releaseAnnouncementPreviewDark = false
-    }
-
-    // ── Setup assistant (ui/SetupAssistantDialog.kt) ──────────────────────────────
-    var setupAssistantOpen by mutableStateOf(false)
-        private set
-    private var setupAssistantStartsAtSearch by mutableStateOf(false)
-
-    /** The settings the assistant opened with: what its choices are compared against when it closes. Null while it is closed. */
-    private var setupAssistantBaseline: AppSettings? = null
-
-    /** The last profile the wizard actually applied, including a same-ID reapply. */
-    private var setupAssistantAppliedProfile: ResolvedProfile? = null
-
-    /** Called once at startup (see Main.kt). App.kt holds the dialog back until the license and
-     *  update dialogs are out of the way. */
-    fun maybeShowSetupAssistantOnStartup() {
-        when {
-            !settings.setupAssistantDone -> {
-                setupAssistantStartsAtSearch = false
-                setupAssistantBaseline = settings
-                setupAssistantAppliedProfile = null
-                setupAssistantOpen = true
-            }
-            settings.setupAssistantRevision < SETUP_ASSISTANT_CURRENT_REVISION -> {
-                setupAssistantStartsAtSearch = true
-                setupAssistantBaseline = settings
-                setupAssistantAppliedProfile = null
-                setupAssistantOpen = true
-            }
-        }
-    }
-
-    /**
-     * The startup destination remains available for the lifetime of this wizard session. App.kt
-     * can temporarily unmount the dialog while a license or update window is shown, then mount it
-     * again; clearing this flag on the first composition would send a migrated user back to step 1.
-     */
-    fun shouldSetupAssistantStartAtSearch(): Boolean = setupAssistantStartsAtSearch
-
-    /** Finishing and skipping both count as done, so the assistant never comes back on its own. */
-    fun finishSetupAssistant(keepCurrent: Boolean = false) = closeSetupAssistant(keepCurrent)
-
-    fun skipSetupAssistant(keepCurrent: Boolean = false) = closeSetupAssistant(keepCurrent)
-
-    private fun closeSetupAssistant(keepCurrent: Boolean) {
-        setupAssistantOpen = false
-        setupAssistantStartsAtSearch = false
-        saveSetupAssistantChoicesAsProfileIfCustom(setupAssistantAppliedProfile.takeUnless { keepCurrent })
-        setupAssistantBaseline = null
-        setupAssistantAppliedProfile = null
-        updateSettings {
-            it.copy(
-                setupAssistantDone = true,
-                setupAssistantRevision = maxOf(it.setupAssistantRevision, SETUP_ASSISTANT_CURRENT_REVISION),
-            )
-        }
-    }
-
-    /** "Run setup again" from Settings: works whether or not it was done before. */
-    fun rerunSetupAssistant() {
-        settingsOpen = false
-        setupAssistantStartsAtSearch = false
-        setupAssistantBaseline = settings
-        setupAssistantAppliedProfile = null
-        setupAssistantOpen = true
-    }
-
-    /** Applies a wizard selection and records that it was applied even when its id already matched. */
-    internal fun applySetupAssistantProfile(profile: ResolvedProfile) {
-        recordSetupAssistantProfileApplied(profile)
-        applyResolvedProfile(profile)
-    }
-
-    /** Imported profiles are already applied by the import flow, so record without applying twice. */
-    internal fun recordSetupAssistantProfileApplied(profile: ResolvedProfile) {
-        setupAssistantAppliedProfile = profile
-    }
-
-    /**
-     * When the assistant closes and the user's choices (theme, Ctrl+F target and its Original option, search scope, Original panel for
-     * new files, split-panel link, or a profile pick) differ from what a profile pick alone would give, those choices become a custom
-     * profile "My setup" (made unique by the usual name helper) captured from the current setup and selected. Otherwise the selected
-     * profile stays as it is. The reference is the opening settings, with the profile applied during the assistant laid over them.
-     */
-    private fun saveSetupAssistantChoicesAsProfileIfCustom(appliedProfile: ResolvedProfile?) {
-        val baseline = setupAssistantBaseline ?: AppSettings()
-        val reference = appliedProfile?.let { baseline.withProfileSpec(it.spec) } ?: baseline
-        if (setupChoicesDiffer(reference, settings)) saveCurrentAsWorkspaceProfile(SETUP_PROFILE_NAME)
-    }
-
-    private fun setupChoicesDiffer(reference: AppSettings, current: AppSettings): Boolean =
-        reference.theme != current.theme ||
-            reference.ctrlFTarget != current.ctrlFTarget ||
-            reference.openUnfilteredOnCtrlF != current.openUnfilteredOnCtrlF ||
-            reference.openNewFilesWithUnfiltered != current.openNewFilesWithUnfiltered ||
-            reference.searchScopeBehavior != current.searchScopeBehavior ||
-            reference.syncSplitPanelSelectionAndScroll != current.syncSplitPanelSelectionAndScroll
-
-    /** Opens the popup. Used both by the startup auto-prompt and by the manual "Support project"
-     *  link in Settings — a manual open never touches lastSupportPromptAt, so it doesn't reset the
-     *  10-day timer. */
-    fun openSupportDialog() {
-        supportDialogOpen = true
-        if (!sponsorCheckStarted) {
-            sponsorCheckStarted = true
-            ioScope.launch {
-                sponsorUrl = sponsorChecker.fetchSponsorUrl()
-            }
-        }
-    }
-
-    /** Every dismissal path (Star, Sponsor, Already starred, Not now, Esc) routes through here. */
-    fun dismissSupportDialog() {
-        supportDialogOpen = false
-    }
-
-    /** Edition-gated mutation; a saved choice suppresses automatic prompts but leaves manual support access available. */
-    fun setSupportPromptSuppressed(suppressed: Boolean): Boolean {
-        if (!editionService.current.value.canDisableSupportReminders) return false
-        updateSettings { it.copy(suppressSupportPrompt = suppressed) }
-        return true
-    }
+    // ── Setup assistant (ui/SetupAssistantManager.kt) ───────────────
+    internal val setupAssistantManager = SetupAssistantManager(this)
 
     internal fun pickDirectory(title: String, initialDirectory: File? = null): File? =
         directoryPicker(title, initialDirectory)

@@ -58,9 +58,9 @@ class ReleaseAnnouncementUiTest {
     @After fun close() { state.close(); directory.deleteRecursively() }
 
     private fun show(release: ReleaseAnnouncement = this.release) {
-        state.maybeShowReleaseAnnouncementOnStartup(release)
+        state.releaseAnnouncementManager.maybeShowReleaseAnnouncementOnStartup(release)
         rule.setContent {
-            val look = resolveHolidayLook(state.settingsForReleaseThemePreview(), PREVIEW_TIME)
+            val look = resolveHolidayLook(state.releaseAnnouncementManager.settingsForReleaseThemePreview(), PREVIEW_TIME)
             CompositionLocalProvider(LocalTheme provides (look?.colors ?: LIGHT_THEME), LocalHoliday provides look) {
                 AppText("Current preview: ${look?.theme?.label ?: "none"}")
                 ReleaseAnnouncementDialog(state)
@@ -98,7 +98,7 @@ class ReleaseAnnouncementUiTest {
         assertEquals(HolidayPack.TRICK_OR_TREAT, state.settings.holiday.pack)
         assertEquals(HolidayMode.ALWAYS, state.settings.holiday.mode)
         assertEquals(HolidayLightness.LIGHT, state.settings.holiday.lightness)
-        assertNull(state.releaseAnnouncementStep)
+        assertNull(state.releaseAnnouncementManager.releaseAnnouncementStep)
     }
 
     private fun showThemes() {
@@ -137,12 +137,12 @@ class ReleaseAnnouncementUiTest {
         val locked = rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.GRAND_TRACE_KEYS, dark = true))
         locked.assertIsNotEnabled().performClick()
         rule.onNodeWithText("Use theme").assertIsNotEnabled()
-        state.previewAnnouncedTheme(HolidayPack.GRAND_TRACE_KEYS, dark = true)
-        assertNull(state.releaseAnnouncementPreviewPack)
+        state.releaseAnnouncementManager.previewAnnouncedTheme(HolidayPack.GRAND_TRACE_KEYS, dark = true)
+        assertNull(state.releaseAnnouncementManager.releaseAnnouncementPreviewPack)
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.GRAND_TRACE, dark = true)).performClick()
         rule.onNodeWithText("Current preview: Grand Trace Analyzer").assertExists()
         val before = state.settings.holiday
-        rule.runOnIdle { state.finishHolidayAnnouncement(HolidayPack.GRAND_TRACE_KEYS) }
+        rule.runOnIdle { state.releaseAnnouncementManager.finishHolidayAnnouncement(HolidayPack.GRAND_TRACE_KEYS) }
         assertEquals(before, state.settings.holiday, "nor switched on from elsewhere")
     }
 
@@ -173,14 +173,14 @@ class ReleaseAnnouncementUiTest {
         val original = state.settings.holiday
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.HAUNTED_MANOR, dark = true)).performClick()
         rule.onNodeWithText("Current preview: Haunted manor").assertExists()
-        assertEquals(HolidayLightness.DARK, state.settingsForReleaseThemePreview().holiday.lightness)
+        assertEquals(HolidayLightness.DARK, state.releaseAnnouncementManager.settingsForReleaseThemePreview().holiday.lightness)
         assertEquals(original, state.settings.holiday, "previewing leaves the settings untouched")
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.HAUNTED_MANOR, dark = true)).assertIsSelected()
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.HAUNTED_MANOR, dark = false)).assertIsNotSelected()
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.TRICK_OR_TREAT, dark = true)).assertIsNotSelected()
         // The light card of the same theme previews it in light, and is then the selected one.
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.HAUNTED_MANOR, dark = false)).performClick()
-        assertEquals(HolidayLightness.LIGHT, state.settingsForReleaseThemePreview().holiday.lightness)
+        assertEquals(HolidayLightness.LIGHT, state.releaseAnnouncementManager.settingsForReleaseThemePreview().holiday.lightness)
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.HAUNTED_MANOR, dark = false)).assertIsSelected()
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.HAUNTED_MANOR, dark = true)).assertIsNotSelected()
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.TRICK_OR_TREAT, dark = true)).performClick()
@@ -189,7 +189,7 @@ class ReleaseAnnouncementUiTest {
         assertEquals(HolidayPack.TRICK_OR_TREAT, state.settings.holiday.pack)
         assertEquals(HolidayMode.ALWAYS, state.settings.holiday.mode)
         assertEquals(HolidayLightness.DARK, state.settings.holiday.lightness)
-        assertNull(state.releaseAnnouncementStep)
+        assertNull(state.releaseAnnouncementManager.releaseAnnouncementStep)
     }
 
     @Test fun skipThemeDoesNotChangeAppearance() {
@@ -199,19 +199,19 @@ class ReleaseAnnouncementUiTest {
         rule.onNodeWithTag(HOLIDAY_ANNOUNCEMENT_TAG).assertExists()
         rule.onNodeWithTag(seasonalPackModeTag(HolidayPack.HAUNTED_MANOR, dark = true)).performClick()
         rule.onNodeWithText("Current preview: Haunted manor").assertExists()
-        assertEquals(HolidayLightness.DARK, state.settingsForReleaseThemePreview().holiday.lightness)
+        assertEquals(HolidayLightness.DARK, state.releaseAnnouncementManager.settingsForReleaseThemePreview().holiday.lightness)
         assertEquals(original, state.settings.holiday)
         rule.onNodeWithText("Skip").performClick()
         rule.waitForIdle()
         assertEquals(original, state.settings.holiday)
         rule.onNodeWithText("Current preview: none").assertExists()
-        assertNull(state.releaseAnnouncementStep)
+        assertNull(state.releaseAnnouncementManager.releaseAnnouncementStep)
     }
 
     @Test fun previewShowsRealReleasePagesThenTheThemeSelectorWithoutAcknowledgingARelease() {
         val pages = loadReleaseAnnouncement().pages
         assertTrue(pages.isNotEmpty())
-        state.previewReleaseAnnouncement()
+        state.releaseAnnouncementManager.previewReleaseAnnouncement()
         rule.setContent { CompositionLocalProvider(LocalTheme provides LIGHT_THEME) { ReleaseAnnouncementDialog(state) } }
         rule.onNodeWithTag("release-page-title").assertTextEquals(pages.first().title)
         pages.drop(1).forEach { page ->
@@ -234,9 +234,9 @@ class ReleaseAnnouncementUiTest {
             headerDp = 32f, titleSp = 12f, gapRowDp = 8f, gapColumnDp = 8f,
             cornerDp = 6, minTileDp = 60f, minPairShare = .1f, tagPrefix = "beer-test", keyOf = { it },
         )
-        state.maybeShowReleaseAnnouncementOnStartup(ReleaseAnnouncement("1.9.1", emptyList(), listOf(HolidayPack.BEER_TIME_YELLOW)))
+        state.releaseAnnouncementManager.maybeShowReleaseAnnouncementOnStartup(ReleaseAnnouncement("1.9.1", emptyList(), listOf(HolidayPack.BEER_TIME_YELLOW)))
         rule.setContent {
-            val look = resolveHolidayLook(state.settingsForReleaseThemePreview(), LocalDateTime.of(2026, 11, 1, 12, 0))
+            val look = resolveHolidayLook(state.releaseAnnouncementManager.settingsForReleaseThemePreview(), LocalDateTime.of(2026, 11, 1, 12, 0))
             CompositionLocalProvider(LocalTheme provides (look?.colors ?: LIGHT_THEME), LocalHoliday provides look) {
                 Box(Modifier.size(600.dp, 400.dp)) {
                     TilingSurface(
@@ -253,7 +253,7 @@ class ReleaseAnnouncementUiTest {
         }
         listOf(HolidayPack.BEER_TIME_YELLOW, HolidayPack.BEER_TIME_GREEN).forEachIndexed { index, pack ->
             if (index > 0) rule.runOnIdle {
-                state.maybeShowReleaseAnnouncementOnStartup(ReleaseAnnouncement("1.9.2", emptyList(), listOf(pack)))
+                state.releaseAnnouncementManager.maybeShowReleaseAnnouncementOnStartup(ReleaseAnnouncement("1.9.2", emptyList(), listOf(pack)))
             }
             rule.onNodeWithTag(seasonalPackModeTag(pack, dark = true)).performClick()
             rule.onNodeWithText("Use theme").performClick()

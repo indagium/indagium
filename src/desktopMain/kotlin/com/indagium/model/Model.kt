@@ -1654,15 +1654,15 @@ data class AppSettings(
     // The version of the Indagium license agreement the user explicitly accepted. A changed terms
     // version prompts again; null keeps existing installs gated until they accept once.
     val acceptedLicenseVersion: String? = null,
-    // In-app "Check for updates" (see update/UpdateChecker.kt, AppState.checkForUpdates). On by
+    // In-app "Check for updates" (see update/UpdateChecker.kt, UpdateManager.checkForUpdates). On by
     // default; a packaged build silently checks GitHub Releases once at startup unless disabled
     // here. Trailing with a default so old settings tokens still parse.
     val autoCheckUpdates: Boolean = true,
-    // The release version the user chose "Skip this version" for — AppState.updateDialogVisible
+    // The release version the user chose "Skip this version" for — UpdateManager.updateDialogVisible
     // suppresses the popup for that exact version only, so the next real release still prompts.
     val skippedUpdateVersion: String? = null,
     // Last folder the user picked in the update-download folder dialog, offered as the default the
-    // next time (see AppState.downloadUpdate, modeled on defaultSaveDir/pickSaveFolder).
+    // next time (see UpdateManager.downloadUpdate, modeled on defaultSaveDir/pickSaveFolder).
     val updateDownloadDir: String? = null,
     // Opt-in diagnostic logging of the app's own behavior (see debug/AppLogger.kt) — off by
     // default so packaged builds never write anything unless a user explicitly enables it to help
@@ -1731,7 +1731,7 @@ data class AppSettings(
     // settingsFromToken decoder is frozen by AutosaveGoldenV1Test and must never gain a field.
     val suppressTagPrefixConflictPrompt: Boolean = false,
     // Epoch millis of the last time the "Do you like Indagium?" support popup was shown (or, on
-    // first run, simply recorded without showing). 0L means never — AppState.supportPromptDue
+    // first run, simply recorded without showing). 0L means never — SupportPromptManager.supportPromptDue
     // treats that as "not due yet" rather than "overdue", so a fresh install waits out one full
     // interval before ever prompting. JSON form ONLY, same rule as the field above.
     val lastSupportPromptAt: Long = 0L,

@@ -124,7 +124,7 @@ class SettingsPagesUiTest {
 
         rule.onNodeWithTag("settings-footer-setup-assistant").performClick()
         rule.waitForIdle()
-        assertTrue(state.setupAssistantOpen)
+        assertTrue(state.setupAssistantManager.setupAssistantOpen)
         assertFalse(state.settingsOpen, "the setup assistant replaces Settings")
     }
 }

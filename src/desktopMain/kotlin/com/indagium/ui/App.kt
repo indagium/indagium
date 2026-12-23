@@ -88,8 +88,9 @@ private fun appHasOpenLogOrNoteDialog(state: AppState): Boolean =
 
 private fun appHasOpenAppLevelDialog(state: AppState): Boolean =
     state.isLoading || state.settingsOpen || state.licenseAgreementOpen || state.needsLicenseAcceptance ||
-        state.externalDeviceAiApprovals.isNotEmpty() || state.supportDialogOpen || state.setupAssistantOpen || state.releaseAnnouncementStep != null ||
-        state.updateDialogVisible || state.cacheClearConfirmOpen ||
+        state.externalDeviceAiApprovals.isNotEmpty() || state.supportPromptManager.supportDialogOpen || state.setupAssistantManager.setupAssistantOpen ||
+        state.releaseAnnouncementManager.releaseAnnouncementStep != null ||
+        state.updateManager.updateDialogVisible || state.cacheClearConfirmOpen ||
         state.resetAppDataConfirmOpen || state.shortcutsOpen || state.mcpInfoOpen || state.captureGuidePage != null
 
 /** Root-owned overlays can cover the embedded mirror's elevated native layer. */
@@ -178,11 +179,11 @@ fun App(
     window: java.awt.Window? = null,
 ) {
     val holidayNow by rememberHolidayNow()
-    val previewPack = state.releaseAnnouncementPreviewPack
-    val previewDark = state.releaseAnnouncementPreviewDark
+    val previewPack = state.releaseAnnouncementManager.releaseAnnouncementPreviewPack
+    val previewDark = state.releaseAnnouncementManager.releaseAnnouncementPreviewDark
     val edition by state.editionService.current.collectAsState()
     val holiday = remember(state.settings.holiday, state.settings.theme, holidayNow, previewPack, previewDark, edition) {
-        resolveHolidayLook(state.settingsForReleaseThemePreview(), holidayNow, holidayThemesFor(edition))
+        resolveHolidayLook(state.releaseAnnouncementManager.settingsForReleaseThemePreview(), holidayNow, holidayThemesFor(edition))
     }
     val theme = holiday?.colors ?: themeColors(state.settings.theme)
     val uiCorners = remember(state.settings.shapeStyle, state.settings.effectiveToolbarShapeStyle, holiday) {

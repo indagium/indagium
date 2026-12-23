@@ -32,9 +32,9 @@ import java.net.URI
 
 /**
  * "Do you like Indagium?" support popup: shown at most once every ten days (see
- * AppState.maybeShowSupportPromptOnStartup/supportPromptDue) and also reachable on demand from the
+ * SupportPromptManager.maybeShowSupportPromptOnStartup/supportPromptDue) and also reachable on demand from the
  * Settings footer's "Support project" link (SettingsDialog.kt). Every action closes the dialog
- * through [AppState.dismissSupportDialog] — Star/Sponsor open a browser tab first. Not open source,
+ * through [SupportPromptManager.dismissSupportDialog] — Star/Sponsor open a browser tab first. Not open source,
  * so the copy below is careful to talk about GitHub and being free to use, never "open source".
  */
 @Composable
@@ -43,7 +43,7 @@ internal fun SupportDialog(state: AppState) {
     val shape = RoundedCornerShape(12.dp)
 
     Dialog(
-        onDismissRequest = state::dismissSupportDialog,
+        onDismissRequest = state.supportPromptManager::dismissSupportDialog,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Column(
@@ -94,7 +94,7 @@ private fun SupportDialogBody(state: AppState, tc: ThemeColors) {
                 lineHeight = 19.5.sp,
                 fontFamily = LocalUiFontFamily.current,
             )
-            val sponsorSuffix = if (state.sponsorUrl != null) {
+            val sponsorSuffix = if (state.supportPromptManager.sponsorUrl != null) {
                 " Or, if it saves you time, consider sponsoring its development."
             } else {
                 ""
@@ -114,28 +114,28 @@ private fun SupportDialogBody(state: AppState, tc: ThemeColors) {
         ) {
             AppButton(
                 "★ Star on GitHub",
-                onClick = { openExternalUrl(PROJECT_REPO_URL); state.dismissSupportDialog() },
+                onClick = { openExternalUrl(PROJECT_REPO_URL); state.supportPromptManager.dismissSupportDialog() },
                 variant = ButtonVariant.Primary,
                 horizontalPadding = 14.dp,
             )
-            state.sponsorUrl?.let { url ->
+            state.supportPromptManager.sponsorUrl?.let { url ->
                 AppButton(
                     "♥ Sponsor",
-                    onClick = { openExternalUrl(url); state.dismissSupportDialog() },
+                    onClick = { openExternalUrl(url); state.supportPromptManager.dismissSupportDialog() },
                     variant = ButtonVariant.Secondary,
                     horizontalPadding = 14.dp,
                 )
             }
             AppButton(
                 "Already starred",
-                onClick = { state.dismissSupportDialog() },
+                onClick = { state.supportPromptManager.dismissSupportDialog() },
                 variant = ButtonVariant.Secondary,
                 horizontalPadding = 14.dp,
             )
             Spacer(Modifier.weight(1f))
             AppButton(
                 "Not now",
-                onClick = { state.dismissSupportDialog() },
+                onClick = { state.supportPromptManager.dismissSupportDialog() },
                 variant = ButtonVariant.Ghost,
                 horizontalPadding = 14.dp,
             )
@@ -147,7 +147,7 @@ private fun SupportDialogBody(state: AppState, tc: ThemeColors) {
 private fun SupportDialogFooter(state: AppState, tc: ThemeColors) {
     val edition by state.editionService.current.collectAsState()
     val enabled = edition.canDisableSupportReminders
-    val toggle = { state.setSupportPromptSuppressed(!state.settings.suppressSupportPrompt); Unit }
+    val toggle = { state.supportPromptManager.setSupportPromptSuppressed(!state.settings.suppressSupportPrompt); Unit }
     Divider()
     val choice: @Composable () -> Unit = {
         Row(

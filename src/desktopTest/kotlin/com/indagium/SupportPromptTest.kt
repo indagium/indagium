@@ -24,10 +24,10 @@ class SupportPromptTest {
     fun supportPromptDueRequiresAFullTenDayIntervalSinceTheLastPrompt() {
         val state = newState()
         try {
-            assertFalse(state.supportPromptDue(ANCHOR_MS, last = 0L)) // never prompted yet: not due
-            assertFalse(state.supportPromptDue(ANCHOR_MS, last = ANCHOR_MS - (9 * DAY_MS + 23 * 60 * 60 * 1000)))
-            assertTrue(state.supportPromptDue(ANCHOR_MS, last = ANCHOR_MS - 10 * DAY_MS))
-            assertTrue(state.supportPromptDue(ANCHOR_MS, last = ANCHOR_MS - 11 * DAY_MS))
+            assertFalse(state.supportPromptManager.supportPromptDue(ANCHOR_MS, last = 0L)) // never prompted yet: not due
+            assertFalse(state.supportPromptManager.supportPromptDue(ANCHOR_MS, last = ANCHOR_MS - (9 * DAY_MS + 23 * 60 * 60 * 1000)))
+            assertTrue(state.supportPromptManager.supportPromptDue(ANCHOR_MS, last = ANCHOR_MS - 10 * DAY_MS))
+            assertTrue(state.supportPromptManager.supportPromptDue(ANCHOR_MS, last = ANCHOR_MS - 11 * DAY_MS))
         } finally {
             state.close()
         }
@@ -39,9 +39,9 @@ class SupportPromptTest {
         try {
             assertEquals(0L, state.settings.lastSupportPromptAt)
 
-            state.maybeShowSupportPromptOnStartup(ANCHOR_MS)
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS)
 
-            assertFalse(state.supportDialogOpen)
+            assertFalse(state.supportPromptManager.supportDialogOpen)
             assertEquals(ANCHOR_MS, state.settings.lastSupportPromptAt)
         } finally {
             state.close()
@@ -53,12 +53,12 @@ class SupportPromptTest {
         val state = newState()
         try {
             state.acceptLicenseAgreement()
-            state.maybeShowSupportPromptOnStartup(ANCHOR_MS) // first run: records the baseline, doesn't open
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS) // first run: records the baseline, doesn't open
 
             val due = ANCHOR_MS + 11 * DAY_MS
-            state.maybeShowSupportPromptOnStartup(due)
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(due)
 
-            assertTrue(state.supportDialogOpen)
+            assertTrue(state.supportPromptManager.supportDialogOpen)
             assertEquals(due, state.settings.lastSupportPromptAt)
         } finally {
             state.close()
@@ -70,12 +70,12 @@ class SupportPromptTest {
         val state = newState()
         try {
             state.acceptLicenseAgreement()
-            state.maybeShowSupportPromptOnStartup(ANCHOR_MS)
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS)
 
             val stillEarly = ANCHOR_MS + 3 * DAY_MS
-            state.maybeShowSupportPromptOnStartup(stillEarly)
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(stillEarly)
 
-            assertFalse(state.supportDialogOpen)
+            assertFalse(state.supportPromptManager.supportDialogOpen)
             assertEquals(ANCHOR_MS, state.settings.lastSupportPromptAt)
         } finally {
             state.close()
@@ -87,12 +87,12 @@ class SupportPromptTest {
         val state = newState()
         try {
             // Deliberately no acceptLicenseAgreement() call — needsLicenseAcceptance stays true.
-            state.maybeShowSupportPromptOnStartup(ANCHOR_MS) // first run baseline
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS) // first run baseline
 
             val due = ANCHOR_MS + 11 * DAY_MS
-            state.maybeShowSupportPromptOnStartup(due)
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(due)
 
-            assertFalse(state.supportDialogOpen)
+            assertFalse(state.supportPromptManager.supportDialogOpen)
             // Suppressed, not just deferred: the timestamp isn't consumed either, so the popup is
             // still due (rather than reset) the next time the license is actually accepted.
             assertEquals(ANCHOR_MS, state.settings.lastSupportPromptAt)
@@ -106,12 +106,12 @@ class SupportPromptTest {
         val state = newState()
         try {
             state.acceptLicenseAgreement()
-            state.maybeShowSupportPromptOnStartup(ANCHOR_MS) // first run baseline
-            assertFalse(state.supportDialogOpen)
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS) // first run baseline
+            assertFalse(state.supportPromptManager.supportDialogOpen)
 
-            state.openSupportDialog()
+            state.supportPromptManager.openSupportDialog()
 
-            assertTrue(state.supportDialogOpen)
+            assertTrue(state.supportPromptManager.supportDialogOpen)
             // A manual open (e.g. Settings' "Support project" link) must not touch the timer that
             // governs the automatic startup prompt.
             assertEquals(ANCHOR_MS, state.settings.lastSupportPromptAt)
@@ -124,12 +124,12 @@ class SupportPromptTest {
     fun dismissClosesThePopup() {
         val state = newState()
         try {
-            state.openSupportDialog()
-            assertTrue(state.supportDialogOpen)
+            state.supportPromptManager.openSupportDialog()
+            assertTrue(state.supportPromptManager.supportDialogOpen)
 
-            state.dismissSupportDialog()
+            state.supportPromptManager.dismissSupportDialog()
 
-            assertFalse(state.supportDialogOpen)
+            assertFalse(state.supportPromptManager.supportDialogOpen)
         } finally {
             state.close()
         }
@@ -142,18 +142,18 @@ class SupportPromptTest {
             try {
                 state.acceptLicenseAgreement()
                 state.editionService.setForDev(edition)
-                state.maybeShowSupportPromptOnStartup(ANCHOR_MS)
-                assertTrue(state.setSupportPromptSuppressed(true))
+                state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS)
+                assertTrue(state.supportPromptManager.setSupportPromptSuppressed(true))
                 assertTrue(state.settings.suppressSupportPrompt)
-                state.maybeShowSupportPromptOnStartup(ANCHOR_MS + 11 * DAY_MS)
-                assertFalse(state.supportDialogOpen)
+                state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS + 11 * DAY_MS)
+                assertFalse(state.supportPromptManager.supportDialogOpen)
                 assertEquals(ANCHOR_MS, state.settings.lastSupportPromptAt)
-                state.openSupportDialog()
-                assertTrue(state.supportDialogOpen)
-                state.dismissSupportDialog()
-                assertTrue(state.setSupportPromptSuppressed(false))
-                state.maybeShowSupportPromptOnStartup(ANCHOR_MS + 11 * DAY_MS)
-                assertTrue(state.supportDialogOpen)
+                state.supportPromptManager.openSupportDialog()
+                assertTrue(state.supportPromptManager.supportDialogOpen)
+                state.supportPromptManager.dismissSupportDialog()
+                assertTrue(state.supportPromptManager.setSupportPromptSuppressed(false))
+                state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS + 11 * DAY_MS)
+                assertTrue(state.supportPromptManager.supportDialogOpen)
             } finally {
                 state.close()
             }
@@ -166,13 +166,13 @@ class SupportPromptTest {
         try {
             state.acceptLicenseAgreement()
             state.editionService.setForDev(Edition.FREE)
-            assertFalse(state.setSupportPromptSuppressed(true))
+            assertFalse(state.supportPromptManager.setSupportPromptSuppressed(true))
             assertFalse(state.settings.suppressSupportPrompt)
             state.editionService.setForDev(Edition.UNLIMITED)
-            assertTrue(state.setSupportPromptSuppressed(true))
+            assertTrue(state.supportPromptManager.setSupportPromptSuppressed(true))
             state.editionService.setForDev(Edition.FREE)
-            state.maybeShowSupportPromptOnStartup(ANCHOR_MS + 11 * DAY_MS)
-            assertFalse(state.supportDialogOpen)
+            state.supportPromptManager.maybeShowSupportPromptOnStartup(ANCHOR_MS + 11 * DAY_MS)
+            assertFalse(state.supportPromptManager.supportDialogOpen)
             assertTrue(state.settings.suppressSupportPrompt)
         } finally {
             state.close()

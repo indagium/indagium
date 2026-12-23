@@ -25,11 +25,12 @@ internal const val HOLIDAY_ANNOUNCEMENT_TAG = "release-holiday-themes"
 
 @Composable
 internal fun ReleaseAnnouncementDialog(state: AppState) {
-    val release = state.releaseAnnouncement ?: return
-    val step = state.releaseAnnouncementStep ?: return
+    val release = state.releaseAnnouncementManager.releaseAnnouncement ?: return
+    val step = state.releaseAnnouncementManager.releaseAnnouncementStep ?: return
     Dialog(
         onDismissRequest = {
-            if (step == ReleaseAnnouncementStep.WHATS_NEW) state.finishWhatsNew() else state.finishHolidayAnnouncement()
+            val announcements = state.releaseAnnouncementManager
+            if (step == ReleaseAnnouncementStep.WHATS_NEW) announcements.finishWhatsNew() else announcements.finishHolidayAnnouncement()
         },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
@@ -43,7 +44,7 @@ internal fun ReleaseAnnouncementDialog(state: AppState) {
 @Composable
 private fun WhatsNewContent(state: AppState, release: ReleaseAnnouncement) {
     val colors = tc()
-    val index = state.releaseAnnouncementPage.coerceIn(0, release.pages.lastIndex)
+    val index = state.releaseAnnouncementManager.releaseAnnouncementPage.coerceIn(0, release.pages.lastIndex)
     val page = release.pages[index]
     val shape = RoundedCornerShape(8.dp)
     Column(
@@ -65,9 +66,10 @@ private fun WhatsNewContent(state: AppState, release: ReleaseAnnouncement) {
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            DialogActionButton("Skip", active = false, onClick = state::finishWhatsNew)
-            DialogActionButton("Previous", active = false, enabled = index > 0, onClick = state::releaseAnnouncementPrevious)
-            DialogActionButton(if (index == release.pages.lastIndex) "Done" else "Next", active = true, onClick = state::releaseAnnouncementNext)
+            DialogActionButton("Skip", active = false, onClick = state.releaseAnnouncementManager::finishWhatsNew)
+            DialogActionButton("Previous", active = false, enabled = index > 0, onClick = state.releaseAnnouncementManager::releaseAnnouncementPrevious)
+            val label = if (index == release.pages.lastIndex) "Done" else "Next"
+            DialogActionButton(label, active = true, onClick = state.releaseAnnouncementManager::releaseAnnouncementNext)
         }
     }
 }
@@ -76,8 +78,8 @@ private fun WhatsNewContent(state: AppState, release: ReleaseAnnouncement) {
 private fun NewHolidayThemesContent(state: AppState, release: ReleaseAnnouncement) {
     val colors = tc()
     val shape = RoundedCornerShape(8.dp)
-    val selectedPack = state.releaseAnnouncementPreviewPack
-    val selectedDark = state.releaseAnnouncementPreviewDark
+    val selectedPack = state.releaseAnnouncementManager.releaseAnnouncementPreviewPack
+    val selectedDark = state.releaseAnnouncementManager.releaseAnnouncementPreviewDark
     val edition by state.editionService.current.collectAsState()
     Column(
         Modifier.width(HOLIDAY_DIALOG_WIDTH).heightIn(max = 600.dp).testTag(HOLIDAY_ANNOUNCEMENT_TAG)
@@ -114,7 +116,7 @@ private fun NewHolidayThemesContent(state: AppState, release: ReleaseAnnouncemen
                                 theme, selected = selectedPack == theme.pack && selectedDark == dark, dark = dark,
                                 locked = !theme.availableIn(edition),
                             ) {
-                                state.previewAnnouncedTheme(theme.pack, dark)
+                                state.releaseAnnouncementManager.previewAnnouncedTheme(theme.pack, dark)
                             }
                         }
                     }
@@ -122,9 +124,9 @@ private fun NewHolidayThemesContent(state: AppState, release: ReleaseAnnouncemen
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-            DialogActionButton("Skip", active = false) { state.finishHolidayAnnouncement() }
+            DialogActionButton("Skip", active = false) { state.releaseAnnouncementManager.finishHolidayAnnouncement() }
             DialogActionButton("Use theme", active = true, enabled = selectedPack != null) {
-                state.finishHolidayAnnouncement(selectedPack, announcedLightness(selectedDark))
+                state.releaseAnnouncementManager.finishHolidayAnnouncement(selectedPack, announcedLightness(selectedDark))
             }
         }
     }

@@ -26,18 +26,18 @@ import com.mikepenz.markdown.model.rememberMarkdownState
 import java.awt.Desktop
 import java.net.URI
 
-/** Modeled on LicenseAgreementDialog.kt — a show-once-per-release popup driven by AppState.updateDialogVisible. */
+/** Modeled on LicenseAgreementDialog.kt — a show-once-per-release popup driven by UpdateManager.updateDialogVisible. */
 @Composable
 internal fun UpdateDialog(state: AppState) {
-    val release = state.availableUpdate ?: return
+    val release = state.updateManager.availableUpdate ?: return
     val colors = tc()
     val scroll = rememberScrollState()
     val shape = RoundedCornerShape(8.dp)
-    val download = state.updateDownload
+    val download = state.updateManager.updateDownload
     val runtimePackage = runtimePackageForCurrentProcess()
 
     Dialog(
-        onDismissRequest = { state.dismissUpdateForNow() },
+        onDismissRequest = { state.updateManager.dismissUpdateForNow() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Column(
@@ -98,11 +98,11 @@ internal fun UpdateDialog(state: AppState) {
                 UpdateDownloadState.Idle -> {}
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                AppButton("Skip this version", onClick = { state.skipUpdate() }, variant = ButtonVariant.Secondary)
-                AppButton("Later", onClick = { state.dismissUpdateForNow() }, variant = ButtonVariant.Secondary)
+                AppButton("Skip this version", onClick = { state.updateManager.skipUpdate() }, variant = ButtonVariant.Secondary)
+                AppButton("Later", onClick = { state.updateManager.dismissUpdateForNow() }, variant = ButtonVariant.Secondary)
                 when {
                     download is UpdateDownloadState.Done ->
-                        AppButton("Close", onClick = { state.dismissUpdateForNow() }, variant = ButtonVariant.Primary)
+                        AppButton("Close", onClick = { state.updateManager.dismissUpdateForNow() }, variant = ButtonVariant.Primary)
                     runtimePackage == RuntimePackage.FLATPAK -> AppButton(
                         "Copy update command",
                         onClick = { state.copyToClipboard(FLATPAK_UPDATE_COMMAND) },
@@ -110,7 +110,7 @@ internal fun UpdateDialog(state: AppState) {
                     )
                     assetForCurrentOs(release.assets, runtimePackage = runtimePackage) != null -> AppButton(
                         "Download",
-                        onClick = { state.downloadUpdate() },
+                        onClick = { state.updateManager.downloadUpdate() },
                         variant = ButtonVariant.Primary,
                         enabled = download !is UpdateDownloadState.InProgress,
                     )

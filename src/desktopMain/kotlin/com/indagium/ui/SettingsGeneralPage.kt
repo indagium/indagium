@@ -295,8 +295,8 @@ private fun InactiveTabMemoryRow(state: AppState) {
  * while there is nothing to say.
  */
 internal fun updateStatusLine(state: AppState): Pair<String, Boolean>? = when {
-    state.availableUpdate != null -> "Update available" to false
-    else -> when (val s = state.updateCheckStatus) {
+    state.updateManager.availableUpdate != null -> "Update available" to false
+    else -> when (val s = state.updateManager.updateCheckStatus) {
         UpdateStatus.Idle -> null
         UpdateStatus.Checking -> "Checking…" to false
         is UpdateStatus.UpToDate -> "Up to date (v${s.version})" to false
@@ -318,7 +318,7 @@ private fun UpdateCheckRow(state: AppState) {
             }
             SettingsButton(
                 "Check for updates",
-                onClick = { state.checkForUpdates(manual = true) },
+                onClick = { state.updateManager.checkForUpdates(manual = true) },
                 modifier = Modifier.testTag("update-check-now"),
             )
             SettingsSwitch(

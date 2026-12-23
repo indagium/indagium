@@ -308,7 +308,7 @@ internal fun SettingsDialog(
                         requestClose()
                         setupAssistantAfterClose = true
                     } else {
-                        state.rerunSetupAssistant()
+                        state.setupAssistantManager.rerunSetupAssistant()
                     }
                 },
                 onVersion = {
@@ -371,7 +371,7 @@ internal fun SettingsDialog(
             guardSaveError = null
             if (setupAssistantAfterClose) {
                 setupAssistantAfterClose = false
-                state.rerunSetupAssistant()
+                state.setupAssistantManager.rerunSetupAssistant()
             } else {
                 onDismiss()
             }

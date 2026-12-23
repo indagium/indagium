@@ -39,7 +39,7 @@ class SetupAssistantUiTest {
     @Test
     fun opensOnTheWorkspaceStepAndContinueAppliesTheSelectedProfile() {
         val state = AppState()
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         install(state)
 
         rule.onNodeWithText("How do you like to read logs?").assertExists()
@@ -73,7 +73,7 @@ class SetupAssistantUiTest {
     @Test
     fun lookStepIncludesLiveTabAppearanceControls() {
         val state = AppState()
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         install(state)
         rule.onNodeWithText("Continue").performClick()
         rule.waitForIdle()
@@ -99,7 +99,7 @@ class SetupAssistantUiTest {
     @Test
     fun lookStepShowsTheMergedLogFontDropdownInsteadOfAFallbackFamilyChoice() {
         val state = AppState()
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         install(state)
         rule.onNodeWithText("Continue").performClick()
         rule.waitForIdle()
@@ -116,12 +116,12 @@ class SetupAssistantUiTest {
     @Test
     fun skipForNowClosesAndMarksItDone() {
         val state = AppState()
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         install(state)
 
         rule.onNodeWithText("Skip for now").performClick()
 
-        assertFalse(state.setupAssistantOpen)
+        assertFalse(state.setupAssistantManager.setupAssistantOpen)
         assertTrue(state.settings.setupAssistantDone)
         // Nothing was applied.
         assertEquals(null, state.settings.workspaceProfileId)
@@ -130,7 +130,7 @@ class SetupAssistantUiTest {
     @Test
     fun escapeSkipsAndBackReturnsToThePreviousStep() {
         val state = AppState()
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         install(state)
 
         rule.onNodeWithText("Continue").performClick()
@@ -142,7 +142,7 @@ class SetupAssistantUiTest {
         rule.onRoot().performKeyInput { pressKey(Key.Escape) }
         rule.waitForIdle()
 
-        assertFalse(state.setupAssistantOpen)
+        assertFalse(state.setupAssistantManager.setupAssistantOpen)
         assertTrue(state.settings.setupAssistantDone)
         assertEquals(2, state.settings.setupAssistantRevision)
     }
@@ -164,14 +164,14 @@ class SetupAssistantUiTest {
             )
         }
         val before = state.settings
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         rule.setContent {
-            if (!state.needsLicenseAcceptance && !state.updateDialogVisible) SetupAssistantDialog(state)
+            if (!state.needsLicenseAcceptance && !state.updateManager.updateDialogVisible) SetupAssistantDialog(state)
         }
 
         rule.onNodeWithText("Choose how search works").assertExists()
         assertTrue(
-            state.shouldSetupAssistantStartAtSearch(),
+            state.setupAssistantManager.shouldSetupAssistantStartAtSearch(),
             "A temporary modal remount must retain the migration route",
         )
         rule.onNodeWithText("Step 4 of 5").assertExists()
@@ -181,7 +181,7 @@ class SetupAssistantUiTest {
         assertEquals(before, state.settings)
 
         rule.runOnIdle {
-            state.availableUpdate = ReleaseInfo(
+            state.updateManager.availableUpdate = ReleaseInfo(
                 "9.9.9",
                 "v9.9.9",
                 "https://example.test/release",
@@ -191,7 +191,7 @@ class SetupAssistantUiTest {
         }
         rule.waitForIdle()
         rule.onNodeWithText("Choose how search works").assertDoesNotExist()
-        rule.runOnIdle { state.availableUpdate = null }
+        rule.runOnIdle { state.updateManager.availableUpdate = null }
         rule.waitForIdle()
         rule.onNodeWithText("Choose how search works").assertExists()
         rule.onNodeWithText("Step 4 of 5").assertExists()
@@ -209,7 +209,7 @@ class SetupAssistantUiTest {
     @Test
     fun searchStepUpdatesEveryPreferenceIncludingAllScopeChoices() {
         val state = AppState()
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         install(state)
         repeat(3) {
             rule.onNodeWithText("Continue").performClick()
@@ -251,7 +251,7 @@ class SetupAssistantUiTest {
     fun popupDismissalRestoresEscapeFocus() {
         val state = AppState()
         state.updateSettings { it.copy(setupAssistantDone = true, setupAssistantRevision = 0) }
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         install(state)
 
         rule.onNodeWithTag("search-scope-behavior-selector").performClick()
@@ -261,7 +261,7 @@ class SetupAssistantUiTest {
         rule.onRoot().performKeyInput { pressKey(Key.Escape) }
         rule.waitForIdle()
 
-        assertFalse(state.setupAssistantOpen)
+        assertFalse(state.setupAssistantManager.setupAssistantOpen)
         assertTrue(state.settings.setupAssistantDone)
         assertEquals(2, state.settings.setupAssistantRevision)
     }
@@ -270,7 +270,7 @@ class SetupAssistantUiTest {
     fun searchSelectorInteractionKeepsBackAndEnterNavigationWorking() {
         val state = AppState()
         state.updateSettings { it.copy(setupAssistantDone = true, setupAssistantRevision = 0) }
-        state.maybeShowSetupAssistantOnStartup()
+        state.setupAssistantManager.maybeShowSetupAssistantOnStartup()
         install(state)
 
         rule.onNodeWithTag("search-scope-behavior-selector").performClick()
@@ -287,7 +287,7 @@ class SetupAssistantUiTest {
         clickSwitch("setup-search-open-unfiltered-on-ctrl-f")
         rule.onRoot().performKeyInput { pressKey(Key.Escape) }
         rule.waitForIdle()
-        assertFalse(state.setupAssistantOpen, "Escape still works after the Search toggle")
+        assertFalse(state.setupAssistantManager.setupAssistantOpen, "Escape still works after the Search toggle")
     }
 
     private fun clickSwitch(tag: String) {

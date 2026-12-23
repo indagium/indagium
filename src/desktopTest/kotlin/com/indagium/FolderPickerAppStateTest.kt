@@ -87,10 +87,10 @@ class FolderPickerAppStateTest {
 
         try {
             state.updateSettings { it.copy(updateDownloadDir = legacyFile.absolutePath) }
-            state.availableUpdate = releaseWithAssets()
+            state.updateManager.availableUpdate = releaseWithAssets()
 
-            state.downloadUpdate()
-            waitUntil { state.updateDownload is UpdateDownloadState.Done && revealedFiles.size == 1 }
+            state.updateManager.downloadUpdate()
+            waitUntil { state.updateManager.updateDownload is UpdateDownloadState.Done && revealedFiles.size == 1 }
 
             // The picker returns a FILE (the user can rename it), but what's persisted for next
             // time is its parent DIRECTORY, not the file path itself.
@@ -100,7 +100,7 @@ class FolderPickerAppStateTest {
             // legacyFile is a FILE (not a directory) — the seam must receive it resolved to its
             // parent, not the raw settings value, so the dialog seeds with a real folder.
             assertEquals(legacyFile.parentFile, picker.initialDirectories.single())
-            assertIs<UpdateDownloadState.Done>(state.updateDownload)
+            assertIs<UpdateDownloadState.Done>(state.updateManager.updateDownload)
             assertEquals(listOf(File(selectedDir, expectedAssetName)), revealedFiles)
         } finally {
             state.close()
@@ -122,13 +122,13 @@ class FolderPickerAppStateTest {
 
         try {
             state.updateSettings { it.copy(updateDownloadDir = originalDir.absolutePath) }
-            state.availableUpdate = releaseWithAssets()
+            state.updateManager.availableUpdate = releaseWithAssets()
 
-            state.downloadUpdate()
+            state.updateManager.downloadUpdate()
 
             assertEquals(originalDir.absolutePath, state.settings.updateDownloadDir)
             assertEquals(listOf("Save Update"), picker.titles)
-            assertEquals(UpdateDownloadState.Idle, state.updateDownload)
+            assertEquals(UpdateDownloadState.Idle, state.updateManager.updateDownload)
             assertTrue(revealedFiles.isEmpty())
         } finally {
             state.close()
@@ -153,12 +153,12 @@ class FolderPickerAppStateTest {
         )
 
         try {
-            state.availableUpdate = releaseWithAssets()
+            state.updateManager.availableUpdate = releaseWithAssets()
 
-            state.downloadUpdate()
-            waitUntil { state.updateDownload is UpdateDownloadState.Done && revealedFiles.size == 1 }
+            state.updateManager.downloadUpdate()
+            waitUntil { state.updateManager.updateDownload is UpdateDownloadState.Done && revealedFiles.size == 1 }
 
-            val done = assertIs<UpdateDownloadState.Done>(state.updateDownload)
+            val done = assertIs<UpdateDownloadState.Done>(state.updateManager.updateDownload)
             assertEquals(renamed, done.file)
             assertEquals("package", renamed.readText())
             val originalAssetName = requireNotNull(assetForCurrentOs(releaseWithAssets().assets)).name
@@ -187,12 +187,12 @@ class FolderPickerAppStateTest {
         )
 
         try {
-            state.availableUpdate = releaseWithAssets()
+            state.updateManager.availableUpdate = releaseWithAssets()
 
-            state.downloadUpdate()
-            waitUntil { state.updateDownload is UpdateDownloadState.Failed }
+            state.updateManager.downloadUpdate()
+            waitUntil { state.updateManager.updateDownload is UpdateDownloadState.Failed }
 
-            assertIs<UpdateDownloadState.Failed>(state.updateDownload)
+            assertIs<UpdateDownloadState.Failed>(state.updateManager.updateDownload)
             assertTrue(revealedFiles.isEmpty())
         } finally {
             state.close()
