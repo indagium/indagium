@@ -1,6 +1,12 @@
 package com.indagium.ui
 
 import androidx.compose.ui.graphics.Color
+import com.indagium.codec.highlighterFromToken
+import com.indagium.codec.highlighterToken
+import com.indagium.codec.messageRuleFromToken
+import com.indagium.codec.messageRuleToken
+import com.indagium.codec.sequenceFromToken
+import com.indagium.codec.sequenceToken
 import com.indagium.model.DEFAULT_KEYWORD_HIGHLIGHT_COLOR
 import com.indagium.model.FilterMode
 import com.indagium.model.HighlightTarget

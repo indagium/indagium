@@ -15,6 +15,8 @@ import com.indagium.testing.script.toToolResult
 import com.indagium.testing.script.untrustedData
 import com.indagium.ui.AppState
 import com.indagium.ui.STREAM_DEVICE_UNSUPPORTED
+import com.indagium.utils.AppLogger
+import com.indagium.utils.Json
 import com.indagium.utils.toHex
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders

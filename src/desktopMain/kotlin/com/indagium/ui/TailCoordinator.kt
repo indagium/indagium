@@ -1,11 +1,11 @@
 package com.indagium.ui
 
-import com.indagium.debug.AppLogger
 import com.indagium.model.LogAnalysis
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatProfile
 import com.indagium.model.LogTab
 import com.indagium.model.MessageCompositionState
+import com.indagium.utils.AppLogger
 import com.indagium.utils.ArchiveFormat
 import com.indagium.utils.FileTailer
 import com.indagium.utils.FilterPlan

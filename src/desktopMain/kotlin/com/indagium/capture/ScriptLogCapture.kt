@@ -1,5 +1,8 @@
 package com.indagium.capture
 
+import com.indagium.process.ProcessDescendants
+import com.indagium.process.sanitizeAppImageRuntimeForChild
+import com.indagium.process.terminateProcessTree
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File

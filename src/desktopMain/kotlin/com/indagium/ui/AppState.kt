@@ -71,13 +71,21 @@ import com.indagium.capture.refreshImportedCaptureSnapshotCursors
 import com.indagium.capture.streamRecordingLeaseFile
 import com.indagium.capture.streamRecordingUseLeaseFile
 import com.indagium.capture.validationMessage
-import com.indagium.debug.AppLogger
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.annotationsToken
+import com.indagium.codec.b64
+import com.indagium.codec.toFilter
+import com.indagium.codec.tokenFieldAt
+import com.indagium.codec.unb64
 import com.indagium.debug.ControlServer
 import com.indagium.debug.IndagiumToolOperations
 import com.indagium.debug.loadOrCreateControlToken
 import com.indagium.edition.EditionService
 import com.indagium.generated.BuildInfo
 import com.indagium.model.*
+import com.indagium.model.SEQ_COLORS
+import com.indagium.process.HostCommandSpec
+import com.indagium.process.ProcessBuilderHostCommandRunner
 import com.indagium.security.SecretStore
 import com.indagium.security.defaultSecretStore
 import com.indagium.source.LogCallSite
@@ -90,14 +98,13 @@ import com.indagium.testing.run.controlScriptFingerprintKey
 import com.indagium.testing.run.scriptCaptureFingerprintKey
 import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.run.videoScriptFingerprintKey
-import com.indagium.testing.script.HostCommandSpec
-import com.indagium.testing.script.ProcessBuilderHostCommandRunner
 import com.indagium.ui.holiday.effectiveThemeColors
 import com.indagium.update.SponsorChecker
 import com.indagium.update.UpdateChecker
 import com.indagium.update.assetForCurrentOs
 import com.indagium.update.openFolderInFileManager
 import com.indagium.update.revealInFileManager
+import com.indagium.utils.AppLogger
 import com.indagium.utils.AppendOnlyLogList
 import com.indagium.utils.ArchiveBudgetExceededException
 import com.indagium.utils.ArchiveFormat
@@ -2136,7 +2143,7 @@ class AppState(
         maxToolRounds = { settings.aiMaxToolRounds },
         accountAgentRunnerFactory = {
             com.indagium.ai.AccountAgentRunner(
-                managedMcpServerFactory = { run -> com.indagium.ai.ManagedMcpServerLease.start(this, run) },
+                managedMcpServerFactory = { run -> com.indagium.debug.ManagedMcpServerLease.start(this, run) },
                 maxToolRounds = settings.aiMaxToolRounds,
             )
         },
@@ -7605,7 +7612,7 @@ class AppState(
     // available; otherwise load the same persisted token the next server start will use.
     fun connectionInfoToken(): String = controlServerManager.controlServerToken() ?: loadOrCreateControlToken(controlTokenFile)
 
-    // Settings UI toggle for opt-in diagnostic logging (see debug/AppLogger.kt). Defaults the log
+    // Settings UI toggle for opt-in diagnostic logging (see utils/AppLogger.kt). Defaults the log
     // location to DesktopStorage.debugLogFile() the first time a user enables it, so "On" always
     // works without forcing a Browse first.
     fun setDebugLoggingEnabled(enabled: Boolean) {

@@ -4,13 +4,13 @@ import com.indagium.ai.AiInvestigationContext
 import com.indagium.ai.AiRun
 import com.indagium.ai.AiRunEvent
 import com.indagium.ai.AiSession
-import com.indagium.ai.redactDiagnosticSecrets
 import com.indagium.testing.model.IssueAttachment
 import com.indagium.testing.model.IssueRecord
 import com.indagium.testing.run.AgentSegmentRequest
 import com.indagium.testing.run.EngineTuning
 import com.indagium.testing.run.LaneAgent
 import com.indagium.testing.run.toMarkdown
+import com.indagium.utils.redactDiagnosticSecrets
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext

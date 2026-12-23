@@ -45,6 +45,7 @@ import com.indagium.capture.StreamCutSupport
 import com.indagium.capture.UNMAPPED_SCRIPT_DLT_CLOCK_MESSAGE
 import com.indagium.capture.streamHasHeader
 import com.indagium.capture.streamHeaderLines
+import com.indagium.model.DANGER_RED
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogTab

@@ -33,6 +33,7 @@ import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.missingRequiredParameter
 import com.indagium.capture.validationMessage
+import com.indagium.model.DANGER_RED
 import com.indagium.model.LogFormatEngine
 import java.util.UUID
 

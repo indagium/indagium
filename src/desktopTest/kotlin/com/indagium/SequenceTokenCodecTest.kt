@@ -1,16 +1,16 @@
 package com.indagium
 
 import androidx.compose.ui.graphics.Color
+import com.indagium.codec.b64
+import com.indagium.codec.sequenceFromToken
+import com.indagium.codec.sequenceToken
 import com.indagium.model.SequenceDef
-import com.indagium.ui.b64
-import com.indagium.ui.sequenceFromToken
-import com.indagium.ui.sequenceToken
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * Covers `SequenceDef.sequenceToken()` / `String.sequenceFromToken()` (ui/AutosaveCodec.kt) after
+ * Covers `SequenceDef.sequenceToken()` / `String.sequenceFromToken()` (codec/FilterTokens.kt) after
  * Wave 2.1 appended `scopeTid` (field index 10, the 11th field) — thread-scoped ("async")
  * sequences. Appended after the existing 10 fields (never inserted/reordered), so a legacy 10-field
  * token written before this field existed must still restore every prior field correctly and

@@ -1,5 +1,6 @@
 package com.indagium.capture
 
+import com.indagium.process.sanitizeAppImageRuntimeForChild
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue

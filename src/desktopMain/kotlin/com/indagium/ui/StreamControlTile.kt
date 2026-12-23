@@ -65,6 +65,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.indagium.capture.ScriptControlAction
 import com.indagium.capture.ScriptControlCapabilities
 import com.indagium.capture.isValidControlText
+import com.indagium.model.DANGER_RED
 import kotlin.math.hypot
 
 // Controlling a DLT or script capture's target from the Video tile: taps and swipes on the live picture, one button per declared hard key,

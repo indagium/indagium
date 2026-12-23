@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import com.indagium.debug.Json as ToolJson
+import com.indagium.utils.Json as ToolJson
 import kotlinx.serialization.json.Json as SerializationJson
 
 class TestScriptLibraryServiceTest {

@@ -48,6 +48,7 @@ import com.indagium.capture.formatCaptureSizeEstimate
 import com.indagium.capture.videoPreset
 import com.indagium.capture.withMirrorMode
 import com.indagium.capture.withVideoPreset
+import com.indagium.model.DANGER_RED
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

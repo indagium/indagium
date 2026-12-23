@@ -6,8 +6,8 @@ import com.indagium.ai.ClaudeCodeProcess
 import com.indagium.ai.ClaudeCodeProcessFactory
 import com.indagium.ai.CodexAppServerClient
 import com.indagium.ai.CodexAppServerProcess
-import com.indagium.ai.ManagedMcpServerLease
 import com.indagium.ai.defaultAccountPromptPreamble
+import com.indagium.debug.ManagedMcpServerLease
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
 import com.indagium.testing.model.CaseStatus

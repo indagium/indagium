@@ -1,12 +1,20 @@
 package com.indagium.ui
 
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.b64
+import com.indagium.codec.closedSourcesFromToken
+import com.indagium.codec.closedSourcesToken
+import com.indagium.codec.encodedList
+import com.indagium.codec.savedFilterFromToken
+import com.indagium.codec.toFilter
+import com.indagium.codec.tokenFieldAt
+import com.indagium.codec.tokenFields
 import com.indagium.model.Annotations
 import com.indagium.model.Filter
 import com.indagium.model.LogTab
 import com.indagium.model.SharedNoteClosedSource
 import com.indagium.model.SharedNoteInfo
 import java.io.File
-import java.util.UUID
 
 private const val ANNOTATIONS_SOURCE_PATH_INDEX = 4
 private const val ANNOTATIONS_CITED_SOURCES_INDEX = 10
@@ -44,22 +52,6 @@ internal fun SharedNoteInfo.sharedNoteToken(): String = tokenFields(
     createdAtMs.toString(),
     closedReferenceSources.closedSourcesToken(),
 )
-
-internal fun List<SharedNoteClosedSource>.closedSourcesToken(): String = joinToString(",") {
-    val fileFields = tokenFields(it.tabId, it.filename, it.sourcePath.orEmpty(), it.logFormatProfileSnapshot.orEmpty())
-    val instanceField = it.sourceInstanceId?.let { id -> "|${tokenFields(id.toString())}" }.orEmpty()
-    (fileFields + instanceField).b64()
-}
-
-internal fun String?.closedSourcesFromToken(): List<SharedNoteClosedSource> = orEmpty().encodedList().mapNotNull { encoded ->
-    runCatching {
-        val fields = encoded.tokenFields()
-        SharedNoteClosedSource(
-            fields[0], fields[1], fields.getOrNull(2)?.takeIf { it.isNotBlank() }, fields.getOrNull(3)?.takeIf { it.isNotBlank() },
-            fields.getOrNull(4)?.takeIf { it.isNotBlank() }?.let(UUID::fromString),
-        )
-    }.getOrNull()
-}
 
 private fun String.sharedNoteFromToken(): SharedNoteInfo? = runCatching {
     val p = tokenFields()

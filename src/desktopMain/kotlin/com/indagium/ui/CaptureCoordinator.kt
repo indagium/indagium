@@ -51,8 +51,8 @@ import com.indagium.capture.parseLogcatBufferSizes
 import com.indagium.capture.perTagLogLevelOverrides
 import com.indagium.capture.readCaptureSessionDirectory
 import com.indagium.capture.readyCapabilities
-import com.indagium.debug.AppLogger
 import com.indagium.model.Annotations
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

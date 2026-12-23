@@ -93,7 +93,7 @@ internal fun loadUiStructure(runDir: File, screenshotPath: String?): Map<String,
     if (!file.toPath().startsWith(runDir.canonicalFile.toPath()) || !file.isFile) return@runCatching null
     val bytes = file.inputStream().use { it.readNBytes(MAX_UI_STRUCTURE_BYTES + 1) }
     if (bytes.size > MAX_UI_STRUCTURE_BYTES) return@runCatching null
-    com.indagium.debug.Json.decode(bytes.toString(Charsets.UTF_8)).asObject("uiStructure")
+    com.indagium.utils.Json.decode(bytes.toString(Charsets.UTF_8)).asObject("uiStructure")
 }.getOrNull()
 
 private const val MAX_UI_STRUCTURE_BYTES = 16 * 1024

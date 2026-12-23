@@ -1,6 +1,6 @@
 package com.indagium.video
 
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import org.bytedeco.ffmpeg.global.avcodec
 import org.bytedeco.ffmpeg.global.avfilter
 import org.bytedeco.ffmpeg.global.avformat

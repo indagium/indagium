@@ -1,10 +1,10 @@
 package com.indagium
 
+import com.indagium.codec.tokenFields
 import com.indagium.model.LogTab
 import com.indagium.ui.persistedSnapshot
 import com.indagium.ui.tabShellFromToken
 import com.indagium.ui.tabToken
-import com.indagium.ui.tokenFields
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals

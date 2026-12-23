@@ -1,5 +1,6 @@
 package com.indagium
 
+import com.indagium.codec.tokenFieldAt
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -26,7 +27,6 @@ import com.indagium.ui.setSharedNoteMembers
 import com.indagium.ui.shareTabNote
 import com.indagium.ui.sharedNotesFor
 import com.indagium.ui.stopSharing
-import com.indagium.ui.tokenFieldAt
 import com.indagium.ui.withSharedNoteWriteAuthor
 import com.indagium.utils.ZipLogCandidate
 import kotlinx.coroutines.CancellationException

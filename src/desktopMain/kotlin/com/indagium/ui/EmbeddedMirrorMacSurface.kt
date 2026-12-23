@@ -4,6 +4,7 @@ package com.indagium.ui
 
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.geometry.Rect
+import com.indagium.capture.mirror.MacMirrorFrameSurface
 import com.indagium.capture.mirror.MacVideoToolboxMirrorNative
 import com.indagium.capture.mirror.MirrorCanvasOrigin
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -157,7 +158,7 @@ internal fun runOnEdtBounded(timeoutMs: Long, task: () -> Unit): Boolean {
 
 internal class EmbeddedMirrorMacSurface(
     private val diagnosticSink: (String) -> Unit = {},
-) : MirrorNativeSurface {
+) : MirrorNativeSurface, MacMirrorFrameSurface {
     val canvas = Canvas()
 
     override val mode: String get() = "videotoolbox-metal"
@@ -271,7 +272,7 @@ internal class EmbeddedMirrorMacSurface(
         attachWatchdog.start()
     }
 
-    fun decode(
+    override fun decode(
         bytes: ByteArray,
         count: Int,
         ptsUs: Long,
@@ -541,7 +542,7 @@ internal class EmbeddedMirrorMacSurface(
     }
 
     /** Returns and resets native callback/presentation timings for low-rate diagnostics. */
-    fun takeNativeMetrics(): LongArray = native.readMetrics()
+    override fun takeNativeMetrics(): LongArray = native.readMetrics()
 
-    fun reportPerformance(message: String) = onDiagnostic(message)
+    override fun reportPerformance(message: String) = onDiagnostic(message)
 }

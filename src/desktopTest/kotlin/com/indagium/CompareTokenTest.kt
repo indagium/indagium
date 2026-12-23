@@ -1,10 +1,10 @@
 package com.indagium
 
+import com.indagium.codec.tokenFields
 import com.indagium.model.CompareFilterTarget
 import com.indagium.ui.AppState
 import com.indagium.ui.compareStateToken
 import com.indagium.ui.restoreCompareState
-import com.indagium.ui.tokenFields
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

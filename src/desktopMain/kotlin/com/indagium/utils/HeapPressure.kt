@@ -1,6 +1,5 @@
 package com.indagium.utils
 
-import com.indagium.debug.AppLogger
 import com.sun.management.GarbageCollectionNotificationInfo
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType

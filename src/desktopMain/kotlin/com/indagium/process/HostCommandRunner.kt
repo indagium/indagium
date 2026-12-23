@@ -1,8 +1,5 @@
-package com.indagium.testing.script
+package com.indagium.process
 
-import com.indagium.capture.ProcessDescendants
-import com.indagium.capture.sanitizeAppImageRuntimeForChild
-import com.indagium.capture.terminateProcessTree
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext

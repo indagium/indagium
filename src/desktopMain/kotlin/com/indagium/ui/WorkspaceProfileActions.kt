@@ -1,7 +1,7 @@
 package com.indagium.ui
 
-import com.indagium.debug.AppLogger
 import com.indagium.model.*
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.*
 import java.io.File
 

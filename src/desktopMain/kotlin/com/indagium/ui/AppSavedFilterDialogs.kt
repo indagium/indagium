@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.indagium.model.DANGER_RED
 
 // The root window's dialogs that manage saved filters: delete, rename, export and import.
 

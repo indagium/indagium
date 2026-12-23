@@ -2,14 +2,14 @@
 
 package com.indagium.diagram3
 
-import com.indagium.debug.Json
-import com.indagium.debug.bool
-import com.indagium.debug.int
-import com.indagium.debug.intList
-import com.indagium.debug.mapList
-import com.indagium.debug.str
-import com.indagium.debug.strList
+import com.indagium.utils.Json
+import com.indagium.utils.bool
+import com.indagium.utils.int
+import com.indagium.utils.intList
+import com.indagium.utils.mapList
 import com.indagium.utils.sha256Hex
+import com.indagium.utils.str
+import com.indagium.utils.strList
 
 // ── On-disk convention for a v3 diagram note ────────────────────────────────────────────────
 //

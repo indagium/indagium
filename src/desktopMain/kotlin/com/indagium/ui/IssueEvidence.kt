@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 import com.indagium.testing.model.IssueAttachment
 import com.indagium.testing.model.IssueAttachmentKind
 import com.indagium.testing.model.isPendingCaptureArchive

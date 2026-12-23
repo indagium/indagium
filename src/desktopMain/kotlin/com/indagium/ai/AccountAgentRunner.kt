@@ -1,5 +1,6 @@
 package com.indagium.ai
 
+import com.indagium.debug.ManagedMcpServerLease
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
 import com.indagium.utils.deleteTree

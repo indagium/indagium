@@ -1,9 +1,9 @@
 package com.indagium.ui
 
-import com.indagium.debug.AppLogger
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormat
 import com.indagium.model.LogLevel
+import com.indagium.utils.AppLogger
 import com.indagium.utils.ParsedLog
 import com.indagium.waitUntil
 import kotlinx.coroutines.ExperimentalCoroutinesApi

@@ -9,9 +9,9 @@ import com.indagium.capture.CaptureArchiveKind
 import com.indagium.capture.CaptureArchiveStreamSource
 import com.indagium.capture.CaptureRange
 import com.indagium.capture.toJson
+import com.indagium.codec.annotationsToken
 import com.indagium.model.Annotations
 import com.indagium.model.LogFormatProfile
-import com.indagium.ui.annotationsToken
 import com.indagium.utils.dltTcpStorageHeader
 import com.indagium.utils.logFormatProfileJson
 import java.io.ByteArrayOutputStream

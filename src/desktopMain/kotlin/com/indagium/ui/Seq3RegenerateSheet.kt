@@ -44,6 +44,7 @@ import com.indagium.diagram3.acceptAllSeq3Regen
 import com.indagium.diagram3.rejectAllSeq3Regen
 import com.indagium.diagram3.unlockSeq3RegenRow
 import com.indagium.diagram3.withSeq3RegenDecision
+import com.indagium.model.DANGER_RED
 import java.awt.Cursor as AwtCursor
 
 // ── Regenerate is a reviewed proposal (design spec §08) ────────────────────────────────────────

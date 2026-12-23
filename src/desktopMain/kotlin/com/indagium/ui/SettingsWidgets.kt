@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
+import com.indagium.model.DANGER_RED
 
 // Building blocks of the redesigned Settings pages: a switch, a row (name + visible description + control), a bordered group
 // card, a page header, a dropdown and a drill-in row. Colours come from tc() only; the Light hex values in the design canvas are

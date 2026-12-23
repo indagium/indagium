@@ -1,6 +1,5 @@
 package com.indagium.utils
 
-import com.indagium.debug.AppLogger
 import com.indagium.model.LogFieldRole
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile

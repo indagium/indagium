@@ -1,8 +1,5 @@
-package com.indagium.testing
+package com.indagium.process
 
-import com.indagium.testing.script.BACKGROUND_PROCESS_WARNING
-import com.indagium.testing.script.HostCommandSpec
-import com.indagium.testing.script.ProcessBuilderHostCommandRunner
 import com.indagium.waitUntil
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers

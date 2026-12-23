@@ -12,7 +12,7 @@ import com.indagium.capture.TimelineOpusAudio
 import com.indagium.capture.captureNativeFailureDiagnostic
 import com.indagium.capture.hasNativeLinkageFailure
 import com.indagium.capture.microphoneFailureIndicatesPermissionDenied
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_AV1
 import org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_H264
 import org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_HEVC

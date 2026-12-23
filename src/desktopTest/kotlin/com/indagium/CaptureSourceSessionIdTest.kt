@@ -5,12 +5,12 @@ import com.indagium.capture.CaptureDevice
 import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureStatus
+import com.indagium.codec.tokenFields
 import com.indagium.ui.attachFinalizedCapture
 import com.indagium.ui.mkTab
 import com.indagium.ui.persistedSnapshot
 import com.indagium.ui.tabShellFromToken
 import com.indagium.ui.tabToken
-import com.indagium.ui.tokenFields
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test

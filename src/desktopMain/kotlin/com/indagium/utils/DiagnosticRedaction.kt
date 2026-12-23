@@ -1,4 +1,4 @@
-package com.indagium.ai
+package com.indagium.utils
 
 // Secret redaction shared by every place that keeps text from a child process or a model transcript (the Codex
 // stderr tail, the AI test-run transcript). Bearer tokens, assignment values and JSON credential fields are replaced by

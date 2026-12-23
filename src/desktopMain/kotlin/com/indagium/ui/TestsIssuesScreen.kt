@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 import com.indagium.testing.model.IssueDestination
 import com.indagium.testing.model.IssueRecord
 import com.indagium.testing.model.IssueSeverity

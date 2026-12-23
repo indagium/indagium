@@ -38,6 +38,7 @@ import com.indagium.testing.store.TestRunStore
 import com.indagium.testing.writeLaneShot
 import com.indagium.ui.AppState
 import com.indagium.ui.TestRunOverrides
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory

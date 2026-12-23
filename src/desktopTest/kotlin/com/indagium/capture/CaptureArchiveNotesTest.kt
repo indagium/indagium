@@ -1,5 +1,7 @@
 package com.indagium.capture
 
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.annotationsToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -10,8 +12,6 @@ import com.indagium.model.VideoFrameReference
 import com.indagium.model.VideoSource
 import com.indagium.ui.AppState
 import com.indagium.ui.GoToRowsResult
-import com.indagium.ui.annotationsFromToken
-import com.indagium.ui.annotationsToken
 import com.indagium.ui.citedSourcesFromAnnotationsToken
 import com.indagium.ui.goToLogRefRows
 import com.indagium.ui.mkTab

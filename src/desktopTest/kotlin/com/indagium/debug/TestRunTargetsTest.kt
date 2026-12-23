@@ -11,6 +11,7 @@ import com.indagium.testing.model.TestCase
 import com.indagium.testing.run.streamTargetCatalog
 import com.indagium.testing.store.StoreResult
 import com.indagium.ui.AppState
+import com.indagium.utils.Json
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory

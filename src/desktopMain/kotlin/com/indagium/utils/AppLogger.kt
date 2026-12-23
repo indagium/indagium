@@ -1,4 +1,4 @@
-package com.indagium.debug
+package com.indagium.utils
 
 import java.io.File
 import java.io.FileOutputStream

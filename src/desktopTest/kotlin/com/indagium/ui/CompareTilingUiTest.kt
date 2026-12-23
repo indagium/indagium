@@ -34,7 +34,6 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
-import com.indagium.debug.AppLogger
 import com.indagium.model.CompareFilterTarget
 import com.indagium.model.Filter
 import com.indagium.model.LogEntry
@@ -45,6 +44,7 @@ import com.indagium.model.TileLeaf
 import com.indagium.model.TileSplit
 import com.indagium.model.VoiceInputSettings
 import com.indagium.model.VoiceRecognitionEngine
+import com.indagium.utils.AppLogger
 import com.indagium.voice.VoiceAudio
 import com.indagium.voice.VoiceCapture
 import com.indagium.voice.VoiceCaptureResult

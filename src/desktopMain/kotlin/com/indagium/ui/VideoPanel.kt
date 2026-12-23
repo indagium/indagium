@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
+import com.indagium.model.DANGER_RED
 import com.indagium.model.LogTab
 import com.indagium.model.VideoAttachment
 import com.indagium.model.VideoSource

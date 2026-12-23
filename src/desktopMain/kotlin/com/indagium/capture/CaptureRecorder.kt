@@ -4,7 +4,7 @@ import com.indagium.capture.mirror.AdbScrcpyTransport
 import com.indagium.capture.mirror.EmbeddedDeviceSession
 import com.indagium.capture.mirror.EmbeddedMirrorTransport
 import com.indagium.capture.mirror.MirrorStreamOptions
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import com.indagium.utils.moveReplacingAtomically
 import com.indagium.utils.readTextShared
 import com.indagium.utils.writeFileAtomically

@@ -29,6 +29,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.indagium.capture.CaptureVideoContainer
 import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.validationMessage
+import com.indagium.model.DANGER_RED
 import java.util.UUID
 
 private const val NO_VIDEO = ""

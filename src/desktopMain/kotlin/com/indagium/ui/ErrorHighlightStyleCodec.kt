@@ -1,6 +1,7 @@
 package com.indagium.ui
 
 import androidx.compose.ui.graphics.Color
+import com.indagium.codec.tokenFields
 import com.indagium.model.ErrorHighlightStyle
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive

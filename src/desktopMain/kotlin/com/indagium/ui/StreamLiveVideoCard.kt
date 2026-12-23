@@ -34,6 +34,7 @@ import com.indagium.capture.LivePreviewFrame
 import com.indagium.capture.LiveRecordingPreview
 import com.indagium.capture.LiveRecordingPreviewState
 import com.indagium.capture.ScriptControlCapabilities
+import com.indagium.model.DANGER_RED
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ImageInfo

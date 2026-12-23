@@ -1,6 +1,6 @@
 package com.indagium.capture
 
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import com.indagium.utils.deleteTree
 import com.indagium.utils.sha256Hex
 import java.io.File

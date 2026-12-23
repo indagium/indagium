@@ -1,7 +1,6 @@
 package com.indagium.testing.run
 
 import com.indagium.ai.AiRun
-import com.indagium.debug.Json
 import com.indagium.testing.device.LaneCapability
 import com.indagium.testing.device.StreamLaneGuidance
 import com.indagium.testing.device.StreamScreenSource
@@ -16,6 +15,7 @@ import com.indagium.testing.model.TestStep
 import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.compactDescription
 import com.indagium.testing.script.UNTRUSTED_DATA_NOTICE
+import com.indagium.utils.Json
 
 // The words an agent is given for one test-run lane. The prompt carries the suite and case instructions, the suite's
 // variables, the package under test and ONLY the current step; the later steps are revealed one by one by finish_step.

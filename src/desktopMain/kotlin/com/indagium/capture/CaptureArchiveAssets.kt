@@ -15,7 +15,7 @@ internal const val MAX_MAPPING_LINE_BYTES = 64 * 1024
 private const val MAX_SCREENSHOT_BYTES = 100 * 1024 * 1024L
 internal const val MAX_SCREENSHOTS_BYTES = 500 * 1024 * 1024L
 
-// A .ann token embeds its own image blocks' bytes inline (see AutosaveCodec.kt's annotationsToken),
+// A .ann token embeds its own image blocks' bytes inline (see AnnotationTokens.kt's annotationsToken),
 // so it can legitimately be large — bounded at the same order as the log itself rather than at
 // MAX_MAPPING_BYTES's much smaller scale.
 private const val MAX_NOTES_BYTES = MAX_ARCHIVE_ENTRY_BYTES

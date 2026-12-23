@@ -4,8 +4,8 @@ import androidx.compose.ui.graphics.Color
 import com.indagium.model.LogEntry
 import com.indagium.model.LogItem
 import com.indagium.model.LogLevel
+import com.indagium.model.SEQ_COLORS
 import com.indagium.model.TidMapTarget
-import com.indagium.ui.SEQ_COLORS
 import com.indagium.utils.TidMapBranch
 import com.indagium.utils.assignTidMapColors
 import com.indagium.utils.computeTidMapBranches

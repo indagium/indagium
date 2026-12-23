@@ -1,7 +1,6 @@
 package com.indagium.utils
 
 import com.indagium.capture.mirror.MacVideoToolboxMirrorNative
-import com.indagium.debug.AppLogger
 import com.indagium.video.ffmpegNativesLoaded
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException

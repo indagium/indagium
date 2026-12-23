@@ -66,6 +66,7 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.indagium.ai.CustomAiCommand
 import com.indagium.model.*
+import com.indagium.model.DANGER_RED
 import com.indagium.utils.MemoryShortfall
 import com.indagium.utils.hasNestedDetails
 import com.indagium.utils.presentAnnotationLogLine

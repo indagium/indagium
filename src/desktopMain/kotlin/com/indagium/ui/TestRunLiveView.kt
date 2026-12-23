@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 import com.indagium.model.TestLaneTabRef
 import com.indagium.testing.model.JudgeVerdict
 import com.indagium.testing.model.RunStatus

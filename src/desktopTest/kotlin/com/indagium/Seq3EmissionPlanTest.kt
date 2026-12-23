@@ -1,6 +1,5 @@
 package com.indagium
 
-import com.indagium.debug.Json
 import com.indagium.diagram3.Seq3ArrowRow
 import com.indagium.diagram3.Seq3Document
 import com.indagium.diagram3.Seq3ElisionRow
@@ -21,6 +20,7 @@ import com.indagium.diagram3.Seq3Visibility
 import com.indagium.diagram3.layoutSeq3
 import com.indagium.diagram3.toMermaid
 import com.indagium.diagram3.toPlantUml
+import com.indagium.utils.Json
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals

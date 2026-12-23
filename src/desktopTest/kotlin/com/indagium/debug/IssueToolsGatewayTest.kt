@@ -7,6 +7,7 @@ import com.indagium.testing.issueRunFixture
 import com.indagium.testing.model.OnFailure
 import com.indagium.testing.store.decodeRunFile
 import com.indagium.ui.AppState
+import com.indagium.utils.Json
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout

@@ -55,8 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
-import com.indagium.debug.AppLogger
 import com.indagium.model.*
+import com.indagium.model.DANGER_RED
+import com.indagium.utils.AppLogger
 import com.indagium.utils.HlSpan
 import com.indagium.utils.OrderedIntSet
 import com.indagium.utils.ProfileColumnLayout

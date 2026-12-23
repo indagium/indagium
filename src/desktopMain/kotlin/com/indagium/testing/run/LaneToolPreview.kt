@@ -1,8 +1,8 @@
 package com.indagium.testing.run
 
-import com.indagium.ai.redactDiagnosticSecrets
-import com.indagium.debug.Json
 import com.indagium.testing.model.TestRun
+import com.indagium.utils.Json
+import com.indagium.utils.redactDiagnosticSecrets
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject

@@ -1,6 +1,6 @@
 package com.indagium.ui
 
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay

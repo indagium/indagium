@@ -1,4 +1,5 @@
 package com.indagium.ui
+
 import com.indagium.edition.Edition
 import com.indagium.model.VoiceInputSettings
 import com.indagium.model.VoiceRecognitionEngine

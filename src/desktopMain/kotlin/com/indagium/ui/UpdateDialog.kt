@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.generated.BuildInfo
+import com.indagium.model.DANGER_RED
 import com.indagium.update.FLATPAK_UPDATE_COMMAND
 import com.indagium.update.RuntimePackage
 import com.indagium.update.assetForCurrentOs

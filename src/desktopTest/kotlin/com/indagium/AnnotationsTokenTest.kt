@@ -1,5 +1,9 @@
 package com.indagium
 
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.annotationsToken
+import com.indagium.codec.filterFromAnnotationsToken
+import com.indagium.codec.tokenFields
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.Filter
@@ -7,10 +11,6 @@ import com.indagium.model.FilterMode
 import com.indagium.model.LogLevel
 import com.indagium.model.VideoFrameReference
 import com.indagium.model.VideoSource
-import com.indagium.ui.annotationsFromToken
-import com.indagium.ui.annotationsToken
-import com.indagium.ui.filterFromAnnotationsToken
-import com.indagium.ui.tokenFields
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 /**
  * Covers the backward-compatibility-sensitive `.ann` sidecar / autosave token format
- * (Annotations.annotationsToken / String.annotationsFromToken, AutosaveCodec.kt) after
+ * (Annotations.annotationsToken / String.annotationsFromToken, codec/AnnotationTokens.kt) after
  * appending `appVersion` (field index 5), `decisiveTags` (field index 6) for the "similar
  * past issues" retrieval feature (com.indagium.cases), and `frameStamp` (field index 7) for the
  * unique-exported-frame-filenames fix (utils/annotationImageFileName).

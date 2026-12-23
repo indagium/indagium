@@ -80,10 +80,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.indagium.debug.AppLogger
 import com.indagium.model.TileAxis
 import com.indagium.model.TileNode
 import com.indagium.ui.holiday.*
+import com.indagium.utils.AppLogger
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt

@@ -18,6 +18,8 @@ import com.indagium.capture.RecorderState
 import com.indagium.capture.mirror.MirrorGestureControl
 import com.indagium.capture.readCaptureSessionDirectory
 import com.indagium.capture.sessionJson
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.annotationsToken
 import com.indagium.model.Annotations
 import com.indagium.model.TestLaneTabRef
 import com.indagium.testing.device.LANE_CAPTURE_DIRECTORY

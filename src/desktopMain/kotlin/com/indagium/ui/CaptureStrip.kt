@@ -107,6 +107,7 @@ import com.indagium.capture.parseMarkerHeader
 import com.indagium.capture.renderCaptureFilename
 import com.indagium.capture.sinceSaveTimelineBaseElapsedMs
 import com.indagium.model.AnnBlock
+import com.indagium.model.DANGER_RED
 import com.indagium.model.LogTab
 import com.indagium.update.revealInFileManager
 import com.indagium.utils.HeapPressure

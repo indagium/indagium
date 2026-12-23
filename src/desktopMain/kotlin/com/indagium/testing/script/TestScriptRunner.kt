@@ -2,6 +2,9 @@ package com.indagium.testing.script
 
 import com.indagium.capture.CaptureProcessSpec
 import com.indagium.capture.CaptureTools
+import com.indagium.process.HostCommandRunner
+import com.indagium.process.HostCommandSpec
+import com.indagium.process.ProcessBuilderHostCommandRunner
 import com.indagium.testing.model.ScriptParam
 import com.indagium.testing.model.ScriptParamType
 import com.indagium.testing.model.ScriptTarget

@@ -1,10 +1,10 @@
 package com.indagium
 
+import com.indagium.codec.annotationsFromToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.ui.AppState
-import com.indagium.ui.annotationsFromToken
 import com.indagium.ui.mkTab
 import java.io.File
 import kotlin.io.path.createTempDirectory

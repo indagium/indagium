@@ -1,14 +1,14 @@
 package com.indagium
 
+import com.indagium.codec.b64
 import com.indagium.ui.FilterPanelUiState
-import com.indagium.ui.b64
 import com.indagium.ui.filterPanelToken
 import com.indagium.ui.restoreFilterPanelToken
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-// Mirrors the private String.fieldToken() encoding inside ui/AutosaveCodec.kt (tokenFields'
+// Mirrors the private String.fieldToken() encoding inside codec/TokenFields.kt (tokenFields'
 // per-field helper): b64() for a non-empty value, the "~" sentinel for an empty one. Reimplemented
 // here (rather than exposing the private builder) purely to construct a legacy-shaped token string
 // for the test below.

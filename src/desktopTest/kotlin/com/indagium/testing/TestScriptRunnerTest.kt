@@ -1,16 +1,16 @@
 package com.indagium.testing
 
 import com.indagium.capture.FakeCaptureRunner
+import com.indagium.process.HostCommandResult
+import com.indagium.process.HostCommandRunner
+import com.indagium.process.HostCommandSpec
+import com.indagium.process.ProcessBuilderHostCommandRunner
 import com.indagium.testing.model.ScriptParam
 import com.indagium.testing.model.ScriptParamType
 import com.indagium.testing.model.ScriptTarget
 import com.indagium.testing.model.TestScript
 import com.indagium.testing.model.newScriptId
 import com.indagium.testing.script.AdbScriptTarget
-import com.indagium.testing.script.HostCommandResult
-import com.indagium.testing.script.HostCommandRunner
-import com.indagium.testing.script.HostCommandSpec
-import com.indagium.testing.script.ProcessBuilderHostCommandRunner
 import com.indagium.testing.script.ScriptArgsResult
 import com.indagium.testing.script.ScriptRunContext
 import com.indagium.testing.script.ScriptRunOutcome

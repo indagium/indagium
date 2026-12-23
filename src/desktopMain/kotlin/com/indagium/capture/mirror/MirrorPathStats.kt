@@ -1,6 +1,6 @@
 package com.indagium.capture.mirror
 
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicInteger

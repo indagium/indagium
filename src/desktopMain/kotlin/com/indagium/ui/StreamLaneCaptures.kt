@@ -3,6 +3,7 @@ package com.indagium.ui
 import com.indagium.capture.CaptureExportResult
 import com.indagium.capture.CaptureResetAction
 import com.indagium.capture.StreamCaptureKind
+import com.indagium.codec.annotationsToken
 import com.indagium.model.Annotations
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile

@@ -1,5 +1,6 @@
 package com.indagium
 
+import com.indagium.codec.annotationsToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
@@ -13,7 +14,6 @@ import com.indagium.model.TabContentState
 import com.indagium.model.resolveRows
 import com.indagium.ui.AppState
 import com.indagium.ui.GoToRowsResult
-import com.indagium.ui.annotationsToken
 import com.indagium.ui.citedSourcesFromAnnotationsToken
 import com.indagium.ui.createSharedNote
 import com.indagium.ui.goToLogRefRows

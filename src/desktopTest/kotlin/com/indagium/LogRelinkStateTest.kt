@@ -1,12 +1,12 @@
 package com.indagium
 
 import com.indagium.cases.writeCaseNote
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.annotationsToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.SharedNoteClosedSource
 import com.indagium.ui.AppState
-import com.indagium.ui.annotationsFromToken
-import com.indagium.ui.annotationsToken
 import com.indagium.ui.mkTab
 import com.indagium.utils.computeLogFingerprint
 import com.indagium.utils.parseLogcat

@@ -2,7 +2,6 @@
 
 package com.indagium.capture.mirror
 
-import com.indagium.ui.EmbeddedMirrorMacSurface
 import java.io.Closeable
 
 /** Dimensions and presentation timestamp reported by the direct macOS presentation path. */
@@ -21,13 +20,29 @@ internal fun interface DirectH264Decoder : Closeable {
     override fun close() = Unit
 }
 
+/** What [MacVideoToolboxMirrorDecoder] needs from the surface it renders into; the AWT canvas that implements it is in ui. */
+internal interface MacMirrorFrameSurface : Closeable {
+    fun decode(
+        bytes: ByteArray,
+        count: Int,
+        ptsUs: Long,
+        config: Boolean,
+        keyFrame: Boolean,
+        queueAgeNs: Long,
+    ): Pair<Int, Int>?
+
+    fun takeNativeMetrics(): LongArray
+
+    fun reportPerformance(message: String)
+}
+
 /**
  * Feeds complete scrcpy Annex-B access units directly to the bundled VideoToolbox/Metal bridge.
  * It renders the newest decoded CVPixelBuffer itself; Kotlin receives only inexpensive dimensions
  * for input mapping and Compose layout.
  */
 internal class MacVideoToolboxMirrorDecoder(
-    private val surface: EmbeddedMirrorMacSurface,
+    private val surface: MacMirrorFrameSurface,
 ) : DirectH264Decoder {
     @Volatile private var closed = false
 

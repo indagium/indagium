@@ -5,6 +5,8 @@ import com.indagium.ui.AppState
 import com.indagium.ui.createSharedNote
 import com.indagium.ui.setSharedNoteMembers
 import com.indagium.ui.shareTabNoteLocked
+import com.indagium.utils.str
+import com.indagium.utils.strList
 
 // Handlers of the shared-note tools (catalogue: SharedNoteToolCatalog.kt), merged into IndagiumToolOperations. Every expected
 // failure is DATA, `{ "error": message }`, never an exception. The rules (who may be a member, the default name, what moves

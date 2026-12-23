@@ -12,6 +12,8 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.annotationsToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.AnnotationLogBlockStyle
 import com.indagium.model.Annotations
@@ -21,8 +23,6 @@ import com.indagium.model.LogLevel
 import com.indagium.model.LogTab
 import com.indagium.ui.AnnotationMarkdownEditorDialog
 import com.indagium.ui.RenderedMarkdownPreview
-import com.indagium.ui.annotationsFromToken
-import com.indagium.ui.annotationsToken
 import com.indagium.ui.isMacOs
 import com.indagium.ui.mkTab
 import com.indagium.ui.settingsFromJson

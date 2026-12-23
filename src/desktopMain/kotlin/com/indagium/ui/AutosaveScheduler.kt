@@ -3,7 +3,7 @@ package com.indagium.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import com.indagium.utils.writeFileAtomically
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart

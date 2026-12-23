@@ -48,7 +48,7 @@ data class CaseRecord(
     // matches CaseIndex.fileMeta's key for this record.
     val backingPath: String,
     // Human-readable rendering (see describeFilter) of the Filter active when this note was saved
-    // — Annotations.annotationsToken's field index 8, decoded via ui/AutosaveCodec.kt's
+    // — Annotations.annotationsToken's field index 8, decoded via codec/AnnotationTokens.kt's
     // filterFromAnnotationsToken (never through Annotations itself; mirrors sourcePath's own
     // field-4 handling). Null means "no filter recorded" (absent field, or a note written before
     // this field existed) — the Case Library preview must show that explicitly rather than a blank
@@ -169,7 +169,7 @@ fun tokenize(text: String): Set<String> {
  *  e.g. `"tag=DeviceManager, level≥W, 2 message rules"`. Pure/testable and display-only: CaseSearch
  *  never filters by this, it only exists so a saved case's preview can show what was actually being
  *  looked at when the note was written (see `Annotations.annotationsToken`'s field-8 doc comment in
- *  ui/AutosaveCodec.kt for how/where this gets recorded). Never returns a blank string — an empty
+ *  codec/AnnotationTokens.kt for how/where this gets recorded). Never returns a blank string — an empty
  *  [Filter] (every level, no tags/keywords/rules) reads as "No filter constraints", which callers
  *  must tell apart from a genuinely unrecorded filter (null) themselves. */
 fun describeFilter(filter: Filter): String {

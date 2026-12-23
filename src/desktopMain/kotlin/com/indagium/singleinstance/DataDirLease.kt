@@ -1,6 +1,6 @@
 package com.indagium.singleinstance
 
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile

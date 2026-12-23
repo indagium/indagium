@@ -61,6 +61,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.indagium.model.CustomLogViewLayout
+import com.indagium.model.DANGER_RED
 import com.indagium.model.DEFAULT_HOME_OPEN_ACTIONS_HEIGHT_DP
 import com.indagium.model.HomeSectionId
 import com.indagium.model.LogTab

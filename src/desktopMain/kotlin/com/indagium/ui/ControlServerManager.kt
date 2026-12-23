@@ -3,9 +3,9 @@ package com.indagium.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.indagium.debug.AppLogger
 import com.indagium.debug.ControlServer
 import com.indagium.debug.regenerateControlToken
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job

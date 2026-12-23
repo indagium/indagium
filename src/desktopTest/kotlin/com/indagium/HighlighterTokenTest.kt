@@ -1,10 +1,10 @@
 package com.indagium
 
 import androidx.compose.ui.graphics.Color
+import com.indagium.codec.highlighterFromToken
+import com.indagium.codec.highlighterToken
 import com.indagium.model.HighlightTarget
 import com.indagium.model.Highlighter
-import com.indagium.ui.highlighterFromToken
-import com.indagium.ui.highlighterToken
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals

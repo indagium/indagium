@@ -1,6 +1,6 @@
 package com.indagium
 
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import com.indagium.utils.parseLogcat
 import java.io.File
 import kotlin.io.path.createTempDirectory

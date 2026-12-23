@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 import com.indagium.utils.ColumnFormat
 import com.indagium.utils.ColumnKind
 import com.indagium.utils.ColumnSeparator

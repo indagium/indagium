@@ -2,11 +2,11 @@ package com.indagium
 
 import androidx.compose.ui.graphics.Color
 import com.indagium.model.AppSettings
+import com.indagium.model.DANGER_RED
 import com.indagium.model.LogTab
 import com.indagium.model.TabCloseButtonPosition
 import com.indagium.model.TabLabelMode
 import com.indagium.model.TabStripStyle
-import com.indagium.ui.DANGER_RED
 import com.indagium.ui.FIT_TAB_MAX_DP
 import com.indagium.ui.FIT_TAB_MIN_DP
 import com.indagium.ui.LIGHT_THEME

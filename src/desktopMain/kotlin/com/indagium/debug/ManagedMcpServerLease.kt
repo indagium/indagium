@@ -1,7 +1,8 @@
-package com.indagium.ai
+package com.indagium.debug
 
-import com.indagium.debug.ControlServer
-import com.indagium.debug.IndagiumToolGateway
+import com.indagium.ai.AiRun
+import com.indagium.ai.ManagedMcpAccess
+import com.indagium.ai.SwitchableMcpRoute
 import com.indagium.ui.AppState
 import java.io.Closeable
 

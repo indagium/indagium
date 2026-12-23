@@ -1225,6 +1225,8 @@ data class SharedNoteClosedSource(
     val sourceInstanceId: UUID? = null,
 )
 
+internal const val SHARED_NOTE_ID_PREFIX = "shared-"
+
 /** Copy presentation preferences captured when a legacy note is opened/restored. */
 data class LegacyLogRefPreferences(
     val copyRowNumber: Boolean,
@@ -1664,7 +1666,7 @@ data class AppSettings(
     // Last folder the user picked in the update-download folder dialog, offered as the default the
     // next time (see UpdateManager.downloadUpdate, modeled on defaultSaveDir/pickSaveFolder).
     val updateDownloadDir: String? = null,
-    // Opt-in diagnostic logging of the app's own behavior (see debug/AppLogger.kt) — off by
+    // Opt-in diagnostic logging of the app's own behavior (see utils/AppLogger.kt) — off by
     // default so packaged builds never write anything unless a user explicitly enables it to help
     // diagnose an issue. Trailing with a default so old settings tokens still parse.
     val debugLoggingEnabled: Boolean = false,

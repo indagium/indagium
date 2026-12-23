@@ -1,8 +1,8 @@
 package com.indagium
 
 import androidx.compose.ui.graphics.Color
+import com.indagium.model.SEQ_COLORS
 import com.indagium.ui.HL_COLORS
-import com.indagium.ui.SEQ_COLORS
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

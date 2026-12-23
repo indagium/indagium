@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 import com.indagium.utils.HeapPressure
 import com.indagium.utils.HeapSnapshot
 import java.util.Locale

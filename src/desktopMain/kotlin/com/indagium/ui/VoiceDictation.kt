@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.indagium.model.DANGER_RED
 import com.indagium.model.VoiceInputSettings
 import com.indagium.voice.VoiceAudio
 import com.indagium.voice.VoiceInputRuntime

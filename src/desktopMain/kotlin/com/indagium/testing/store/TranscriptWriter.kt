@@ -1,6 +1,6 @@
 package com.indagium.testing.store
 
-import com.indagium.ai.redactDiagnosticSecrets
+import com.indagium.utils.redactDiagnosticSecrets
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive

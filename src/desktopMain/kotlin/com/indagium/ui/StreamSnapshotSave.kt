@@ -10,11 +10,11 @@ import com.indagium.capture.spanOf
 import com.indagium.capture.streamRecordingLeaseError
 import com.indagium.capture.useStreamRecording
 import com.indagium.capture.withClockTolerance
-import com.indagium.debug.AppLogger
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatEngine
 import com.indagium.model.LogFormatProfile
+import com.indagium.utils.AppLogger
 import com.indagium.utils.logFormatProfileFromJson
 import kotlinx.coroutines.runInterruptible
 import java.io.File

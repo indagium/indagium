@@ -1,7 +1,6 @@
 package com.indagium.testing.authoring
 
 import com.indagium.ai.LlmImage
-import com.indagium.debug.AppLogger
 import com.indagium.debug.IndagiumToolGateway
 import com.indagium.model.AiUsageStats
 import com.indagium.testing.model.TestCase
@@ -9,6 +8,7 @@ import com.indagium.testing.model.TestLibrary
 import com.indagium.testing.model.TestScript
 import com.indagium.testing.model.TestSuite
 import com.indagium.testing.store.StoreResult
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException

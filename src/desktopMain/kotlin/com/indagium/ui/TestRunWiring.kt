@@ -4,14 +4,13 @@ import com.indagium.ai.AiInvestigationContext
 import com.indagium.ai.AiRun
 import com.indagium.ai.AiRunEvent
 import com.indagium.ai.AiSession
-import com.indagium.ai.ManagedMcpServerLease
 import com.indagium.ai.aiRunTiming
 import com.indagium.ai.aiUsageFromHistory
 import com.indagium.ai.defaultAiProviderFactory
 import com.indagium.ai.logSummary
 import com.indagium.ai.normalizeAiProviderProfiles
-import com.indagium.debug.AppLogger
 import com.indagium.debug.IndagiumToolGateway
+import com.indagium.debug.ManagedMcpServerLease
 import com.indagium.testing.authoring.IMPROVE_BUDGET_GUIDANCE
 import com.indagium.testing.authoring.IMPROVE_PROMPT_PREAMBLE
 import com.indagium.testing.authoring.ImproveGeneration
@@ -38,6 +37,7 @@ import com.indagium.testing.script.TestScriptRunner
 import com.indagium.testing.store.TestRunStore
 import com.indagium.testing.store.readBoundedTestAsset
 import com.indagium.testing.tracker.TrackerMcpClientFactory
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext

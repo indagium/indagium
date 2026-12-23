@@ -17,6 +17,7 @@ import com.indagium.testing.step
 import com.indagium.testing.store.encodeRunFile
 import com.indagium.testing.suiteOf
 import com.indagium.ui.AppState
+import com.indagium.utils.Json
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory

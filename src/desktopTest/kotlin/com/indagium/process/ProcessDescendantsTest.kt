@@ -1,4 +1,4 @@
-package com.indagium.capture
+package com.indagium.process
 
 import org.junit.Test
 import java.util.stream.Stream

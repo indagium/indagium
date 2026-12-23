@@ -1,5 +1,7 @@
 package com.indagium
 
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.annotationsToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.AppSettings
@@ -18,8 +20,6 @@ import com.indagium.model.ParsedTime
 import com.indagium.model.TabContentState
 import com.indagium.model.deriveLogCapabilities
 import com.indagium.ui.AppState
-import com.indagium.ui.annotationsFromToken
-import com.indagium.ui.annotationsToken
 import com.indagium.ui.mkTab
 import com.indagium.ui.settingsFromJson
 import com.indagium.ui.settingsJson

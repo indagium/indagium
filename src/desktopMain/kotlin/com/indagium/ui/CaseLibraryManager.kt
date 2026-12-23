@@ -5,8 +5,8 @@ import com.indagium.cases.CaseIndexer
 import com.indagium.cases.CaseRecord
 import com.indagium.cases.CaseSearch
 import com.indagium.cases.CaseSummary
-import com.indagium.debug.AppLogger
 import com.indagium.model.*
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.*
 import java.awt.FileDialog
 import java.awt.Frame

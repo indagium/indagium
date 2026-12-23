@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.model.AiUsageStats
+import com.indagium.model.DANGER_RED
 import com.indagium.model.sumAiUsage
 import com.indagium.testing.model.CaseStatus
 import com.indagium.testing.model.LaneKind
@@ -977,7 +978,7 @@ private fun LaneActivity(run: TestRun, index: Int, lane: LaneResult, runDir: Fil
             AppButton("Load earlier activity", onClick = { visibleActivityCount += ACTIVITY_PAGE_SIZE }, variant = ButtonVariant.Ghost)
         }
         savedActivity.drop(from).forEach { line ->
-            val decoded = runCatching { com.indagium.debug.Json.decode(line) as? Map<*, *> }.getOrNull()
+            val decoded = runCatching { com.indagium.utils.Json.decode(line) as? Map<*, *> }.getOrNull()
             if (decoded?.get("phase") == "truncated") {
                 TestsHint(decoded["reason"]?.toString() ?: "Older activity was truncated by the evidence limit.")
             } else {

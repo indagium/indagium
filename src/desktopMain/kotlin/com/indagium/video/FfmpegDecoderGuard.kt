@@ -1,6 +1,6 @@
 package com.indagium.video
 
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
 import org.bytedeco.ffmpeg.avformat.AVFormatContext.AVFMT_FLAG_CUSTOM_IO
 import org.bytedeco.ffmpeg.avformat.AVIOContext

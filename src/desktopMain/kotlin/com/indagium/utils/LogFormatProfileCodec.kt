@@ -1,6 +1,5 @@
 package com.indagium.utils
 
-import com.indagium.debug.AppLogger
 import com.indagium.model.*
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray

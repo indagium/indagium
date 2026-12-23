@@ -1,6 +1,7 @@
 package com.indagium.debug
 
 import com.indagium.ui.AppState
+import com.indagium.utils.Json
 import org.junit.Assume.assumeFalse
 import java.io.File
 import kotlin.io.path.createTempDirectory

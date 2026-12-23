@@ -102,6 +102,7 @@ import com.indagium.ai.isLoopbackHost
 import com.indagium.ai.normalizeAiProviderProfiles
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
+import com.indagium.model.DANGER_RED
 import com.indagium.model.LogTab
 import com.indagium.utils.formatDuration
 import com.indagium.voice.VoiceInputSessionCoordinator

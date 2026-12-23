@@ -1,6 +1,7 @@
 package com.indagium.ai
 
 import com.indagium.model.AiProviderKind
+import com.indagium.utils.redactDiagnosticSecrets
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

@@ -43,6 +43,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.indagium.ai.ModelDiscoveryResult
 import com.indagium.ai.normalizeAiProviderProfiles
 import com.indagium.model.AiUsageStats
+import com.indagium.model.DANGER_RED
 import com.indagium.model.WorkflowAiSelection
 import com.indagium.model.summaryLabel
 import kotlinx.coroutines.CancellationException

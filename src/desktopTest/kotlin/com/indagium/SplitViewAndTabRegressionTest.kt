@@ -2,6 +2,7 @@ package com.indagium
 
 import androidx.compose.ui.graphics.Color
 import com.indagium.model.CtxMenuState
+import com.indagium.model.DANGER_RED
 import com.indagium.model.Filter
 import com.indagium.model.LogEntry
 import com.indagium.model.LogItem
@@ -11,7 +12,6 @@ import com.indagium.model.ManualCollapseBlock
 import com.indagium.model.ManualCollapseDirection
 import com.indagium.model.SequenceDef
 import com.indagium.ui.AppState
-import com.indagium.ui.DANGER_RED
 import com.indagium.ui.LogViewerScrollStateStore
 import com.indagium.ui.TabRef
 import com.indagium.ui.browserTabOrderDuringDrag

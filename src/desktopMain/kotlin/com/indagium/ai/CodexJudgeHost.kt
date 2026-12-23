@@ -1,6 +1,7 @@
 package com.indagium.ai
 
 import com.indagium.debug.IndagiumToolGateway
+import com.indagium.debug.ManagedMcpServerLease
 import com.indagium.model.AiProviderProfile
 import com.indagium.utils.deleteTree
 import kotlinx.coroutines.CancellationException

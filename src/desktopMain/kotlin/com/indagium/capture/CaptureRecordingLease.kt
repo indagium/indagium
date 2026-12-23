@@ -1,6 +1,6 @@
 package com.indagium.capture
 
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel

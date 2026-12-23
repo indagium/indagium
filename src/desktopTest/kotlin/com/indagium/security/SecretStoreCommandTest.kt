@@ -1,8 +1,8 @@
 package com.indagium.security
 
-import com.indagium.testing.script.HostCommandResult
-import com.indagium.testing.script.HostCommandRunner
-import com.indagium.testing.script.HostCommandSpec
+import com.indagium.process.HostCommandResult
+import com.indagium.process.HostCommandRunner
+import com.indagium.process.HostCommandSpec
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.util.Base64

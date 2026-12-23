@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.capture.DltTarget
 import com.indagium.capture.isValidTcpPort
+import com.indagium.model.DANGER_RED
 import java.util.UUID
 
 @Composable

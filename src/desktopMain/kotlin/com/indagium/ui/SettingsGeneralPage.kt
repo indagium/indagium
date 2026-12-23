@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 import com.indagium.model.DEFAULT_INACTIVE_TAB_UNLOAD_MINUTES
 
 // Settings › General: the workspace profile cards (the group's rare actions in one "⋯" menu), the memory switch for inactive tabs and the

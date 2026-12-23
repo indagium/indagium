@@ -1,7 +1,6 @@
 package com.indagium.ui
 
 import androidx.compose.runtime.*
-import com.indagium.debug.AppLogger
 import com.indagium.generated.BuildInfo
 import com.indagium.update.ReleaseInfo
 import com.indagium.update.RuntimePackage
@@ -9,6 +8,7 @@ import com.indagium.update.UpdateCheckResult
 import com.indagium.update.UpdateChecker
 import com.indagium.update.assetForCurrentOs
 import com.indagium.update.runtimePackageForCurrentProcess
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.*
 import java.io.File
 

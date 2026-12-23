@@ -1,10 +1,10 @@
 package com.indagium.security
 
-import com.indagium.ai.redactDiagnosticSecrets
-import com.indagium.testing.script.HostCommandResult
-import com.indagium.testing.script.HostCommandRunner
-import com.indagium.testing.script.HostCommandSpec
-import com.indagium.testing.script.ProcessBuilderHostCommandRunner
+import com.indagium.process.HostCommandResult
+import com.indagium.process.HostCommandRunner
+import com.indagium.process.HostCommandSpec
+import com.indagium.process.ProcessBuilderHostCommandRunner
+import com.indagium.utils.redactDiagnosticSecrets
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.util.Base64

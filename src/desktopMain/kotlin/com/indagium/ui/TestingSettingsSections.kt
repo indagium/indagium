@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.edition.Edition
 import com.indagium.model.AiProviderProfile
+import com.indagium.model.DANGER_RED
 import com.indagium.testing.authoring.MAX_RECORDING_EVIDENCE_BYTES
 import com.indagium.testing.authoring.megabytesText
 import com.indagium.testing.model.EvidenceFlags

@@ -1,5 +1,7 @@
 package com.indagium.capture
 
+import com.indagium.process.ProcessDescendants
+import com.indagium.process.sanitizeAppImageRuntimeForChild
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FilterInputStream

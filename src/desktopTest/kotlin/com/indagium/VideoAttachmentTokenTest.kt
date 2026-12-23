@@ -2,15 +2,15 @@ package com.indagium
 
 import com.indagium.capture.CaptureClockReference
 import com.indagium.capture.CaptureSegmentManualAnchor
+import com.indagium.codec.b64
+import com.indagium.codec.tokenFields
+import com.indagium.codec.unb64
 import com.indagium.model.LogTab
 import com.indagium.model.VideoAnchor
 import com.indagium.model.VideoAttachment
 import com.indagium.model.VideoSource
-import com.indagium.ui.b64
 import com.indagium.ui.tabShellFromToken
 import com.indagium.ui.tabToken
-import com.indagium.ui.tokenFields
-import com.indagium.ui.unb64
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals

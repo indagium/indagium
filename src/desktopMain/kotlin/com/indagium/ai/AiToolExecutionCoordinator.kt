@@ -2,7 +2,7 @@ package com.indagium.ai
 
 import com.indagium.debug.IndagiumToolActionPolicy
 import com.indagium.debug.IndagiumToolGateway
-import com.indagium.ui.SHARED_NOTE_ID_PREFIX
+import com.indagium.model.SHARED_NOTE_ID_PREFIX
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull

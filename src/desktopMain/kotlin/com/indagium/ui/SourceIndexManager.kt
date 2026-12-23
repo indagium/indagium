@@ -1,7 +1,6 @@
 package com.indagium.ui
 
 import androidx.compose.runtime.*
-import com.indagium.debug.AppLogger
 import com.indagium.model.*
 import com.indagium.source.FileMeta
 import com.indagium.source.LogCallSite
@@ -17,6 +16,7 @@ import com.indagium.source.SourceIndexer
 import com.indagium.source.SourceMatch
 import com.indagium.source.SourceStructureParser
 import com.indagium.source.sourceConfigurationFingerprint
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.*
 import java.io.File
 import java.util.UUID

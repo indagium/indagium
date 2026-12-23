@@ -16,11 +16,11 @@ import com.indagium.capture.LiveRecordingPreviewState
 import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.capture.StreamCaptureManifest
-import com.indagium.debug.AppLogger
 import com.indagium.dltStorageHeader
 import com.indagium.dltTestFrame
 import com.indagium.model.TabContentState
 import com.indagium.model.VideoSource
+import com.indagium.utils.AppLogger
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test

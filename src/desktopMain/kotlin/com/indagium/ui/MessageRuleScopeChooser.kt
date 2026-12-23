@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 
 /**
  * The rows of the message-rule scope chooser, shared by the filter panel (inline) and the filter bar (popup): prompt and close

@@ -1,5 +1,6 @@
 package com.indagium
 
+import com.indagium.codec.annotationsToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.AppSettings
@@ -8,7 +9,6 @@ import com.indagium.model.LogLevel
 import com.indagium.model.VideoAttachment
 import com.indagium.model.VideoSource
 import com.indagium.ui.AppState
-import com.indagium.ui.annotationsToken
 import com.indagium.ui.decodeFilterImport
 import com.indagium.ui.decodeFilters
 import com.indagium.ui.existingNoteFiles

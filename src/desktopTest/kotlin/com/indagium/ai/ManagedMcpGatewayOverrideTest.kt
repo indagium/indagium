@@ -4,6 +4,7 @@ import com.indagium.debug.ControlServer
 import com.indagium.debug.IndagiumToolDescriptor
 import com.indagium.debug.IndagiumToolGateway
 import com.indagium.debug.MCP_TOOLS
+import com.indagium.debug.ManagedMcpServerLease
 import com.indagium.debug.schema
 import com.indagium.ui.AppState
 import java.io.File

@@ -9,11 +9,10 @@ import com.indagium.ai.AnthropicMessagesProvider
 import com.indagium.ai.ClaudeCodeProcessFactory
 import com.indagium.ai.CodexAppServerClient
 import com.indagium.ai.LlmRole
-import com.indagium.ai.ManagedMcpServerLease
 import com.indagium.ai.OpenAiCompatibleProvider
 import com.indagium.ai.acceptsImagesUpFront
 import com.indagium.debug.IndagiumToolGateway
-import com.indagium.debug.Json
+import com.indagium.debug.ManagedMcpServerLease
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
 import com.indagium.testing.model.CheckResult
@@ -42,6 +41,7 @@ import com.indagium.testing.run.judgeBriefMap
 import com.indagium.testing.store.TEST_RUN_JUDGE_FILE_NAME
 import com.indagium.testing.store.TranscriptWriter
 import com.indagium.ui.AppState
+import com.indagium.utils.Json
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond

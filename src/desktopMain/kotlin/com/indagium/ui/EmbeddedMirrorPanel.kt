@@ -111,8 +111,9 @@ import com.indagium.capture.mirror.MirrorStreamOptions
 import com.indagium.capture.mirror.MirrorTouchAction
 import com.indagium.capture.mirror.MirrorVideoPacket
 import com.indagium.capture.mirror.ScrcpyControlEncoder
-import com.indagium.debug.AppLogger
+import com.indagium.model.DANGER_RED
 import com.indagium.model.LogTab
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

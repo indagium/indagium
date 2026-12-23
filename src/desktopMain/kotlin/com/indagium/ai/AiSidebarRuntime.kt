@@ -1,9 +1,9 @@
 package com.indagium.ai
 
-import com.indagium.debug.AppLogger
 import com.indagium.debug.IndagiumToolGateway
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

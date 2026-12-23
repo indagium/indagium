@@ -1,5 +1,6 @@
 package com.indagium
 
+import com.indagium.codec.toFilter
 import com.indagium.model.BUILTIN_LOG_FORMAT_PROFILES
 import com.indagium.model.Filter
 import com.indagium.model.FilterMode
@@ -18,7 +19,6 @@ import com.indagium.ui.filterForPublishedRows
 import com.indagium.ui.mkTab
 import com.indagium.ui.tabShellFromToken
 import com.indagium.ui.tabToken
-import com.indagium.ui.toFilter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout

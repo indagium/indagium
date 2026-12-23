@@ -3,6 +3,8 @@ package com.indagium
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.annotationsToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.AppSettings
@@ -27,8 +29,6 @@ import com.indagium.model.UNKNOWN_SEVERITY_METADATA
 import com.indagium.model.usesCustomLogFormatProjection
 import com.indagium.model.withAttributeColumns
 import com.indagium.ui.UNKNOWN_SEVERITY_TEXT_COLOR_ARGB
-import com.indagium.ui.annotationsFromToken
-import com.indagium.ui.annotationsToken
 import com.indagium.ui.buildLogLineRender
 import com.indagium.ui.mkTab
 import com.indagium.ui.profileHeaderForWrapping

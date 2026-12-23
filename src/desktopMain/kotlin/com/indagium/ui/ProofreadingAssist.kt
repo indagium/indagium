@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.indagium.model.DANGER_RED
 import com.indagium.model.ProofreadingSettings
 import com.indagium.proofread.EnglishProofreadingService
 import com.indagium.proofread.ProofreadingCategory

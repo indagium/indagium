@@ -1,6 +1,6 @@
 package com.indagium.capture
 
-import com.indagium.ui.annotationsFromToken
+import com.indagium.codec.annotationsFromToken
 import com.indagium.utils.MAX_ARCHIVE_ENTRIES_SCANNED
 import com.indagium.utils.deleteTree
 import com.indagium.utils.moveWithoutReplacing

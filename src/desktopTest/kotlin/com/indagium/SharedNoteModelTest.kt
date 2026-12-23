@@ -1,5 +1,6 @@
 package com.indagium
 
+import com.indagium.codec.annotationsToken
 import com.indagium.debug.IndagiumToolOperations
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
@@ -12,7 +13,6 @@ import com.indagium.model.TabContentState
 import com.indagium.ui.AUTOSAVE_MAGIC_CURRENT
 import com.indagium.ui.AppState
 import com.indagium.ui.TAB_TOKEN_SHARED_NOTE_INDEX
-import com.indagium.ui.annotationsToken
 import com.indagium.ui.mkTab
 import com.indagium.ui.sharedNoteHostTab
 import com.indagium.utils.logFormatProfileJson

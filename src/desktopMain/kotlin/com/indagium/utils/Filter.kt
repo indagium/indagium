@@ -6,8 +6,8 @@ import com.indagium.diagram3.ParsedSeq3
 import com.indagium.diagram3.Seq3Dialect
 import com.indagium.diagram3.parseSeq3Note
 import com.indagium.model.*
-import com.indagium.ui.DANGER_RED
-import com.indagium.ui.SEQ_COLORS
+import com.indagium.model.DANGER_RED
+import com.indagium.model.SEQ_COLORS
 
 // Tags-mode message/PID rules and the kwInTag live-search add matches on top of the base tag
 // filter rather than replacing it — an entry passes if it satisfies a positive selector OR the

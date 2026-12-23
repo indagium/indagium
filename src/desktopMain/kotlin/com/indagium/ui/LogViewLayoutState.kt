@@ -1,6 +1,5 @@
 package com.indagium.ui
 
-import com.indagium.debug.AppLogger
 import com.indagium.model.*
 import com.indagium.model.AppSettings
 import com.indagium.model.FilterMode
@@ -16,6 +15,7 @@ import com.indagium.model.TileAxis
 import com.indagium.model.TileNode
 import com.indagium.model.TileSplit
 import com.indagium.model.ToolbarPlacement
+import com.indagium.utils.AppLogger
 import com.indagium.utils.hasRecordDetails
 import kotlinx.coroutines.*
 import java.io.File

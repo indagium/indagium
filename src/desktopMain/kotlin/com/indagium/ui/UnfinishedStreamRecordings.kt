@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.indagium.capture.CaptureExportFormat
 import com.indagium.capture.StreamRecordingEntry
 import com.indagium.capture.StreamRecordingLockFailure
+import com.indagium.model.DANGER_RED
 
 /** The tag of the row of the recording [entry] (and, with a suffix, of its buttons). */
 internal fun streamRecordingRowTag(entry: StreamRecordingEntry): String = "unfinished-stream-${entry.recording.name}"

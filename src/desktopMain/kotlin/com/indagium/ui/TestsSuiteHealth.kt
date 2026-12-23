@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 import com.indagium.testing.model.CaseRunCell
 import com.indagium.testing.model.CaseRunMatrix
 import com.indagium.testing.model.IssueRecord

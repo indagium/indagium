@@ -1,10 +1,10 @@
 package com.indagium.capture
 
+import com.indagium.codec.annotationsToken
 import com.indagium.generated.BuildInfo
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.VideoSource
-import com.indagium.ui.annotationsToken
 import com.indagium.utils.CaptureZstd
 import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
 import com.indagium.utils.deleteTree

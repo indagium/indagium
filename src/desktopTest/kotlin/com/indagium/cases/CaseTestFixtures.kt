@@ -1,11 +1,11 @@
 package com.indagium.cases
 
+import com.indagium.codec.annotationsToken
 import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.Filter
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
-import com.indagium.ui.annotationsToken
 import java.io.File
 
 /** Writes a synthetic `<baseName>.md` + `<baseName>.ann` pair into [dir], shaped like a real

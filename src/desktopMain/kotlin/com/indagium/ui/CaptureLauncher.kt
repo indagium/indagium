@@ -66,6 +66,7 @@ import com.indagium.capture.deviceLoggingSummaryLine
 import com.indagium.capture.deviceStateGuidance
 import com.indagium.capture.mainBufferIsSmall
 import com.indagium.capture.matchingBufferSizeChoice
+import com.indagium.model.DANGER_RED
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 

@@ -8,7 +8,7 @@ import com.indagium.capture.mirror.LIVE_PCM_OUTPUT_LATENCY_MS
 import com.indagium.capture.mirror.LivePcmPlayer
 import com.indagium.capture.mirror.OpenedAudioLine
 import com.indagium.capture.mirror.openDefaultAudioLine
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import com.indagium.video.awaitFfmpegNatives
 import com.indagium.video.forgetReleasedFrameGrabberInput
 import com.indagium.video.guardedFrameGrabber

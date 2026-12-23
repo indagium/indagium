@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.indagium.model.*
+import com.indagium.model.DANGER_RED
 import com.indagium.utils.ParsedLog
 import com.indagium.utils.validateLogFormatProfile
 import kotlinx.coroutines.Dispatchers

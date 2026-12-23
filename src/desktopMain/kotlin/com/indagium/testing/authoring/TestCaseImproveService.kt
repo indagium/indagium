@@ -1,11 +1,11 @@
 package com.indagium.testing.authoring
 
-import com.indagium.debug.AppLogger
 import com.indagium.model.AiUsageStats
 import com.indagium.testing.model.TestLibrary
 import com.indagium.testing.model.TestStep
 import com.indagium.testing.store.StepChange
 import com.indagium.testing.store.StoreResult
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException

@@ -1,7 +1,7 @@
 package com.indagium.capture
 
-import com.indagium.debug.Json
-import com.indagium.debug.str
+import com.indagium.utils.Json
+import com.indagium.utils.str
 
 // ── On-disk convention for a capture marker note ────────────────────────────────────────────────
 //

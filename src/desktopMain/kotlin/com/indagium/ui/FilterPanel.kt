@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.indagium.model.*
+import com.indagium.model.DANGER_RED
 import com.indagium.utils.CANCELLATION_CHECK_INTERVAL
 import com.indagium.utils.CancellationCheck
 import com.indagium.utils.CrossingThreadHint

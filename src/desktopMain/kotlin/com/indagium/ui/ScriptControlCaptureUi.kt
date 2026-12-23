@@ -31,6 +31,7 @@ import com.indagium.capture.ScriptControl
 import com.indagium.capture.ScriptControlCapabilities
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.validationMessage
+import com.indagium.model.DANGER_RED
 import java.util.UUID
 
 private const val NO_CONTROL = ""

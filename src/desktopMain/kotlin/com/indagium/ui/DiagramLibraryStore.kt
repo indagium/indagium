@@ -1,6 +1,6 @@
 package com.indagium.ui
 
-import com.indagium.debug.AppLogger
+import com.indagium.codec.b64
 import com.indagium.diagram3.DiagramExportMode
 import com.indagium.diagram3.MAX_SEQ3_HEADER_CHARS
 import com.indagium.diagram3.ParsedSeq3
@@ -10,6 +10,7 @@ import com.indagium.diagram3.Seq3Range
 import com.indagium.diagram3.encodeSeq3Note
 import com.indagium.diagram3.parseSeq3Note
 import com.indagium.diagram3.seq3NoteWithinBounds
+import com.indagium.utils.AppLogger
 import com.indagium.utils.moveWithoutReplacing
 import com.indagium.utils.writeFileAtomically
 import java.io.File

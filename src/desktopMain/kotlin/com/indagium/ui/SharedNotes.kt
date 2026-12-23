@@ -4,15 +4,21 @@ import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
 import com.indagium.model.LogTab
+import com.indagium.model.SHARED_NOTE_ID_PREFIX
 import com.indagium.model.SharedNoteClosedSource
 import com.indagium.model.SharedNoteInfo
 import com.indagium.model.TabContentState
 import com.indagium.model.resolveRows
+import com.indagium.utils.citedSourceTabIds
+import com.indagium.utils.freshCitationSourceId
 import com.indagium.utils.jsonSubtreeAt
 import com.indagium.utils.logFormatProfileFromJson
+import com.indagium.utils.mapLogRefs
 import com.indagium.utils.parseRecordJson
+import com.indagium.utils.pendingCitationSourceId
 import com.indagium.utils.recordCitationFingerprint
 import com.indagium.utils.recordInspectionSource
+import com.indagium.utils.remapCitationSources
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.delay
@@ -30,8 +36,6 @@ import kotlin.math.abs
 // persisted snapshots (sharedNote and notesView included), so each operation is picked up like any other edit.
 
 internal const val DEFAULT_SHARED_NOTE_NAME = "Shared note"
-
-internal const val SHARED_NOTE_ID_PREFIX = "shared-"
 
 private val sharedNoteWriteAuthor = ThreadLocal<String>()
 
@@ -106,10 +110,6 @@ private fun SharedNoteClosedSource.matches(tab: LogTab): Boolean {
 private fun SharedNoteInfo.closedSource(tabId: String): SharedNoteClosedSource? =
     closedMembers.firstOrNull { it.tabId == tabId } ?: closedReferenceSources.firstOrNull { it.tabId == tabId }
 
-/** The ids of the tabs whose rows [blocks] cite as another file's (a shared note's references, or a private note that stopped being shared). */
-private fun List<AnnBlock>.citedSourceTabIds(): Set<String> =
-    asSequence().filterIsInstance<AnnBlock.LogRef>().mapNotNullTo(HashSet()) { it.sourceTabId }
-
 internal fun LogTab.pruneUnusedPrivateCitationSources(): LogTab {
     if (noteClosedSources.isEmpty()) return this
     val cited = annotations.blocks.citedSourceTabIds()
@@ -145,9 +145,6 @@ private fun AppState.replaceHostLocked(host: LogTab) {
 /** The prefix a tab's private note starts with (what opening the file or "New note" seeds). */
 private fun AppState.defaultNotePrefix(filename: String): String =
     "${settings.annotationPrefixLabel.trim().ifBlank { "From" }} $filename"
-
-private fun Annotations.mapLogRefs(fn: (AnnBlock.LogRef) -> AnnBlock.LogRef): Annotations =
-    copy(blocks = blocks.map { if (it is AnnBlock.LogRef) fn(it) else it })
 
 private fun Annotations.retargetLogRefSource(from: String, to: String): Annotations =
     mapLogRefs { if (it.sourceTabId == from) it.copy(sourceTabId = to) else it }
@@ -229,25 +226,6 @@ internal fun LogTab.noteOwnerSourceForExport(): SharedNoteClosedSource? =
     if (sharedNote == null && (logFormatProfileSnapshot != null ||
             annotations.blocks.any { it is AnnBlock.LogRef && it.sourceTabId == null })
     ) citationSource() else null
-
-private const val PENDING_CITATION_SOURCE_PREFIX = "citation-"
-
-private fun freshCitationSourceId(): String = "$PENDING_CITATION_SOURCE_PREFIX${UUID.randomUUID()}"
-
-private fun pendingCitationSourceId(id: String, idInUse: Boolean): String =
-    id.takeIf { !idInUse && it.startsWith(PENDING_CITATION_SOURCE_PREFIX) } ?: freshCitationSourceId()
-
-/** Imported archive notes have no source descriptors. Keep their excerpts and detach external IDs. */
-internal fun Annotations.detachUnverifiedCitationSources(): Annotations {
-    val cited = blocks.citedSourceTabIds()
-    if (cited.isEmpty()) return this
-    return remapCitationSources(cited.associateWith { freshCitationSourceId() })
-}
-
-private fun Annotations.remapCitationSources(destinations: Map<String, String>): Annotations = mapLogRefs { ref ->
-    val destination = destinations[ref.sourceTabId]
-    if (destination == null || destination == ref.sourceTabId) ref else ref.copy(sourceTabId = destination)
-}
 
 /**
  * Restores a note's cross-file citations and rebinds any source already open. Caller holds stateLock.

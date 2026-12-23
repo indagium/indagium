@@ -1973,7 +1973,7 @@ internal class StepSequence(private val env: SequenceEnv, val spec: SequenceSpec
         if (!com.indagium.testing.device.needsUiStructure(step.action, step.expected, step.condition)) return null
         val structure = env.session.readUiStructure()
         screenshotPath?.let { path ->
-            runCatching { File(env.runDir, "$path.ui.json").writeText(com.indagium.debug.Json.encode(structure)) }
+            runCatching { File(env.runDir, "$path.ui.json").writeText(com.indagium.utils.Json.encode(structure)) }
         }
         return structure
     }

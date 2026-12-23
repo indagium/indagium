@@ -2,6 +2,9 @@ package com.indagium
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import com.indagium.codec.annotationsToken
+import com.indagium.codec.b64
+import com.indagium.codec.filterFromAnnotationsToken
 import com.indagium.debug.ControlServer
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
@@ -36,6 +39,7 @@ import com.indagium.model.ManualCollapseDirection
 import com.indagium.model.MessageRule
 import com.indagium.model.ProcessNameMode
 import com.indagium.model.RuleTarget
+import com.indagium.model.SEQ_COLORS
 import com.indagium.model.SavedFilter
 import com.indagium.model.SearchMode
 import com.indagium.model.SearchScope
@@ -56,17 +60,13 @@ import com.indagium.ui.HL_COLORS
 import com.indagium.ui.ImportFilterAction
 import com.indagium.ui.ImportReviewMode
 import com.indagium.ui.ManualCollapseAvailability
-import com.indagium.ui.SEQ_COLORS
 import com.indagium.ui.SettingsPage
 import com.indagium.ui.SplitMode
 import com.indagium.ui.SplitSource
-import com.indagium.ui.annotationsToken
-import com.indagium.ui.b64
 import com.indagium.ui.blockOrderDuringDrag
 import com.indagium.ui.consumeFilterSearchRequest
 import com.indagium.ui.cumulativeBlockOffsets
 import com.indagium.ui.emptyWorkspaceTab
-import com.indagium.ui.filterFromAnnotationsToken
 import com.indagium.ui.filterSearchTargetForTab
 import com.indagium.ui.manualCollapseAvailability
 import com.indagium.ui.manualGroupKeyAtY
@@ -2296,7 +2296,7 @@ class AppStateBehaviorTest {
 
     // End-to-end exercise of the Settings "Debug logging" toggle: enabling it should log the file
     // opened through the normal openFile path and the "could not open" error path, and disabling
-    // it should stop further writes (see AppState.setDebugLoggingEnabled, debug/AppLogger.kt).
+    // it should stop further writes (see AppState.setDebugLoggingEnabled, utils/AppLogger.kt).
     @Test
     fun debugLoggingCapturesLifecycleAndErrorEventsUntilDisabled() {
         val dir = createTempDirectory("openlog-debug-logging").toFile()

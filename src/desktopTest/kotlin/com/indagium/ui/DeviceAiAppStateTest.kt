@@ -1,5 +1,6 @@
 package com.indagium.ui
 
+import com.indagium.codec.b64
 import com.indagium.model.AppSettings
 import com.indagium.model.defaultCodexAccountProfile
 import kotlinx.coroutines.CompletableDeferred

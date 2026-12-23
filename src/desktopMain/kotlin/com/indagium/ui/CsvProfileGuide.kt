@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.indagium.model.DANGER_RED
 import com.indagium.model.LogFieldRole
 import com.indagium.model.LogFormatAttribute
 import com.indagium.model.LogFormatProfile

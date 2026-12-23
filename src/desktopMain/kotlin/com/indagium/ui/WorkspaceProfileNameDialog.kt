@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.indagium.model.DANGER_RED
 
 /**
  * Asks for a workspace profile name: prefilled and selected, Enter saves, Esc cancels (the dialog's

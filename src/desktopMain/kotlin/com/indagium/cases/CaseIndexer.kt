@@ -1,10 +1,10 @@
 package com.indagium.cases
 
-import com.indagium.debug.AppLogger
+import com.indagium.codec.annotationsFromToken
+import com.indagium.codec.filterFromAnnotationsToken
+import com.indagium.codec.tokenFields
 import com.indagium.model.AnnBlock
-import com.indagium.ui.annotationsFromToken
-import com.indagium.ui.filterFromAnnotationsToken
-import com.indagium.ui.tokenFields
+import com.indagium.utils.AppLogger
 import java.io.File
 
 /** Builds a [CaseIndex] by enumerating `.md`/`.ann` note pairs across a set of directories and
@@ -82,7 +82,7 @@ object CaseIndexer {
         val appVersion = annotations?.appVersion.orEmpty()
         val decisiveTags = annotations?.decisiveTags.orEmpty()
         // Field index 8 (filter), same non-Annotations-field treatment as sourcePath above — see
-        // Annotations.annotationsToken's field-8 doc comment (ui/AutosaveCodec.kt). Null means "no
+        // Annotations.annotationsToken's field-8 doc comment (codec/AnnotationTokens.kt). Null means "no
         // filter recorded" (a note saved before this field existed), surfaced as-is; describeFilter
         // never runs on a null filter, so the Case Library preview can tell "not recorded" apart
         // from "recorded, but had no constraints".

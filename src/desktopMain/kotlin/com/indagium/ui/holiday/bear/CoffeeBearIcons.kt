@@ -1,6 +1,7 @@
 @file:Suppress("MagicNumber", "MaxLineLength")
 
 package com.indagium.ui.holiday.bear
+
 import androidx.compose.ui.graphics.Color
 import com.indagium.ui.holiday.*
 

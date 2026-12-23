@@ -6,6 +6,7 @@ import com.indagium.edition.EditionService
 import com.indagium.edition.PACKAGED_APP_PROPERTY
 import com.indagium.testing.limits.FREE_EDITION_LIMIT_HINT
 import com.indagium.ui.AppState
+import com.indagium.utils.Json
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import java.io.File
 import kotlin.io.path.createTempDirectory

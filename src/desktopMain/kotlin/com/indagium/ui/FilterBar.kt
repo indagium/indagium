@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.indagium.model.CapabilityAvailability
+import com.indagium.model.DANGER_RED
 import com.indagium.model.Filter
 import com.indagium.model.FilterMode
 import com.indagium.model.LogCapability

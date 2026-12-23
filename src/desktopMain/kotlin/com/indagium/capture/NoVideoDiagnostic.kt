@@ -1,7 +1,7 @@
 package com.indagium.capture
 
 import com.indagium.capture.mirror.MirrorPathStats
-import com.indagium.debug.AppLogger
+import com.indagium.utils.AppLogger
 import com.indagium.utils.heapPressureDiagnosticSummary
 import java.lang.Thread.State
 import java.lang.management.ManagementFactory

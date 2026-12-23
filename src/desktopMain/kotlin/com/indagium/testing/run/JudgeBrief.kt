@@ -1,11 +1,11 @@
 package com.indagium.testing.run
 
 import com.indagium.ai.LlmImage
-import com.indagium.debug.Json
 import com.indagium.testing.model.CheckResult
 import com.indagium.testing.model.ScreenshotRole
 import com.indagium.testing.model.StepExample
 import com.indagium.testing.script.untrustedData
+import com.indagium.utils.Json
 import java.util.Base64
 
 // The first message of a judge. It carries everything the evidence tools return (the brief with the check results, an excerpt of

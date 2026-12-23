@@ -10,10 +10,10 @@ import com.indagium.ai.CodexJudgeHost
 import com.indagium.ai.CodexJudgeTurn
 import com.indagium.ai.LlmImage
 import com.indagium.ai.LlmProvider
-import com.indagium.ai.ManagedMcpServerLease
 import com.indagium.ai.SwitchableMcpRoute
 import com.indagium.ai.acceptsImagesUpFront
 import com.indagium.debug.IndagiumToolGateway
+import com.indagium.debug.ManagedMcpServerLease
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
 import kotlinx.coroutines.CoroutineScope

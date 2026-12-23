@@ -11,8 +11,8 @@ import com.indagium.capture.ScriptControlFailure
 import com.indagium.capture.ScriptControlResult
 import com.indagium.capture.processBuilderArguments
 import com.indagium.capture.scriptControlErrorText
-import com.indagium.testing.script.HostCommandSpec
-import com.indagium.testing.script.ProcessBuilderHostCommandRunner
+import com.indagium.process.HostCommandSpec
+import com.indagium.process.ProcessBuilderHostCommandRunner
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 

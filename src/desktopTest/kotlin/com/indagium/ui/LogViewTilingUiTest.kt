@@ -51,7 +51,6 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
-import com.indagium.debug.AppLogger
 import com.indagium.model.AnnotationCopyFormat
 import com.indagium.model.ChromeEdge
 import com.indagium.model.FilterMode
@@ -70,6 +69,7 @@ import com.indagium.model.ToolbarPlacement
 import com.indagium.model.VoiceInputSettings
 import com.indagium.model.VoiceRecognitionEngine
 import com.indagium.savePng
+import com.indagium.utils.AppLogger
 import com.indagium.voice.VoiceAudio
 import com.indagium.voice.VoiceCapture
 import com.indagium.voice.VoiceCaptureResult

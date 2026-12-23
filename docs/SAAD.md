@@ -168,7 +168,7 @@ the user must ask for:
 - A non-loopback AI endpoint is refused until the user acknowledges a data-disclosure notice
   (`ai/AiProviderProfileSupport.kt:13-40`).
 - Voice dictation runs on-device; the model is downloaded once, only after explicit consent.
-- The diagnostic log redacts secrets and absolute paths before writing (`debug/AppLogger.kt:104-116`).
+- The diagnostic log redacts secrets and absolute paths before writing (`utils/AppLogger.kt:104-116`).
 
 ### D3 — Single process, no backend
 
@@ -395,22 +395,24 @@ observed in the code and enforced by convention and review rather than by toolin
 | Package | Responsibility | May depend on | Must not depend on |
 |---|---|---|---|
 | `model` | All domain data types. No behaviour beyond trivial accessors and custom `equals`. | Compose `Color` only | Everything else |
-| `utils` | Pure log-processing algorithms: parse, filter, fold, merge, split, export, tail, match. | `model` | `ui`, `ai`, `debug`, any Compose UI |
+| `utils` | Pure log-processing algorithms: parse, filter, fold, merge, split, export, tail, match; the hand-rolled `Json`, the diagnostic logger and secret redaction. | `model` | `ui`, `ai`, `debug`, any Compose UI |
+| `codec` | The persisted token formats of notes, filters and token fields (frozen, [§13](#13-persistence-architecture)). | `model`, `utils` | Everything else |
+| `process` | Child processes: the bounded, cancellable command runner and the process-tree stop. | `utils` | Everything else |
 | `source` | Source-code indexing and log-line → call-site resolution. Pure text/regex, no compiler. | `model`, `utils` | `ui`, `ai`, `debug` |
-| `diagram3` | UI-free sequence-diagram model, generator, layout, raster, text emitters, and note codec. | `model`, `utils`, `debug` (`Json.kt` only — see §7) | `ui`, `ai`, `source`, Compose UI |
-| `cases` | Similarity index over previously written analysis notes. | `model`, `utils` | `ui`, `ai`, `debug` |
-| `video` | FFmpeg-backed playback and frame grabbing. | `model` | `ui` |
-| `capture` | Device capture adapters, session writing, versioned capture descriptors, ZIP export, and log/video timing records. | `utils` | Compose UI, viewer rendering, AI, and diagnostics UI |
-| `testing` | AI test suites: library model, disk stores, edition limits, script runner, device lanes that record through real captures, run engine, judge, issue drafts, tracker client (§26). | `model`, `utils`, `capture`, `edition`, `security`, `ai` (agent launchers), `debug` (gateway type, `schema` DSL) | `ui`, Compose UI |
+| `diagram3` | UI-free sequence-diagram model, generator, layout, raster, text emitters, and note codec. | `model`, `utils` | `ui`, `ai`, `debug`, `source`, Compose UI |
+| `cases` | Similarity index over previously written analysis notes. | `model`, `utils`, `codec` | `ui`, `ai`, `debug` |
+| `video` | FFmpeg-backed playback and frame grabbing. | `model`, `utils` | `ui`, `debug` |
+| `capture` | Device capture adapters, session writing, versioned capture descriptors, ZIP export, and log/video timing records. | `model`, `utils`, `codec`, `process` | `ui`, `debug`, Compose UI, viewer rendering, AI, and diagnostics UI |
+| `testing` | AI test suites: library model, disk stores, edition limits, script runner, device lanes that record through real captures, run engine, judge, issue drafts, tracker client (§26). | `model`, `utils`, `capture`, `edition`, `security`, `process`, `ai` (agent launchers), `debug` (gateway type, `schema` DSL) | `ui`, Compose UI |
 | `edition` | `Edition`, `EditionLimits` and the `EditionService` that holds the active edition. | — | Everything else |
-| `security` | OS-keychain secret storage with a session-only fallback. | `ai` (log redaction), `testing.script` (the child-process runner) | `ui` |
+| `security` | OS-keychain secret storage with a session-only fallback. | `utils` (log redaction), `process` (the child-process runner) | `ui`, `ai`, `testing` |
 | `voice` | Audio capture and the three transcription backends. | — | `ui` |
 | `proofread` | UI-independent English spelling and grammar checks with UTF-16 ranges and Markdown/technical-text exclusions. | LanguageTool rules and dictionaries | `ui`, network services, app state |
 | `update` | GitHub release check and asset download. | — | `ui` |
-| `singleinstance` | File-lock + loopback-socket single-instance IPC. | — | Everything else |
-| `debug` | Control server, tool catalogue, tool handlers, diagnostic logger. | `ui` (`AppState`), `model`, `utils`, `cases`, `diagram3`, `testing`, `edition` | Compose UI composables |
-| `ai` | Provider clients, agent loop, tool-execution policy, managed MCP leases. | `debug` (gateway), `model`, `ui` (`AppState`) | Compose UI composables |
-| `ui` | Compose UI, `AppState`, coordinators, persistence codecs. | Everything | — |
+| `singleinstance` | File-lock + loopback-socket single-instance IPC. | `utils` | Everything else |
+| `debug` | Control server, tool catalogue, tool handlers, managed MCP leases. | `ui` (`AppState`), `ai`, `model`, `utils`, `cases`, `diagram3`, `testing`, `edition` | Compose UI composables |
+| `ai` | Provider clients, agent loop, tool-execution policy. | `debug` (gateway, managed MCP lease), `model`, `utils` | `ui`, Compose UI composables |
+| `ui` | Compose UI, `AppState`, coordinators, persistence codecs (note and filter tokens are in `codec`). | Everything | — |
 
 ### 6.1 Boundary properties worth preserving
 
@@ -886,7 +888,7 @@ The headroom is foreseen only while something still writes: once the script and 
 judged as it is, so one that finished within the limits is "Video saved". A last write larger than any before can still pass a limit
 (the writer was not running when looked at last); that video is kept and says so (`STORAGE_LIMIT_PASSED_VIDEO_MESSAGE`).
 The log and video scripts' descendants are followed while they run (`ProcessDescendants.followWhileAlive`, every 10 ms in the first
-second, when a wrapper starts its real process, then every 250 ms, `capture/CaptureProcess.kt`) and stopped with them
+second, when a wrapper starts its real process, then every 250 ms, `process/ProcessTree.kt`) and stopped with them
 (`stopScriptProcess(process, knownDescendants)`), so an encoder the script started and left behind never writes after Stop. Each look
 also drops the ones that finished, so the list stays as short as what runs, however long the recording is. A video
 encoder a wrapper left before it was ever sampled (it exited at once, so its child was re-parented) is found at Stop by what it writes
@@ -1623,6 +1625,8 @@ flowchart TB
     testing["testing"]
     edition["edition"]
     security["security"]
+    codec["codec"]
+    process["process"]
 
     ui --> ai
     ui --> debug
@@ -1639,12 +1643,15 @@ flowchart TB
     ui --> testing
     ui --> edition
     ui --> security
+    ui --> codec
+    ui --> process
 
     ai --> debug
-    ai --> ui
+    ai --> utils
     ai --> model
 
     debug --> ui
+    debug --> ai
     debug --> utils
     debug --> model
     debug --> cases
@@ -1660,52 +1667,57 @@ flowchart TB
     testing --> model
     testing --> edition
     testing --> security
-    security --> testing
-    security --> ai
+    testing --> process
+    security --> process
+    security --> utils
 
     source --> utils
     source --> model
     diagram3 --> utils
     diagram3 --> model
-    diagram3 --> debug
     cases --> utils
     cases --> model
+    cases --> codec
     video --> model
+    video --> utils
     capture --> utils
+    capture --> codec
+    capture --> process
     utils --> model
+    codec --> utils
+    codec --> model
 
-    single -.->|"no dependencies"| single
+    single --> utils
 ```
 
 **Key.** Arrows point from dependant to dependency.
 
-**The cycles.** `ui ↔ ai` and `ui ↔ debug` are genuine bidirectional dependencies, not diagram
+**The cycles.** `ui ↔ debug` and `ai ↔ debug` are genuine bidirectional dependencies, not diagram
 artifacts. `debug/IndagiumToolOperations` holds an `AppState`, and `AppState` constructs
 `IndagiumToolOperations(this).toolGateway` to hand to the AI runtime (`ui/AppState.kt:970-981`). This
 is deliberate: the tools *are* "things the user can do", so they must reach the state that models
 what the user can do. It is the main reason a Gradle module split has not been attempted — the cycle
 would have to be broken with an interface extraction first. See
-[risk R7](#23-known-architectural-risks-and-technical-debt).
+[risk R7](#23-known-architectural-risks-and-technical-debt). `ui` depends on `ai`, but `ai` does not depend on `ui`: the
+per-run MCP lease that needs `AppState` is `debug/ManagedMcpServerLease.kt`.
 
-`debug ↔ diagram3` is new since the v3 sequence-diagram cutover: `debug/IndagiumToolOperations`'s
-`build_sequence_diagram` route calls `diagram3.generateSeq3` directly, and `diagram3/Seq3Codec.kt`
-reuses `debug/Json.kt`'s hand-rolled encoder/decoder for its note header rather than adding a second
-JSON implementation. Unlike the `ui` cycles this one is a plain reuse-of-a-small-utility case, not a
-structural need to reach shared state — a future cleanup could break it by moving `Json.kt` (or just
-the four bounded accessor functions `diagram3` actually uses) to `utils` or `model` without changing
-either package's public behaviour. `diagram3` itself stays UI-free and does not depend on `source`
-(unlike the deleted `diagram` package's `SeqDiagramBuilder.kt`) — see §9.7 and §13.7 for why.
+`debug` calls into `diagram3` (`debug/IndagiumToolOperations`'s `build_sequence_diagram` route runs
+`diagram3.generateSeq3`), but not the other way round: `diagram3/Seq3Codec.kt` reuses the hand-rolled encoder/decoder
+in `utils/Json.kt` for its note header rather than adding a second JSON implementation. `diagram3` itself stays
+UI-free and does not depend on `source` (unlike the deleted `diagram` package's `SeqDiagramBuilder.kt`) — see §9.7
+and §13.7 for why.
 
-`debug ↔ testing` and `security ↔ testing` are new with the AI test suites. `testing` needs the
-gateway type and the `schema(...)` DSL from `debug` (every lane, judge and tracker agent is given an
-`IndagiumToolGateway`) and the agent launchers from `ai`; `debug` holds the MCP catalogues and approval
-dialogs for the feature and therefore imports `testing.model`/`testing.script`; `security` reuses
-`testing.script`'s bounded child-process runner while `testing.tracker` reuses `security`'s secret
-scrubbing. All three are reuse of small utility types, not shared mutable state, and — like the cycles
-above — are broken only by an extraction. `testing` itself does not depend on `ui` (§26.2).
+`debug ↔ testing` is new with the AI test suites. `testing` needs the gateway type and the `schema(...)` DSL from
+`debug` (every lane, judge and tracker agent is given an `IndagiumToolGateway`) and the agent launchers from `ai`;
+`debug` holds the MCP catalogues and approval dialogs for the feature and therefore imports
+`testing.model`/`testing.script`. `testing.tracker` reuses `security`'s secret scrubbing; `security` runs its child
+processes with `process` and redacts with `utils`, so it does not depend on `testing`. This is reuse of small types,
+not shared mutable state, and — like the cycles above — is broken only by an extraction. `testing` itself does not
+depend on `ui` (§26.2).
 
-`model` is a leaf. `utils` depends only on `model`. `singleinstance` depends on nothing in the
-application at all — it runs before `AppState` exists (`Main.kt:106`).
+`model` is a leaf. `utils` depends only on `model`, `codec` only on `model` and `utils`, and `process` on nothing in
+the application. `singleinstance` depends only on `utils` (the diagnostic logger) — it runs before `AppState` exists
+(`Main.kt:106`). `PackageDependencyTest` fails if one of the removed edges returns.
 
 ---
 
@@ -2257,6 +2269,7 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `LogAnalysis`, `CrashSite`, `IssueSite` | `model/Model.kt:116,78,73` | Crash/ANR/custom-issue detection results |
 | `LogItem` | `model/Model.kt:882` | Render model produced by `computeItems` |
 | `AppSettings`, `ThemePreset` | `model/Model.kt:704,835` | All persisted preferences; 20 themes |
+| `SEQ_COLORS`, `DANGER_RED` | `model/LogColors.kt` | Row colours the log engine assigns |
 
 ### 9.2 `utils` — the log engine
 
@@ -2282,6 +2295,10 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `Digests.kt` | `toHex` and `sha256Hex` for bytes, text and files |
 | `ImageDownscale.kt` | Hard 1280 px / 400 KB cap on annotation images |
 | `Ids.kt` | Process-wide id factory: timestamp + `AtomicLong` counter |
+| `Json.kt` | Hand-rolled JSON encode/decode for flat DTOs |
+| `AppLogger.kt` | Opt-in diagnostic log, written in Android threadtime grammar so Indagium can open its own log |
+| `DiagnosticRedaction.kt` | Removes secrets from text before it is logged or stored |
+| `CitationSources.kt` | Pure remapping of the source ids that a note's row references cite |
 
 ### 9.3 `ui`
 
@@ -2312,7 +2329,7 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `HomeTestsSection.kt` | The New tab's Run tests section: suites with their latest finished run, Run/View, + New suite, latest-run line, issue counts and the Free usage line. Reads runs through `AppState.latestTestRunSummaries` and never starts the run coordinator (§26.15) |
 | `CaptureLauncher.kt` / `CaptureStrip.kt` / `CaptureSettingsUi.kt` | `HomeCaptureSection` (the condensed Capture section: device row, options summary with "Change…", Start, compact sessions; polls devices only while composed), live-tab capture chrome/snapshot/diagnostics, and Capture Settings (session recorder options are read at next start) |
 | `CaptureOptionsDialog.kt` / `UnfinishedSessionsInline.kt` | The Capture section's "Recording options" dialog (hosts `CaptureStartOptions`, links to Settings → Capture & video via `AppState.openCaptureSettings`) and its inline unfinished-sessions panel (scrolling full list, "Open in window…" dialog) |
-| `AutosaveCodec.kt` / `AutosaveScheduler.kt` / `FilterCodec.kt` / `DesktopStorage.kt` | Persistence: encoding, scheduling, the saved-filter library format, path resolution |
+| `AutosaveCodec.kt` / `AutosaveScheduler.kt` / `FilterCodec.kt` / `DesktopStorage.kt` | Persistence: encoding, scheduling, the saved-filter library format, path resolution; the note, filter and token-field codecs are in `codec` (§9.9) |
 | `ControlServerManager.kt` | Control-server lifecycle with a generation-counter race guard |
 | `TailCoordinator.kt` | Per-tab live tailing and debounced re-analysis |
 | `Components.kt` / `Theme.kt` / `Shortcuts.kt` | Shared widgets, 20 theme palettes, the keyboard-shortcut catalogue |
@@ -2335,8 +2352,7 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `TestSuiteToolCatalog.kt` / `TestRunToolCatalog.kt` / `IssueToolCatalog.kt` + matching `*Operations.kt` | Catalog-driven suite, authoring, script, run/report and issue-evidence tools; gateway startup enforces descriptor/handler parity and the tool index is generated from the current catalog (§26.2) |
 | `SharedNoteToolCatalog.kt` + `SharedNoteToolOperations.kt` | The three shared-note tools, appended to `MCP_TOOLS`: `list_shared_notes` (every shared note: host id, name, open and closed members, block count; optional `tabId` filter), `create_shared_note` (name, member tabs, optional `fromTabId` to share that tab's private note) and `set_shared_note_members` (replace the open members). `list_shared_notes` is an AUTOMATIC Notes read; `create_shared_note` and `set_shared_note_members` are in `CONFIRMATION_REQUIRED_TOOLS` (`IndagiumToolGateway.kt`), so an in-app AI run asks the user in its panel before each call (a decline changes nothing), while an external MCP client is not gated by that policy. None of the three needs a per-call external approval, and none counts against an AI run's analysis budget (they are Notes tools; the run's own tab id decides membership when the write commits). Member ids are validated before use: a blank or non-string `memberTabIds` entry is an error, so only a genuinely empty array removes every open member. Every existing Notes tool takes a shared note's host id as `tabId`; `add_log_note` on a host also needs `sourceTabId`, and `get_annotation_blocks` reports each row reference's `sourceTabId`, `sourceFilename` and `sourceSectionId` |
 | `ExternalToolApproval.kt` / `ExternalRunApproval.kt` / `ExternalTrackerApproval.kt` | `PER_CALL_APPROVAL_MCP_TOOLS` and the dialog content for each call an external client must have approved (§26.9.2) |
-| `Json.kt` | Hand-rolled JSON encode/decode for flat DTOs |
-| `AppLogger.kt` | Opt-in diagnostic log, written in Android threadtime grammar so Indagium can open its own log |
+| `ManagedMcpServerLease.kt` | Per-run loopback MCP endpoint for the AI account agents and test lanes |
 
 ### 9.5 `ai`
 
@@ -2352,7 +2368,7 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `AiToolCallBudget.kt` | Per-run tool-call budget; notes writes are unlimited by design |
 | `AiSidebarRuntime.kt` | Bridges UI to runner; provider selection; debounced UI updates |
 | `AiInvestigation.kt` | Quick-action prompts, context pinning, evidence extraction |
-| `ManagedMcpServerLease.kt` / `ManagedMcpRunRegistry.kt` | Per-run loopback MCP endpoint and its token registry |
+| `ManagedMcpRunRegistry.kt` | Token registry of the per-run loopback MCP endpoint (`debug/ManagedMcpServerLease.kt`) |
 
 ### 9.6 `source`, `cases`, and platform packages
 
@@ -2407,6 +2423,17 @@ produces them (`source/SourceTraceInference.kt`).
 
 The AI test-suites feature adds three packages (and the `debug`/`ui` files listed in §9.4 and §9.3).
 Their file-by-file layout is in [§26.2](#262-package-layout); the architecture is §26.
+
+### 9.9 `codec` and `process`
+
+| File | Role |
+|---|---|
+| `codec/TokenFields.kt` | The positional base64 token fields every persisted token is built from |
+| `codec/FilterTokens.kt` | Tokens of filters, saved filters, highlighters, sequences and message rules |
+| `codec/AnnotationTokens.kt` | Tokens of notes: blocks, their log rows and video frames, and the `.ann` record |
+| `codec/RecordFieldsCodec.kt` / `AnnotationLogRefPresentationCodec.kt` | The record-field and row-presentation parts of a note block token |
+| `process/HostCommandRunner.kt` | Bounded, cancellable child-process runner: timeout, output cap, tree kill |
+| `process/ProcessTree.kt` | Following and stopping a process's descendants; AppImage environment cleanup |
 
 ---
 
@@ -2788,7 +2815,7 @@ rows, so an early count can only mean the loop genuinely stopped.
 | `writerLock` (fair `ReentrantLock`) | `ui/AutosaveScheduler.kt:47` | Serialise + disk write, so all callers observe one total write order |
 | `lifecycleLock` | `ui/ControlServerManager.kt` | Server start/stop |
 | `lifecycleLock` (`ReentrantLock`) | `ui/EmbeddedMirrorPanel.kt` (`SharedRecordingSession`) | Mirror Connect/Disconnect/fallback transitions; **never taken by the EDT** — see below |
-| `ReentrantLock` | `debug/AppLogger.kt:23` | Writer configure/append/close |
+| `ReentrantLock` | `utils/AppLogger.kt:23` | Writer configure/append/close |
 | `presentationLock` | `video/VideoPlayerController.kt:472` | Frame presentation between decode and UI threads |
 | `writeLock` | `ai/CodexAppServerClient.kt:302` | stdio JSON-RPC framing — two writers would interleave lines |
 | `lock` | `cases/CaseSearch.kt:45` | The cached case index and its inverted indexes |
@@ -3015,7 +3042,7 @@ line and then one `tab\t<token>` line per tab (`ui/AppState.kt:6118-6136`).
 **Two coexisting versioning strategies:**
 
 1. **Token records use append-last versioning.** Fields are joined with `|`, each field
-   `fieldToken()`-encoded with `"~"` as the empty sentinel (`ui/AutosaveCodec.kt:287-293`). Decoders
+   `fieldToken()`-encoded with `"~"` as the empty sentinel (`codec/TokenFields.kt`). Decoders
    read positionally with `getOrNull(idx)`, so a new field appended at the end simply defaults to
    absent in older files, and older readers ignore it. There is no version number on tokens — the
    append-last discipline *is* the compatibility mechanism. `tabToken` (`ui/AutosaveCodec.kt:1325`)
@@ -3420,7 +3447,7 @@ bearer token registered in `ManagedMcpRunRegistry`. Codex receives the token via
 visible in `ps`. Claude Code reads it from an `Authorization` header in an owner-only temporary file whose
 path is given to `--mcp-config` (`ai/ClaudeCodeMcpConfigFile.kt`, deleted when the run ends).
 The lease is revoked when the run ends. An AI test-run lane (or judge, or issue-filing job) passes its
-own gateway to `ManagedMcpServerLease.start` (`ai/ManagedMcpServerLease.kt:26`), and the run is then
+own gateway to `ManagedMcpServerLease.start` (`debug/ManagedMcpServerLease.kt`), and the run is then
 served an `AiToolExecutionCoordinator` over *that* gateway only (`ai/ManagedMcpRunRegistry.kt:36`), so
 Claude Code and Codex see just the lane's tools.
 
@@ -4506,7 +4533,7 @@ shipped), rather than carrying it indefinitely.
 
 ### R3 — Hand-rolled JSON that does not report malformed input
 
-`debug/Json.kt` is a lenient parser: `parseNumber` falls back to `0` on garbage (`:144`) and nothing
+`utils/Json.kt` is a lenient parser: `parseNumber` falls back to `0` on garbage (`:144`) and nothing
 raises on malformed input. A client sending a slightly wrong request gets silently coerced values
 rather than an error.
 
@@ -4682,11 +4709,12 @@ Where to read about a given source file.
 | `capture/` | [6.2](#62-capture-boundary-and-tab-integration), [9.6](#96-source-cases-and-platform-packages), [13.1](#131-storage-layout), [21.2](#212-what-is-protected-by-dedicated-tests) |
 | `ui/Shortcuts.kt`, `Theme.kt` | [9.3](#93-ui), [22.5](#225-add-a-theme) |
 | `debug/ControlServer.kt`, `IndagiumToolGateway.kt`, `IndagiumToolOperations.kt` | [14.1](#141-control-server-mcp-and-rest), [15.3](#153-external-mcp-client-invoking-a-tool), [18.2](#182-control-server-exposure), [22.1](#221-add-an-mcp--automation-tool) |
-| `debug/Json.kt` | [R3](#r3--hand-rolled-json-that-does-not-report-malformed-input) |
-| `debug/AppLogger.kt` | [17](#17-error-handling-and-resilience), [18.6](#186-log-redaction) |
+| `utils/Json.kt` | [R3](#r3--hand-rolled-json-that-does-not-report-malformed-input) |
+| `utils/AppLogger.kt` | [17](#17-error-handling-and-resilience), [18.6](#186-log-redaction) |
 | `ai/` (all) | [14.2](#142-ai-providers), [15.2](#152-ai-investigation-round-trip), [16](#16-ai-run-lifecycle), [18.4](#184-ai-provider-credentials), [18.5](#185-subprocess-agent-containment), [22.2](#222-add-an-ai-provider) |
 | `source/` (all) | [9.6](#96-source-cases-and-platform-packages), [13.1](#131-storage-layout) |
 | `cases/` (all) | [6.1](#61-boundary-properties-worth-preserving), [9.6](#96-source-cases-and-platform-packages) |
+| `codec/` | [9.9](#99-codec-and-process), [13](#13-persistence-architecture) |
 | `video/` | [14.3](#143-video), [12.2](#122-dedicated-threads) |
 | `voice/` | [14.4](#144-voice) |
 | `update/` | [14.5](#145-update-checker) |
@@ -4694,7 +4722,7 @@ Where to read about a given source file.
 | `build.gradle.kts` | [2.3](#23-technology-stack), [20](#20-build-packaging-and-release) |
 | `testing/model`, `testing/store`, `testing/limits` | [26.3](#263-data-model-and-on-disk-formats), [26.4](#264-editions-and-limits), [26.6](#266-locks) |
 | `testing/run`, `testing/device` | [26.5](#265-the-run-engine), [26.7](#267-the-judge), [12.4](#124-locks), [16](#16-ai-run-lifecycle) |
-| `testing/script`, `security/` | [26.9](#269-security), [18.10](#1810-ai-test-suites) |
+| `testing/script`, `process/`, `security/` | [26.9](#269-security), [18.10](#1810-ai-test-suites) |
 | `testing/tracker` | [26.8](#268-issues-and-the-tracker), [26.9.4](#2694-the-tracker-connection) |
 | `edition/` | [26.4](#264-editions-and-limits) |
 | `debug/Test*Tool*`, `debug/Issue*Tool*`, `debug/External*Approval.kt` | [26.2](#262-package-layout), [26.9.2](#2692-confirmation-policies), [22.1](#221-add-an-mcp--automation-tool) |
@@ -4740,14 +4768,15 @@ flowchart TB
         engine["run/ TestRunEngine · LaneScheduler · LaneRunner<br/>LaneDriver · StepSequence"]
         judge["run/ JudgeService · JudgeTools<br/>blind evidence only"]
         dev["device/TestDeviceSession<br/>LaneCapture seam + adb"]
-        script["script/ TestScriptRunner · HostCommandRunner<br/>UntrustedData"]
+        script["script/ TestScriptRunner<br/>UntrustedData"]
         tracker["tracker/ TrackerIssueCreator · TrackerTools<br/>TrackerMcpClient"]
     end
 
     edition["edition/EditionService"]
     secrets["security/SecretStore<br/>keychain · fallback"]
-    gw["debug/IndagiumToolGateway<br/>one gateway per lane, judge and issue job"]
-    ai["ai/ AiAgentRunner · AccountAgentRunner<br/>ManagedMcpServerLease"]
+    gw["debug/IndagiumToolGateway · ManagedMcpServerLease<br/>one gateway per lane, judge and issue job"]
+    ai["ai/ AiAgentRunner · AccountAgentRunner"]
+    proc["process/ HostCommandRunner"]
     cap["capture/ CaptureRecorder · CaptureTools"]
 
     ui --> store
@@ -4766,6 +4795,8 @@ flowchart TB
     gw --> ai
     dev --> cap
     script --> cap
+    script --> proc
+    secrets --> proc
     tracker --> secrets
     ui --> tracker
     ui --> secrets
@@ -4783,22 +4814,22 @@ two entry points; both reach the engine through `TestRunCoordinator` and the lib
 | `testing.authoring` | `TestStepDraftService.kt`, `TestCaseImprove.kt`, `TestCaseImproveEvidence.kt`, `TestCaseImproveBrief.kt`, `TestCaseImproveService.kt`, `TestStepRecordingSession.kt`, `RecordedVideoTimeline.kt`, `RecordingScreenProbe.kt`, `DeviceInputRecorder.kt`, `DeviceInputEnvironment.kt`, `GeteventParsers.kt`, `GeteventKeys.kt`, `RecordingStateAttachment.kt`, `RecordingReviewHints.kt`, `RecordingRewrite.kt`, `RecordingRewriteBrief.kt`, `RewriteEvidence.kt`, `RewriteVideoEvidence.kt`, `RewriteSettledAfter.kt`, `RewriteSensitivity.kt`, `ContactSheet.kt`, `RecordingRewriteTools.kt`, `RecordingRewriteService.kt`, `TestStepRecordingApplyService.kt`, `TestScriptLibraryService.kt` | Shared UI/MCP draft, recording (screen probe, bounded video timeline and AI rewrite, §26.12), insertion, script import/export/schema and explicit-reference usage operations; previews are validated and do not mutate until applied |
 | `testing.store` | `TestLibraryStore.kt`, `TestLibraryCodec.kt`, `TestLibraryValidation.kt`, `TestAssets.kt`, `TestRunStore.kt`, `TestRunCodec.kt`, `JudgeCodec.kt`, `RunPersister.kt`, `TranscriptWriter.kt`, `LaneToolActivityWriter.kt`, `IssueStore.kt`, `IssueCodec.kt`, `StoreResult.kt` | Disk-backed library, run and issue stores with versioned JSON envelopes; bounded full-suite result snapshots with lightweight history summaries; debounced run saver; redacted transcript/activity appenders |
 | `testing.limits` | `TestLimits.kt` | `decide(library, operation, limits)` — the one pure function every caller consults for edition limits |
-| `testing.script` | `TestScriptRunner.kt`, `HostCommandRunner.kt`, `UntrustedData.kt` | Builds and runs a `TestScript`'s command safely; the bounded, cancellable child-process runner; the `untrusted_data` envelope |
+| `testing.script` | `TestScriptRunner.kt`, `UntrustedData.kt` | Builds and runs a `TestScript`'s command safely; the `untrusted_data` envelope |
 | `testing.device` | `TestDeviceSession.kt`, `LaneCapture.kt`, `CaptureLogReader.kt`, `UiTreeParser.kt` | One device lane: the `LaneCapture` seam (production: a real capture controller, with or without a tab; engine tests: `StandaloneLaneCapture`, a headless recorder), adb input/screenshot/UI dump, byte-offset log reading and waiting |
 | `testing.run` | `TestRunCoordinator.kt`, `TestRunEngine.kt`, `LaneScheduler.kt`, `LaneRunner.kt`, `LaneDriver.kt`, `StepSequence.kt`, `HookRunner.kt`, `DeterministicChecks.kt`, `TestAgentTools.kt`, `LaneGateway.kt`, `LaneAgents.kt`, `LanePrompts.kt`, `TestRunValidation.kt`, `TestRunState.kt`, `EngineSupport.kt`, `JudgeService.kt`, `JudgeTools.kt`, `JudgeEvidence.kt`, `JudgePrompts.kt`, `StepJudging.kt`, `TestRunComparison.kt`, `TestRunReportExport.kt`, `RunArtifacts.kt`, `LaneMarkerText.kt`, `IssueStepClipService.kt`, `IssueCaptureArchiveService.kt`, `IssueBugreportService.kt`, `ReportActions.kt`, `IssueDraftBuilder.kt`, `IssueEngineHooks.kt`, `IssueMarkdown.kt`, `TestRunMarkdown.kt` | Run engine, complete step deadline/case budget, run comparison and safe report export, lane activity artifacts, bounded issue clips and on-demand Android bugreports |
 | `testing.tracker` | `TrackerMcpClient.kt`, `SdkTrackerMcpClient.kt`, `TrackerConfig.kt`, `TrackerIssueCreator.kt`, `TrackerTools.kt`, `TrackerPrompts.kt` | The issue-tracker MCP client (official Kotlin SDK client), setup checks, and the one-shot agent job that files an issue |
 | `edition` | `Edition.kt` | `Edition`, `EditionLimits`, `EditionService` |
 | `security` | `SecretStore.kt` | OS-keychain secret storage with a session-only fallback |
+| `process` | `HostCommandRunner.kt`, `ProcessTree.kt` | The bounded, cancellable child-process runner and the process-tree stop, shared with `capture` and `security` |
 | `voice` | `VoiceInput.kt`, `VoiceInputController.kt`, `VoiceInputControllerFactory.kt`, `VoiceInputSessionCoordinator.kt` | Local capture/backends, shared controller construction and app-wide stable editor-session ownership |
 | `proofread` | `EnglishProofreader.kt`, `ProofreadingText.kt` | Local English rules, bounded checks, UTF-16 ranges and offset-preserving technical-text exclusions |
 | `debug` (new files) | `TestSuiteToolCatalog.kt`, `TestSuiteToolOperations.kt`, `TestSuiteToolParsing.kt`, `TestSuiteToolJson.kt`, `TestRunToolCatalog.kt`, `TestRunToolOperations.kt`, `IssueToolCatalog.kt`, `IssueToolOperations.kt`, `TestRunCaptureArgs.kt`, `ExternalToolApproval.kt`, `ExternalRunApproval.kt`, `ExternalTrackerApproval.kt` | Catalog-driven authoring, run/report and issue evidence operations, merged into `MCP_TOOLS` and parity-checked with their handlers; per-call external-client approvals |
 | `ui` (new files) | `TestsWorkspace.kt`, `TestsSuiteScreen.kt`, `TestsCaseScreen.kt`, `TestsSteps.kt`, `TestsStepKinds.kt`, `TestsExternalRows.kt`, `TestsListEditors.kt`, `TestsLibraryScreens.kt`, `TestsAgentExamplesScreen.kt`, `TestsTryItPanel.kt`, `TestsWidgets.kt`, `TestsUiState.kt`, `TestsFormat.kt`, `ReorderableColumn.kt`, `TestRunDialog.kt`, `AiModelEffortPickers.kt`, `TestsStepAuthoring.kt`, `TestsStepImprove.kt`, `TestsStepImproveState.kt`, `TestsRecordingRewrite.kt`, `LaneCaptures.kt`, `CaptureMarkerWriter.kt`, `TestRunLiveView.kt`, `TestRunLiveState.kt`, `TestRunReport.kt`, `TestRunStepDetail.kt`, `TestRunUiState.kt`, `TestRunActions.kt`, `TestRunWiring.kt`, `TestScriptTryRun.kt`, `IssueDraftDialog.kt`, `IssueDraftUiState.kt`, `IssueActions.kt`, `IssueNotes.kt`, `IssueTrackerActions.kt`, `TestsIssuesScreen.kt`, `TrackerWiring.kt`, `TestingSettingsSections.kt`, `TestingSettingsCodec.kt` | The Tests workspace (`ActiveSurface.Tests`, `TabRef.Tests`; layout in §26.15), the run dialog/live view/report, the issue dialog, and the glue (`TestRunWiring.kt`, `TrackerWiring.kt`) that connects `testing/` to `AppState` |
 
-Dependency direction. `testing` depends on `model`, `utils`, `capture`, `edition`, `security`, and —
+Dependency direction. `testing` depends on `model`, `utils`, `capture`, `edition`, `security`, `process`, and —
 for the agent launchers and the gateway type — `ai` and `debug`. It has **no** dependency on `ui`.
-`debug`, `ui` and `security` depend back on it, which adds two small cycles to §7 (`debug ↔
-testing`, and `security ↔ testing` through `HostCommandRunner` and `scrubSecret`). Both are the same
-shape as the existing `ui ↔ debug` one: shared utility types, not shared mutable state.
+`debug` and `ui` depend back on it, which adds one small cycle to §7 (`debug ↔ testing`): shared utility types,
+not shared mutable state, the same shape as the existing `ui ↔ debug` one.
 
 ### 26.3 Data model and on-disk formats
 

@@ -1,7 +1,6 @@
 package com.indagium.ui
 
 import androidx.compose.runtime.*
-import com.indagium.debug.AppLogger
 import com.indagium.model.*
 import com.indagium.testing.model.SharedStep
 import com.indagium.testing.model.TestCase
@@ -21,6 +20,7 @@ import com.indagium.testing.store.TestStorageMigrationReport
 import com.indagium.testing.store.importGoldenImage
 import com.indagium.testing.store.migrateLegacyTestStorage
 import com.indagium.testing.store.resolveTestAsset
+import com.indagium.utils.AppLogger
 import java.io.File
 
 private const val TEST_FOLDER_CHANGE_REFUSED_MESSAGE =

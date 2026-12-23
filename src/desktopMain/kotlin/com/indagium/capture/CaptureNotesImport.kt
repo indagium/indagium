@@ -4,7 +4,7 @@ import com.indagium.model.AnnBlock
 import com.indagium.model.Annotations
 import com.indagium.model.LogEntry
 import com.indagium.model.VideoSource
-import com.indagium.ui.detachUnverifiedCitationSources
+import com.indagium.utils.detachUnverifiedCitationSources
 
 // Phase 4 (snapshot archive + import) — the import-side counterpart to CaptureArchiveExporter.kt's
 // stageNotes. These transforms take snapshots and never access live AppState.

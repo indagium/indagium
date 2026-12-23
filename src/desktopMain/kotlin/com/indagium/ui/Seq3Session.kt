@@ -3,7 +3,6 @@ package com.indagium.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.indagium.debug.AppLogger
 import com.indagium.diagram3.DiagramExportMode
 import com.indagium.diagram3.ParsedSeq3
 import com.indagium.diagram3.SEQ3_SOURCE_EDIT_LABEL
@@ -44,6 +43,7 @@ import com.indagium.model.LogEntry
 import com.indagium.model.LogTab
 import com.indagium.model.SharedNoteInfo
 import com.indagium.model.TabContentState
+import com.indagium.utils.AppLogger
 import com.indagium.utils.computeLogFingerprint
 import com.indagium.utils.expandSelectionThroughCollapsedBlocks
 import kotlinx.coroutines.CancellationException

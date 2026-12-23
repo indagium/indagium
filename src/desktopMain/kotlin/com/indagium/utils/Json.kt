@@ -1,4 +1,4 @@
-package com.indagium.debug
+package com.indagium.utils
 
 // Minimal hand-rolled JSON encode/decode for ControlServer's flat request/response DTOs — no
 // kotlinx.serialization dependency for what's only ever String/Number/Boolean/List/Map/null.

@@ -1,7 +1,6 @@
 package com.indagium
 
 import com.indagium.debug.ControlServer
-import com.indagium.debug.Json
 import com.indagium.debug.loadOrCreateControlToken
 import com.indagium.debug.regenerateControlToken
 import com.indagium.model.AnnBlock
@@ -15,6 +14,7 @@ import com.indagium.source.SourceIndexer
 import com.indagium.ui.AppState
 import com.indagium.ui.OpenFileError
 import com.indagium.ui.mkTab
+import com.indagium.utils.Json
 import com.indagium.utils.ParsedLog
 import com.indagium.utils.SPLIT_PROMPT_BYTES
 import java.io.File

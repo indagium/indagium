@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.model.*
+import com.indagium.model.DANGER_RED
 import com.indagium.ui.holiday.*
 
 // ── Settings dialog ───────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-package com.indagium.ui
+package com.indagium.codec
 
 import com.indagium.model.AnnBlock
 import com.indagium.model.LogDisplayField

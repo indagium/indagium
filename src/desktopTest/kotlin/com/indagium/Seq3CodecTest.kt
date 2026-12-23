@@ -1,6 +1,5 @@
 package com.indagium
 
-import com.indagium.debug.Json
 import com.indagium.diagram3.DiagramExportMode
 import com.indagium.diagram3.Seq3ArtifactStyle
 import com.indagium.diagram3.Seq3AttachmentMetadata
@@ -33,6 +32,7 @@ import com.indagium.diagram3.seq3NoteHasHandEdit
 import com.indagium.diagram3.seq3SourceHash
 import com.indagium.diagram3.stripSeq3NoteHeader
 import com.indagium.diagram3.toMermaid
+import com.indagium.utils.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

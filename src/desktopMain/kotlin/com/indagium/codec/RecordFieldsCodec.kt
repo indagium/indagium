@@ -1,9 +1,9 @@
-package com.indagium.ui
+package com.indagium.codec
 
 import com.indagium.model.AnnBlock
 import com.indagium.utils.RECORD_FIELDS_MAX_JSON_CHARS
 
-// The chosen fields in the "R" annotation block token (AutosaveCodec.kt's annBlockToken).
+// The chosen fields in the "R" annotation block token (AnnotationTokens.kt's annBlockToken).
 
 /**
  * The chosen fields of a fields reference: each one `<path segments, base64, comma separated>:<json, base64>`, the fields

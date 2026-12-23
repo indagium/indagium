@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import com.indagium.capture.CaptureBufferMode
 import com.indagium.capture.CaptureSettings
 import com.indagium.capture.captureFilenameTemplateError
+import com.indagium.model.DANGER_RED
 import java.io.File
 
 internal const val CAPTURE_GIB = 1024L * 1024L * 1024L

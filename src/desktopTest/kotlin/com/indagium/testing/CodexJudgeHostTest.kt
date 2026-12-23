@@ -4,7 +4,7 @@ import com.indagium.ai.AccountAgentRunner
 import com.indagium.ai.AccountCliCheck
 import com.indagium.ai.CodexAppServerClient
 import com.indagium.ai.CodexJudgeHost
-import com.indagium.ai.ManagedMcpServerLease
+import com.indagium.debug.ManagedMcpServerLease
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
 import com.indagium.testing.model.JudgeMode

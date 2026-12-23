@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.edition.Edition
 import com.indagium.generated.BuildInfo
+import com.indagium.model.DANGER_RED
 import kotlinx.coroutines.delay
 import java.io.File
 

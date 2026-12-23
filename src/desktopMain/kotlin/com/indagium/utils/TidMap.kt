@@ -3,9 +3,9 @@ package com.indagium.utils
 import androidx.compose.ui.graphics.Color
 import com.indagium.model.LogEntry
 import com.indagium.model.LogItem
+import com.indagium.model.SEQ_COLORS
 import com.indagium.model.TidMapTarget
 import com.indagium.model.entry
-import com.indagium.ui.SEQ_COLORS
 
 // ── Pure core (no Compose-runtime dependency — androidx.compose.ui.graphics.Color is a plain
 // value holder with no composition/UI-thread coupling, same as Model.kt's own use of Color in

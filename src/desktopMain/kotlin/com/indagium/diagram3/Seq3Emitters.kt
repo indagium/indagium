@@ -1,6 +1,6 @@
 package com.indagium.diagram3
 
-import com.indagium.debug.Json
+import com.indagium.utils.Json
 import java.util.Base64
 
 // ── Mermaid / PlantUML text emitters ────────────────────────────────────────────────────────

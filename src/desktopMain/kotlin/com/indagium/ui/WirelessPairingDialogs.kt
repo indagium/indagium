@@ -37,6 +37,7 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.indagium.capture.WirelessPairingStage
 import com.indagium.capture.newQrPairingCredentials
 import com.indagium.capture.qrPairingPayload
+import com.indagium.model.DANGER_RED
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.math.floor

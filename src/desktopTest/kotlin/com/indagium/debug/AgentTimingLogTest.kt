@@ -11,6 +11,7 @@ import com.indagium.ui.AppState
 import com.indagium.ui.TestRunOverrides
 import com.indagium.ui.generateRecordingRewrite
 import com.indagium.ui.generateTestStepDraft
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory

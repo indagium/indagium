@@ -2,7 +2,6 @@ package com.indagium.testing
 
 import com.indagium.ai.LlmRole
 import com.indagium.ai.LlmStreamEvent
-import com.indagium.debug.AppLogger
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
 import com.indagium.testing.authoring.RecordingRewrite
@@ -16,6 +15,7 @@ import com.indagium.testing.store.StoreResult
 import com.indagium.ui.AppState
 import com.indagium.ui.TestRunOverrides
 import com.indagium.ui.generateRecordingRewrite
+import com.indagium.utils.AppLogger
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.io.path.createTempDirectory

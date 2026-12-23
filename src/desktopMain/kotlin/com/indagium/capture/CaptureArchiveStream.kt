@@ -1,7 +1,7 @@
 package com.indagium.capture
 
+import com.indagium.codec.annotationsFromToken
 import com.indagium.model.LogFormatProfile
-import com.indagium.ui.annotationsFromToken
 import com.indagium.utils.logFormatProfileFromJson
 import com.indagium.utils.validateLogFormatProfile
 import kotlinx.serialization.json.JsonNull

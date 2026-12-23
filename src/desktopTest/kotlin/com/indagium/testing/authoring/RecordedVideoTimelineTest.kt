@@ -5,7 +5,6 @@ package com.indagium.testing.authoring
 import com.indagium.capture.mirror.MirrorControlCommand
 import com.indagium.capture.mirror.MirrorTouchAction
 import com.indagium.capture.mirror.MirrorVideoPacket
-import com.indagium.debug.AppLogger
 import com.indagium.debug.toCallToolResult
 import com.indagium.savePng
 import com.indagium.testing.SHOP_CASE_ID
@@ -14,6 +13,7 @@ import com.indagium.testing.shopLibrary
 import com.indagium.testing.shopNode
 import com.indagium.testing.shopState
 import com.indagium.testing.store.StoreResult
+import com.indagium.utils.AppLogger
 import com.indagium.waitUntil
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
