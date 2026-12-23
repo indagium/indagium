@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ad videos Indagium"
+  short_description: "Make Indagium promo Shorts and YouTube videos from recordings of the real app"
+  default_prompt: "Use $ad-videos-indagium to make a new Indagium promo Short from invented logs and recordings of the real app."

@@ -1,0 +1,15 @@
+rootProject { p ->
+  p.afterEvaluate {
+    def k = p.extensions.getByName('kotlin')
+    def t = k.targets.getByName('desktop')
+    def main = t.compilations.getByName('main')
+    def c = t.compilations.create('promo')
+    c.associateWith(main)
+    c.defaultSourceSet.kotlin.srcDir(System.getenv('ADWORK') + '/promo')
+    c.defaultSourceSet.dependencies { implementation(p.extensions.getByName('compose').dependencies.desktop.currentOs) }
+    p.tasks.register('promoClasspath') {
+      dependsOn c.compileTaskProvider, main.compileTaskProvider, main.processResourcesTaskName, main.runtimeDependencyFiles
+      doLast { new File(System.getenv('ADWORK') + '/cp.txt').text = (c.output.allOutputs + main.output.allOutputs + main.runtimeDependencyFiles).asPath }
+    }
+  }
+}

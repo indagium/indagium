@@ -1,0 +1,30 @@
+# <scene> <recording> [-Dprops]. D/ and F/ dark by default, L/ and most F/ light. The two log-only recordings are title backgrounds.
+scroll D/scroll -Dp.w=660 -Dp.h=1250
+scroll L/scroll -Dp.w=660 -Dp.h=1250 -Dp.theme=LIGHT
+foldlog L/foldlog -Dp.w=660 -Dp.h=760 -Dp.theme=LIGHT
+issue D/issue
+issue L/issue -Dp.theme=LIGHT
+stack D/stack
+stack L/stack -Dp.theme=LIGHT
+cart D/cart
+cart L/cart -Dp.theme=LIGHT
+diagram D/diagram
+diagram L/diagram -Dp.theme=LIGHT
+fold L/fold -Dp.theme=LIGHT
+notes L/notes -Dp.theme=LIGHT
+tag F/tag -Dp.theme=LIGHT
+like F/like -Dp.theme=LIGHT
+find F/find -Dp.theme=LIGHT
+share F/share -Dp.theme=LIGHT
+edit F/edit -Dp.theme=LIGHT
+copy F/copy -Dp.theme=LIGHT
+cases F/cases -Dp.theme=LIGHT
+cap F/cap -Dp.d=2
+open F/open
+zip F/zip
+ai F/ai
+mcp F/mcp
+themes W/themes
+custom W/custom -Dp.theme=NORD_LIGHT
+special F/specialw -Dp.packs=CLASSIC_CHRISTMAS:60,READY_PROMPT:30,DIA_DE_MUERTOS:30,PROGRAMMERS_DAY:30,TULIPS:30,PUMPKIN_PATCH:30,COFFEE_BEAR:30,RETRO:60,THANKSGIVING:30,HAUNTED_MANOR:30,COZY_CHRISTMAS:30,TRICK_OR_TREAT:30,GRAND_TRACE:60
+special F/specialx -Dp.packs=FIRST_SNOW:120:LIGHT,NEW_YEARS_EVE:120
