@@ -787,115 +787,25 @@ internal fun AiProviderDropdown(
     // Runs after every toggle, dismiss and pick, so the Settings dialog can take back the keyboard focus the popup left.
     onInteraction: () -> Unit = {},
 ) {
-    val tc = tc()
-    val density = LocalDensity.current
-    var open by remember { mutableStateOf(false) }
-    var fieldWidth by remember { mutableStateOf(0.dp) }
-    var suppressToggleUntilMs by remember { mutableStateOf(0L) }
-    val popup: @Composable (Dp, IntOffset) -> Unit = { width, popupOffset ->
-        Popup(
-            alignment = Alignment.TopStart,
-            offset = popupOffset,
-            onDismissRequest = {
-                open = false
-                suppressToggleUntilMs = System.currentTimeMillis() + 200
-                onInteraction()
-            },
-            properties = PopupProperties(focusable = false),
-        ) {
-            // A Popup's content still registers with the ambient SelectionContainer (Popup
-            // isn't a selection boundary), but its LayoutCoordinates live in a separate root -
-            // starting a text-selection drag anywhere in the panel then throws Compose
-            // Desktop's "layouts are not part of the same hierarchy" when it tries to compare
-            // this popup's selectable text against the panel's. DisableSelection opts this
-            // subtree out of that registrar entirely.
-            DisableSelection {
-                Column(
-                    Modifier.width(width)
-                        .background(tc.p, RoundedCornerShape(8.dp))
-                        .border(1.dp, tc.br, RoundedCornerShape(8.dp))
-                        .padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    ScrollColumnWithBar(
-                        Modifier.fillMaxWidth().heightIn(max = AI_PICKER_LIST_MAX_HEIGHT),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        showBarOnlyWhenScrollable = true,
-                    ) {
-                        profiles.forEach { item ->
-                            val active = item.id == selected.id
-                            HoverBox(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
-                                baseBg = if (active) tc.abg else Color.Transparent,
-                                onClick = { open = false; onSelect(item.id); onInteraction() },
-                            ) {
-                                AppText(
-                                    item.displayName,
-                                    color = if (active) tc.ac else tc.tx,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (settingsStyle) {
-        SettingsDropdownField(
-            text = selected.displayName,
-            open = open,
-            onClick = {
-                if (System.currentTimeMillis() >= suppressToggleUntilMs) {
-                    open = !open
-                    onInteraction()
-                }
-            },
-            modifier = modifier,
-            minWidth = 0.dp,
-            popup = popup,
-        )
-        return
-    }
-    Box(
-        modifier.onGloballyPositioned { coords ->
-            fieldWidth = with(density) { coords.size.width.toDp() }
-        },
-    ) {
-        HoverBox(
-            modifier = Modifier.fillMaxWidth().height(28.dp)
-                .clip(CORNER_SM)
-                .background(tc.p2, CORNER_SM)
-                .border(1.dp, tc.br, CORNER_SM),
-            onClick = {
-                if (System.currentTimeMillis() >= suppressToggleUntilMs) {
-                    open = !open
-                    onInteraction()
-                }
-            },
-        ) {
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+    val menu = remember { DropdownState() }
+    AiPickerField(
+        text = selected.displayName,
+        open = menu.open,
+        onClick = { if (menu.toggle()) onInteraction() },
+        modifier = modifier,
+        settingsStyle = settingsStyle,
+    ) { width, popupOffset ->
+        DropdownMenuPopup(width, popupOffset, onDismissRequest = { menu.dismiss(); onInteraction() }) {
+            ScrollColumnWithBar(
+                Modifier.fillMaxWidth().heightIn(max = AI_PICKER_LIST_MAX_HEIGHT),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                showBarOnlyWhenScrollable = true,
             ) {
-                AppText(
-                    selected.displayName,
-                    color = tc.tx,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                AppText(if (open) "▲" else "▼", color = tc.td, fontSize = 9.sp)
+                profiles.forEach { item ->
+                    AiPickerOption(item.displayName, active = item.id == selected.id) { menu.close(); onSelect(item.id); onInteraction() }
+                }
             }
         }
-        if (open) popup(fieldWidth, IntOffset(0, with(density) { 32.dp.roundToPx() }))
     }
 }
 
@@ -916,155 +826,73 @@ internal fun AiModelDropdown(
     onInteraction: () -> Unit = {},
 ) {
     val tc = tc()
-    val density = LocalDensity.current
-    var open by remember { mutableStateOf(false) }
-    var fieldWidth by remember { mutableStateOf(0.dp) }
-    // See CrashCategoryDropdown for why this guard is needed: the Popup's dismissOnClickOutside
-    // also fires for a click back on the field itself, which would otherwise race the field's own
-    // toggle and net out to "stayed open" instead of closing.
-    var suppressToggleUntilMs by remember { mutableStateOf(0L) }
-    var manualEntry by remember(open) { mutableStateOf(model) }
-    val popup: @Composable (Dp, IntOffset) -> Unit = { width, popupOffset ->
-        Popup(
-            alignment = Alignment.TopStart,
-            offset = popupOffset,
-            onDismissRequest = {
-                open = false
-                suppressToggleUntilMs = System.currentTimeMillis() + 200
+    val menu = remember { DropdownState() }
+    var manualEntry by remember(menu.open) { mutableStateOf(model) }
+    AiPickerField(
+        text = model.ifBlank { "Choose a model" },
+        open = menu.open,
+        onClick = {
+            if (menu.toggle()) {
+                if (menu.open && discovery == null) onDiscoverModels()
                 onInteraction()
-            },
-            properties = PopupProperties(focusable = false),
-        ) {
-            // See the matching comment in AiProviderDropdown: Popup content stays registered
-            // with the ambient SelectionContainer unless explicitly opted out, which crashes a
-            // text-selection drag anywhere in the panel once this popup is open.
-            DisableSelection {
-                Column(
-                    Modifier.width(width)
-                        .background(tc.p, RoundedCornerShape(8.dp))
-                        .border(1.dp, tc.br, RoundedCornerShape(8.dp))
-                        .padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    HoverBox(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
-                        onClick = onDiscoverModels,
-                    ) {
-                        AppText(
-                            "↻ Find models",
-                            color = tc.ac,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
-                    when (discovery) {
-                        is ModelDiscoveryResult.Available -> if (discovery.models.isNotEmpty()) {
-                            // Only the list scrolls: "Find models" above and the manual entry below stay reachable.
-                            ScrollColumnWithBar(
-                                Modifier.fillMaxWidth().heightIn(max = AI_PICKER_LIST_MAX_HEIGHT),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                showBarOnlyWhenScrollable = true,
-                            ) {
-                                discovery.models.forEach { item ->
-                                    val active = item.id == model
-                                    HoverBox(
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
-                                        baseBg = if (active) tc.abg else Color.Transparent,
-                                        onClick = { open = false; onPickModel(item.id); onInteraction() },
-                                    ) {
-                                        AppText(
-                                            item.displayName,
-                                            color = if (active) tc.ac else tc.tx,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            AppText(
-                                "No models were returned.",
-                                color = tc.td,
-                                fontSize = 10.sp,
-                                modifier = Modifier.padding(8.dp),
-                            )
-                        }
-                        is ModelDiscoveryResult.Unavailable -> AppText(
-                            discovery.message,
-                            color = tc.td,
-                            fontSize = 10.sp,
-                            maxLines = 3,
-                            modifier = Modifier.padding(8.dp),
-                        )
-                        null -> AppText("Finding models…", color = tc.td, fontSize = 10.sp, modifier = Modifier.padding(8.dp))
-                    }
-                    Divider()
-                    Row(
-                        Modifier.fillMaxWidth().padding(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        InlineField(manualEntry, { manualEntry = it }, "Enter a model id", Modifier.weight(1f), fontSize = 11.sp)
-                        AppButton("Use", onClick = { open = false; onPickModel(manualEntry.trim()); onInteraction() }, modifier = Modifier.height(26.dp))
-                    }
-                }
             }
-        }
-    }
-    val toggle = {
-        if (System.currentTimeMillis() >= suppressToggleUntilMs) {
-            val opening = !open
-            open = opening
-            if (opening && discovery == null) onDiscoverModels()
-            onInteraction()
-        }
-    }
-    if (settingsStyle) {
-        SettingsDropdownField(
-            text = model.ifBlank { "Choose a model" },
-            open = open,
-            onClick = toggle,
-            modifier = modifier,
-            minWidth = 0.dp,
-            textColor = if (model.isBlank()) tc.td else null,
-            popup = popup,
-        )
-        return
-    }
-    Box(
-        modifier.fillMaxWidth().onGloballyPositioned { coords ->
-            fieldWidth = with(density) { coords.size.width.toDp() }
         },
-    ) {
-        HoverBox(
-            modifier = Modifier.fillMaxWidth().height(28.dp)
-                .clip(CORNER_SM)
-                .background(tc.p2, CORNER_SM)
-                .border(1.dp, tc.br, CORNER_SM),
-            onClick = { toggle() },
-        ) {
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier,
+        settingsStyle = settingsStyle,
+        textColor = if (model.isBlank()) tc.td else null,
+    ) { width, popupOffset ->
+        DropdownMenuPopup(width, popupOffset, onDismissRequest = { menu.dismiss(); onInteraction() }) {
+            HoverBox(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
+                onClick = onDiscoverModels,
             ) {
                 AppText(
-                    model.ifBlank { "Choose a model" },
-                    color = if (model.isBlank()) tc.td else tc.tx,
+                    "↻ Find models",
+                    color = tc.ac,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
-                AppText(if (open) "▲" else "▼", color = tc.td, fontSize = 9.sp)
+            }
+            when (discovery) {
+                is ModelDiscoveryResult.Available -> if (discovery.models.isNotEmpty()) {
+                    // Only the list scrolls: "Find models" above and the manual entry below stay reachable.
+                    ScrollColumnWithBar(
+                        Modifier.fillMaxWidth().heightIn(max = AI_PICKER_LIST_MAX_HEIGHT),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        showBarOnlyWhenScrollable = true,
+                    ) {
+                        discovery.models.forEach { item ->
+                            AiPickerOption(item.displayName, active = item.id == model) { menu.close(); onPickModel(item.id); onInteraction() }
+                        }
+                    }
+                } else {
+                    AppText(
+                        "No models were returned.",
+                        color = tc.td,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                }
+                is ModelDiscoveryResult.Unavailable -> AppText(
+                    discovery.message,
+                    color = tc.td,
+                    fontSize = 10.sp,
+                    maxLines = 3,
+                    modifier = Modifier.padding(8.dp),
+                )
+                null -> AppText("Finding models…", color = tc.td, fontSize = 10.sp, modifier = Modifier.padding(8.dp))
+            }
+            Divider()
+            Row(
+                Modifier.fillMaxWidth().padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                InlineField(manualEntry, { manualEntry = it }, "Enter a model id", Modifier.weight(1f), fontSize = 11.sp)
+                AppButton("Use", onClick = { menu.close(); onPickModel(manualEntry.trim()); onInteraction() }, modifier = Modifier.height(26.dp))
             }
         }
-        if (open) popup(fieldWidth, IntOffset(0, with(density) { 32.dp.roundToPx() }))
     }
 }
 
@@ -1082,99 +910,71 @@ internal fun AiReasoningEffortDropdown(
     // Runs after every toggle, dismiss and pick, so the Settings dialog can take back the keyboard focus the popup left.
     onInteraction: () -> Unit = {},
 ) {
-    val tc = tc()
-    val density = LocalDensity.current
-    var open by remember { mutableStateOf(false) }
-    var fieldWidth by remember { mutableStateOf(0.dp) }
-    var suppressToggleUntilMs by remember { mutableStateOf(0L) }
+    val menu = remember { DropdownState() }
     val options = listOf("" to "Model default") + efforts.map { it to it.replaceFirstChar(Char::uppercase) }
     val selectedLabel = options.firstOrNull { it.first == selected }?.second ?: "Model default"
-    val popup: @Composable (Dp, IntOffset) -> Unit = { width, popupOffset ->
-        Popup(
-            alignment = Alignment.TopStart,
-            offset = popupOffset,
-            onDismissRequest = {
-                open = false
-                suppressToggleUntilMs = System.currentTimeMillis() + 200
-                onInteraction()
-            },
-            properties = PopupProperties(focusable = false),
-        ) {
-            DisableSelection {
-                Column(
-                    Modifier.width(width)
-                        .background(tc.p, RoundedCornerShape(8.dp))
-                        .border(1.dp, tc.br, RoundedCornerShape(8.dp))
-                        .padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    options.forEach { (value, label) ->
-                        val active = value == selected
-                        HoverBox(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)),
-                            baseBg = if (active) tc.abg else Color.Transparent,
-                            onClick = { open = false; onPick(value); onInteraction() },
-                        ) {
-                            AppText(
-                                label,
-                                color = if (active) tc.ac else tc.tx,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
+    AiPickerField(
+        text = selectedLabel,
+        open = menu.open,
+        onClick = { if (menu.toggle()) onInteraction() },
+        modifier = modifier,
+        settingsStyle = settingsStyle,
+        overflow = TextOverflow.Clip,
+    ) { width, popupOffset ->
+        DropdownMenuPopup(width, popupOffset, onDismissRequest = { menu.dismiss(); onInteraction() }) {
+            options.forEach { (value, label) ->
+                AiPickerOption(label, active = value == selected, overflow = TextOverflow.Clip) { menu.close(); onPick(value); onInteraction() }
             }
         }
     }
+}
+
+/** The closed field of the AI pickers, hosting [popup] while open: the sidebar's filled field, or the Settings pages' one. */
+@Composable
+private fun AiPickerField(
+    text: String,
+    open: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    settingsStyle: Boolean,
+    textColor: Color? = null,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+    popup: @Composable (fieldWidth: Dp, popupOffset: IntOffset) -> Unit,
+) {
     if (settingsStyle) {
-        SettingsDropdownField(
-            text = selectedLabel,
-            open = open,
-            onClick = {
-                if (System.currentTimeMillis() >= suppressToggleUntilMs) {
-                    open = !open
-                    onInteraction()
-                }
-            },
-            modifier = modifier,
-            minWidth = 0.dp,
-            popup = popup,
-        )
+        SettingsDropdownField(text = text, open = open, onClick = onClick, modifier = modifier, minWidth = 0.dp, textColor = textColor, popup = popup)
         return
     }
-    Box(
-        modifier.fillMaxWidth().onGloballyPositioned { coords ->
-            fieldWidth = with(density) { coords.size.width.toDp() }
-        },
-    ) {
-        HoverBox(
-            modifier = Modifier.fillMaxWidth().height(28.dp)
-                .clip(CORNER_SM)
-                .background(tc.p2, CORNER_SM)
-                .border(1.dp, tc.br, CORNER_SM),
-            onClick = {
-                if (System.currentTimeMillis() >= suppressToggleUntilMs) open = !open
-            },
-        ) {
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                AppText(
-                    selectedLabel,
-                    color = tc.tx,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-                AppText(if (open) "▲" else "▼", color = tc.td, fontSize = 9.sp)
-            }
+    val tc = tc()
+    val density = LocalDensity.current
+    var fieldWidth by remember { mutableStateOf(0.dp) }
+    Box(modifier.onGloballyPositioned { coords -> fieldWidth = with(density) { coords.size.width.toDp() } }) {
+        FilledDropdownField(open, onClick) {
+            AppText(
+                text,
+                color = textColor ?: tc.tx,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                overflow = overflow,
+                modifier = Modifier.weight(1f),
+            )
         }
         if (open) popup(fieldWidth, IntOffset(0, with(density) { 32.dp.roundToPx() }))
+    }
+}
+
+@Composable
+private fun AiPickerOption(label: String, active: Boolean, overflow: TextOverflow = TextOverflow.Ellipsis, onClick: () -> Unit) {
+    val tc = tc()
+    DropdownOptionRow(active, onClick) {
+        AppText(
+            label,
+            color = if (active) tc.ac else tc.tx,
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            overflow = overflow,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }
 

@@ -3,7 +3,6 @@ package com.indagium.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -23,7 +21,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.ai.normalizeAiProviderProfiles
 import com.indagium.model.AiUsageStats
-import com.indagium.model.WorkflowAiSelection
 import com.indagium.model.summaryLabel
 import com.indagium.testing.model.ScriptTarget
 import com.indagium.testing.model.TestScript
@@ -58,10 +55,8 @@ internal fun TestScriptDraftDialog(existing: TestScript?, onApplied: (TestScript
     val ui = LocalTestsUi.current
     val tc = tc()
     val profiles = normalizeAiProviderProfiles(ui.state.settings.aiProviderProfiles)
-    val savedSelection = ui.state.settings.workflowAiSelections[AiWorkflow.TEST_SCRIPT_DRAFT]
-    var selection by remember(profiles, savedSelection) {
-        mutableStateOf(resolveAiWorkflowSelection(ui.state.settings, AiWorkflow.TEST_SCRIPT_DRAFT, profiles))
-    }
+    val selectionState = rememberWorkflowAiSelection(AiWorkflow.TEST_SCRIPT_DRAFT, profiles)
+    val selection by selectionState
     val profile = profiles.firstOrNull { it.id == selection.profileId }
     val catalog = remember { ModelCatalog() }
     var request by remember { mutableStateOf(existing?.description.orEmpty()) }
@@ -103,39 +98,7 @@ internal fun TestScriptDraftDialog(existing: TestScript?, onApplied: (TestScript
                 val shown = draft
                 if (shown == null) {
                     TestsLabeled("Provider profile") {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TestsDropdown(
-                                selectedLabel = profile?.displayName ?: "Choose a configured profile",
-                                options = profiles,
-                                optionLabel = { it.displayName },
-                                onSelect = {
-                                    selection = WorkflowAiSelection(profileId = it.id)
-                                    ui.state.rememberAiWorkflowSelection(AiWorkflow.TEST_SCRIPT_DRAFT, selection)
-                                },
-                                modifier = Modifier.width(SCRIPT_DRAFT_FIELD_WIDTH),
-                                isSelected = { it.id == profile?.id },
-                                emptyText = "Configure a provider profile in Settings first",
-                                menuWidth = 320.dp,
-                                filled = true,
-                            )
-                            profile?.let { chosen ->
-                                ModelAndEffortPickers(
-                                    profile = chosen,
-                                    catalog = catalog,
-                                    model = selection.modelId,
-                                    effort = selection.reasoningEffort,
-                                    modelWasDiscovered = selection.modelWasDiscovered,
-                                    onChange = { pickedModel, pickedEffort, discovered ->
-                                        selection = WorkflowAiSelection(chosen.id, pickedModel, pickedEffort, discovered)
-                                        ui.state.rememberAiWorkflowSelection(AiWorkflow.TEST_SCRIPT_DRAFT, selection)
-                                    },
-                                )
-                            }
-                        }
+                        WorkflowProfilePickers(AiWorkflow.TEST_SCRIPT_DRAFT, selectionState, profiles, catalog)
                     }
                     Spacer(Modifier.height(8.dp))
                     TestsLabeled("Runs on") {

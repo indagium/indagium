@@ -84,5 +84,3 @@ internal const val MAPLE = "M0 -10L2.1 -5.4L6 -7.6L5 -2.6L10 -3L7.2 0.8L9.4 3.6L
 internal const val OAK = "M0 -10C3 -10 2.4 -7 4.2 -6.4C7 -6.2 5.2 -3.4 6.4 -2.4C9 -1.2 6.4 1.6 5.2 2.8C7 5 3.4 6 2 5.8L0.7 10L-0.7 10L-2 5.8" +
     "C-3.4 6 -7 5 -5.2 2.8C-6.4 1.6 -9 -1.2 -6.4 -2.4C-5.2 -3.4 -7 -6.2 -4.2 -6.4C-2.4 -7 -3 -10 0 -10Z"
 internal const val LEAF_VEIN = "M0 9V-6M0 0L5 -3M0 0L-5 -3"
-internal const val FLAME_OUTER = "M0 -14C5.5 -7 6 -1 0 2C-6 -1 -5.5 -7 0 -14Z"
-internal const val FLAME_INNER = "M0 -8C2.8 -4 3 -1 0 1C-3 -1 -2.8 -4 0 -8Z"

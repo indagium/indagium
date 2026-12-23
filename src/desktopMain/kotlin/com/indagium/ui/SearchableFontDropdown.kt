@@ -1,6 +1,5 @@
 package com.indagium.ui
 
-import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -206,11 +204,7 @@ internal fun SearchableFontDropdown(
                                 )
                             }
                         }
-                        VerticalScrollbar(
-                            adapter = rememberScrollbarAdapter(fontListState),
-                            modifier = Modifier.fillMaxHeight().width(6.dp).testTag("$testTagPrefix-scrollbar"),
-                            style = appScrollbarStyle(tc),
-                        )
+                        ThinVerticalScrollbar(fontListState, Modifier.fillMaxHeight().testTag("$testTagPrefix-scrollbar"))
                     }
                 }
             }

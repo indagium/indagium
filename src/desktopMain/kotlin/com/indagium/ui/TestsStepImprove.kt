@@ -3,13 +3,11 @@ package com.indagium.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -26,7 +24,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.ai.normalizeAiProviderProfiles
 import com.indagium.model.AiUsageStats
-import com.indagium.model.WorkflowAiSelection
 import com.indagium.model.summaryLabel
 import com.indagium.testing.authoring.ImproveEvidenceSummary
 import com.indagium.testing.authoring.MAX_IMPROVE_NOTE_CHARS
@@ -42,8 +39,6 @@ import kotlinx.coroutines.launch
 
 private val DIALOG_WIDTH = 720.dp
 private val DIALOG_MAX_HEIGHT = 780.dp
-private val PROFILE_MENU_WIDTH = 320.dp
-private val PROFILE_FIELD_WIDTH = 200.dp
 private val NOTE_MIN_HEIGHT = 60.dp
 private val NOTE_MAX_HEIGHT = 140.dp
 
@@ -55,10 +50,8 @@ internal fun TestStepImproveDialog(target: ImproveStepsTarget, onDismiss: () -> 
     val service = ui.state.testCaseImproveService
     val case = ui.library.findCase(target.caseId)?.case
     val profiles = normalizeAiProviderProfiles(ui.state.settings.aiProviderProfiles)
-    val savedSelection = ui.state.settings.workflowAiSelections[AiWorkflow.TEST_CASE_IMPROVE]
-    var selection by remember(profiles, savedSelection) {
-        mutableStateOf(resolveAiWorkflowSelection(ui.state.settings, AiWorkflow.TEST_CASE_IMPROVE, profiles))
-    }
+    val selectionState = rememberWorkflowAiSelection(AiWorkflow.TEST_CASE_IMPROVE, profiles)
+    val selection by selectionState
     val profile = profiles.firstOrNull { it.id == selection.profileId }
     val catalog = remember { ModelCatalog() }
     var note by remember { mutableStateOf("") }
@@ -107,40 +100,7 @@ internal fun TestStepImproveDialog(target: ImproveStepsTarget, onDismiss: () -> 
                         },
                         profilePicker = {
                             TestsLabeled("Provider profile") {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    itemVerticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    TestsDropdown(
-                                        selectedLabel = profile?.displayName ?: "Choose a configured profile",
-                                        options = profiles,
-                                        optionLabel = { it.displayName },
-                                        onSelect = {
-                                            selection = WorkflowAiSelection(profileId = it.id)
-                                            ui.state.rememberAiWorkflowSelection(AiWorkflow.TEST_CASE_IMPROVE, selection)
-                                        },
-                                        modifier = Modifier.width(PROFILE_FIELD_WIDTH),
-                                        enabled = !working,
-                                        isSelected = { it.id == profile?.id },
-                                        emptyText = "Configure a provider profile in Settings first",
-                                        menuWidth = PROFILE_MENU_WIDTH,
-                                        filled = true,
-                                    )
-                                    profile?.let { chosen ->
-                                        ModelAndEffortPickers(
-                                            profile = chosen,
-                                            catalog = catalog,
-                                            model = selection.modelId,
-                                            effort = selection.reasoningEffort,
-                                            modelWasDiscovered = selection.modelWasDiscovered,
-                                            onChange = { pickedModel, pickedEffort, discovered ->
-                                                selection = WorkflowAiSelection(chosen.id, pickedModel, pickedEffort, discovered)
-                                                ui.state.rememberAiWorkflowSelection(AiWorkflow.TEST_CASE_IMPROVE, selection)
-                                            },
-                                        )
-                                    }
-                                }
+                                WorkflowProfilePickers(AiWorkflow.TEST_CASE_IMPROVE, selectionState, profiles, catalog, enabled = !working)
                             }
                         },
                         note = note,

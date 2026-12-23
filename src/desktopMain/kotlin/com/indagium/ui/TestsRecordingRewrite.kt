@@ -1,15 +1,11 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-
 package com.indagium.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -20,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.indagium.ai.normalizeAiProviderProfiles
-import com.indagium.model.WorkflowAiSelection
 import com.indagium.model.summaryLabel
 import com.indagium.testing.authoring.RecordedTestStep
 import com.indagium.testing.authoring.RewriteScope
@@ -41,7 +36,6 @@ import kotlinx.coroutines.launch
 private val NOTE_MIN_HEIGHT = 44.dp
 private val NOTE_MAX_HEIGHT = 110.dp
 private val PROFILE_MENU_WIDTH = 280.dp
-private val PROFILE_FIELD_WIDTH = 200.dp
 
 /**
  * What the rewrite button says and does. After a rewrite, the steps nobody flagged for review stay as they are in the next one: when
@@ -71,10 +65,8 @@ internal fun rewriteButtonPlan(snapshot: TestStepRecordingSnapshot, rewriting: B
 internal fun RecordingRewriteSection(session: TestStepRecordingSession, case: TestCase, snapshot: TestStepRecordingSnapshot, locked: Boolean) {
     val ui = LocalTestsUi.current
     val profiles = normalizeAiProviderProfiles(ui.state.settings.aiProviderProfiles)
-    val savedSelection = ui.state.settings.workflowAiSelections[AiWorkflow.RECORDING_REWRITE]
-    var selection by remember(profiles, savedSelection) {
-        mutableStateOf(resolveAiWorkflowSelection(ui.state.settings, AiWorkflow.RECORDING_REWRITE, profiles))
-    }
+    val selectionState = rememberWorkflowAiSelection(AiWorkflow.RECORDING_REWRITE, profiles)
+    val selection by selectionState
     val profile = profiles.firstOrNull { it.id == selection.profileId }
     var note by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -97,40 +89,7 @@ internal fun RecordingRewriteSection(session: TestStepRecordingSession, case: Te
         TestsHint("${snapshot.excludedSourceInputIds.size} recorded input(s) excluded from rewrite and apply.")
     }
     Spacer(Modifier.height(6.dp))
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        TestsDropdown(
-            selectedLabel = profile?.displayName ?: "Choose a configured profile",
-            options = profiles,
-            optionLabel = { it.displayName },
-            onSelect = {
-                selection = WorkflowAiSelection(profileId = it.id)
-                ui.state.rememberAiWorkflowSelection(AiWorkflow.RECORDING_REWRITE, selection)
-            },
-            modifier = Modifier.width(PROFILE_FIELD_WIDTH),
-            enabled = !busy,
-            isSelected = { it.id == profile?.id },
-            emptyText = "Configure a provider profile in Settings first",
-            menuWidth = PROFILE_MENU_WIDTH,
-            filled = true,
-        )
-        profile?.let { chosen ->
-            ModelAndEffortPickers(
-                profile = chosen,
-                catalog = catalog,
-                model = selection.modelId,
-                effort = selection.reasoningEffort,
-                modelWasDiscovered = selection.modelWasDiscovered,
-                onChange = { pickedModel, pickedEffort, discovered ->
-                    selection = WorkflowAiSelection(chosen.id, pickedModel, pickedEffort, discovered)
-                    ui.state.rememberAiWorkflowSelection(AiWorkflow.RECORDING_REWRITE, selection)
-                },
-            )
-        }
-    }
+    WorkflowProfilePickers(AiWorkflow.RECORDING_REWRITE, selectionState, profiles, catalog, enabled = !busy, menuWidth = PROFILE_MENU_WIDTH)
     Spacer(Modifier.height(6.dp))
     TestsLabeled("What was this test about? (optional)") {
         DictatedTextArea(

@@ -35,7 +35,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.ai.normalizeAiProviderProfiles
 import com.indagium.model.AiUsageStats
-import com.indagium.model.WorkflowAiSelection
 import com.indagium.model.summaryLabel
 import com.indagium.testing.authoring.RecordedTestStep
 import com.indagium.testing.authoring.RecordingPreviewEvidence
@@ -66,7 +65,6 @@ private val DRAFT_DIALOG_WIDTH = 660.dp
 private val DRAFT_DIALOG_MAX_HEIGHT = 760.dp
 private val LOG_DIALOG_WIDTH = 620.dp
 private val LOG_DIALOG_MAX_HEIGHT = 760.dp
-private val AI_FIELD_WIDTH = 200.dp
 private val AUTHORING_BUTTON_PADDING = 8.dp
 
 /** Fixed authoring actions for the case's step list. Run and record setup live in the stable execution tile. */
@@ -201,10 +199,8 @@ internal fun TestStepDraftDialog(suiteId: String, case: TestCase, onDismiss: () 
     val ui = LocalTestsUi.current
     val tc = tc()
     val profiles = normalizeAiProviderProfiles(ui.state.settings.aiProviderProfiles)
-    val savedSelection = ui.state.settings.workflowAiSelections[AiWorkflow.TEST_STEP_DRAFT]
-    var selection by remember(profiles, savedSelection) {
-        mutableStateOf(resolveAiWorkflowSelection(ui.state.settings, AiWorkflow.TEST_STEP_DRAFT, profiles))
-    }
+    val selectionState = rememberWorkflowAiSelection(AiWorkflow.TEST_STEP_DRAFT, profiles)
+    val selection by selectionState
     val profile = profiles.firstOrNull { it.id == selection.profileId }
     val catalog = remember { ModelCatalog() }
     var prompt by remember { mutableStateOf(case.description.takeIf(String::isNotBlank) ?: "") }
@@ -256,39 +252,7 @@ internal fun TestStepDraftDialog(suiteId: String, case: TestCase, onDismiss: () 
                 Spacer(Modifier.height(12.dp))
                 if (draft == null) {
                     TestsLabeled("Provider profile") {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TestsDropdown(
-                                selectedLabel = profile?.displayName ?: "Choose a configured profile",
-                                options = profiles,
-                                optionLabel = { it.displayName },
-                                onSelect = {
-                                    selection = WorkflowAiSelection(profileId = it.id)
-                                    ui.state.rememberAiWorkflowSelection(AiWorkflow.TEST_STEP_DRAFT, selection)
-                                },
-                                modifier = Modifier.width(AI_FIELD_WIDTH),
-                                isSelected = { it.id == profile?.id },
-                                emptyText = "Configure a provider profile in Settings first",
-                                menuWidth = 320.dp,
-                                filled = true,
-                            )
-                            profile?.let { chosen ->
-                                ModelAndEffortPickers(
-                                    profile = chosen,
-                                    catalog = catalog,
-                                    model = selection.modelId,
-                                    effort = selection.reasoningEffort,
-                                    modelWasDiscovered = selection.modelWasDiscovered,
-                                    onChange = { pickedModel, pickedEffort, discovered ->
-                                        selection = WorkflowAiSelection(chosen.id, pickedModel, pickedEffort, discovered)
-                                        ui.state.rememberAiWorkflowSelection(AiWorkflow.TEST_STEP_DRAFT, selection)
-                                    },
-                                )
-                            }
-                        }
+                        WorkflowProfilePickers(AiWorkflow.TEST_STEP_DRAFT, selectionState, profiles, catalog)
                     }
                     Spacer(Modifier.height(8.dp))
                     TestsLabeled("What should the added steps do?") {

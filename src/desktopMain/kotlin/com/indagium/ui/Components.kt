@@ -1022,7 +1022,6 @@ fun InlineField(
     searchStyleClear: Boolean = false,
 ) {
     val tc = tc()
-    val focusReporter = textInputFocusReporter()
     BasicTextField(
         value = value, onValueChange = onValue,
         visualTransformation = visualTransformation,
@@ -1031,47 +1030,9 @@ fun InlineField(
         singleLine = singleLine,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }),
-        modifier = modifier
-            .then(focusReporter)
-            .onPreviewKeyEvent { event ->
-                if (onCancel != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                    onCancel()
-                    true
-                } else {
-                    false
-                }
-            }
-            .then(if (flat) Modifier else Modifier.background(tc.bg, CORNER_SM).border(1.dp, tc.br, CORNER_SM))
-            .padding(horizontal = 7.dp, vertical = 4.dp),
+        modifier = modifier.inlineFieldBox(flat, onCancel, endPadding = 7.dp),
         decorationBox = { inner ->
-            if (onClear != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        if (value.isEmpty()) AppText(placeholder, color = tc.td, fontSize = fontSize)
-                        inner()
-                    }
-                    if (value.isNotEmpty()) {
-                        if (searchStyleClear) {
-                            CloseButton(onClick = onClear, modifier = clearButtonModifier.padding(start = 4.dp).overflowVertically())
-                        } else {
-                            SquareIconButton(
-                                "×", fontSize = 12.sp, onClick = onClear,
-                                modifier = clearButtonModifier.padding(start = 4.dp), size = 16.dp,
-                            )
-                        }
-                    }
-                }
-            } else {
-                if (centerTextVertically) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty()) AppText(placeholder, color = tc.td, fontSize = fontSize)
-                        inner()
-                    }
-                } else {
-                    if (value.isEmpty()) AppText(placeholder, color = tc.td, fontSize = fontSize)
-                    inner()
-                }
-            }
+            InlineFieldContent(value.isEmpty(), placeholder, fontSize, onClear, clearButtonModifier, searchStyleClear, centerTextVertically, inner)
         },
     )
 }
@@ -1102,8 +1063,6 @@ fun InlineField(
     contentEndPadding: Dp = 7.dp,
 ) {
     val tc = tc()
-    val text = value.text
-    val focusReporter = textInputFocusReporter()
     BasicTextField(
         value = value, onValueChange = onValue,
         visualTransformation = visualTransformation,
@@ -1112,49 +1071,69 @@ fun InlineField(
         singleLine = singleLine,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }),
-        modifier = modifier
-            .then(focusReporter)
-            .onPreviewKeyEvent { event ->
-                if (onCancel != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
-                    onCancel()
-                    true
-                } else {
-                    false
-                }
-            }
-            .then(if (flat) Modifier else Modifier.background(tc.bg, CORNER_SM).border(1.dp, tc.br, CORNER_SM))
-            .padding(start = 7.dp, top = 4.dp, end = contentEndPadding, bottom = 4.dp),
+        modifier = modifier.inlineFieldBox(flat, onCancel, contentEndPadding),
         decorationBox = { inner ->
-            if (onClear != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        if (text.isEmpty()) AppText(placeholder, color = tc.td, fontSize = fontSize)
-                        inner()
-                    }
-                    if (text.isNotEmpty()) {
-                        if (searchStyleClear) {
-                            CloseButton(onClick = onClear, modifier = clearButtonModifier.padding(start = 4.dp).overflowVertically())
-                        } else {
-                            SquareIconButton(
-                                "×", fontSize = 12.sp, onClick = onClear,
-                                modifier = clearButtonModifier.padding(start = 4.dp), size = 16.dp,
-                            )
-                        }
-                    }
-                }
-            } else {
-                if (centerTextVertically) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                        if (text.isEmpty()) AppText(placeholder, color = tc.td, fontSize = fontSize)
-                        inner()
-                    }
-                } else {
-                    if (text.isEmpty()) AppText(placeholder, color = tc.td, fontSize = fontSize)
-                    inner()
-                }
-            }
+            InlineFieldContent(value.text.isEmpty(), placeholder, fontSize, onClear, clearButtonModifier, searchStyleClear, centerTextVertically, inner)
         },
     )
+}
+
+/** The box both [InlineField]s share: focus reporting, Escape to [onCancel], background and border unless [flat], padding. */
+@Composable
+private fun Modifier.inlineFieldBox(flat: Boolean, onCancel: (() -> Unit)?, endPadding: Dp): Modifier {
+    val tc = tc()
+    return then(textInputFocusReporter())
+        .onPreviewKeyEvent { event ->
+            if (onCancel != null && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                onCancel()
+                true
+            } else {
+                false
+            }
+        }
+        .then(if (flat) Modifier else Modifier.background(tc.bg, CORNER_SM).border(1.dp, tc.br, CORNER_SM))
+        .padding(start = 7.dp, top = 4.dp, end = endPadding, bottom = 4.dp)
+}
+
+/** What both [InlineField]s draw inside the box: the [placeholder] while [empty], the text field itself and the clear button. */
+@Composable
+private fun InlineFieldContent(
+    empty: Boolean,
+    placeholder: String,
+    fontSize: TextUnit,
+    onClear: (() -> Unit)?,
+    clearButtonModifier: Modifier,
+    searchStyleClear: Boolean,
+    centerTextVertically: Boolean,
+    inner: @Composable () -> Unit,
+) {
+    val tc = tc()
+    if (onClear != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                if (empty) AppText(placeholder, color = tc.td, fontSize = fontSize)
+                inner()
+            }
+            if (!empty) {
+                if (searchStyleClear) {
+                    CloseButton(onClick = onClear, modifier = clearButtonModifier.padding(start = 4.dp).overflowVertically())
+                } else {
+                    SquareIconButton(
+                        "×", fontSize = 12.sp, onClick = onClear,
+                        modifier = clearButtonModifier.padding(start = 4.dp), size = 16.dp,
+                    )
+                }
+            }
+        }
+    } else if (centerTextVertically) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+            if (empty) AppText(placeholder, color = tc.td, fontSize = fontSize)
+            inner()
+        }
+    } else {
+        if (empty) AppText(placeholder, color = tc.td, fontSize = fontSize)
+        inner()
+    }
 }
 
 // Grows with content up to `maxHeight`, then scrolls internally — shared by the Notes panel's

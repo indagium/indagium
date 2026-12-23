@@ -499,11 +499,7 @@ internal fun SettingsScrollableRows(
             content = content,
         )
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) {
-            VerticalScrollbar(
-                adapter = rememberScrollbarAdapter(scrollState),
-                modifier = Modifier.fillMaxHeight().width(6.dp),
-                style = appScrollbarStyle(tc),
-            )
+            ThinVerticalScrollbar(scrollState, Modifier.fillMaxHeight())
         }
     }
 }
@@ -617,7 +613,6 @@ internal fun ThemeGallery(
     height: Dp? = 148.dp,
     followAppTheme: Boolean = false,
 ) {
-    val tc = tc()
     val themeScroll = rememberScrollState()
     Box(Modifier.fillMaxWidth().then(if (height != null) Modifier.height(height) else Modifier)) {
         FlowRow(
@@ -645,11 +640,7 @@ internal fun ThemeGallery(
             }
         }
         if (height != null) {
-            VerticalScrollbar(
-                adapter = rememberScrollbarAdapter(themeScroll),
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(6.dp),
-                style = appScrollbarStyle(tc),
-            )
+            ThinVerticalScrollbar(themeScroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
     }
 }

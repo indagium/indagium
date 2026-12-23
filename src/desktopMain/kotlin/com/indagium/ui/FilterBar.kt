@@ -66,10 +66,7 @@ import com.indagium.model.LogTab
 import com.indagium.model.RuleTarget
 import com.indagium.utils.hasTagPrefixPids
 import com.indagium.utils.isValidRegexPattern
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 // ── Horizontal filter bar — exploratory v1 ──────────────────────────────────────────────────────
@@ -195,7 +192,7 @@ data class FilterBarActions(
     // (include, pattern, regex, tag, packagePrefix, target) — same shape and same underlying
     // AppState.addMessageRule call as FilterPanel.kt's own onAddMessageRule (see BoundFilterPanel
     // in ui/FileView.kt). tag/packagePrefix carry the scope chosen via MessageRuleField's own scope
-    // chooser (Popup-presented port of FilterPanel.kt:1467-1595) or, for a contextual candidate,
+    // chooser (MessageRuleScopeChooser in a Popup) or, for a contextual candidate,
     // its own tag — both null commits an unscoped "All" rule, same as the panel's messageRuleAllScope().
     val onAddMessageRule: (Boolean, String, Boolean, String?, String?, RuleTarget) -> Unit,
     val onRemoveMessageRule: (String) -> Unit,
@@ -505,56 +502,6 @@ internal fun filterBarPillCount(filter: Filter): Int =
 internal fun filterBarCandidatesStayVisible(fieldFocused: Boolean, candidatesHovered: Boolean): Boolean =
     fieldFocused || candidatesHovered
 
-// Async, cancellable wrapper around FilterPanel.kt's internal computeUnifiedCandidatesSync —
-// same "stale but usable" shape as that file's own private rememberUnifiedCandidates (FilterPanel.
-// kt:364), reimplemented here (rather than reusing the composable directly) because that composable
-// is `private` to FilterPanel.kt and this file does not otherwise touch FilterPanel.kt.
-// computeUnifiedCandidatesSync itself is `internal`, so calling it directly from here is the
-// intended reuse seam.
-@Composable
-private fun rememberBarUnifiedCandidates(
-    tab: LogTab,
-    filter: Filter,
-    msgRuleSearch: String,
-    allowPidRules: Boolean,
-): List<MsgCandidate> {
-    var candidates by remember(tab.id, tab.largeFileMode) { mutableStateOf(emptyList<MsgCandidate>()) }
-    LaunchedEffect(tab.id, tab.largeFileMode, filter, msgRuleSearch, allowPidRules) {
-        if (msgRuleSearch.isBlank()) {
-            candidates = emptyList()
-            return@LaunchedEffect
-        }
-        val snapshot = tab
-        val parsedCandidates = withContext(Dispatchers.Default) {
-            computeUnifiedCandidatesSync(snapshot, filter, msgRuleSearch) { ensureActive() }
-        }
-        candidates = parsedCandidates.filter { allowPidRules || it.target != RuleTarget.PID_TID }
-    }
-    return candidates
-}
-
-// Async, cancellable wrapper around FilterPanel.kt's internal computeRelevantScopeTagsSync — same
-// "stale but usable" shape and null semantics (null = no scope chooser open) as that file's own
-// private rememberRelevantScopeTags (FilterPanel.kt:383), reimplemented here for the same reason as
-// rememberBarUnifiedCandidates above: that composable is `private` to FilterPanel.kt, while
-// computeRelevantScopeTagsSync itself is `internal` — the intended reuse seam.
-@Composable
-private fun rememberBarRelevantScopeTags(tab: LogTab, pendingMessageRule: PendingMessageRuleDraft?): Set<String>? {
-    var tags by remember(tab.id, tab.largeFileMode) { mutableStateOf<Set<String>?>(null) }
-    LaunchedEffect(tab.id, tab.largeFileMode, pendingMessageRule) {
-        val pending = pendingMessageRule
-        if (pending == null) {
-            tags = null
-            return@LaunchedEffect
-        }
-        val snapshot = tab
-        tags = withContext(Dispatchers.Default) {
-            computeRelevantScopeTagsSync(snapshot, pending) { ensureActive() }
-        }
-    }
-    return tags
-}
-
 @Composable
 internal fun FilterBar(
     tab: LogTab,
@@ -643,14 +590,8 @@ private fun FilterBarResidualChip(
 /**
  * The tag/pkg field's trailing count badge — tag-side counts only (`N pkg`/`N pkg−`/`N+`/`N−`),
  * never the message-rule counts (those live on [MessageFieldBadge] instead, trailing the message
- * field). Renders nothing when every one of its own counts is zero, so it never reserves empty
- * width next to the field. Clicking it opens a [Popup] anchored below it, listing the same
- * removable pills the panel's own Tags section shows (FilterPanel.kt:1148-1155) — see the file
- * header's "Popups, not inline dropdowns" section for why a Popup and not an inline dropdown.
- * Every click here (open/close the dropdown, remove a pill) is "continues" per the file header's
- * focus rule: [fieldFocusRequester] is the tag/pkg field's own [FocusRequester] (hoisted by
- * [TagsModeBarContent] and shared with [TagAndPkgField]), not [logFocusRequester] — the dropdown is
- * conceptually part of the field it trails, not a separate bar-level control.
+ * field). Its dropdown lists the same removable pills the panel's own Tags section shows
+ * (FilterPanel.kt:1148-1155). The badge itself is [FieldPillBadge].
  */
 @Composable
 private fun TagFieldBadge(
@@ -661,15 +602,109 @@ private fun TagFieldBadge(
     popup: MutableState<FilterFieldPopup>,
 ) {
     val tc = tc()
-
-    fun refocusField() { runCatching { fieldFocusRequester.requestFocus() } }
     val pkgColor = PKG_CYAN
     val exNeg = DANGER_RED
+    val hasAny = filter.pkgPrefixes.isNotEmpty() || filter.excludePkgPrefixes.isNotEmpty() ||
+        filter.activeTags.isNotEmpty() || filter.excludeTags.isNotEmpty()
+    FieldPillBadge(
+        tabId = tab.id,
+        hasAny = hasAny,
+        fieldFocusRequester = fieldFocusRequester,
+        popup = popup,
+        counts = {
+            if (filter.pkgPrefixes.isNotEmpty())
+                AppText("${filter.pkgPrefixes.size} pkg", color = pkgColor, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
+            if (filter.excludePkgPrefixes.isNotEmpty())
+                AppText("${filter.excludePkgPrefixes.size} pkg−", color = exNeg, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
+            if (filter.activeTags.isNotEmpty())
+                AppText("${filter.activeTags.size}+", color = tc.ac, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
+            if (filter.excludeTags.isNotEmpty())
+                AppText("${filter.excludeTags.size}−", color = exNeg, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
+        },
+    ) { refocusField ->
+        filter.pkgPrefixes.forEach { pfx ->
+            TagPill(pfx, pkgColor) { actions.onRemovePkgPrefix(pfx); refocusField() }
+        }
+        filter.excludePkgPrefixes.forEach { pfx ->
+            TagPill(pfx, exNeg) { actions.onRemoveExcludePkgPrefix(pfx); refocusField() }
+        }
+        filter.activeTags.forEach { tag ->
+            TagPill(displayTagForPrefix(tag, filter.pkgPrefixes).first, tc.ac, tooltip = tag) {
+                actions.onToggleTag(tag); refocusField()
+            }
+        }
+        filter.excludeTags.forEach { tag ->
+            TagPill(displayTagForPrefix(tag, filter.pkgPrefixes).first, exNeg, tooltip = tag) {
+                actions.onToggleExcludeTag(tag); refocusField()
+            }
+        }
+    }
+}
+
+/**
+ * The message field's trailing count badge — message-rule counts only (`N msg+`/`N msg−`),
+ * otherwise like [TagFieldBadge]. Only current-mode rules count/render, same as the removed inline
+ * pills row used to filter (`it.mode == filter.mode` — a rule authored in Regex mode is preserved
+ * but inert here, see `MessageRule.mode` in the model).
+ */
+@Composable
+private fun MessageFieldBadge(
+    tab: LogTab,
+    filter: Filter,
+    actions: FilterBarActions,
+    fieldFocusRequester: FocusRequester,
+    popup: MutableState<FilterFieldPopup>,
+) {
+    val tc = tc()
+    val exNeg = DANGER_RED
+    val rules = remember(filter) { filter.messageRules.filter { it.mode == filter.mode } }
+    val incCount = rules.count { it.include }
+    val excCount = rules.count { !it.include }
+    FieldPillBadge(
+        tabId = tab.id,
+        hasAny = rules.isNotEmpty(),
+        fieldFocusRequester = fieldFocusRequester,
+        popup = popup,
+        counts = {
+            if (incCount > 0)
+                AppText("$incCount msg+", color = tc.ac, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
+            if (excCount > 0)
+                AppText("$excCount msg−", color = exNeg, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
+        },
+    ) { refocusField ->
+        rules.forEach { rule ->
+            val color = if (rule.include) tc.ac else exNeg
+            TagPill(messageRulePillLabel(rule), color) {
+                actions.onRemoveMessageRule(rule.id); refocusField()
+            }
+        }
+    }
+}
+
+/**
+ * A filter field's trailing badge: [counts] in a pill that opens a [Popup] with the removable [pills]; see the file header's
+ * "Popups, not inline dropdowns" section for why a Popup. Renders nothing while [hasAny] is false, so it never reserves empty
+ * width next to the field. Every click here (open/close the dropdown, remove a pill) is "continues" per the file header's focus
+ * rule: [fieldFocusRequester] is the trailed field's own [FocusRequester] (hoisted by [TagsModeBarContent] and shared with the
+ * field), not the log's — the dropdown is conceptually part of that field, not a separate bar-level control.
+ */
+@Composable
+private fun FieldPillBadge(
+    tabId: String,
+    hasAny: Boolean,
+    fieldFocusRequester: FocusRequester,
+    popup: MutableState<FilterFieldPopup>,
+    counts: @Composable () -> Unit,
+    pills: @Composable (refocusField: () -> Unit) -> Unit,
+) {
+    val tc = tc()
+
+    fun refocusField() { runCatching { fieldFocusRequester.requestFocus() } }
     var popupState by popup
     val expanded = popupState == FilterFieldPopup.PILLS
     // Fix 2a: guards the "outside click reopens the badge it just closed" race — see this file's
     // FILTER_BAR_REOPEN_GUARD_MS doc for why a non-focusable Popup needs this at all.
-    var lastDismissAt by remember(tab.id) { mutableStateOf(0L) }
+    var lastDismissAt by remember(tabId) { mutableStateOf(0L) }
 
     fun toggle() {
         val now = System.currentTimeMillis()
@@ -689,8 +724,6 @@ private fun TagFieldBadge(
         popupState = FilterFieldPopup.NONE
         lastDismissAt = System.currentTimeMillis()
     }
-    val hasAny = filter.pkgPrefixes.isNotEmpty() || filter.excludePkgPrefixes.isNotEmpty() ||
-        filter.activeTags.isNotEmpty() || filter.excludeTags.isNotEmpty()
     // Removing the last pill from the dropdown below makes hasAny false, which makes the badge
     // itself disappear (the early return just below) — close the now-orphaned popup along with it.
     LaunchedEffect(hasAny) { if (!hasAny && expanded) popupState = FilterFieldPopup.NONE }
@@ -719,14 +752,7 @@ private fun TagFieldBadge(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                if (filter.pkgPrefixes.isNotEmpty())
-                    AppText("${filter.pkgPrefixes.size} pkg", color = pkgColor, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
-                if (filter.excludePkgPrefixes.isNotEmpty())
-                    AppText("${filter.excludePkgPrefixes.size} pkg−", color = exNeg, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
-                if (filter.activeTags.isNotEmpty())
-                    AppText("${filter.activeTags.size}+", color = tc.ac, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
-                if (filter.excludeTags.isNotEmpty())
-                    AppText("${filter.excludeTags.size}−", color = exNeg, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
+                counts()
                 AppText(if (expanded) "▾" else "▸", color = tc.ts, fontSize = 10.sp)
             }
         }
@@ -756,137 +782,7 @@ private fun TagFieldBadge(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            filter.pkgPrefixes.forEach { pfx ->
-                                TagPill(pfx, pkgColor) { actions.onRemovePkgPrefix(pfx); refocusField() }
-                            }
-                            filter.excludePkgPrefixes.forEach { pfx ->
-                                TagPill(pfx, exNeg) { actions.onRemoveExcludePkgPrefix(pfx); refocusField() }
-                            }
-                            filter.activeTags.forEach { tag ->
-                                TagPill(displayTagForPrefix(tag, filter.pkgPrefixes).first, tc.ac, tooltip = tag) {
-                                    actions.onToggleTag(tag); refocusField()
-                                }
-                            }
-                            filter.excludeTags.forEach { tag ->
-                                TagPill(displayTagForPrefix(tag, filter.pkgPrefixes).first, exNeg, tooltip = tag) {
-                                    actions.onToggleExcludeTag(tag); refocusField()
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * The message field's trailing count badge — message-rule counts only (`N msg+`/`N msg−`),
- * mirroring [TagFieldBadge] in every other respect (styling, focus handling, dropdown mechanics).
- * Only current-mode rules count/render, same as the removed inline pills row used to filter
- * (`it.mode == filter.mode` — a rule authored in Regex mode is preserved but inert here, see
- * `MessageRule.mode` in the model).
- */
-@Composable
-private fun MessageFieldBadge(
-    tab: LogTab,
-    filter: Filter,
-    actions: FilterBarActions,
-    fieldFocusRequester: FocusRequester,
-    popup: MutableState<FilterFieldPopup>,
-) {
-    val tc = tc()
-
-    fun refocusField() { runCatching { fieldFocusRequester.requestFocus() } }
-    val exNeg = DANGER_RED
-    var popupState by popup
-    val expanded = popupState == FilterFieldPopup.PILLS
-    // Same reopen-race guard as TagFieldBadge above — see FILTER_BAR_REOPEN_GUARD_MS's doc.
-    var lastDismissAt by remember(tab.id) { mutableStateOf(0L) }
-
-    fun toggle() {
-        val now = System.currentTimeMillis()
-        if (!expanded) {
-            if (now - lastDismissAt < FILTER_BAR_REOPEN_GUARD_MS) return
-            // Fix 1: see TagFieldBadge's own toggle() for why this must be set before refocusField().
-            popupState = FilterFieldPopup.PILLS
-        } else {
-            popupState = FilterFieldPopup.NONE
-        }
-    }
-
-    fun dismiss() {
-        popupState = FilterFieldPopup.NONE
-        lastDismissAt = System.currentTimeMillis()
-    }
-    val rules = remember(filter) { filter.messageRules.filter { it.mode == filter.mode } }
-    val hasAny = rules.isNotEmpty()
-    // Same orphaned-popup guard as TagFieldBadge above.
-    LaunchedEffect(hasAny) { if (!hasAny && expanded) popupState = FilterFieldPopup.NONE }
-    if (!hasAny) return
-
-    val incCount = rules.count { it.include }
-    val excCount = rules.count { !it.include }
-
-    // Same adaptive placement geometry as TagFieldBadge; both dropdowns must stay inside the
-    // current window and share the same maximum scroll viewport.
-    var badgeTopPx by remember { mutableStateOf(0) }
-    var badgeHeightPx by remember { mutableStateOf(0) }
-    val popupPlacement = filterBarBadgePopupPlacement(badgeTopPx, badgeHeightPx)
-
-    Box(Modifier.onGloballyPositioned {
-        badgeTopPx = it.positionInWindow().y.toInt()
-        badgeHeightPx = it.size.height
-    }) {
-        DisableSelection {
-            Row(
-                Modifier
-                    // Fix 2c: same "stay visibly pressed while open" treatment as TagFieldBadge.
-                    .background(if (expanded) tc.ac.copy(alpha = 0.18f) else Color.Transparent, RoundedCornerShape(percent = 50))
-                    .hoverPill()
-                    .clickable { toggle(); refocusField() }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                if (incCount > 0)
-                    AppText("$incCount msg+", color = tc.ac, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
-                if (excCount > 0)
-                    AppText("$excCount msg−", color = exNeg, fontSize = 10.sp, fontFamily = UI, fontWeight = FontWeight.SemiBold)
-                AppText(if (expanded) "▾" else "▸", color = tc.ts, fontSize = 10.sp)
-            }
-        }
-        // See TagFieldBadge's own doc on the badgeHeightPx > 0 guard — same first-frame concern.
-        if (expanded && badgeHeightPx > 0) {
-            // The shared provider flips above the badge when needed and clamps the popup height to
-            // the available space.
-            Popup(
-                popupPositionProvider = FilterBarBadgePopupPositionProvider(
-                    gapPx = popupPlacement.gapPx,
-                    openAbove = popupPlacement.openAbove,
-                ),
-                properties = PopupProperties(focusable = false),
-                onDismissRequest = { dismiss(); refocusField() },
-            ) {
-                DisableSelection {
-                    BoundedScrollBoxDp(
-                        maxHeightDp = popupPlacement.maxHeightDp,
-                        modifier = Modifier
-                            .width(320.dp)
-                            .background(tc.p, FILTER_BAR_POPUP_SHAPE)
-                            .border(1.dp, tc.br, FILTER_BAR_POPUP_SHAPE),
-                    ) {
-                        FlowRow(
-                            Modifier.fillMaxWidth().padding(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            rules.forEach { rule ->
-                                val color = if (rule.include) tc.ac else exNeg
-                                TagPill(messageRulePillLabel(rule), color) {
-                                    actions.onRemoveMessageRule(rule.id); refocusField()
-                                }
-                            }
+                            pills(::refocusField)
                         }
                     }
                 }
@@ -1574,8 +1470,10 @@ private fun MessageRuleField(
     // independent of `showMsgRuleCandidates` rather than folding it into the same enum/state.
     var pendingMessageRule by remember(tab.id) { mutableStateOf<PendingMessageRuleDraft?>(null) }
     var msgRuleScopeOpen by remember(tab.id) { mutableStateOf(false) }
-    var msgRuleScopeSearch by remember(tab.id) { mutableStateOf("") }
-    var msgRuleScopeSelectedIdx by remember(tab.id) { mutableStateOf(0) }
+    val msgRuleScopeSearchState = remember(tab.id) { mutableStateOf("") }
+    var msgRuleScopeSearch by msgRuleScopeSearchState
+    val msgRuleScopeSelectedState = remember(tab.id) { mutableStateOf(0) }
+    var msgRuleScopeSelectedIdx by msgRuleScopeSelectedState
     val msgRuleScopeFr = remember(tab.id) { FocusRequester() }
 
     LaunchedEffect(input) {
@@ -1606,14 +1504,13 @@ private fun MessageRuleField(
     LaunchedEffect(msgRuleScopeOpen) {
         if (msgRuleScopeOpen) runCatching { msgRuleScopeFr.requestFocus() }
     }
-    val candidates = rememberBarUnifiedCandidates(tab, filter, search, allowPidRules)
+    val unifiedCandidates = rememberUnifiedCandidates(tab, filter, search)
+    val candidates = remember(unifiedCandidates, allowPidRules) {
+        unifiedCandidates.filter { allowPidRules || it.target != RuleTarget.PID_TID }
+    }
 
-    // computeRelevantScopeTagsSync is `internal` in FilterPanel.kt; its own composable wrapper
-    // (rememberRelevantScopeTags) is `private` to that file, so this is a bar-local copy of the
-    // same "stale but usable" wrapper shape, calling the shared sync function directly — the same
-    // reuse seam rememberBarUnifiedCandidates above already uses for computeUnifiedCandidatesSync.
     val relevantScopeTags = if (allowComponentScopes) {
-        rememberBarRelevantScopeTags(tab, pendingMessageRule)
+        rememberRelevantScopeTags(tab, pendingMessageRule)
     } else {
         null
     }
@@ -1624,7 +1521,6 @@ private fun MessageRuleField(
     val msgRuleScopeOptions = remember(scopeOptionTags, msgRuleScopeSearch) {
         messageRuleScopeOptions(scopeOptionTags, msgRuleScopeSearch)
     }
-    val searchedMsgRuleScopeOptions = remember(msgRuleScopeOptions) { msgRuleScopeOptions.drop(1) }
 
     // Matches FilterPanel.kt's cancelPendingMessageRule (FilterPanel.kt:960-974) exactly: a single-
     // stage full clear — cancels any pending scope draft AND clears the committed filter value —
@@ -1946,8 +1842,7 @@ private fun MessageRuleField(
                     }
                 }
                 // ── Message-rule scope chooser (Bug 2) ──────────────────────────────────────────
-                // Ports FilterPanel.kt:1467-1595's inline scope-chooser block — same prompt/pattern
-                // label/"All" row/search field/option list, same commit semantics — but rendered as
+                // The filter panel's MessageRuleScopeChooser with the same commit semantics, rendered as
                 // a Popup anchored to this field instead of an inline block, so opening it doesn't
                 // change the bar's own height (see the file header's "Popups, not inline dropdowns"
                 // section). This popup remains focusable because it hosts the editable scope
@@ -1997,149 +1892,19 @@ private fun MessageRuleField(
                                         .testTag("filter-bar-message-scope-chooser"),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        AppText(
-                                            messageRuleScopePrompt(pendingMessageRule?.include ?: true),
-                                            color = if (pendingMessageRule?.include == false) DANGER_RED else tc.ac,
-                                            fontSize = 10.sp,
-                                            fontFamily = UI,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        SquareIconButton(
-                                            "×",
-                                            fontSize = 12.sp,
-                                            onClick = { cancelPendingMessageRule() },
-                                            modifier = Modifier.testTag("filter-bar-message-scope-cancel"),
-                                        )
-                                    }
-                                    pendingMessageRule?.let { pending ->
-                                        FullTextHint(pendingMessageRulePatternLabel(pending)) { onTextLayout ->
-                                            AppText(
-                                                pendingMessageRulePatternLabel(pending),
-                                                color = tc.tx,
-                                                fontSize = 11.sp,
-                                                fontFamily = MONO,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxWidth(),
-                                                onTextLayout = onTextLayout,
-                                            )
-                                        }
-                                    }
-                                    HoverBox(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)
-                                            .testTag("filter-bar-message-scope-all"),
-                                        baseBg = if (msgRuleScopeSelectedIdx == 0) tc.abg else Color.Transparent,
-                                        hoverBg = tc.hv,
-                                        onClick = { commitPendingMessageRule(messageRuleAllScope()) },
-                                    ) {
-                                        Box(
-                                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            AppText(
-                                                "All",
-                                                color = if (msgRuleScopeSelectedIdx == 0) tc.tx else tc.ts,
-                                                fontSize = 11.sp,
-                                                fontFamily = MONO,
-                                            )
-                                        }
-                                    }
-                                    if (allowComponentScopes) {
-                                        InlineField(
-                                            msgRuleScopeSearch,
-                                            { msgRuleScopeSearch = it; msgRuleScopeSelectedIdx = 0 },
-                                            "scope tag or prefix…",
-                                            Modifier.fillMaxWidth()
-                                                .testTag("filter-bar-message-scope-input")
-                                                .focusRequester(msgRuleScopeFr)
-                                                .onPreviewKeyEvent { ev ->
-                                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                                    when (ev.key) {
-                                                        Key.DirectionDown -> {
-                                                            msgRuleScopeSelectedIdx =
-                                                                (msgRuleScopeSelectedIdx + 1).coerceAtMost(msgRuleScopeOptions.lastIndex)
-                                                            true
-                                                        }
-                                                        Key.DirectionUp -> {
-                                                            msgRuleScopeSelectedIdx = (msgRuleScopeSelectedIdx - 1).coerceAtLeast(0)
-                                                            true
-                                                        }
-                                                        Key.Enter, Key.NumPadEnter -> {
-                                                            msgRuleScopeOptions.getOrNull(msgRuleScopeSelectedIdx)?.let { commitPendingMessageRule(it) }
-                                                            true
-                                                        }
-                                                        Key.Escape -> { cancelPendingMessageRule(); true }
-                                                        else -> false
-                                                    }
-                                                },
-                                            onClear = { msgRuleScopeSearch = ""; msgRuleScopeSelectedIdx = 0 },
-                                        )
-                                        ScrollableItems(
-                                            searchedMsgRuleScopeOptions.size,
-                                            maxDp = 140,
-                                            scrollToIndex = msgRuleScopeSelectedIdx - 1,
-                                        ) {
-                                            searchedMsgRuleScopeOptions.forEachIndexed { idx, scope ->
-                                                val optionIndex = idx + 1
-                                                HoverBox(
-                                                    modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)
-                                                        .testTag("filter-bar-message-scope-option-$optionIndex"),
-                                                    baseBg = if (msgRuleScopeSelectedIdx == optionIndex) tc.abg else Color.Transparent,
-                                                    hoverBg = tc.hv,
-                                                    onClick = { commitPendingMessageRule(scope) },
-                                                ) {
-                                                    Row(
-                                                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    ) {
-                                                        AppText(
-                                                            when {
-                                                                scope.isAll -> "all"
-                                                                scope.packagePrefix != null -> "pkg"
-                                                                else -> "tag"
-                                                            },
-                                                            color = tc.td,
-                                                            fontSize = 9.sp,
-                                                            fontFamily = UI,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            modifier = Modifier.width(26.dp),
-                                                        )
-                                                        FullTextHint(
-                                                            scope.label,
-                                                            modifier = Modifier.weight(1f),
-                                                            forceShow = msgRuleScopeSelectedIdx == optionIndex,
-                                                        ) { onTextLayout ->
-                                                            AppText(
-                                                                scope.label,
-                                                                color = if (msgRuleScopeSelectedIdx == optionIndex) tc.tx else tc.ts,
-                                                                fontSize = 11.sp,
-                                                                fontFamily = MONO,
-                                                                modifier = Modifier.fillMaxWidth(),
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                maxLines = 1,
-                                                                onTextLayout = onTextLayout,
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        AppText(
-                                            "Component scopes unavailable: $componentUnavailableReason",
-                                            color = tc.ts,
-                                            fontSize = 10.sp,
-                                            maxLines = 2,
-                                            modifier = Modifier.testTag("filter-bar-message-scope-unavailable"),
-                                        )
-                                    }
+                                    MessageRuleScopeChooser(
+                                        pending = pendingMessageRule,
+                                        options = msgRuleScopeOptions,
+                                        componentUnavailableReason = componentUnavailableReason.takeUnless { allowComponentScopes },
+                                        search = msgRuleScopeSearchState,
+                                        selectedIdx = msgRuleScopeSelectedState,
+                                        focusRequester = msgRuleScopeFr,
+                                        rowPadding = 8.dp,
+                                        tagPrefix = "filter-bar-message-scope",
+                                        tagParts = true,
+                                        onCommit = { commitPendingMessageRule(it) },
+                                        onCancel = { cancelPendingMessageRule() },
+                                    )
                                 }
                             }
                         }

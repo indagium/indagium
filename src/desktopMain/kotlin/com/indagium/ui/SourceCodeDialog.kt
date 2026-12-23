@@ -186,15 +186,7 @@ private fun SourceCodeBody(state: AppState, site: LogCallSite, tc: ThemeColors) 
                 )
             }
         }
-        VerticalScrollbar(
-            adapter = rememberScrollbarAdapter(vScroll),
-            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp).width(6.dp),
-            style = appScrollbarStyle(tc),
-        )
-        HorizontalScrollbar(
-            adapter = rememberScrollbarAdapter(hScroll),
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 4.dp).height(6.dp),
-            style = appScrollbarStyle(tc),
-        )
+        ThinVerticalScrollbar(vScroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp))
+        ThinHorizontalScrollbar(hScroll, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 4.dp))
     }
 }

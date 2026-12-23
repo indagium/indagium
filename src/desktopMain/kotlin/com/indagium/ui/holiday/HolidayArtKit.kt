@@ -82,3 +82,32 @@ internal fun verticalOval(cx: Float, cy: Float, rx: Float, ry: Float, stops: Sto
 /** An ellipse filled with a horizontal gradient across its own extent. */
 internal fun horizontalOval(cx: Float, cy: Float, rx: Float, ry: Float, stops: Stops) =
     OvalFill(cx, cy, rx, ry, Brush.horizontalGradient(colorStops = stops, startX = cx - rx, endX = cx + rx))
+
+// The candle every picture with candles draws: two tongues standing on y = 2, the bottom-centre of the flame's box, and a warm glow.
+private val CANDLE_FLAME_OUTER: Path by lazy { parsePath("M0 -14C5.5 -7 6 -1 0 2C-6 -1 -5.5 -7 0 -14Z") }
+private val CANDLE_FLAME_INNER: Path by lazy { parsePath("M0 -8C2.8 -4 3 -1 0 1C-3 -1 -2.8 -4 0 -8Z") }
+private val CANDLE_FLAME_OUTER_COLOR = Color(0xFFff9a1f)
+private val CANDLE_FLAME_INNER_COLOR = Color(0xFFfff0a8)
+private val CANDLE_GLOW_COLOR = Color(0xFFffc24a)
+private val CANDLE_FLAME_BASE = Offset(0f, 2f)
+
+/** The glow around a candle: a radial wash of [radius] about [center], [strength] at its middle, dimmed by [flicker]. */
+internal fun DrawScope.drawCandleGlow(center: Offset, radius: Float, strength: Float, flicker: Float) {
+    val brush = Brush.radialGradient(listOf(CANDLE_GLOW_COLOR.copy(alpha = strength), CANDLE_GLOW_COLOR.copy(alpha = 0f)), center, radius)
+    drawCircle(brush, radius, center, alpha = flicker)
+}
+
+/** A candle flame at (x, y), [zoom] times the design's, flickering in the rhythm of [variant] (see [flameShape]); upright when [still]. */
+internal fun DrawScope.drawCandleFlame(x: Float, y: Float, zoom: Float, variant: Int, t: Float, still: Boolean) {
+    val (scaleY, turn) = if (still) 1f to 0f else flameShape(t, variant)
+    // The flame grows and leans from its base.
+    withTransform({
+        translate(x, y)
+        scale(zoom, zoom, Offset.Zero)
+        scale(1f, scaleY, CANDLE_FLAME_BASE)
+        rotate(turn, CANDLE_FLAME_BASE)
+    }) {
+        drawPath(CANDLE_FLAME_OUTER, CANDLE_FLAME_OUTER_COLOR)
+        drawPath(CANDLE_FLAME_INNER, CANDLE_FLAME_INNER_COLOR)
+    }
+}

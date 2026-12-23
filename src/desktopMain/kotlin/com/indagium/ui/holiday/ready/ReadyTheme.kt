@@ -72,7 +72,7 @@ private fun art(source: String): SVGDOM = SVGDOM(Data.makeFromBytes(source.toByt
 private object ReadyPicture : HolidayPicturePainter {
     override val designWidthDp = 300f
     override val designHeightDp = 420f
-    private val sprite by lazy { art(artSource("sprite")) }
+    private val sprite by lazy { holidaySvg("ready", "sprite") }
 
     // SVGDOM does not execute CSS animation. Cache the discrete cursor/light frames instead.
     private val frames by lazy {

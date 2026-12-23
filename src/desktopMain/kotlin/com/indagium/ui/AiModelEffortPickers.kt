@@ -1,23 +1,37 @@
 package com.indagium.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.indagium.ai.LlmModel
 import com.indagium.ai.ModelDiscoveryResult
 import com.indagium.ai.aiProviderFallbackReasoningEfforts
 import com.indagium.model.AiProviderProfile
+import com.indagium.model.WorkflowAiSelection
 import kotlinx.coroutines.launch
 
-// The model and reasoning-effort pickers every AI-profile choice of the tests surface shares: a lane or the judge of a run
-// (TestRunDialog.kt), the "Draft steps with AI" dialog and the recording rewrite (TestsStepAuthoring.kt).
+// The AI pickers of the tests surface: the model and reasoning-effort pickers every AI-profile choice shares (a lane or the judge of
+// a run, and the dialogs below), and the profile-model-effort row of the AI dialogs (step draft, step improve, script draft) and the
+// recording rewrite.
 
 private val PICKER_WIDTH = 190.dp
 private val EFFORT_PICKER_WIDTH = 130.dp
+private val PROFILE_FIELD_WIDTH = 200.dp
+private val PROFILE_MENU_WIDTH = 320.dp
 
 /** Finds the models of an AI profile on request, once per profile and dialog; the result feeds the model and effort pickers. */
 internal class ModelCatalog {
@@ -40,6 +54,64 @@ internal class ModelCatalog {
                 .getOrElse { ModelDiscoveryResult.Unavailable(it.message ?: "The models could not be listed.") }
             results[profile.id] = found
             searching.remove(profile.id)
+        }
+    }
+}
+
+/** The profile, model and effort last used for [workflow], resolved against the configured [profiles]. */
+@Composable
+internal fun rememberWorkflowAiSelection(workflow: String, profiles: List<AiProviderProfile>): MutableState<WorkflowAiSelection> {
+    val ui = LocalTestsUi.current
+    val savedSelection = ui.state.settings.workflowAiSelections[workflow]
+    return remember(profiles, savedSelection) { mutableStateOf(resolveAiWorkflowSelection(ui.state.settings, workflow, profiles)) }
+}
+
+/** The profile, model and effort pickers of an AI dialog of the tests surface; every pick is remembered for [workflow]. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun WorkflowProfilePickers(
+    workflow: String,
+    selectionState: MutableState<WorkflowAiSelection>,
+    profiles: List<AiProviderProfile>,
+    catalog: ModelCatalog,
+    enabled: Boolean = true,
+    menuWidth: Dp = PROFILE_MENU_WIDTH,
+) {
+    val ui = LocalTestsUi.current
+    var selection by selectionState
+    val profile = profiles.firstOrNull { it.id == selection.profileId }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        TestsDropdown(
+            selectedLabel = profile?.displayName ?: "Choose a configured profile",
+            options = profiles,
+            optionLabel = { it.displayName },
+            onSelect = {
+                selection = WorkflowAiSelection(profileId = it.id)
+                ui.state.rememberAiWorkflowSelection(workflow, selection)
+            },
+            modifier = Modifier.width(PROFILE_FIELD_WIDTH),
+            enabled = enabled,
+            isSelected = { it.id == profile?.id },
+            emptyText = "Configure a provider profile in Settings first",
+            menuWidth = menuWidth,
+            filled = true,
+        )
+        profile?.let { chosen ->
+            ModelAndEffortPickers(
+                profile = chosen,
+                catalog = catalog,
+                model = selection.modelId,
+                effort = selection.reasoningEffort,
+                modelWasDiscovered = selection.modelWasDiscovered,
+                onChange = { pickedModel, pickedEffort, discovered ->
+                    selection = WorkflowAiSelection(chosen.id, pickedModel, pickedEffort, discovered)
+                    ui.state.rememberAiWorkflowSelection(workflow, selection)
+                },
+            )
         }
     }
 }
@@ -83,7 +155,7 @@ internal fun ModelAndEffortPickers(
     LaunchedEffect(profile.id) { catalog.ensure(ui.state, ui.scope, profile) }
     LaunchedEffect(profile.id, model, effort, modelWasDiscovered, catalog.result(profile.id)) {
         val normalized = normalizeAiWorkflowSelectionForCatalog(
-            com.indagium.model.WorkflowAiSelection(profile.id, model, effort, modelWasDiscovered),
+            WorkflowAiSelection(profile.id, model, effort, modelWasDiscovered),
             profile,
             catalog.result(profile.id),
         )

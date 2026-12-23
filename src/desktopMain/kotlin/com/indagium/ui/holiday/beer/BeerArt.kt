@@ -9,22 +9,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.skiaCanvas
 import com.indagium.ui.holiday.*
-import org.jetbrains.skia.Data
-import org.jetbrains.skia.svg.SVGDOM
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 
-private fun svg(name: String): SVGDOM {
-    val bytes = requireNotNull(BeerPicture::class.java.getResourceAsStream("/holiday/beer/$name.svg")).use { it.readBytes() }
-    return SVGDOM(Data.makeFromBytes(bytes))
-}
+private fun svg(name: String) = holidaySvg("beer", name)
 
 private class BeerLayers(name: String) {
     val base = svg(name)
@@ -32,8 +25,6 @@ private class BeerLayers(name: String) {
     val foam = svg("$name-s-dangle")
     val sway = svg("$name-${if (name == "picture") "s-lsway" else "s-float"}")
 }
-
-private fun DrawScope.renderSvg(svg: SVGDOM) = drawIntoCanvas { svg.render(it.skiaCanvas) }
 
 private val glow = unitRadial(washStops(0xffc861, .45f))
 private val signGold = Color(0xFFF2B33D)
@@ -68,19 +59,19 @@ private fun DrawScope.signText() {
 
 private fun DrawScope.drawLayers(layers: BeerLayers, t: Float, companion: Boolean) {
     if (!companion) drawUnitEllipse(glow, 140f, 250f, 140f, 130f, .8f + .2f * sin(t))
-    renderSvg(layers.base)
+    drawSvg(layers.base)
     if (!companion) drawOutline(lagerText, 258f, 309.5f, lagerGreen)
     val sway = sin(t * 1.1f)
     withTransform({
         if (companion) translate(0f, sway * 1.5f) else rotate(-1.6f * cos(t * (kotlin.math.PI.toFloat() / 2.8f)), Offset(150f, 0f))
     }) {
-        renderSvg(layers.sway)
+        drawSvg(layers.sway)
         if (!companion) signText()
     }
-    withTransform({ translate(0f, sway) }) { renderSvg(layers.foam) }
+    withTransform({ translate(0f, sway) }) { drawSvg(layers.foam) }
     val blink = if ((t % 5.5f) in 5.25f..5.4f) .08f else 1f
     val eyeY = if (companion) 142f else 262f
-    withTransform({ scale(1f, blink, Offset(0f, eyeY)) }) { renderSvg(layers.eyes) }
+    withTransform({ scale(1f, blink, Offset(0f, eyeY)) }) { drawSvg(layers.eyes) }
     val (left, top, bottom) = if (companion) Triple(72f, 100f, 206f) else Triple(84f, 198f, 344f)
     repeat(5) { i ->
         val u = t / (2.8f + i * .28f) + i * .23f

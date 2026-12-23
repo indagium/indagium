@@ -279,165 +279,64 @@ internal fun TestsScreenScaffold(
 private fun TestsNavPane(modifier: Modifier, onNavigate: () -> Unit = {}) {
     val tc = tc()
     val ui = LocalTestsUi.current
-    val limits = LocalTestsLimits.current
-    val view = ui.view
-    val library = ui.library
-    val edition by ui.state.editionService.current.collectAsState()
-    val searching = view.search.isNotBlank()
-    val tree = remember(library.suites, view.search) { filterNavTree(library.suites, view.search) }
-    val selectedSuite = library.selectedSuiteOrFirst(view.selectedSuiteId)
-    val activeCaseId = selectedSuite?.cases?.firstOrNull { it.id == view.selectedCaseId }?.id
-    // The selected suite opens itself when it becomes the selection (a click, a new suite, a recording's Review, an import).
-    LaunchedEffect(selectedSuite?.id) { selectedSuite?.id?.let(view::expandSuite) }
-    val issueRevision by ui.state.issueStore.revision.collectAsState()
-    val issueCount by produceState<Int?>(null, issueRevision) { value = withContext(Dispatchers.IO) { ui.state.issueStore.list().size } }
-    val runCount = ui.state.testRuns.size
     Column(modifier.background(tc.p)) {
         TestsScrollColumn(Modifier.weight(1f), contentModifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
-            InlineField(
-                value = view.search,
-                onValue = { view.search = it },
-                placeholder = "Search suites and cases…",
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = NAV_ITEM_FONT_SP.sp,
-                onClear = { view.search = "" },
-            )
-            NavSectionHeader("Suites", count = library.suites.size, big = true) {
-                TestsIconButton(
-                    "+",
-                    "New suite",
-                    onClick = {
-                        createSuiteAndSelect(ui)
-                        ui.reclaimFocus()
-                        onNavigate()
-                    },
-                    enabled = limits.canCreateSuite && !library.readOnly,
-                    disabledHint = if (library.readOnly) LIBRARY_READ_ONLY_MESSAGE else limits.hint,
-                )
-                TestsOverflowMenu(
-                    listOf(
-                        TestsMenuItem(
-                            "Import suite…",
-                            onClick = { importSuiteFromChosenFile(ui) },
-                            enabled = !library.readOnly,
-                            disabledHint = LIBRARY_READ_ONLY_MESSAGE,
-                        ),
-                        TestsMenuItem("Agent profiles…", onClick = { ui.state.openAiProviderSettings() }),
-                    ),
-                    contentDescription = "More suite actions",
-                )
-            }
-            if (tree.isEmpty()) {
-                TestsHint(
-                    if (library.suites.isEmpty()) "No suites yet." else "No suite or case matches the search.",
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-            // A suite and its listed cases form one block, so the rows vary in height and are measured (no fixedRowHeight).
-            // Dragging a suite's grip moves the whole block; the order shown while dragging comes from the measured heights.
-            ReorderableColumn(
-                items = tree,
-                idOf = { it.suite.id },
-                onMove = { id, to -> ui.report(ui.state.moveTestSuite(id, to)) },
-                // A filtered list is not the stored order, so moving inside it would be ambiguous.
-                reorderEnabled = !searching && !library.readOnly,
-            ) { entry, row ->
-                val suite = entry.suite
-                val expanded = entry.forceExpanded || suite.id in view.expandedSuiteIds
-                Column(Modifier.fillMaxWidth()) {
-                    SuiteNavRow(
-                        suite = suite,
-                        row = row,
-                        selected = view.nav == TestsNav.Suites && suite.id == selectedSuite?.id && activeCaseId == null,
-                        expanded = expanded,
-                        locked = limits.isSuiteLocked(suite.id),
-                        onToggle = {
-                            view.toggleSuiteExpanded(suite.id)
-                            ui.reclaimFocus()
-                        },
-                    ) {
-                        view.recordingReviewOpen = false
-                        view.selectedSuiteId = suite.id
-                        view.selectedCaseId = null
-                        view.nav = TestsNav.Suites
-                        view.expandSuite(suite.id)
-                        ui.reclaimFocus()
-                        onNavigate()
-                    }
-                    if (expanded) {
-                        // Cases reorder inside their own suite; a filtered list is not the stored order, so not while searching.
-                        ReorderableColumn(
-                            items = entry.cases,
-                            idOf = { it.id },
-                            onMove = { id, to -> ui.report(ui.state.moveTestCase(id, to)) },
-                            reorderEnabled = !searching && !library.readOnly && !suite.readOnly,
-                        ) { case, caseRow ->
-                            CaseNavRow(
-                                name = case.name.ifBlank { "Untitled case" },
-                                row = caseRow,
-                                selected = view.nav == TestsNav.Suites && suite.id == selectedSuite?.id && case.id == activeCaseId,
-                                locked = limits.isCaseLocked(case.id),
-                            ) {
-                                view.recordingReviewOpen = false
-                                view.selectedSuiteId = suite.id
-                                view.selectedCaseId = case.id
-                                view.nav = TestsNav.Suites
-                                ui.reclaimFocus()
-                                onNavigate()
-                            }
-                        }
-                    }
-                }
+            SuiteSearchAndTree(onNavigate) {
+                NavSectionHeader("Suites", count = ui.library.suites.size, big = true) { SuiteHeaderActions(onNavigate) }
             }
             NavSectionHeader("Library")
-
-            fun go(nav: TestsNav, also: () -> Unit = {}) {
-                view.recordingReviewOpen = false
-                view.nav = nav
-                also()
-                ui.reclaimFocus()
-                onNavigate()
-            }
-            NavItem("Shared steps", library.sharedSteps.size.toString(), view.nav == TestsNav.SharedSteps) { go(TestsNav.SharedSteps) }
-            NavItem("Scripts", library.scripts.size.toString(), view.nav == TestsNav.Scripts) { go(TestsNav.Scripts) }
-            NavItem("Examples for agents", null, view.nav == TestsNav.AgentExamples) { go(TestsNav.AgentExamples) }
+            LibraryNavItems(onNavigate)
             NavSectionHeader("Activity")
-            NavItem("Runs", runCount.takeIf { it > 0 }?.toString(), view.nav == TestsNav.Runs) {
-                go(TestsNav.Runs) { view.selectedRunId = null }
-            }
-            NavItem("Issues", issueCount?.takeIf { it > 0 }?.toString(), view.nav == TestsNav.Issues) {
-                go(TestsNav.Issues) { view.selectedIssueId = null }
-            }
+            ActivityNavItems(onNavigate)
         }
-        Divider()
-        val usage = remember(library, edition) { testsEditionUsage(library, edition.limits) }
-        if (usage != null) {
-            TestsUsageMeter(editionUsageLine(edition.label, usage), usage, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
-        } else {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                TestsBadge(edition.label)
-                AppText(navCaseCountLabel(library.suites.sumOf { it.cases.size }), color = tc.td, fontSize = NAV_SMALL_FONT_SP.sp)
-            }
-        }
+        SuiteUsageFooter()
     }
 }
 
 /** Fixed actions in the Test Suites tile chrome, so suite creation/import remain available while the tree scrolls. */
 @Composable
 internal fun TestsSuitesTileHeaderAction() {
+    SuiteHeaderActions()
+}
+
+/** Searchable suite/case tree for the independent Test Suites tile. */
+@Composable
+internal fun TestsSuitesTileContent() {
+    val tc = tc()
+    Column(Modifier.fillMaxSize().background(tc.p)) {
+        TestsScrollColumn(Modifier.weight(1f), contentModifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+            SuiteSearchAndTree()
+        }
+        SuiteUsageFooter()
+    }
+}
+
+@Composable
+internal fun TestsLibraryTileContent() {
+    TestsScrollColumn(Modifier.fillMaxSize(), contentModifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+        LibraryNavItems()
+    }
+}
+
+@Composable
+internal fun TestsActivityTileContent() {
+    TestsScrollColumn(Modifier.fillMaxSize(), contentModifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+        ActivityNavItems()
+    }
+}
+
+/** "+" and the overflow menu of the suite list. */
+@Composable
+private fun SuiteHeaderActions(onNavigate: () -> Unit = {}) {
     val ui = LocalTestsUi.current
     val limits = LocalTestsLimits.current
     TestsIconButton(
         "+",
         "New suite",
         onClick = {
-            ui.view.recordingReviewOpen = false
             createSuiteAndSelect(ui)
             ui.reclaimFocus()
+            onNavigate()
         },
         enabled = limits.canCreateSuite && !ui.library.readOnly,
         disabledHint = if (ui.library.readOnly) LIBRARY_READ_ONLY_MESSAGE else limits.hint,
@@ -456,139 +355,149 @@ internal fun TestsSuitesTileHeaderAction() {
     )
 }
 
-/** Searchable suite/case tree for the independent Test Suites tile. */
+/** The search field, then [header], then the searchable suite/case tree. [onNavigate] runs after a suite or case was picked. */
 @Composable
-internal fun TestsSuitesTileContent() {
-    val tc = tc()
+private fun SuiteSearchAndTree(onNavigate: () -> Unit = {}, header: @Composable () -> Unit = {}) {
     val ui = LocalTestsUi.current
     val limits = LocalTestsLimits.current
     val view = ui.view
     val library = ui.library
-    val edition by ui.state.editionService.current.collectAsState()
     val searching = view.search.isNotBlank()
     val tree = remember(library.suites, view.search) { filterNavTree(library.suites, view.search) }
     val selectedSuite = library.selectedSuiteOrFirst(view.selectedSuiteId)
     val activeCaseId = selectedSuite?.cases?.firstOrNull { it.id == view.selectedCaseId }?.id
+    // The selected suite opens itself when it becomes the selection (a click, a new suite, a recording's Review, an import).
     LaunchedEffect(selectedSuite?.id) { selectedSuite?.id?.let(view::expandSuite) }
-    Column(Modifier.fillMaxSize().background(tc.p)) {
-        TestsScrollColumn(Modifier.weight(1f), contentModifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
-            InlineField(
-                value = view.search,
-                onValue = { view.search = it },
-                placeholder = "Search suites and cases…",
-                modifier = Modifier.fillMaxWidth(),
-                fontSize = NAV_ITEM_FONT_SP.sp,
-                onClear = { view.search = "" },
-            )
-            if (tree.isEmpty()) {
-                TestsHint(
-                    if (library.suites.isEmpty()) "No suites yet." else "No suite or case matches the search.",
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+    InlineField(
+        value = view.search,
+        onValue = { view.search = it },
+        placeholder = "Search suites and cases…",
+        modifier = Modifier.fillMaxWidth(),
+        fontSize = NAV_ITEM_FONT_SP.sp,
+        onClear = { view.search = "" },
+    )
+    header()
+    if (tree.isEmpty()) {
+        TestsHint(
+            if (library.suites.isEmpty()) "No suites yet." else "No suite or case matches the search.",
+            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+    // A suite and its listed cases form one block, so the rows vary in height and are measured (no fixedRowHeight).
+    // Dragging a suite's grip moves the whole block; the order shown while dragging comes from the measured heights.
+    ReorderableColumn(
+        items = tree,
+        idOf = { it.suite.id },
+        onMove = { id, to -> ui.report(ui.state.moveTestSuite(id, to)) },
+        // A filtered list is not the stored order, so moving inside it would be ambiguous.
+        reorderEnabled = !searching && !library.readOnly,
+    ) { entry, row ->
+        val suite = entry.suite
+        val expanded = entry.forceExpanded || suite.id in view.expandedSuiteIds
+        Column(Modifier.fillMaxWidth()) {
+            SuiteNavRow(
+                suite = suite,
+                row = row,
+                selected = view.nav == TestsNav.Suites && suite.id == selectedSuite?.id && activeCaseId == null,
+                expanded = expanded,
+                locked = limits.isSuiteLocked(suite.id),
+                onToggle = {
+                    view.toggleSuiteExpanded(suite.id)
+                    ui.reclaimFocus()
+                },
+            ) {
+                view.recordingReviewOpen = false
+                view.selectedSuiteId = suite.id
+                view.selectedCaseId = null
+                view.nav = TestsNav.Suites
+                view.expandSuite(suite.id)
+                ui.reclaimFocus()
+                onNavigate()
             }
-            ReorderableColumn(
-                items = tree,
-                idOf = { it.suite.id },
-                onMove = { id, to -> ui.report(ui.state.moveTestSuite(id, to)) },
-                reorderEnabled = !searching && !library.readOnly,
-            ) { entry, row ->
-                val suite = entry.suite
-                val expanded = entry.forceExpanded || suite.id in view.expandedSuiteIds
-                Column(Modifier.fillMaxWidth()) {
-                    SuiteNavRow(
-                        suite = suite,
-                        row = row,
-                        selected = view.nav == TestsNav.Suites && suite.id == selectedSuite?.id && activeCaseId == null,
-                        expanded = expanded,
-                        locked = limits.isSuiteLocked(suite.id),
-                        onToggle = {
-                            view.toggleSuiteExpanded(suite.id)
-                            ui.reclaimFocus()
-                        },
+            if (expanded) {
+                // Cases reorder inside their own suite; a filtered list is not the stored order, so not while searching.
+                ReorderableColumn(
+                    items = entry.cases,
+                    idOf = { it.id },
+                    onMove = { id, to -> ui.report(ui.state.moveTestCase(id, to)) },
+                    reorderEnabled = !searching && !library.readOnly && !suite.readOnly,
+                ) { case, caseRow ->
+                    CaseNavRow(
+                        name = case.name.ifBlank { "Untitled case" },
+                        row = caseRow,
+                        selected = view.nav == TestsNav.Suites && suite.id == selectedSuite?.id && case.id == activeCaseId,
+                        locked = limits.isCaseLocked(case.id),
                     ) {
                         view.recordingReviewOpen = false
                         view.selectedSuiteId = suite.id
-                        view.selectedCaseId = null
+                        view.selectedCaseId = case.id
                         view.nav = TestsNav.Suites
-                        view.expandSuite(suite.id)
                         ui.reclaimFocus()
-                    }
-                    if (expanded) {
-                        ReorderableColumn(
-                            items = entry.cases,
-                            idOf = { it.id },
-                            onMove = { id, to -> ui.report(ui.state.moveTestCase(id, to)) },
-                            reorderEnabled = !searching && !library.readOnly && !suite.readOnly,
-                        ) { case, caseRow ->
-                            CaseNavRow(
-                                name = case.name.ifBlank { "Untitled case" },
-                                row = caseRow,
-                                selected = view.nav == TestsNav.Suites && suite.id == selectedSuite?.id && case.id == activeCaseId,
-                                locked = limits.isCaseLocked(case.id),
-                            ) {
-                                view.recordingReviewOpen = false
-                                view.selectedSuiteId = suite.id
-                                view.selectedCaseId = case.id
-                                view.nav = TestsNav.Suites
-                                ui.reclaimFocus()
-                            }
-                        }
+                        onNavigate()
                     }
                 }
             }
         }
-        Divider()
-        val usage = remember(library, edition) { testsEditionUsage(library, edition.limits) }
-        if (usage != null) {
-            TestsUsageMeter(editionUsageLine(edition.label, usage), usage, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
-        } else {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                TestsBadge(edition.label)
-                AppText(navCaseCountLabel(library.suites.sumOf { it.cases.size }), color = tc.td, fontSize = NAV_SMALL_FONT_SP.sp)
-            }
-        }
     }
 }
 
+private fun openNavDestination(ui: TestsUi, nav: TestsNav) {
+    ui.view.recordingReviewOpen = false
+    ui.view.nav = nav
+    // Runs and Issues open on their list, not on the entry last looked at.
+    if (nav == TestsNav.Runs) ui.view.selectedRunId = null
+    if (nav == TestsNav.Issues) ui.view.selectedIssueId = null
+    ui.reclaimFocus()
+}
+
 @Composable
-internal fun TestsLibraryTileContent() {
+private fun LibraryNavItems(onNavigate: () -> Unit = {}) {
     val ui = LocalTestsUi.current
     val library = ui.library
-    TestsScrollColumn(Modifier.fillMaxSize(), contentModifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
-        fun go(nav: TestsNav) {
-            ui.view.recordingReviewOpen = false
-            ui.view.nav = nav
-            ui.reclaimFocus()
-        }
-        NavItem("Shared steps", library.sharedSteps.size.toString(), ui.view.nav == TestsNav.SharedSteps) { go(TestsNav.SharedSteps) }
-        NavItem("Scripts", library.scripts.size.toString(), ui.view.nav == TestsNav.Scripts) { go(TestsNav.Scripts) }
-        NavItem("Examples for agents", null, ui.view.nav == TestsNav.AgentExamples) { go(TestsNav.AgentExamples) }
+
+    fun go(nav: TestsNav) {
+        openNavDestination(ui, nav)
+        onNavigate()
     }
+    NavItem("Shared steps", library.sharedSteps.size.toString(), ui.view.nav == TestsNav.SharedSteps) { go(TestsNav.SharedSteps) }
+    NavItem("Scripts", library.scripts.size.toString(), ui.view.nav == TestsNav.Scripts) { go(TestsNav.Scripts) }
+    NavItem("Examples for agents", null, ui.view.nav == TestsNav.AgentExamples) { go(TestsNav.AgentExamples) }
 }
 
 @Composable
-internal fun TestsActivityTileContent() {
+private fun ActivityNavItems(onNavigate: () -> Unit = {}) {
     val ui = LocalTestsUi.current
-    val view = ui.view
     val issueRevision by ui.state.issueStore.revision.collectAsState()
     val issueCount by produceState<Int?>(null, issueRevision) { value = withContext(Dispatchers.IO) { ui.state.issueStore.list().size } }
     val runCount = ui.state.testRuns.size
-    TestsScrollColumn(Modifier.fillMaxSize(), contentModifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
-        NavItem("Runs", runCount.takeIf { it > 0 }?.toString(), view.nav == TestsNav.Runs) {
-            view.recordingReviewOpen = false
-            view.nav = TestsNav.Runs
-            view.selectedRunId = null
-            ui.reclaimFocus()
-        }
-        NavItem("Issues", issueCount?.takeIf { it > 0 }?.toString(), view.nav == TestsNav.Issues) {
-            view.recordingReviewOpen = false
-            view.nav = TestsNav.Issues
-            view.selectedIssueId = null
-            ui.reclaimFocus()
+
+    fun go(nav: TestsNav) {
+        openNavDestination(ui, nav)
+        onNavigate()
+    }
+    NavItem("Runs", runCount.takeIf { it > 0 }?.toString(), ui.view.nav == TestsNav.Runs) { go(TestsNav.Runs) }
+    NavItem("Issues", issueCount?.takeIf { it > 0 }?.toString(), ui.view.nav == TestsNav.Issues) { go(TestsNav.Issues) }
+}
+
+/** The divider and the edition line below the suite tree. */
+@Composable
+private fun SuiteUsageFooter() {
+    val tc = tc()
+    val ui = LocalTestsUi.current
+    val library = ui.library
+    val edition by ui.state.editionService.current.collectAsState()
+    Divider()
+    val usage = remember(library, edition) { testsEditionUsage(library, edition.limits) }
+    if (usage != null) {
+        TestsUsageMeter(editionUsageLine(edition.label, usage), usage, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+    } else {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            TestsBadge(edition.label)
+            AppText(navCaseCountLabel(library.suites.sumOf { it.cases.size }), color = tc.td, fontSize = NAV_SMALL_FONT_SP.sp)
         }
     }
 }

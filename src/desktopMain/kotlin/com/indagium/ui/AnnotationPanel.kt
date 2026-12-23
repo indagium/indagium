@@ -1786,16 +1786,9 @@ internal fun DiagramLibrarySection(
                 }
             }
             if (needsScrollbar) {
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(listScroll),
-                    // Leave a visible gutter before AnnotationPanel's outer scrollbar; the two
-                    // tracks otherwise overlap at the right edge when the library overflows.
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .padding(end = 3.dp)
-                        .width(6.dp),
-                    style = appScrollbarStyle(tc),
-                )
+                // Leave a visible gutter before AnnotationPanel's outer scrollbar; the two
+                // tracks otherwise overlap at the right edge when the library overflows.
+                ThinVerticalScrollbar(listScroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 3.dp))
             }
         }
     }
@@ -2235,11 +2228,7 @@ private fun MdPreviewDialog(
                 Box(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp)) {
                     SelectionContainer { RenderedMarkdownPreview(tab, settings, mono, tc) }
                 }
-                VerticalScrollbar(
-                    adapter = rememberScrollbarAdapter(scroll),
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp).width(6.dp),
-                    style = appScrollbarStyle(tc),
-                )
+                ThinVerticalScrollbar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp))
             }
         }
     }
@@ -2331,12 +2320,7 @@ internal fun RenderedMarkdownPreview(tab: LogTab, settings: AppSettings, mono: F
                                                 contentScale = ContentScale.FillWidth,
                                             )
                                         }
-                                        VerticalScrollbar(
-                                            adapter = rememberScrollbarAdapter(imageScroll),
-                                            modifier = Modifier.align(Alignment.CenterEnd)
-                                                .fillMaxHeight().padding(vertical = 3.dp).width(6.dp),
-                                            style = appScrollbarStyle(tc),
-                                        )
+                                        ThinVerticalScrollbar(imageScroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 3.dp))
                                     }
                                     VDivider { delta ->
                                         viewportHeight = (viewportHeight + delta.dp).coerceIn(160.dp, 700.dp)

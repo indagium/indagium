@@ -175,9 +175,6 @@ internal fun Modifier.settingsFieldCap(cap: Dp): Modifier = if (cap == Dp.Infini
 internal val SETTINGS_NUMBER_FIELD_WIDTH = 64.dp
 private const val SETTINGS_NUMBER_MAX_DIGITS = 12
 
-/** How long after a dismiss a click on the field is ignored: the popup's outside-click dismiss and the field's own click fire for the same press. */
-private const val DROPDOWN_REOPEN_GUARD_MS = 200L
-
 /**
  * An on/off switch: a 30x18 track, accent fill with a white knob when on, a panel fill with a dim border and a secondary-colour knob when
  * off. One node with [Role.Switch] and [label] as its content description. [enabled] = false ignores clicks and dims it to half.
@@ -598,17 +595,11 @@ internal fun <T> SettingsDropdown(
     optionLeading: (@Composable (option: T, color: Color) -> Unit)? = null,
 ) {
     val tc = tc()
-    var open by remember { mutableStateOf(false) }
-    var suppressToggleUntilMs by remember { mutableStateOf(0L) }
+    val menu = remember { DropdownState() }
     SettingsDropdownField(
         text = placeholder ?: label(selected),
-        open = open && settingsEnabled(enabled),
-        onClick = {
-            if (System.currentTimeMillis() >= suppressToggleUntilMs) {
-                open = !open
-                onInteraction()
-            }
-        },
+        open = menu.open && settingsEnabled(enabled),
+        onClick = { if (menu.toggle()) onInteraction() },
         modifier = modifier,
         minWidth = minWidth,
         testTag = testTag,
@@ -621,8 +612,7 @@ internal fun <T> SettingsDropdown(
             alignment = Alignment.TopEnd,
             offset = popupOffset,
             onDismissRequest = {
-                open = false
-                suppressToggleUntilMs = System.currentTimeMillis() + DROPDOWN_REOPEN_GUARD_MS
+                menu.dismiss()
                 onInteraction()
             },
             properties = PopupProperties(focusable = false),
@@ -656,7 +646,7 @@ internal fun <T> SettingsDropdown(
                             hoverEnabled = optionEnabled,
                             onClick = if (optionEnabled) {
                                 {
-                                    open = false
+                                    menu.close()
                                     onSelect(option)
                                     onInteraction()
                                 }

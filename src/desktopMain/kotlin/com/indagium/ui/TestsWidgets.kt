@@ -5,7 +5,6 @@ package com.indagium.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.TooltipArea
-import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,14 +20,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.DisableSelection
@@ -106,8 +103,6 @@ private val EMPTY_STATE_MAX_WIDTH = 340.dp
 private val EMPTY_GLYPH_SIZE = 34.dp
 private const val BANNER_MAX_LINES = 4
 private val DIALOG_SHAPE = RoundedCornerShape(8.dp)
-private const val MENU_REOPEN_SUPPRESS_MS = 200L
-private val SCROLLBAR_WIDTH = 6.dp
 private val LIST_ROW_MIN_HEIGHT = 34.dp
 private val MENU_WIDTH = 230.dp
 private val MENU_ITEM_SHAPE = CORNER_SM
@@ -280,15 +275,10 @@ internal fun TestsScrollColumn(
     contentModifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val tc = tc()
     Box(modifier) {
         Column(Modifier.fillMaxWidth().verticalScroll(scrollState).then(contentModifier), content = content)
         Box(Modifier.matchParentSize()) {
-            VerticalScrollbar(
-                adapter = rememberScrollbarAdapter(scrollState),
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(SCROLLBAR_WIDTH),
-                style = appScrollbarStyle(tc),
-            )
+            ThinVerticalScrollbar(scrollState, Modifier.align(Alignment.CenterEnd).fillMaxHeight())
         }
     }
 }
@@ -764,45 +754,37 @@ internal fun <T> TestsDropdown(
     val tc = tc()
     val ui = LocalTestsUi.current
     val density = LocalDensity.current
-    var open by remember { mutableStateOf(false) }
-    var suppressUntilMs by remember { mutableStateOf(0L) }
+    val menu = remember { DropdownState() }
 
     fun close() {
-        open = false
-        suppressUntilMs = System.currentTimeMillis() + MENU_REOPEN_SUPPRESS_MS
+        menu.dismiss()
         ui.reclaimFocus()
     }
     Box(modifier) {
         if (filled) {
-            HoverBox(
-                modifier = Modifier.fillMaxWidth().height(FILLED_FIELD_HEIGHT).clip(CORNER_SM).background(tc.p2, CORNER_SM).border(1.dp, tc.br, CORNER_SM),
-                hoverEnabled = enabled,
-                onClick = if (enabled) ({ if (System.currentTimeMillis() >= suppressUntilMs) open = !open }) else null,
-            ) {
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            DisableSelection {
+                FilledDropdownField(
+                    open = menu.open,
+                    onClick = if (enabled) ({ menu.toggle() }) else null,
+                    height = FILLED_FIELD_HEIGHT,
+                    hoverEnabled = enabled,
                 ) {
-                    DisableSelection {
-                        AppText(
-                            selectedLabel,
-                            color = if (enabled) tc.tx else tc.ts,
-                            fontSize = SMALL_FONT_SIZE,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        AppText(if (open) "▲" else "▼", color = tc.td, fontSize = 9.sp)
-                    }
+                    AppText(
+                        selectedLabel,
+                        color = if (enabled) tc.tx else tc.ts,
+                        fontSize = SMALL_FONT_SIZE,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         } else {
             HoverBox(
-                modifier = Modifier.clip(CORNER_MD).background(if (open) tc.p2 else Color.Transparent, CORNER_MD).border(1.dp, tc.br, CORNER_MD),
+                modifier = Modifier.clip(CORNER_MD).background(if (menu.open) tc.p2 else Color.Transparent, CORNER_MD).border(1.dp, tc.br, CORNER_MD),
                 hoverEnabled = enabled,
-                onClick = if (enabled) ({ if (System.currentTimeMillis() >= suppressUntilMs) open = !open }) else null,
+                onClick = if (enabled) ({ menu.toggle() }) else null,
             ) {
                 Row(
                     Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
@@ -816,7 +798,7 @@ internal fun <T> TestsDropdown(
                 }
             }
         }
-        if (open) {
+        if (menu.open) {
             Popup(
                 alignment = Alignment.TopStart,
                 offset = IntOffset(0, with(density) { (if (filled) 32.dp else 30.dp).roundToPx() }),
@@ -876,17 +858,15 @@ internal class TestsMenuItem(
 /** Open/closed state of one popup menu, with the same reopen suppression and focus reclaim as [TestsDropdown]. */
 @Stable
 private class TestsMenuState(private val ui: TestsUi) {
-    var open by mutableStateOf(false)
-    private var suppressUntilMs = 0L
+    private val menu = DropdownState()
+    val open: Boolean get() = menu.open
 
-    /** A click that dismissed the popup also lands on the anchor; ignore it briefly so it does not reopen the menu. */
     fun toggle() {
-        if (System.currentTimeMillis() >= suppressUntilMs) open = !open
+        menu.toggle()
     }
 
     fun close() {
-        open = false
-        suppressUntilMs = System.currentTimeMillis() + MENU_REOPEN_SUPPRESS_MS
+        menu.dismiss()
         ui.reclaimFocus()
     }
 }

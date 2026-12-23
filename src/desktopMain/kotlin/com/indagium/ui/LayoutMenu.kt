@@ -294,41 +294,10 @@ private fun TestsWorkspaceLayoutMenuPopup(
 
 @Composable
 private fun TestsWorkspacePresetThumb(preset: TestsWorkspacePreset, active: Boolean, onClick: () -> Unit) {
-    val tc = tc()
-    val fill = if (active) tc.ac else tc.td
     val geometry = remember(preset) {
         tileGeometry(preset.layout, THUMB_VIRTUAL_WIDTH, THUMB_VIRTUAL_HEIGHT, TESTS_WORKSPACE_CHROME_SPEC.geometrySpec())
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Box(
-            Modifier
-                .size(THUMB_WIDTH_DP.dp, THUMB_HEIGHT_DP.dp)
-                .clip(CORNER_MD)
-                .background(if (active) tc.ac.copy(alpha = 0.12f) else Color.Transparent)
-                .border(1.dp, if (active) tc.ac else tc.br, CORNER_MD)
-                .testTag("tests-workspace-preset-${preset.name}")
-                .semantics {
-                    contentDescription = preset.label
-                    selected = active
-                }
-                .clickable(role = Role.Button, onClick = onClick)
-                .padding(3.dp),
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val sx = size.width / THUMB_VIRTUAL_WIDTH
-                val sy = size.height / THUMB_VIRTUAL_HEIGHT
-                geometry.cards.forEach { card ->
-                    drawRoundRect(
-                        color = fill,
-                        topLeft = Offset(card.rect.x * sx, card.rect.y * sy),
-                        size = Size(card.rect.w * sx, card.rect.h * sy),
-                        cornerRadius = CornerRadius(1.5.dp.toPx()),
-                    )
-                }
-            }
-        }
-        AppText(preset.label, color = tc.ts, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+    FlatPresetThumb(preset.label, "tests-workspace-preset-${preset.name}", geometry, active, onClick)
 }
 
 // Below the button (above it when there is no room below), right edge aligned with it, kept inside the window. From a vertical
@@ -421,9 +390,48 @@ private fun HomeLayoutMenuPopup(
 
 @Composable
 private fun HomePresetThumb(preset: HomeLayoutPreset, active: Boolean, onClick: () -> Unit) {
+    val geometry = remember(preset) { homeGeometry(preset.layout, THUMB_VIRTUAL_WIDTH, THUMB_VIRTUAL_HEIGHT, 8f) }
+    FlatPresetThumb(preset.label, "home-preset-${preset.name}", geometry, active, onClick)
+}
+
+/** A preset thumbnail with every card drawn alike. */
+@Composable
+private fun <K> FlatPresetThumb(label: String, tag: String, geometry: TileGeometry<K>, active: Boolean, onClick: () -> Unit) {
     val tc = tc()
     val fill = if (active) tc.ac else tc.td
-    val geometry = remember(preset) { homeGeometry(preset.layout, THUMB_VIRTUAL_WIDTH, THUMB_VIRTUAL_HEIGHT, 8f) }
+    ThumbFrame(
+        label = label,
+        tag = tag,
+        active = active,
+        onClick = onClick,
+        caption = { AppText(label, color = tc.ts, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val sx = size.width / THUMB_VIRTUAL_WIDTH
+            val sy = size.height / THUMB_VIRTUAL_HEIGHT
+            geometry.cards.forEach { card ->
+                drawRoundRect(
+                    color = fill,
+                    topLeft = Offset(card.rect.x * sx, card.rect.y * sy),
+                    size = Size(card.rect.w * sx, card.rect.h * sy),
+                    cornerRadius = CornerRadius(1.5.dp.toPx()),
+                )
+            }
+        }
+    }
+}
+
+/** The framed, clickable thumbnail of a preset: [drawing] inside the frame, [caption] below it. */
+@Composable
+private fun ThumbFrame(
+    label: String,
+    tag: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    caption: @Composable () -> Unit,
+    drawing: @Composable () -> Unit,
+) {
+    val tc = tc()
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(
             Modifier
@@ -431,28 +439,15 @@ private fun HomePresetThumb(preset: HomeLayoutPreset, active: Boolean, onClick: 
                 .clip(CORNER_MD)
                 .background(if (active) tc.ac.copy(alpha = 0.12f) else Color.Transparent)
                 .border(1.dp, if (active) tc.ac else tc.br, CORNER_MD)
-                .testTag("home-preset-${preset.name}")
+                .testTag(tag)
                 .semantics {
-                    contentDescription = preset.label
+                    contentDescription = label
                     selected = active
                 }
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(3.dp),
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val sx = size.width / THUMB_VIRTUAL_WIDTH
-                val sy = size.height / THUMB_VIRTUAL_HEIGHT
-                geometry.cards.forEach { card ->
-                    drawRoundRect(
-                        color = fill,
-                        topLeft = Offset(card.rect.x * sx, card.rect.y * sy),
-                        size = Size(card.rect.w * sx, card.rect.h * sy),
-                        cornerRadius = CornerRadius(1.5.dp.toPx()),
-                    )
-                }
-            }
-        }
-        AppText(preset.label, color = tc.ts, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ) { drawing() }
+        caption()
     }
 }
 
@@ -544,45 +539,37 @@ private fun DiagramPresetThumb(preset: DiagramWorkspacePreset, active: Boolean, 
             scrolls = DIAGRAM_WORKSPACE_CHROME_SPEC.scrolls,
         )
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Box(
-            Modifier
-                .size(THUMB_WIDTH_DP.dp, THUMB_HEIGHT_DP.dp)
-                .clip(CORNER_MD)
-                .background(if (active) tc.ac.copy(alpha = 0.12f) else Color.Transparent)
-                .border(1.dp, if (active) tc.ac else tc.br, CORNER_MD)
-                .testTag("diagram-layout-menu-preset-${preset.name}")
-                .semantics {
-                    contentDescription = preset.label
-                    selected = active
-                }
-                .clickable(role = Role.Button, onClick = onClick)
-                .padding(3.dp),
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                val sx = size.width / THUMB_VIRTUAL_WIDTH
-                val sy = size.height / THUMB_VIRTUAL_HEIGHT
-                geometry.cards.forEach { card ->
-                    val r = card.rect
-                    drawRoundRect(
-                        color = fill.copy(alpha = if (card.section == DiagramWorkspaceSectionId.PREVIEW) THUMB_LOG_FILL_ALPHA else THUMB_FILL_ALPHA),
-                        topLeft = Offset(r.x * sx, r.y * sy),
-                        size = Size((r.w * sx - 1f).coerceAtLeast(1f), (r.h * sy - 1f).coerceAtLeast(1f)),
-                        cornerRadius = CornerRadius(1.dp.toPx()),
-                    )
-                }
+    ThumbFrame(
+        label = preset.label,
+        tag = "diagram-layout-menu-preset-${preset.name}",
+        active = active,
+        onClick = onClick,
+        caption = {
+            Box(Modifier.width(THUMB_WIDTH_DP.dp), contentAlignment = Alignment.Center) {
+                // A label wider than the thumbnail ("Editor + diagram") spills evenly to both sides instead of ending in an ellipsis.
+                AppText(
+                    preset.label,
+                    color = if (active) tc.ac else tc.ts,
+                    fontSize = 9.sp,
+                    modifier = Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true),
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                )
             }
-        }
-        Box(Modifier.width(THUMB_WIDTH_DP.dp), contentAlignment = Alignment.Center) {
-            // A label wider than the thumbnail ("Editor + diagram") spills evenly to both sides instead of ending in an ellipsis.
-            AppText(
-                preset.label,
-                color = if (active) tc.ac else tc.ts,
-                fontSize = 9.sp,
-                modifier = Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true),
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
+        },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val sx = size.width / THUMB_VIRTUAL_WIDTH
+            val sy = size.height / THUMB_VIRTUAL_HEIGHT
+            geometry.cards.forEach { card ->
+                val r = card.rect
+                drawRoundRect(
+                    color = fill.copy(alpha = if (card.section == DiagramWorkspaceSectionId.PREVIEW) THUMB_LOG_FILL_ALPHA else THUMB_FILL_ALPHA),
+                    topLeft = Offset(r.x * sx, r.y * sy),
+                    size = Size((r.w * sx - 1f).coerceAtLeast(1f), (r.h * sy - 1f).coerceAtLeast(1f)),
+                    cornerRadius = CornerRadius(1.dp.toPx()),
+                )
+            }
         }
     }
 }

@@ -65,9 +65,6 @@ internal val COMPANION_MONARCHS = listOf(
     MuertosMonarch(204f, 62f, 16f, 0.62f, float = 1),
 )
 
-/** The flame: outer and inner tongue, drawn from the base centre. */
-internal const val FLAME_OUTER = "M0 -14C5.5 -7 6 -1 0 2C-6 -1 -5.5 -7 0 -14Z"
-internal const val FLAME_INNER = "M0 -8C2.8 -4 3 -1 0 1C-3 -1 -2.8 -4 0 -8Z"
 internal const val PETAL = "M0 0c3 2 4 6 0 10c-4 -4 -3 -8 0 -10z"
 
 /** The monarch's body and antennae (the wings are monarch-wings.svg, centred on the same origin), with their stroke widths. */

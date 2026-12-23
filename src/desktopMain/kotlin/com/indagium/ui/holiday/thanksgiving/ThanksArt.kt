@@ -17,9 +17,10 @@ import com.indagium.ui.holiday.HOLIDAY_STILL_TIME
 import com.indagium.ui.holiday.HolidayCompanionPainter
 import com.indagium.ui.holiday.HolidayPicturePainter
 import com.indagium.ui.holiday.alternateEase
+import com.indagium.ui.holiday.drawCandleFlame
+import com.indagium.ui.holiday.drawCandleGlow
 import com.indagium.ui.holiday.drawSteamWisp
 import com.indagium.ui.holiday.drawSvg
-import com.indagium.ui.holiday.flameShape
 import com.indagium.ui.holiday.glowFlicker
 import com.indagium.ui.holiday.holidayBlinkClosed
 import com.indagium.ui.holiday.parsePath
@@ -37,16 +38,10 @@ private val COMPANION_BODY by lazy { thanksSvg("companion-body") }
 private val COMPANION_HEAD by lazy { thanksSvg("companion-head") }
 private val COMPANION_LIDS by lazy { thanksSvg("companion-lids") }
 private val CARD: Path by lazy { Path().apply { addRoundRect(RoundRect(0f, 0f, 300f, 420f, CornerRadius(14f, 14f))) } }
-private val FLAME_OUTER_PATH: Path by lazy { parsePath(FLAME_OUTER) }
-private val FLAME_INNER_PATH: Path by lazy { parsePath(FLAME_INNER) }
 private val SMOKE_PATHS by lazy { PICTURE_SMOKE.map { parsePath(it.d) } }
 
 private val SUN_CORE = Color(0xFFfff1b8)
 private val SUN_RIM = Color(0xFFffd166)
-private val FLAME_OUTER_COLOR = Color(0xFFff9a1f)
-private val FLAME_INNER_COLOR = Color(0xFFfff0a8)
-private val GLOW_COLOR = Color(0xFFffc24a)
-private val FLAME_BASE = Offset(0f, 2f)
 
 // The glass of the window: the sun, the geese and the leaves outside stay behind it.
 private const val GLASS_LEFT = 46f
@@ -83,25 +78,11 @@ private fun DrawScope.drawGeese(t: Float, still: Boolean) {
 
 private fun DrawScope.drawGlows(t: Float, still: Boolean) {
     val flicker = if (still) 1f else glowFlicker(t)
-    PICTURE_GLOWS.forEach { g ->
-        val brush = Brush.radialGradient(listOf(GLOW_COLOR.copy(alpha = .55f), GLOW_COLOR.copy(alpha = 0f)), Offset(g.x, g.y), g.radius)
-        drawCircle(brush, g.radius, Offset(g.x, g.y), alpha = flicker)
-    }
+    PICTURE_GLOWS.forEach { g -> drawCandleGlow(Offset(g.x, g.y), g.radius, .55f, flicker) }
 }
 
 private fun DrawScope.drawFlames(t: Float, still: Boolean) {
-    PICTURE_FLAMES.forEach { f ->
-        val (scaleY, turn) = if (still) 1f to 0f else flameShape(t, f.variant)
-        // The flame grows and leans from its base, the bottom-centre of its own box (the outer tongue ends at y = 2).
-        withTransform({
-            translate(f.x, f.y)
-            scale(1f, scaleY, FLAME_BASE)
-            rotate(turn, FLAME_BASE)
-        }) {
-            drawPath(FLAME_OUTER_PATH, FLAME_OUTER_COLOR)
-            drawPath(FLAME_INNER_PATH, FLAME_INNER_COLOR)
-        }
-    }
+    PICTURE_FLAMES.forEach { f -> drawCandleFlame(f.x, f.y, 1f, f.variant, t, still) }
 }
 
 private fun DrawScope.drawSmoke(t: Float, still: Boolean) {

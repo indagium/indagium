@@ -343,7 +343,7 @@ internal fun computeRelevantScopeTagsSync(
 // while a new one computes — mirrors ComputedLogItems' "stale but usable" shape (LogViewer.kt) so
 // the popup doesn't flash empty on every keystroke.
 @Composable
-private fun rememberUnifiedCandidates(tab: LogTab, filter: Filter, msgRuleSearch: String): List<MsgCandidate> {
+internal fun rememberUnifiedCandidates(tab: LogTab, filter: Filter, msgRuleSearch: String): List<MsgCandidate> {
     var candidates by remember(tab.id, tab.largeFileMode) { mutableStateOf(emptyList<MsgCandidate>()) }
     LaunchedEffect(tab.id, tab.largeFileMode, filter, msgRuleSearch) {
         if (msgRuleSearch.isBlank()) {
@@ -362,7 +362,7 @@ private fun rememberUnifiedCandidates(tab: LogTab, filter: Filter, msgRuleSearch
 // semantics (null = no scope chooser open) as the old bare `remember(tab.id, tab.largeFileMode,
 // pendingMessageRule)`, same "stale but usable" shape as rememberUnifiedCandidates above.
 @Composable
-private fun rememberRelevantScopeTags(tab: LogTab, pendingMessageRule: PendingMessageRuleDraft?): Set<String>? {
+internal fun rememberRelevantScopeTags(tab: LogTab, pendingMessageRule: PendingMessageRuleDraft?): Set<String>? {
     var tags by remember(tab.id, tab.largeFileMode) { mutableStateOf<Set<String>?>(null) }
     LaunchedEffect(tab.id, tab.largeFileMode, pendingMessageRule) {
         val pending = pendingMessageRule
@@ -800,9 +800,11 @@ internal fun FilterPanel(
     var msgRuleSelectedIdx by remember { mutableStateOf(-1) }
     var msgRuleSelectedAction by remember { mutableStateOf(0) } // 0 = include, 1 = exclude
     var msgRuleScopeOpen by remember(tab.id) { mutableStateOf(false) }
-    var msgRuleScopeSearch by remember(tab.id) { mutableStateOf("") }
+    val msgRuleScopeSearchState = remember(tab.id) { mutableStateOf("") }
+    var msgRuleScopeSearch by msgRuleScopeSearchState
     var msgRuleScopeFieldFocused by remember { mutableStateOf(false) }
-    var msgRuleScopeSelectedIdx by remember(tab.id) { mutableStateOf(0) }
+    val msgRuleScopeSelectedState = remember(tab.id) { mutableStateOf(0) }
+    var msgRuleScopeSelectedIdx by msgRuleScopeSelectedState
     var pendingMessageRule by remember(tab.id) { mutableStateOf<PendingMessageRuleDraft?>(null) }
     var pendingSearchFocusTarget by remember { mutableStateOf<CtrlFTarget?>(null) }
     val appliedKwInTag by rememberUpdatedState(filter.kwInTag)
@@ -1034,7 +1036,6 @@ internal fun FilterPanel(
     val msgRuleScopeOptions = remember(scopeOptionTags, msgRuleScopeSearch) {
         messageRuleScopeOptions(scopeOptionTags, msgRuleScopeSearch)
     }
-    val searchedMsgRuleScopeOptions = remember(msgRuleScopeOptions) { msgRuleScopeOptions.drop(1) }
 
     fun openMessageRuleScopeChooser(include: Boolean, pattern: String, regex: Boolean, target: RuleTarget) {
         pendingMessageRule = PendingMessageRuleDraft(include, pattern, regex, target)
@@ -1753,141 +1754,20 @@ internal fun FilterPanel(
                     }
                     if (msgRuleScopeOpen) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                AppText(
-                                    messageRuleScopePrompt(pendingMessageRule?.include ?: true),
-                                    color = if (pendingMessageRule?.include == false) msgExNeg else tc.ac,
-                                    fontSize = 10.sp,
-                                    fontFamily = UI,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                SquareIconButton("×", fontSize = 12.sp, onClick = {
-                                    cancelPendingMessageRule()
-                                })
-                            }
-                            pendingMessageRule?.let { pending ->
-                                FullTextHint(pendingMessageRulePatternLabel(pending)) { onTextLayout ->
-                                    AppText(
-                                        pendingMessageRulePatternLabel(pending),
-                                        color = tc.tx,
-                                        fontSize = 11.sp,
-                                        fontFamily = MONO,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onTextLayout = onTextLayout,
-                                    )
-                                }
-                            }
-                            HoverBox(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
-                                baseBg = if (msgRuleScopeSelectedIdx == 0) tc.abg else Color.Transparent,
-                                hoverBg = tc.hv,
-                                onClick = { commitPendingMessageRule(messageRuleAllScope()) },
-                            ) {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    AppText(
-                                        "All",
-                                        color = if (msgRuleScopeSelectedIdx == 0) tc.tx else tc.ts,
-                                        fontSize = 11.sp,
-                                        fontFamily = MONO,
-                                    )
-                                }
-                            }
-                            if (componentUnavailableReason == null) {
-                                InlineField(
-                                    msgRuleScopeSearch,
-                                    { msgRuleScopeSearch = it; msgRuleScopeSelectedIdx = 0 },
-                                    "scope tag or prefix…",
-                                    Modifier.fillMaxWidth()
-                                        .focusRequester(msgRuleScopeFr)
-                                        .onFocusChanged { msgRuleScopeFieldFocused = it.isFocused }
-                                        .onPreviewKeyEvent { ev ->
-                                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                            when (ev.key) {
-                                                Key.DirectionDown -> {
-                                                    msgRuleScopeSelectedIdx =
-                                                        (msgRuleScopeSelectedIdx + 1).coerceAtMost(msgRuleScopeOptions.lastIndex)
-                                                    true
-                                                }
-                                                Key.DirectionUp -> {
-                                                    msgRuleScopeSelectedIdx =
-                                                        (msgRuleScopeSelectedIdx - 1).coerceAtLeast(0)
-                                                    true
-                                                }
-                                                Key.Enter, Key.NumPadEnter -> {
-                                                    msgRuleScopeOptions.getOrNull(msgRuleScopeSelectedIdx)?.let { commitPendingMessageRule(it) }
-                                                    true
-                                                }
-                                                Key.Escape -> { cancelPendingMessageRule(); true }
-                                                else -> false
-                                            }
-                                        },
-                                    onClear = { msgRuleScopeSearch = ""; msgRuleScopeSelectedIdx = 0 },
-                                )
-                                ScrollableItems(searchedMsgRuleScopeOptions.size, maxDp = 140, scrollToIndex = msgRuleScopeSelectedIdx - 1) {
-                                    searchedMsgRuleScopeOptions.forEachIndexed { idx, scope ->
-                                        val optionIndex = idx + 1
-                                        HoverBox(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
-                                            baseBg = if (msgRuleScopeSelectedIdx == optionIndex) tc.abg else Color.Transparent,
-                                            hoverBg = tc.hv,
-                                            onClick = { commitPendingMessageRule(scope) },
-                                        ) {
-                                            Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            ) {
-                                                AppText(
-                                                    when {
-                                                        scope.isAll -> "all"
-                                                        scope.packagePrefix != null -> "pkg"
-                                                        else -> "tag"
-                                                    },
-                                                    color = tc.td,
-                                                    fontSize = 9.sp,
-                                                    fontFamily = UI,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.width(26.dp),
-                                                )
-                                                FullTextHint(
-                                                    scope.label,
-                                                    modifier = Modifier.weight(1f),
-                                                    forceShow = msgRuleScopeSelectedIdx == optionIndex,
-                                                ) { onTextLayout ->
-                                                    AppText(
-                                                        scope.label,
-                                                        color = if (msgRuleScopeSelectedIdx == optionIndex) tc.tx else tc.ts,
-                                                        fontSize = 11.sp,
-                                                        fontFamily = MONO,
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        maxLines = 1,
-                                                        onTextLayout = onTextLayout,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                AppText(
-                                    "Component scopes unavailable: $componentUnavailableReason",
-                                    color = tc.ts,
-                                    fontSize = 10.sp,
-                                    maxLines = 2,
-                                    modifier = Modifier.testTag("filter-message-scope-unavailable"),
-                                )
-                            }
+                            MessageRuleScopeChooser(
+                                pending = pendingMessageRule,
+                                options = msgRuleScopeOptions,
+                                componentUnavailableReason = componentUnavailableReason,
+                                search = msgRuleScopeSearchState,
+                                selectedIdx = msgRuleScopeSelectedState,
+                                focusRequester = msgRuleScopeFr,
+                                rowPadding = 12.dp,
+                                tagPrefix = "filter-message-scope",
+                                tagParts = false,
+                                onCommit = { commitPendingMessageRule(it) },
+                                onCancel = { cancelPendingMessageRule() },
+                                fieldModifier = Modifier.onFocusChanged { msgRuleScopeFieldFocused = it.isFocused },
+                            )
                         }
                     }
                     if (!msgRuleScopeOpen && showMsgRuleCandidates && unifiedCandidates.isNotEmpty()) {
@@ -3801,92 +3681,56 @@ private fun IssueCategoryDropdown(
 ) {
     val tc = tc()
     val density = LocalDensity.current
-    var open by remember { mutableStateOf(false) }
+    val menu = remember { DropdownState() }
     var fieldWidth by remember { mutableStateOf(0.dp) }
-    // The Popup's own dismissOnClickOutside also fires for a click back on the field itself (it's
-    // "outside" the popup's bounds) — without this guard, that dismiss (closing it) and the
-    // field's own onClick (toggling it) can both fire for the same press, netting out to "stayed
-    // open" instead of the intended close. Suppressing the toggle for a moment after a dismiss
-    // makes a click on the field while open reliably close it instead of racing back open.
-    var suppressToggleUntilMs by remember { mutableStateOf(0L) }
     Box(
         Modifier.fillMaxWidth().onGloballyPositioned { coords ->
             fieldWidth = with(density) { coords.size.width.toDp() }
         },
     ) {
-        HoverBox(
-            modifier = Modifier.fillMaxWidth().height(26.dp)
-                .clip(CORNER_SM)
-                .background(tc.p2, CORNER_SM)
-                .border(1.dp, tc.br, CORNER_SM)
-                .testTag("issue-category-dropdown-trigger"),
-            onClick = {
-                if (System.currentTimeMillis() >= suppressToggleUntilMs) open = !open
-            },
+        FilledDropdownField(
+            open = menu.open,
+            onClick = { menu.toggle() },
+            modifier = Modifier.testTag("issue-category-dropdown-trigger"),
+            height = 26.dp,
         ) {
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                AppText(options.firstOrNull { it.selection == category }?.label ?: "All", color = tc.tx, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                AppText(if (open) "▲" else "▼", color = tc.td, fontSize = 9.sp)
-            }
+            AppText(options.firstOrNull { it.selection == category }?.label ?: "All", color = tc.tx, fontSize = 11.sp, fontWeight = FontWeight.Medium)
         }
-        if (open) {
-            Popup(
-                alignment = Alignment.TopStart,
-                offset = IntOffset(0, with(density) { 30.dp.roundToPx() }),
-                onDismissRequest = {
-                    open = false
-                    suppressToggleUntilMs = System.currentTimeMillis() + 200
-                },
-                properties = PopupProperties(focusable = false),
-            ) {
-                Column(
-                    Modifier.width(fieldWidth)
-                        .shadow(8.dp, RoundedCornerShape(8.dp))
-                        .background(tc.p, RoundedCornerShape(8.dp))
-                        .border(1.dp, tc.br, RoundedCornerShape(8.dp))
-                        .padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    options.forEach { option ->
-                        val active = option.selection == category
-                        HoverBox(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp))
-                                .then(
-                                    if (option.selection == IssueCategorySelection.DeviceEvents) {
-                                        Modifier.testTag("issue-category-device-events")
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                            baseBg = if (active) tc.abg else Color.Transparent,
-                            onClick = { open = false; onSelect(option.selection) },
+        if (menu.open) {
+            val offset = IntOffset(0, with(density) { 30.dp.roundToPx() })
+            DropdownMenuPopup(fieldWidth, offset, onDismissRequest = menu::dismiss, elevated = true) {
+                options.forEach { option ->
+                    val active = option.selection == category
+                    DropdownOptionRow(
+                        active = active,
+                        onClick = { menu.close(); onSelect(option.selection) },
+                        modifier = if (option.selection == IssueCategorySelection.DeviceEvents) {
+                            Modifier.testTag("issue-category-device-events")
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AppText(
-                                    option.label,
-                                    color = if (active) tc.ac else tc.tx,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                                AppText(
-                                    "${option.count}",
-                                    color = if (active) tc.ac else tc.td,
-                                    fontSize = 10.sp,
-                                    modifier = if (option.selection == IssueCategorySelection.DeviceEvents) {
-                                        Modifier.testTag("issue-category-device-events-count")
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                            }
+                            AppText(
+                                option.label,
+                                color = if (active) tc.ac else tc.tx,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            AppText(
+                                "${option.count}",
+                                color = if (active) tc.ac else tc.td,
+                                fontSize = 10.sp,
+                                modifier = if (option.selection == IssueCategorySelection.DeviceEvents) {
+                                    Modifier.testTag("issue-category-device-events-count")
+                                } else {
+                                    Modifier
+                                },
+                            )
                         }
                     }
                 }
