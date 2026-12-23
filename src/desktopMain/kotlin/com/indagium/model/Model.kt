@@ -2355,7 +2355,7 @@ sealed class LogItem {
         val groupColor: Color? = null,
         // Set only when this row is a genuine member (matching tid, not a foreign-thread row
         // riding along inside the span) of a THREAD-SCOPED sequence's expanded interior — i.e.
-        // exactly the case ScopeTidBadge marks on that sequence's header (ui/LogViewer.kt). Always
+        // exactly the case ScopeTidBadge marks on that sequence's header (ui/LogHeaderRows.kt). Always
         // equal to [groupColor] when non-null (both are the owning SequenceDef's color; this is a
         // separate field rather than reusing groupColor because groupColor alone can't tell an
         // ordinary/unscoped sequence's member apart from a scoped one's — both tint groupColor the
@@ -2381,7 +2381,7 @@ sealed class LogItem {
         val color: Color,
         // The owning SequenceDef's scopeTid (Wave 2.1 "async" sequences), or null for the ordinary
         // unscoped case — carried onto the rendered item purely so the header row can visibly show
-        // which thread this run is pinned to (ui/LogViewer.kt's SeqHeaderRow). Defaulted so the
+        // which thread this run is pinned to (ui/LogHeaderRows.kt's GroupHeaderRow). Defaulted so the
         // handful of test call sites building a SeqHeader directly don't need updating.
         val scopeTid: Int? = null,
     ) : LogItem()
