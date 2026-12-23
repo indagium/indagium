@@ -27,6 +27,10 @@ import com.indagium.ui.AppState
 import com.indagium.ui.PROFILE_GROUP_MENU_TAG
 import com.indagium.ui.SettingsDialog
 import com.indagium.ui.WorkspaceProfile
+import com.indagium.ui.applyWorkspaceProfile
+import com.indagium.ui.saveCurrentAsLogViewLayout
+import com.indagium.ui.saveCurrentAsWorkspaceProfile
+import com.indagium.ui.workspaceProfileDifferences
 import org.junit.Rule
 import org.junit.Test
 import kotlin.test.assertEquals

@@ -26,8 +26,6 @@ import com.indagium.capture.CaptureExtractSource
 import com.indagium.capture.CaptureMirrorStartRoute
 import com.indagium.capture.CaptureRecordingLease
 import com.indagium.capture.CaptureResetAction
-import com.indagium.capture.CaptureScript
-import com.indagium.capture.CaptureScriptParameter
 import com.indagium.capture.CaptureSegmentManualAnchor
 import com.indagium.capture.CaptureSession
 import com.indagium.capture.CaptureSettings
@@ -40,7 +38,6 @@ import com.indagium.capture.CaptureTimelineIndex.CapturePositionKind
 import com.indagium.capture.CaptureTimingResolver
 import com.indagium.capture.CaptureTools
 import com.indagium.capture.CaptureVideoContainer
-import com.indagium.capture.DltTarget
 import com.indagium.capture.DltTcpCapture
 import com.indagium.capture.ImportedCaptureSnapshot
 import com.indagium.capture.NativeMediaSupport
@@ -640,16 +637,13 @@ private fun builtinProfileFor(format: LogFormat): LogFormatProfile = BUILTIN_LOG
 }
 
 /** [item] in place of the entry with its id, or appended when there is none. */
-private fun <T> List<T>.upsertedById(item: T, id: (T) -> String): List<T> =
+internal fun <T> List<T>.upsertedById(item: T, id: (T) -> String): List<T> =
     if (any { id(it) == id(item) }) map { if (id(it) == id(item)) item else it } else this + item
 
-private fun List<CaptureScriptParameter>.withValue(name: String, value: String): List<CaptureScriptParameter> =
-    map { if (it.name == name) it.copy(value = value) else it }
-
-private fun isJsonFileName(name: String): Boolean = name.endsWith(".json", ignoreCase = true)
+internal fun isJsonFileName(name: String): Boolean = name.endsWith(".json", ignoreCase = true)
 
 /** The native open prompt, filtered to the names [accepts] takes; null when cancelled. */
-private fun pickImportFile(title: String, accepts: (String) -> Boolean): File? {
+internal fun pickImportFile(title: String, accepts: (String) -> Boolean): File? {
     val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD).apply {
         setFilenameFilter { _, name -> accepts(name) }
         isVisible = true
@@ -2536,7 +2530,7 @@ class AppState(
     var searchFocusTabId: String? by mutableStateOf(null)
 
     private val ioJob = SupervisorJob()
-    private val ioScope = CoroutineScope(ioJob + ioDispatcher)
+    internal val ioScope = CoroutineScope(ioJob + ioDispatcher)
 
     // Diagnostics for a global loading cover that stays up (see LoadingWatchdog). Declared before
     // anything can call beginLoading; it only launches/cancels a timer coroutine on ioScope.
@@ -5329,112 +5323,7 @@ class AppState(
         updateSettings { it.copy(captureSettings = transform(it.captureSettings)) }
     }
 
-    internal fun selectBuiltInCapture(source: com.indagium.capture.CaptureLogSource) {
-        updateSettings { it.copy(captureLogSource = source, selectedScriptCaptureId = null) }
-    }
-
-    internal fun saveScriptCaptureConfiguration(configuration: ScriptCaptureConfiguration) {
-        if (configuration.validationMessage() != null) return
-        updateSettings { current ->
-            current.copy(
-                selectedScriptCaptureId = configuration.id,
-                scriptCaptureConfigurations = current.scriptCaptureConfigurations.upsertedById(configuration) { it.id },
-            )
-        }
-    }
-
-    internal fun updateScriptCaptureParameter(id: String, name: String, value: String) {
-        updateSettings { current ->
-            current.copy(scriptCaptureConfigurations = current.scriptCaptureConfigurations.map { configuration ->
-                if (configuration.id != id) configuration else configuration.copy(parameters = configuration.parameters.withValue(name, value))
-            })
-        }
-    }
-
-    internal fun deleteScriptCaptureConfiguration(id: String) {
-        updateSettings { current ->
-            current.copy(
-                selectedScriptCaptureId = current.selectedScriptCaptureId?.takeUnless { it == id },
-                scriptCaptureConfigurations = current.scriptCaptureConfigurations.filterNot { it.id == id },
-            )
-        }
-    }
-
     internal fun streamCaptureError(sourceId: String): String? = streamCaptureStartError?.takeIf { it.first == sourceId }?.second
-
-    internal fun selectedScriptVideo(): ScriptVideoConfiguration? {
-        val current = settings
-        return current.scriptVideoConfigurations.firstOrNull { it.id == current.selectedScriptVideoId }
-    }
-
-    internal fun saveScriptVideoConfiguration(configuration: ScriptVideoConfiguration) {
-        if (configuration.validationMessage() != null) return
-        updateSettings { current ->
-            current.copy(
-                selectedScriptVideoId = configuration.id,
-                scriptVideoConfigurations = current.scriptVideoConfigurations.upsertedById(configuration) { it.id },
-            )
-        }
-    }
-
-    internal fun updateScriptVideoParameter(id: String, name: String, value: String) {
-        updateSettings { current ->
-            current.copy(scriptVideoConfigurations = current.scriptVideoConfigurations.map { configuration ->
-                if (configuration.id != id) configuration else configuration.copy(parameters = configuration.parameters.withValue(name, value))
-            })
-        }
-    }
-
-    internal fun deleteScriptVideoConfiguration(id: String) {
-        updateSettings { current ->
-            current.copy(
-                selectedScriptVideoId = current.selectedScriptVideoId?.takeUnless { it == id },
-                scriptVideoConfigurations = current.scriptVideoConfigurations.filterNot { it.id == id },
-            )
-        }
-    }
-
-    internal fun scriptVideoStartBlock(configuration: ScriptVideoConfiguration? = selectedScriptVideo()): String? =
-        configuration?.let {
-            it.validationMessage() ?: it.parameters.missingRequiredParameter()?.let { name -> "Enter the video parameter $name to start." }
-        }
-
-    internal fun selectedScriptControl(): ScriptControlConfiguration? {
-        val current = settings
-        return current.scriptControlConfigurations.firstOrNull { it.id == current.selectedScriptControlId }
-    }
-
-    internal fun saveScriptControlConfiguration(configuration: ScriptControlConfiguration) {
-        if (configuration.validationMessage() != null) return
-        updateSettings { current ->
-            current.copy(
-                selectedScriptControlId = configuration.id,
-                scriptControlConfigurations = current.scriptControlConfigurations.upsertedById(configuration) { it.id },
-            )
-        }
-    }
-
-    internal fun updateScriptControlParameter(id: String, name: String, value: String) {
-        updateSettings { current ->
-            current.copy(scriptControlConfigurations = current.scriptControlConfigurations.map { configuration ->
-                if (configuration.id != id) configuration else configuration.copy(parameters = configuration.parameters.withValue(name, value))
-            })
-        }
-    }
-
-    internal fun deleteScriptControlConfiguration(id: String) {
-        updateSettings { current ->
-            current.copy(
-                selectedScriptControlId = current.selectedScriptControlId?.takeUnless { it == id },
-                scriptControlConfigurations = current.scriptControlConfigurations.filterNot { it.id == id },
-            )
-        }
-    }
-
-    internal fun scriptControlStartBlock(configuration: ScriptControlConfiguration? = selectedScriptControl()): String? =
-        configuration?.let {
-            it.validationMessage() ?: it.parameters.missingRequiredParameter()?.let { name -> "Enter the control parameter $name to start." }
-        }
 
     /**
      * Sends a tap from the Video tile's picture to the running capture's control script; false when the capture has no control or the
@@ -5504,40 +5393,6 @@ class AppState(
             receiver.record(host, port, directory, limits, started, rows, { statusSink.get()?.invoke(it) }) { otherBytes.get()() }
         }
     }
-
-    internal fun saveDltCaptureConnection(host: String, port: Int) {
-        val cleanHost = host.trim()
-        if (cleanHost.isNotEmpty() && isValidTcpPort(port)) {
-            updateSettings { it.copy(dltCaptureHost = cleanHost, dltCapturePort = port) }
-        }
-    }
-
-    /** Adds [target] to the saved DLT targets, or replaces the one with its id, and makes it the connection in use. */
-    internal fun saveDltTarget(target: DltTarget) {
-        val clean = target.copy(name = target.name.trim(), host = target.host.trim())
-        if (clean.host.isEmpty() || !isValidTcpPort(clean.port)) return
-        updateSettings { current ->
-            current.copy(
-                dltCaptureHost = clean.host,
-                dltCapturePort = clean.port,
-                dltTargets = current.dltTargets.upsertedById(clean) { it.id },
-            )
-        }
-    }
-
-    /** Removes a saved target; the connection in use keeps its host and port. */
-    internal fun deleteDltTarget(id: String) = updateSettings { it.copy(dltTargets = it.dltTargets.filterNot { target -> target.id == id }) }
-
-    internal fun dltResetAction(host: String, port: Int, script: CaptureScript = settings.dltResetScript): CaptureResetAction? {
-        if (script.path.isBlank() || host.isBlank() || !isValidTcpPort(port)) return null
-        return CaptureResetAction("DLT — ${host.trim()}:$port", script, listOf(
-            CaptureScriptParameter("host", host.trim()), CaptureScriptParameter("port", port.toString()),
-        ))
-    }
-
-    internal fun scriptResetAction(configuration: ScriptCaptureConfiguration): CaptureResetAction? =
-        configuration.resetScript.takeIf { it.path.isNotBlank() && configuration.parameters.missingRequiredParameter() == null }
-            ?.let { CaptureResetAction(configuration.name, it, configuration.parameters) }
 
     internal fun activeCaptureResetAction(tabId: String): CaptureResetAction? =
         synchronized(stateLock) { activeStreamCapture?.takeIf { it.tabId == tabId }?.plan?.reset }
@@ -8321,293 +8176,12 @@ class AppState(
         autosaveNow()
     }
 
-    // ── Workspace profiles (Settings → General, ui/WorkspaceProfiles.kt) ──────────
-    // A profile owns the look and the defaults and points at a layout. It is applied as one updateSettings for everything the profile
-    // defines (the always-applied look, plus every field of its Appearance / Editor behavior groups, a missing one being the app default;
-    // AppSettings.withProfileSpec), then the layout through the Layout menu's own functions; the panel toggles are never written from
-    // here (the layout owns them).
-    internal fun applyWorkspaceProfile(profile: WorkspaceProfile) = applyResolvedProfile(profile.resolved(settings.customLogViewLayouts))
-
-    internal fun applyResolvedProfile(profile: ResolvedProfile) {
-        val spec = profile.spec
-        updateSettings { it.withProfileSpec(spec).copy(workspaceProfileId = profile.id) }
-        applyProfileLayout(spec.layout)
-    }
-
-    /** A built-in or custom profile by id; null for no id or one that no longer exists. */
-    internal fun resolveWorkspaceProfile(id: String?): ResolvedProfile? =
-        WorkspaceProfile.fromId(id)?.resolved(settings.customLogViewLayouts)
-            ?: settings.customWorkspaceProfiles.firstOrNull { it.id == id }?.resolved(settings.customLogViewLayouts)
-
-    internal val selectedWorkspaceProfile: ResolvedProfile?
-        get() = resolveWorkspaceProfile(settings.workspaceProfileId)
-
-    /** The panels a profile card's wireframe draws: those of the layout [spec] points at, or the live ones when it keeps the current layout. */
-    internal fun profilePanelsFor(spec: ProfileSpec): ProfilePanels =
-        profilePanelsOf(spec.layout, settings.customLogViewLayouts)
-            ?: ProfilePanels(filter = filterVisible, filterBar = filterBarVisible, notes = annotationVisible, video = videoPanelVisible)
-
-    /** Labels of the profile values that no longer match; empty when no (known) profile is selected. */
-    fun workspaceProfileDifferences(): List<String> {
-        val profile = selectedWorkspaceProfile ?: return emptyList()
-        return profileDifferences(profile.spec, settings)
-    }
-
-    /** Every profile name in use, built-in and custom, for keeping new names unique. */
-    internal fun workspaceProfileNames(): List<String> =
-        WorkspaceProfile.entries.map { it.title } + settings.customWorkspaceProfiles.map { it.name }
-
     /** Set when saving, importing or exporting a workspace profile fails (App.kt shows it). */
     var workspaceProfileError by mutableStateOf<String?>(null)
-
-    /** Saves the current settings and panel layout as a new custom profile and selects it. */
-    internal fun saveCurrentAsWorkspaceProfile(name: String): CustomWorkspaceProfile {
-        val profile = CustomWorkspaceProfile(
-            id = newCustomProfileId(),
-            name = uniqueProfileName(name, workspaceProfileNames()),
-            spec = currentProfileSpec(settings, activeLogViewLayoutRef()),
-        )
-        addCustomWorkspaceProfile(profile)
-        return profile
-    }
-
-    private fun addCustomWorkspaceProfile(profile: CustomWorkspaceProfile) {
-        updateSettings {
-            it.copy(
-                customWorkspaceProfiles = it.customWorkspaceProfiles + profile,
-                workspaceProfileId = profile.id,
-            )
-        }
-    }
-
-    internal fun renameWorkspaceProfile(id: String, name: String) {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return
-        val others = workspaceProfileNames().toMutableList()
-        settings.customWorkspaceProfiles.firstOrNull { it.id == id }?.let { others.remove(it.name) }
-        val unique = uniqueProfileName(trimmed, others)
-        updateSettings { s ->
-            s.copy(customWorkspaceProfiles = s.customWorkspaceProfiles.map { if (it.id == id) it.copy(name = unique) else it })
-        }
-    }
-
-    /** Deleting the selected profile leaves no profile selected (the panels and theme stay as they are). */
-    internal fun deleteWorkspaceProfile(id: String) {
-        updateSettings { s ->
-            s.copy(
-                customWorkspaceProfiles = s.customWorkspaceProfiles.filterNot { it.id == id },
-                workspaceProfileId = s.workspaceProfileId.takeUnless { it == id },
-            )
-        }
-    }
-
-    /** Points custom profile [id] at [layout] (null = keep the current layout). A built-in profile's layout is not editable. */
-    internal fun setWorkspaceProfileLayout(id: String, layout: ProfileLayoutRef?) {
-        updateSettings { s ->
-            s.copy(customWorkspaceProfiles = s.customWorkspaceProfiles.map { if (it.id == id) it.copy(spec = it.spec.copy(layout = layout)) else it })
-        }
-    }
-
-    /** Overwrites a custom profile with the current settings and layout, and selects it. */
-    internal fun updateWorkspaceProfileFromCurrent(id: String) {
-        val spec = currentProfileSpec(settings, activeLogViewLayoutRef())
-        updateSettings { s ->
-            s.copy(
-                customWorkspaceProfiles = s.customWorkspaceProfiles.map { if (it.id == id) it.copy(spec = spec) else it },
-                workspaceProfileId = id,
-            )
-        }
-    }
 
     // ── Single-log layout presets (ui/LogViewLayoutState.kt) ───────────────────────
 
     var logViewLayoutError by mutableStateOf<String?>(null)
-
-    internal fun customLogViewLayoutNames(): List<String> = settings.customLogViewLayouts.map { it.name }
-
-    /** Saves the current single-log tile tree, sizing and panel state as a named custom layout. */
-    internal fun saveCurrentAsLogViewLayout(name: String): com.indagium.model.CustomLogViewLayout {
-        val uniqueName = uniqueLogViewLayoutName(name, customLogViewLayoutNames())
-        val layout = captureCustomLogViewLayout(uniqueName)
-        updateSettings {
-            it.copy(
-                customLogViewLayouts = it.customLogViewLayouts + layout,
-                lastCustomLogViewLayoutId = layout.id,
-            )
-        }
-        return layout
-    }
-
-    /** Replaces one saved snapshot with the current layout while keeping its stable identity and name. */
-    internal fun updateSavedLogViewLayoutFromCurrent(id: String): com.indagium.model.CustomLogViewLayout? {
-        val existing = settings.customLogViewLayouts.firstOrNull { it.id == id } ?: return null
-        val updated = captureCustomLogViewLayout(existing.name).copy(id = existing.id, name = existing.name)
-        updateSettings { current ->
-            current.copy(
-                customLogViewLayouts = current.customLogViewLayouts.map { if (it.id == id) updated else it },
-                lastCustomLogViewLayoutId = id,
-            )
-        }
-        return updated
-    }
-
-    /** Renames a saved layout; the new name is made unique against the other saved layouts. A blank or unknown name/id does nothing. */
-    internal fun renameSavedLogViewLayout(id: String, name: String) {
-        val trimmed = name.trim()
-        val existing = settings.customLogViewLayouts.firstOrNull { it.id == id }
-        if (trimmed.isEmpty() || existing == null) return
-        val unique = uniqueLogViewLayoutName(trimmed, customLogViewLayoutNames() - existing.name)
-        updateSettings { current ->
-            current.copy(customLogViewLayouts = current.customLogViewLayouts.map { if (it.id == id) it.copy(name = unique) else it })
-        }
-    }
-
-    internal fun applySavedLogViewLayout(id: String) {
-        settings.customLogViewLayouts.firstOrNull { it.id == id }?.let(::applyCustomLogViewLayout)
-    }
-
-    /** Delete a saved layout. If it was the reset target, Reset falls back to Classic. */
-    internal fun deleteSavedLogViewLayout(id: String) {
-        updateSettings { current ->
-            val wasResetTarget = current.lastCustomLogViewLayoutId == id
-            current.copy(
-                customLogViewLayouts = current.customLogViewLayouts.filterNot { it.id == id },
-                lastCustomLogViewLayoutId = current.lastCustomLogViewLayoutId.takeUnless { it == id },
-                lastLogViewPreset = if (wasResetTarget) LogViewPresetId.CLASSIC else current.lastLogViewPreset,
-            )
-        }
-    }
-
-    internal fun writeLogViewLayoutFile(file: File, layout: com.indagium.model.CustomLogViewLayout): Result<Unit> =
-        runCatching { file.writeText(encodeLogViewLayoutFile(layout)) }
-
-    /** Reads, validates, adds with a unique name, then applies a standalone layout file. */
-    internal fun importLogViewLayoutFrom(file: File): Result<com.indagium.model.CustomLogViewLayout> = runCatching {
-        val text = runCatching { readFilterImportText(file) }.getOrElse {
-            if (it is IllegalArgumentException) throw it
-            error("Could not read ${file.name}.")
-        }
-        val decoded = decodeLogViewLayoutFile(text).getOrThrow()
-        val imported = decoded.copy(
-            id = newCustomLogViewLayoutId(),
-            name = uniqueLogViewLayoutName(decoded.name, customLogViewLayoutNames()),
-        )
-        updateSettings {
-            it.copy(
-                customLogViewLayouts = it.customLogViewLayouts + imported,
-                lastCustomLogViewLayoutId = imported.id,
-            )
-        }
-        applyCustomLogViewLayout(imported)
-        imported
-    }
-
-    /** Native save dialog for a selected custom layout. */
-    internal fun exportLogViewLayout(layout: com.indagium.model.CustomLogViewLayout) {
-        val slug = layout.name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "layout" }
-        val target = pickSaveFile("Export log layout", "indagium_layout_$slug.json", null) ?: return
-        ioScope.launch {
-            writeLogViewLayoutFile(target, layout).fold(
-                onSuccess = { AppLogger.info("layouts", "Exported log layout to ${target.absolutePath}") },
-                onFailure = { e ->
-                    logViewLayoutError = "Could not save the layout file: ${e.message ?: "unknown error"}"
-                    AppLogger.error("layouts", "Failed to export log layout to ${target.absolutePath}", e)
-                },
-            )
-        }
-    }
-
-    /** Native file dialog; a valid import is added and applied, with errors shown in the app dialog. */
-    internal fun importLogViewLayout() {
-        val file = pickImportFile("Import log layout", ::isJsonFileName) ?: return
-        ioScope.launch {
-            importLogViewLayoutFrom(file).fold(
-                onSuccess = { AppLogger.info("layouts", "Imported log layout from ${file.absolutePath}") },
-                onFailure = { e ->
-                    logViewLayoutError = e.message ?: "Could not import that layout."
-                    AppLogger.error("layouts", "Failed to import log layout from ${file.absolutePath}", e)
-                },
-            )
-        }
-    }
-
-    internal fun writeWorkspaceProfileFile(
-        file: File,
-        name: String,
-        spec: ProfileSpec,
-        bundledLayout: com.indagium.model.CustomLogViewLayout? = null,
-    ): Result<Unit> = runCatching { file.writeText(encodeWorkspaceProfileFile(name, spec, bundledLayout)) }
-
-    /** Save dialog + write. A null [profile] exports the current setup, named after the selected profile if any. */
-    internal fun exportWorkspaceProfile(profile: ResolvedProfile?) {
-        val name = profile?.title ?: selectedWorkspaceProfile?.title ?: "My setup"
-        val spec = profile?.spec ?: currentProfileSpec(settings, activeLogViewLayoutRef())
-        val bundledLayout = (spec.layout as? com.indagium.model.ProfileLayoutRef.Saved)?.let { ref ->
-            settings.customLogViewLayouts.firstOrNull { it.id == ref.id }
-        }
-        val slug = name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "profile" }
-        val target = pickSaveFile("Export workspace profile", "indagium_profile_$slug.json", null) ?: return
-        ioScope.launch {
-            writeWorkspaceProfileFile(target, name, spec, bundledLayout).fold(
-                onSuccess = { AppLogger.info("profiles", "Exported workspace profile to ${target.absolutePath}") },
-                onFailure = { e ->
-                    workspaceProfileError = "Could not save the profile file: ${e.message ?: "unknown error"}"
-                    AppLogger.error("profiles", "Failed to export workspace profile to ${target.absolutePath}", e)
-                },
-            )
-        }
-    }
-
-    /** Reads a profile file, adds it as a custom profile (de-duplicating its name) and applies it. */
-    internal fun importWorkspaceProfileFrom(file: File): Result<CustomWorkspaceProfile> = runCatching {
-        // The size cap's IllegalArgumentException carries the user-facing message; any other failure is a plain read error.
-        val text = runCatching { readFilterImportText(file) }.getOrElse {
-            if (it is IllegalArgumentException) throw it
-            error("Could not read ${file.name}.")
-        }
-        val decoded = decodeWorkspaceProfileFile(text).getOrThrow()
-        val importedLayout = decoded.bundledLayout?.let { layout ->
-            layout.copy(
-                id = newCustomLogViewLayoutId(),
-                name = uniqueLogViewLayoutName(layout.name, settings.customLogViewLayouts.map { it.name }),
-            )
-        }
-        val importedSpec = when (val ref = decoded.spec.layout) {
-            is com.indagium.model.ProfileLayoutRef.Saved -> importedLayout?.let { decoded.spec.copy(layout = ref.copy(id = it.id)) } ?: decoded.spec
-            else -> decoded.spec
-        }
-        val profile = CustomWorkspaceProfile(
-            id = newCustomProfileId(),
-            name = uniqueProfileName(decoded.name, workspaceProfileNames()),
-            spec = importedSpec,
-        )
-        updateSettings { current ->
-            current.copy(
-                customLogViewLayouts = current.customLogViewLayouts + listOfNotNull(importedLayout),
-                customWorkspaceProfiles = current.customWorkspaceProfiles + profile,
-                workspaceProfileId = profile.id,
-            ).withProfileSpec(importedSpec)
-        }
-        applyProfileLayout(importedSpec.layout)
-        profile
-    }
-
-    /** Open dialog + import; [onImported] runs after a successful import (off the UI thread). */
-    internal fun importWorkspaceProfile(onImported: (CustomWorkspaceProfile) -> Unit = {}) {
-        val file = pickImportFile("Import workspace profile", ::isJsonFileName) ?: return
-        ioScope.launch {
-            importWorkspaceProfileFrom(file).fold(
-                onSuccess = {
-                    AppLogger.info("profiles", "Imported workspace profile from ${file.absolutePath}")
-                    onImported(it)
-                },
-                onFailure = { e ->
-                    workspaceProfileError = e.message ?: "Could not import that profile."
-                    AppLogger.error("profiles", "Failed to import workspace profile from ${file.absolutePath}", e)
-                },
-            )
-        }
-    }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) = applySettings(transform, backgroundSave = false)
 

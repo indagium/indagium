@@ -7,9 +7,13 @@ import com.indagium.model.ThemePreset
 import com.indagium.ui.AUTOSAVE_MAGIC_CURRENT
 import com.indagium.ui.AppState
 import com.indagium.ui.WorkspaceProfile
+import com.indagium.ui.applyResolvedProfile
+import com.indagium.ui.resolveWorkspaceProfile
 import com.indagium.ui.resolved
+import com.indagium.ui.saveCurrentAsWorkspaceProfile
 import com.indagium.ui.settingsFromJson
 import com.indagium.ui.settingsJson
+import com.indagium.ui.workspaceProfileDifferences
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test

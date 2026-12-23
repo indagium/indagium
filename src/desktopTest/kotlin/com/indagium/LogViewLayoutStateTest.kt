@@ -16,6 +16,7 @@ import com.indagium.ui.LogViewLegacySizes
 import com.indagium.ui.LogViewPanels
 import com.indagium.ui.applyCustomLogViewLayout
 import com.indagium.ui.applyLogViewPreset
+import com.indagium.ui.applySavedLogViewLayout
 import com.indagium.ui.captureCustomLogViewLayout
 import com.indagium.ui.classicLogViewLayout
 import com.indagium.ui.columnTiles
@@ -33,15 +34,18 @@ import com.indagium.ui.logViewTileContext
 import com.indagium.ui.logViewTileVisible
 import com.indagium.ui.matchesCustomLogViewLayout
 import com.indagium.ui.mkTab
+import com.indagium.ui.renameSavedLogViewLayout
 import com.indagium.ui.resetLogViewLayout
 import com.indagium.ui.restoredSettingsFromAutosave
 import com.indagium.ui.revealFilterTiles
+import com.indagium.ui.saveCurrentAsLogViewLayout
 import com.indagium.ui.settingsFromJson
 import com.indagium.ui.settingsJson
 import com.indagium.ui.showLogViewTile
 import com.indagium.ui.tileLeafSections
 import com.indagium.ui.toggleLogViewTileCollapsed
 import com.indagium.ui.toggleLogViewTilesLocked
+import com.indagium.ui.updateSavedLogViewLayoutFromCurrent
 import com.indagium.ui.videoSlot
 import com.indagium.ui.withVideoSlot
 import org.junit.After

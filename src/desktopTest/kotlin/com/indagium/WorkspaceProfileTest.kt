@@ -27,6 +27,8 @@ import com.indagium.ui.LogViewLayoutPreset
 import com.indagium.ui.WorkspaceProfile
 import com.indagium.ui.activeLogViewLayoutRef
 import com.indagium.ui.applyLogViewPreset
+import com.indagium.ui.applyResolvedProfile
+import com.indagium.ui.applyWorkspaceProfile
 import com.indagium.ui.currentProfileAppearance
 import com.indagium.ui.currentProfileBehavior
 import com.indagium.ui.holiday.effectiveThemeColors
@@ -37,12 +39,16 @@ import com.indagium.ui.logViewTileVisible
 import com.indagium.ui.mkTab
 import com.indagium.ui.profileDifferences
 import com.indagium.ui.profileSpecFromJson
+import com.indagium.ui.resolveWorkspaceProfile
 import com.indagium.ui.resolved
 import com.indagium.ui.resolvedToolbarFollowsTiles
+import com.indagium.ui.saveCurrentAsWorkspaceProfile
+import com.indagium.ui.selectedWorkspaceProfile
 import com.indagium.ui.settingsFromJson
 import com.indagium.ui.settingsJson
 import com.indagium.ui.themeColors
 import com.indagium.ui.withProfileSpec
+import com.indagium.ui.workspaceProfileDifferences
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.time.LocalDate

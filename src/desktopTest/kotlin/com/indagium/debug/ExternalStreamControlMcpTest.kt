@@ -5,6 +5,8 @@ import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.model.AnnBlock
 import com.indagium.ui.AppState
+import com.indagium.ui.saveScriptCaptureConfiguration
+import com.indagium.ui.saveScriptControlConfiguration
 import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import java.awt.image.BufferedImage
