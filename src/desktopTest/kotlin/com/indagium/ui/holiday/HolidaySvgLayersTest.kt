@@ -3,7 +3,10 @@ package com.indagium.ui.holiday
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.toPixelMap
 import com.indagium.ui.holiday.xmas.XMAS_COMPANION
@@ -255,6 +258,44 @@ class HolidaySvgLayersTest {
                 renderBitmap(320, 440) { drawHolidayLayers(art.folder, listOf(layer), 1f, true) }
             }
         }
+    }
+
+    /** Fades and clips are cut to these bounds, so ink outside them would be missing from the picture. */
+    @Test fun everyLayerPaintsInsideItsBounds() {
+        for (art in GENERATED_ARTS) {
+            for (layer in art.allLayers().distinct()) {
+                // The bare content: no fade, clip or animation, which are what use the bounds.
+                val bare = if (layer is HolidayArtLayer.Text) layer.copy(alpha = 1f, clip = null, anims = emptyList()) else layer
+                val ink = inkBounds(1800, 620) {
+                    if (bare is HolidayArtLayer.Svg) {
+                        drawIntoCanvas { cachedHolidaySvg(art.folder, bare.name).render(it.skiaCanvas) }
+                    } else {
+                        drawHolidayLayers(art.folder, listOf(bare), 0f, true)
+                    }
+                } ?: continue
+                val bounds = holidayLayerBounds(art.folder, layer)
+                assertTrue(
+                    bounds.left <= ink.left && bounds.top <= ink.top && bounds.right >= ink.right && bounds.bottom >= ink.bottom,
+                    "${art.folder} $layer paints $ink outside $bounds",
+                )
+            }
+        }
+        val star = holidayLayerBounds("trace/coast", HolidayArtLayer.Svg("picture-01"))
+        assertTrue(star.width < 10f && star.height < 10f, "a star's buffer is star-sized: $star")
+    }
+
+    /** The box of the painted pixels of a [w] x [h] canvas that shows 100 units left of and above the art's origin, in the art's coordinates. */
+    private fun inkBounds(w: Int, h: Int, draw: DrawScope.() -> Unit): Rect? {
+        val alpha = renderBitmap(w, h) { translate(INK_MARGIN, INK_MARGIN) { draw() } }.asSkiaBitmap().let { checkNotNull(it.readPixels()) }
+        val inked = (0 until w * h).filter { alpha[it * 4 + 3] != 0.toByte() }
+        if (inked.isEmpty()) return null
+        val left = inked.minOf { it % w }
+        val right = inked.maxOf { it % w } + 1
+        return Rect(left - INK_MARGIN, inked.first() / w - INK_MARGIN, right - INK_MARGIN, inked.last() / w + 1 - INK_MARGIN)
+    }
+
+    private companion object {
+        const val INK_MARGIN = 100f
     }
 
     @Test fun theArtsDrawSomethingInBothHalvesOfAFrame() {

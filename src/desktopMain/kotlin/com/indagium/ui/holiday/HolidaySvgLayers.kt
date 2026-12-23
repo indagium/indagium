@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.toArgb
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.ClipMode
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontMgr
@@ -19,13 +20,16 @@ import org.jetbrains.skia.Matrix33
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.PaintMode
 import org.jetbrains.skia.PaintStrokeJoin
+import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.RRect
+import org.jetbrains.skia.RTreeFactory
 import org.jetbrains.skia.Shader
 import org.jetbrains.skia.Typeface
 import org.jetbrains.skia.svg.SVGDOM
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.cos
 import kotlin.math.sin
+import org.jetbrains.skia.Rect as SkiaRect
 
 // The painter of a pack's generated layered art (HolidayArtLayers.kt, the packs' `…ArtData.kt`). Layers are drawn bottom first. A static layer
 // is a cached SVG resource (one SVGDOM per resource); text is drawn natively because Skia's SVGDOM draws none. A layer's animations (the design
@@ -93,7 +97,30 @@ private fun poses(anims: List<HolidayLayerAnim>, t: Float, still: Boolean): List
     (if (still) holidayStillFrame(anim.cls) else holidayAnimFrame(anim.cls, t))?.let { anim to it }
 }
 
-private val SVG_LAYERS = ConcurrentHashMap<String, SVGDOM>()
+/** A parsed layer resource, whether a part of it is translucent as a group ([fadesInside]) and the area it paints ([paintedBounds]). */
+private class LayerSvg(val dom: SVGDOM, val fadesInside: Boolean) {
+    val bounds: SkiaRect by lazy { paintedBounds { canvas -> synchronized(dom) { dom.render(canvas) } } }
+}
+
+private val SVG_LAYERS = ConcurrentHashMap<String, LayerSvg>()
+private val TEXT_BOUNDS = ConcurrentHashMap<HolidayArtLayer.Text, SkiaRect>()
+
+// Far outside every art, so that a recording is never cut off.
+private val RECORDING_AREA = SkiaRect.makeLTRB(-10_000f, -10_000f, 10_000f, 10_000f)
+
+// An `opacity` on an element, not a `fill-opacity` or `stroke-opacity`.
+private val GROUP_OPACITY = Regex("""\sopacity=""")
+
+// Room for the soft edge pixels around a shape.
+private const val BOUNDS_MARGIN = 2f
+
+/** The area [draw] paints, in its own coordinates: Skia works it out from a recording made with a bounding-box tree. */
+private fun paintedBounds(draw: (Canvas) -> Unit): SkiaRect = RTreeFactory().use { tree ->
+    PictureRecorder().use { recorder ->
+        draw(recorder.beginRecording(RECORDING_AREA, tree))
+        recorder.finishRecordingAsPicture().use { it.cullRect.inflate(BOUNDS_MARGIN) }
+    }
+}
 
 // Skia's SVGDOM paints an `<ellipse>` that has a gradient fill or stroke in objectBoundingBox units as one flat colour (it has no bounding box
 // for an ellipse; circle, rect and path are fine), which turns the soft shadows into black discs. A path of the same two arcs has one.
@@ -113,14 +140,23 @@ internal fun holidayEllipsesAsPaths(svg: String): String = GRADIENT_ELLIPSE.repl
     "<path d=\"M${cx - rx} ${cy}A$rx $ry 0 1 0 ${cx + rx} ${cy}A$rx $ry 0 1 0 ${cx - rx} ${cy}Z\"$rest${match.groupValues[2]}>"
 }
 
-private fun loadLayerSvg(folder: String, name: String): SVGDOM {
+private fun loadLayerSvg(folder: String, name: String): LayerSvg {
     val stream = requireNotNull(HolidayTheme::class.java.getResourceAsStream("/holiday/$folder/$name.svg")) { "missing $folder/$name.svg" }
     val text = stream.use { it.readBytes() }.toString(Charsets.UTF_8)
-    return SVGDOM(Data.makeFromBytes(holidayEllipsesAsPaths(text).toByteArray(Charsets.UTF_8)))
+    val dom = SVGDOM(Data.makeFromBytes(holidayEllipsesAsPaths(text).toByteArray(Charsets.UTF_8)))
+    return LayerSvg(dom, fadesInside = GROUP_OPACITY.containsMatchIn(text))
 }
 
+private fun cachedLayerSvg(folder: String, name: String): LayerSvg = SVG_LAYERS.computeIfAbsent("$folder/$name") { loadLayerSvg(folder, name) }
+
 /** The parsed `/holiday/[folder]/[name].svg`, loaded once. */
-internal fun cachedHolidaySvg(folder: String, name: String): SVGDOM = SVG_LAYERS.computeIfAbsent("$folder/$name") { loadLayerSvg(folder, name) }
+internal fun cachedHolidaySvg(folder: String, name: String): SVGDOM = cachedLayerSvg(folder, name).dom
+
+/** The area [layer] of [folder] paints before its animations move it, worked out once. */
+internal fun holidayLayerBounds(folder: String, layer: HolidayArtLayer): SkiaRect = when (layer) {
+    is HolidayArtLayer.Svg -> cachedLayerSvg(folder, layer.name).bounds
+    is HolidayArtLayer.Text -> TEXT_BOUNDS.computeIfAbsent(layer) { text -> paintedBounds { drawText(it, text) } }
+}
 
 /**
  * Draws [layers] bottom first, each moved by its animations at [t] seconds. With [still] the calm pose of every class is used instead
@@ -146,10 +182,14 @@ private fun drawLayer(canvas: Canvas, folder: String, layer: HolidayArtLayer, t:
             canvas.clipRRect(RRect.makeLTRB(clip.left, clip.top, clip.right, clip.bottom, layer.clipRadius), true)
         }
         posed.forEach { (anim, frame) -> canvas.concat(holidayAnimMatrix(anim, frame).toMatrix33()) }
+        // A fade is drawn in a buffer of its own. Without bounds that is as large as the whole picture, for every twinkling star in it.
         if (opacity < 1f) {
             Paint().use { alphaPaint ->
-                canvas.saveLayer(null, alphaPaint.setAlphaf(opacity))
+                canvas.saveLayer(holidayLayerBounds(folder, layer), alphaPaint.setAlphaf(opacity))
             }
+        } else if (layer is HolidayArtLayer.Svg && cachedLayerSvg(folder, layer.name).fadesInside) {
+            // Skia makes the buffers of the fades inside an SVG, and only a clip limits those.
+            canvas.clipRect(holidayLayerBounds(folder, layer), ClipMode.INTERSECT, false)
         }
         when (layer) {
             is HolidayArtLayer.Svg -> cachedHolidaySvg(folder, layer.name).let { dom -> synchronized(dom) { dom.render(canvas) } }
