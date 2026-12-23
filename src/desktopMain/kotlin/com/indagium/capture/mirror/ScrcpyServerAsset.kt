@@ -1,9 +1,9 @@
 package com.indagium.capture.mirror
 
+import com.indagium.utils.sha256Hex
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.security.MessageDigest
 
 /** The only server binary that the embedded transport will accept. */
 internal data class ScrcpyServerDescriptor(
@@ -36,7 +36,7 @@ internal data class ScrcpyServerAsset(
 ) {
     init {
         require(bytes.isNotEmpty()) { "scrcpy server asset is empty" }
-        require(sha256(bytes) == descriptor.sha256.lowercase()) {
+        require(sha256Hex(bytes) == descriptor.sha256.lowercase()) {
             "scrcpy server asset checksum does not match pinned ${descriptor.version} checksum"
         }
     }
@@ -83,7 +83,3 @@ internal class ScrcpyServerAssetResolver(
                 "do not download it at runtime (expected SHA-256 ${descriptor.sha256}).",
         ).also { if (cause != null) it.initCause(cause) }
 }
-
-internal fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-    .digest(bytes)
-    .joinToString("") { byte -> "%02x".format(byte) }

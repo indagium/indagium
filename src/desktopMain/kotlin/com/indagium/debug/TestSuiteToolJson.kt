@@ -1,5 +1,7 @@
 package com.indagium.debug
 
+import com.indagium.model.AiUsageStats
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -111,6 +113,43 @@ internal class ToolArgs(val map: Map<String, Any?>) {
         val raw = string(key) ?: return null
         return entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
             ?: toolArgError("$key must be one of ${entries.joinToString(", ") { it.name }}.")
+    }
+}
+
+internal fun errorMap(message: String): Map<String, Any?> = mapOf("error" to message)
+
+/** A tool handler that reads its arguments through [ToolArgs]; a bad argument comes back as [errorMap]. */
+internal fun tool(body: (ToolArgs) -> Any?): (Map<String, Any?>) -> Any? = { raw ->
+    try {
+        body(ToolArgs(raw))
+    } catch (e: ToolArgException) {
+        errorMap(e.message ?: "Invalid arguments.")
+    }
+}
+
+/** [tool] for a handler that suspends; cancellation passes through. */
+internal fun suspendTool(body: suspend (ToolArgs) -> Any?): suspend (Map<String, Any?>) -> Any? = { raw ->
+    try {
+        body(ToolArgs(raw))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: ToolArgException) {
+        errorMap(e.message ?: "Invalid arguments.")
+    }
+}
+
+/** An [AiUsageStats] as a tool result: only the counts that were reported, plus `partial`. */
+internal fun usageMap(usage: AiUsageStats?): Map<String, Any?>? = usage?.let {
+    buildMap {
+        it.toolCalls?.let { value -> put("toolCalls", value) }
+        it.inputTokens?.let { value -> put("inputTokens", value) }
+        it.outputTokens?.let { value -> put("outputTokens", value) }
+        it.totalTokens?.let { value -> put("totalTokens", value) }
+        it.cacheCreationTokens?.let { value -> put("cacheCreationTokens", value) }
+        it.cachedInputTokens?.let { value -> put("cachedInputTokens", value) }
+        it.cachedInputIncludedInInput?.let { value -> put("cachedInputIncludedInInput", value) }
+        it.reasoningOutputTokens?.let { value -> put("reasoningOutputTokens", value) }
+        put("partial", it.partial)
     }
 }
 

@@ -2,6 +2,7 @@ package com.indagium.ai
 
 import com.indagium.debug.IndagiumToolGateway
 import com.indagium.model.AiProviderProfile
+import com.indagium.utils.deleteTree
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -155,17 +156,7 @@ internal class CodexJudgeHost(
             val listener = CodexTurnEvents(engine.client, run)
             engine.listener = listener
             slot.listener = listener
-            val thread = slot.request {
-                engine.client.startThread(
-                    CodexThreadOptions(
-                        cwd = engine.workspace.toString(),
-                        model = profile.model.takeIf(String::isNotBlank),
-                        approvalPolicy = codexManagedMcpApprovalPolicy(),
-                        sandbox = "read-only",
-                        ephemeral = true,
-                    ),
-                )
-            }
+            val thread = slot.request { engine.client.startThread(codexManagedThreadOptions(profile, engine.workspace)) }
             listener.bind(thread.id)
             slot.threadId = thread.id
             val imageDirectory = withContext(Dispatchers.IO) { Files.createDirectories(engine.workspace.resolve("$JUDGE_DIRECTORY_PREFIX${engine.judges}")) }
@@ -219,7 +210,7 @@ internal class CodexJudgeHost(
         run.confirmations.clear()
         run.deviceBoundSerial = null
         if (engine == null || closed.get()) {
-            slot.imageDirectory?.let(::deleteTree)
+            slot.imageDirectory?.let { deleteTree(it.toFile()) }
             return
         }
         val listener = slot.listener
@@ -234,7 +225,7 @@ internal class CodexJudgeHost(
                 return
             }
         }
-        slot.imageDirectory?.let(::deleteTree)
+        slot.imageDirectory?.let { deleteTree(it.toFile()) }
     }
 
     /**
@@ -253,7 +244,7 @@ internal class CodexJudgeHost(
         }
         if (!accepted) {
             engine.broken = true
-            imageDirectory?.let(::deleteTree)
+            imageDirectory?.let { deleteTree(it.toFile()) }
             return
         }
         engine.settling = scope.async {
@@ -262,7 +253,7 @@ internal class CodexJudgeHost(
                 true
             } == true
             if (!ended) engine.broken = true
-            imageDirectory?.let(::deleteTree)
+            imageDirectory?.let { deleteTree(it.toFile()) }
             ended
         }
     }
@@ -319,10 +310,7 @@ internal class CodexJudgeHost(
         try {
             lease = routeLeaseFactory(route)
             workspace = withContext(Dispatchers.IO) { Files.createTempDirectory(WORKSPACE_PREFIX) }
-            val command = CodexAppServerClient.command(profile.executablePath) +
-                codexDisableUserServersConfig() +
-                codexManagedToolRestrictionConfig() +
-                codexManagedMcpConfig(lease.url)
+            val command = codexManagedCommand(profile.executablePath, lease.url)
             processStarts++
             client = codexLauncher(command, codexManagedMcpEnvironment(lease.token), scope)
             client.initialize(capabilities = codexManagedMcpCapabilities())
@@ -336,7 +324,7 @@ internal class CodexJudgeHost(
             if (!built) {
                 runCatching { client?.close() }
                 runCatching { lease?.close() }
-                workspace?.let(::deleteTree)
+                workspace?.let { deleteTree(it.toFile()) }
             }
         }
     }
@@ -365,12 +353,6 @@ internal class CodexJudgeHost(
         engine.collector?.cancel()
         runCatching { engine.client.close() }
         runCatching { engine.lease.close() }
-        deleteTree(engine.workspace)
-    }
-
-    private fun deleteTree(path: Path) {
-        runCatching {
-            Files.walk(path).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
-        }
+        deleteTree(engine.workspace.toFile())
     }
 }

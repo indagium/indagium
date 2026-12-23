@@ -3,6 +3,7 @@ package com.indagium.capture
 import com.indagium.generated.BuildInfo
 import com.indagium.utils.moveReplacingAtomically
 import com.indagium.utils.moveWithoutReplacing
+import com.indagium.utils.toHex
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -222,7 +223,7 @@ internal object CaptureArchiveExtractor {
                 }
             }
         }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        val actual = digest.digest().toHex()
         require(actual == item.asset.sha256) { "Capture asset checksum mismatch: ${item.asset.path}" }
     }
 

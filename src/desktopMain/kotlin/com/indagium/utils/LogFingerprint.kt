@@ -37,6 +37,6 @@ fun computeLogFingerprint(entries: List<LogEntry>): String {
         digest.update(entry.tag.toByteArray(Charsets.UTF_8))
         digest.update(entry.msg.toByteArray(Charsets.UTF_8))
     }
-    val hashHex = digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+    val hashHex = digest.digest().toHex().take(16)
     return "${entries.size}:$hashHex"
 }

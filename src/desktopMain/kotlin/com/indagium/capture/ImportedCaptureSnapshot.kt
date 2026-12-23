@@ -4,15 +4,14 @@ import com.indagium.model.LogEntry
 import com.indagium.model.VideoSource
 import com.indagium.utils.moveReplacingAtomically
 import com.indagium.utils.readTextShared
+import com.indagium.utils.sha256Hex
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
-import java.security.MessageDigest
 import java.util.Properties
 import java.util.UUID
 
-private const val BYTE_MASK = 0xFF
 private const val NEWLINE_BYTE = '\n'.code.toByte()
 
 /** A range-exportable view over immutable archive assets plus its app-local, source-keyed cursor. */
@@ -263,8 +262,7 @@ private fun importedCaptureSnapshotIdentity(source: File, descriptor: CaptureArc
                 append(asset.path).append(':').append(asset.sha256).append('\u0000')
             }
     }
-    return MessageDigest.getInstance("SHA-256").digest(stable.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it.toInt() and BYTE_MASK) }
+    return sha256Hex(stable)
 }
 
 private fun readImportedSnapshotCursors(file: File): ImportedSnapshotCursors {

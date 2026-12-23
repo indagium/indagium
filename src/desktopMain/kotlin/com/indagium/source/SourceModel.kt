@@ -1,7 +1,7 @@
 package com.indagium.source
 
 import com.indagium.model.SourceLogConfiguration
-import java.security.MessageDigest
+import com.indagium.utils.sha256Hex
 
 /** Bumped whenever the shape of [SourceIndex] (or the matcher-building rules that feed it)
  *  changes in a way that makes a previously-persisted index stale. Task 1 doesn't persist
@@ -49,14 +49,10 @@ enum class InvocationKind {
     UNKNOWN,
 }
 
-// Widens a signed Byte to its unsigned Int value before hex-formatting it.
-private const val BYTE_MASK = 0xff
+private const val STABLE_ID_HEX_CHARS = 24
 
 fun sourceStableId(kind: String, filePath: String, offset: Int, discriminator: String): String {
-    val digest = MessageDigest.getInstance("SHA-256").digest(
-        "$kind|$filePath|$offset|$discriminator".toByteArray(Charsets.UTF_8),
-    )
-    return digest.take(12).joinToString("") { (it.toInt() and BYTE_MASK).toString(16).padStart(2, '0') }
+    return sha256Hex("$kind|$filePath|$offset|$discriminator").take(STABLE_ID_HEX_CHARS)
 }
 
 /** Generic message matchers are capped at 0.3, so this admits only specific tagged resolution. */
@@ -240,8 +236,5 @@ fun sourceConfigurationFingerprint(
             }
         })
     }
-    val digest = MessageDigest.getInstance("SHA-256").digest(
-        "source-index-$SOURCE_INDEX_VERSION\n$canonical".toByteArray(Charsets.UTF_8),
-    )
-    return digest.joinToString("") { "%02x".format(it) }
+    return sha256Hex("source-index-$SOURCE_INDEX_VERSION\n$canonical")
 }

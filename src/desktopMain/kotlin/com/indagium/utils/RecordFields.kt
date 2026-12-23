@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.security.MessageDigest
 import kotlinx.serialization.json.Json as KJson
 
 // Pure helpers for "fields of a JSON record" in notes: finding a field by its path, freezing the chosen subtrees as compact JSON, and
@@ -85,8 +84,7 @@ internal fun joinRecordPath(path: List<String>): String = buildString {
     }
 }
 
-internal fun String.recordFingerprint(): String =
-    MessageDigest.getInstance("SHA-256").digest(toByteArray()).toHexString()
+internal fun String.recordFingerprint(): String = sha256Hex(this)
 
 /**
  * The one identity of a row a field citation points at, for creating the citation and for finding its row again: the fingerprint of

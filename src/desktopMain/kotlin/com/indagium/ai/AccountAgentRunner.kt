@@ -2,6 +2,7 @@ package com.indagium.ai
 
 import com.indagium.model.AiProviderKind
 import com.indagium.model.AiProviderProfile
+import com.indagium.utils.deleteTree
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +104,7 @@ internal class AccountAgentRunner(
                 run.emit(AiRunEvent.Error(error.message ?: "Unable to start the account agent."))
             } finally {
                 lease?.close()
-                if (profile.kind != AiProviderKind.CLAUDE_CODE_ACCOUNT) deleteWorkspace(workspace)
+                if (profile.kind != AiProviderKind.CLAUDE_CODE_ACCOUNT) deleteTree(workspace.toFile())
                 run.confirmations.values.forEach { it.cancel() }
                 run.confirmations.clear()
                 run.deviceBoundSerial = null
@@ -125,21 +126,10 @@ internal class AccountAgentRunner(
         workspace: Path,
         lease: ManagedMcpServerLease,
     ) {
-        val command = CodexAppServerClient.command(profile.executablePath) +
-            codexDisableUserServersConfig() +
-            codexManagedToolRestrictionConfig() +
-            codexManagedMcpConfig(lease.url)
+        val command = codexManagedCommand(profile.executablePath, lease.url)
         codexLauncher(command, codexManagedMcpEnvironment(lease.token), scope).use { client ->
             client.initialize(capabilities = codexManagedMcpCapabilities())
-            val thread = client.startThread(
-                CodexThreadOptions(
-                    cwd = workspace.toString(),
-                    model = profile.model.takeIf(String::isNotBlank),
-                    approvalPolicy = codexManagedMcpApprovalPolicy(),
-                    sandbox = "read-only",
-                    ephemeral = true,
-                ),
-            )
+            val thread = client.startThread(codexManagedThreadOptions(profile, workspace))
             val turnEvents = CodexTurnEvents(client, run).also { it.bind(thread.id) }
             val events: Job = scope.launch { client.events.collect { event -> turnEvents.handle(event) } }
             try {
@@ -249,14 +239,6 @@ internal class AccountAgentRunner(
 
     private fun accountPrompt(run: AiRun, systemPrompt: String, prompt: String): String =
         accountPromptText(systemPrompt, promptPreamble(run), prompt)
-
-    private fun deleteWorkspace(workspace: Path) {
-        runCatching {
-            Files.walk(workspace).use { paths ->
-                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-            }
-        }
-    }
 }
 
 /** The sidebar's wording: the MCP budget sentence plus the rule to use only the managed MCP server's tools. */
@@ -279,6 +261,22 @@ internal fun resolveAccountAgentWorkspace(session: AiSession, kind: AiProviderKi
     } else {
         Files.createTempDirectory("indagium-agent-")
     }
+
+/** The app-server command line of a managed, evidence-only Codex run against the MCP server at [mcpUrl]. */
+internal fun codexManagedCommand(executablePath: String, mcpUrl: String): List<String> =
+    CodexAppServerClient.command(executablePath) +
+        codexDisableUserServersConfig() +
+        codexManagedToolRestrictionConfig() +
+        codexManagedMcpConfig(mcpUrl)
+
+/** The thread of a managed Codex run: kept nowhere, read-only in [workspace], asking only for MCP approvals. */
+internal fun codexManagedThreadOptions(profile: AiProviderProfile, workspace: Path) = CodexThreadOptions(
+    cwd = workspace.toString(),
+    model = profile.model.takeIf(String::isNotBlank),
+    approvalPolicy = codexManagedMcpApprovalPolicy(),
+    sandbox = "read-only",
+    ephemeral = true,
+)
 
 /**
  * Supplies the localhost MCP endpoint to Codex without placing its temporary bearer credential on

@@ -1,6 +1,5 @@
 package com.indagium.debug
 
-import com.indagium.model.AiUsageStats
 import com.indagium.testing.model.CaseAttemptRecord
 import com.indagium.testing.model.DEFAULT_CASE_TOOL_CALL_LIMIT
 import com.indagium.testing.model.EXTERNAL_LANE_PROFILE_ID
@@ -38,7 +37,6 @@ import com.indagium.ui.exportTestRunReport
 import com.indagium.ui.markAgentError
 import com.indagium.ui.rerunFailedCases
 import com.indagium.ui.rerunStep
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -48,20 +46,6 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_MANUAL_NOTE_CHARS = 500
 private val RUN_JSON_DROPPED_KEYS = setOf("suite", "scripts", "sharedSteps")
-
-private fun usageMap(usage: AiUsageStats?): Map<String, Any?>? = usage?.let {
-    buildMap {
-        it.toolCalls?.let { value -> put("toolCalls", value) }
-        it.inputTokens?.let { value -> put("inputTokens", value) }
-        it.outputTokens?.let { value -> put("outputTokens", value) }
-        it.totalTokens?.let { value -> put("totalTokens", value) }
-        it.cacheCreationTokens?.let { value -> put("cacheCreationTokens", value) }
-        it.cachedInputTokens?.let { value -> put("cachedInputTokens", value) }
-        it.cachedInputIncludedInInput?.let { value -> put("cachedInputIncludedInInput", value) }
-        it.reasoningOutputTokens?.let { value -> put("reasoningOutputTokens", value) }
-        put("partial", it.partial)
-    }
-}
 
 internal class TestRunToolOperations(private val appState: AppState) {
     private val coordinator get() = appState.testRunCoordinator
@@ -87,26 +71,6 @@ internal class TestRunToolOperations(private val appState: AppState) {
         "compare_test_runs" to suspendTool { a -> compareRuns(a) },
         "export_test_run_report" to suspendTool { a -> exportReport(a) },
     )
-
-    private fun tool(body: (ToolArgs) -> Any?): (Map<String, Any?>) -> Any? = { raw ->
-        try {
-            body(ToolArgs(raw))
-        } catch (e: ToolArgException) {
-            errorMap(e.message ?: "Invalid arguments.")
-        }
-    }
-
-    private fun suspendTool(body: suspend (ToolArgs) -> Any?): suspend (Map<String, Any?>) -> Any? = { raw ->
-        try {
-            body(ToolArgs(raw))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: ToolArgException) {
-            errorMap(e.message ?: "Invalid arguments.")
-        }
-    }
-
-    private fun errorMap(message: String): Map<String, Any?> = mapOf("error" to message)
 
     // ── run_test_suite ───────────────────────────────────────────────
 

@@ -6,6 +6,7 @@ import com.indagium.capture.CaptureProcessRunner
 import com.indagium.capture.CaptureProcessSpec
 import com.indagium.capture.CaptureTools
 import com.indagium.capture.RunningCaptureProcess
+import com.indagium.utils.sha256Hex
 import org.bytedeco.javacv.Frame
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -765,7 +766,7 @@ class EmbeddedMirrorTest {
     fun bundledServerResourceResolvesToPinnedDigest() {
         val asset = ScrcpyServerAssetResolver().resolve()
         assertEquals("4.1", asset.descriptor.version)
-        assertEquals(asset.descriptor.sha256, sha256(asset.bytes))
+        assertEquals(asset.descriptor.sha256, sha256Hex(asset.bytes))
         assertTrue(asset.bytes.isNotEmpty())
     }
 

@@ -9,7 +9,6 @@ import org.bytedeco.ffmpeg.avcodec.AVCodecContext
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avcodec.AVPacketSideData
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
-import org.bytedeco.ffmpeg.avformat.AVIOContext
 import org.bytedeco.ffmpeg.avformat.AVStream
 import org.bytedeco.ffmpeg.avutil.AVDictionary
 import org.bytedeco.ffmpeg.avutil.AVDictionaryEntry
@@ -26,22 +25,17 @@ import org.bytedeco.ffmpeg.global.avcodec.av_packet_unref
 import org.bytedeco.ffmpeg.global.avcodec.avcodec_alloc_context3
 import org.bytedeco.ffmpeg.global.avcodec.avcodec_find_encoder_by_name
 import org.bytedeco.ffmpeg.global.avcodec.avcodec_open2
-import org.bytedeco.ffmpeg.global.avcodec.avcodec_parameters_copy
 import org.bytedeco.ffmpeg.global.avcodec.avcodec_parameters_from_context
 import org.bytedeco.ffmpeg.global.avcodec.avcodec_receive_packet
 import org.bytedeco.ffmpeg.global.avcodec.avcodec_send_frame
 import org.bytedeco.ffmpeg.global.avformat.AVFMT_NOFILE
-import org.bytedeco.ffmpeg.global.avformat.AVIO_FLAG_WRITE
 import org.bytedeco.ffmpeg.global.avformat.av_interleaved_write_frame
 import org.bytedeco.ffmpeg.global.avformat.av_read_frame
 import org.bytedeco.ffmpeg.global.avformat.av_write_trailer
-import org.bytedeco.ffmpeg.global.avformat.avformat_alloc_output_context2
 import org.bytedeco.ffmpeg.global.avformat.avformat_find_stream_info
 import org.bytedeco.ffmpeg.global.avformat.avformat_free_context
 import org.bytedeco.ffmpeg.global.avformat.avformat_new_stream
 import org.bytedeco.ffmpeg.global.avformat.avformat_write_header
-import org.bytedeco.ffmpeg.global.avformat.avio_closep
-import org.bytedeco.ffmpeg.global.avformat.avio_open
 import org.bytedeco.ffmpeg.global.avutil.AVERROR_EOF
 import org.bytedeco.ffmpeg.global.avutil.AVMEDIA_TYPE_VIDEO
 import org.bytedeco.ffmpeg.global.avutil.AV_DICT_IGNORE_SUFFIX
@@ -49,7 +43,6 @@ import org.bytedeco.ffmpeg.global.avutil.AV_NOPTS_VALUE
 import org.bytedeco.ffmpeg.global.avutil.AV_PICTURE_TYPE_I
 import org.bytedeco.ffmpeg.global.avutil.AV_PICTURE_TYPE_NONE
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_YUV420P
-import org.bytedeco.ffmpeg.global.avutil.av_dict_copy
 import org.bytedeco.ffmpeg.global.avutil.av_dict_free
 import org.bytedeco.ffmpeg.global.avutil.av_dict_get
 import org.bytedeco.ffmpeg.global.avutil.av_dict_set
@@ -59,13 +52,11 @@ import org.bytedeco.ffmpeg.global.avutil.av_frame_free
 import org.bytedeco.ffmpeg.global.avutil.av_frame_get_buffer
 import org.bytedeco.ffmpeg.global.avutil.av_frame_make_writable
 import org.bytedeco.ffmpeg.global.avutil.av_rescale_q
-import org.bytedeco.ffmpeg.global.avutil.av_strerror
 import org.bytedeco.ffmpeg.global.swscale.SWS_BILINEAR
 import org.bytedeco.ffmpeg.global.swscale.sws_freeContext
 import org.bytedeco.ffmpeg.global.swscale.sws_getContext
 import org.bytedeco.ffmpeg.global.swscale.sws_scale
 import org.bytedeco.ffmpeg.swscale.SwsContext
-import org.bytedeco.javacpp.BytePointer
 import org.bytedeco.javacpp.IntPointer
 import org.bytedeco.javacpp.Pointer
 import org.bytedeco.javacpp.PointerPointer
@@ -117,7 +108,6 @@ private const val MICROS_PER_SECOND = 1_000_000
 private const val MICROS_PER_MILLISECOND = 1_000.0
 private const val ROTATION_EPSILON_DEGREES = 0.01
 private const val ASPECT_RATIO_PRECISION = 1_000
-private const val FFMPEG_ERROR_BUFFER_BYTES = 256L
 private const val AVERROR_EAGAIN_LINUX = -11
 private const val AVERROR_EAGAIN_MACOS = -35
 
@@ -271,20 +261,13 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
                 firstInputFrame, sourceVideoStream.sample_aspect_ratio(),
             )
 
-            BytePointer("matroska").use { formatName ->
-                BytePointer(destination.absolutePath).use { destinationName ->
-                    compactFfmpegCheck(
-                        avformat_alloc_output_context2(outputPointer, null, formatName, destinationName),
-                        "allocate Compact video output",
-                    )
-                }
-            }
-            output = AVFormatContext(outputPointer.get())
-            if (output.isNull) throw IOException("FFmpeg could not allocate Compact video output")
-            val outputContext = output
+            val outputContext = allocateOutputContext(
+                outputPointer, "matroska", destination, "allocate Compact video output", "FFmpeg could not allocate Compact video output",
+            )
+            output = outputContext
             val stream = avformat_new_stream(outputContext, null)
                 ?: throw IOException("FFmpeg could not allocate Compact video stream")
-            compactFfmpegCheck(
+            ffmpegCheck(
                 avcodec_parameters_from_context(stream.codecpar(), codecContext),
                 "copy AV1 codec parameters",
             )
@@ -305,18 +288,18 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
             }
             copyRational(stream.sample_aspect_ratio(), codecContext.sample_aspect_ratio())
             stream.id(sourceVideoStream.id()).disposition(sourceVideoStream.disposition())
-            copyCompactMetadata(sourceFormat.metadata(), "copy Compact container metadata") { outputContext.metadata(it) }
-            copyCompactMetadata(sourceVideoStream.metadata(), "copy Compact video metadata") { stream.metadata(it) }
+            copyMetadata(sourceFormat.metadata(), "copy Compact container metadata") { outputContext.metadata(it) }
+            copyMetadata(sourceVideoStream.metadata(), "copy Compact video metadata") { stream.metadata(it) }
             if (grabber.displayRotation.isFinite() && kotlin.math.abs(grabber.displayRotation) > ROTATION_EPSILON_DEGREES) {
                 addDisplayMatrix(stream, grabber.displayRotation)
             }
 
             if ((outputContext.oformat().flags() and AVFMT_NOFILE) == 0) {
-                openCompactOutputIo(outputContext, destination)
+                openOutputIo(outputContext, destination, "open Compact output", "FFmpeg could not allocate Compact output I/O")
                 outputOpened = true
             }
             headerOptions = AVDictionary(null)
-            compactFfmpegCheck(avformat_write_header(outputContext, headerOptions), "write Compact video header")
+            ffmpegCheck(avformat_write_header(outputContext, headerOptions), "write Compact video header")
             headerWritten = true
 
             convertedFrame = av_frame_alloc()
@@ -327,7 +310,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
                 .color_primaries(codecContext.color_primaries())
                 .color_trc(codecContext.color_trc())
                 .chroma_location(codecContext.chroma_sample_location())
-            compactFfmpegCheck(av_frame_get_buffer(convertedFrame, 32), "allocate converted video frame buffers")
+            ffmpegCheck(av_frame_get_buffer(convertedFrame, 32), "allocate converted video frame buffers")
             encodedPacket = av_packet_alloc()
                 ?: throw IOException("FFmpeg could not allocate an AV1 packet")
             var priorPtsMs: Long? = null
@@ -366,7 +349,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
                     codecContext.width(), codecContext.height(), codecContext.pix_fmt(),
                     SWS_BILINEAR, null, null, null as DoubleArray?,
                 ) ?: throw IOException("FFmpeg could not convert source pixels to AV1 format")
-                compactFfmpegCheck(av_frame_make_writable(convertedFrame), "prepare AV1 frame")
+                ffmpegCheck(av_frame_make_writable(convertedFrame), "prepare AV1 frame")
                 val scaledRows = sws_scale(
                     scaler,
                     inputFrame.data(), inputFrame.linesize(),
@@ -384,16 +367,16 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
                 convertedFrame.pts(ptsMs).time_base(codecContext.time_base())
                     .duration(frameDurationMs)
                     .pict_type(if (shouldForceKeyframe) AV_PICTURE_TYPE_I else AV_PICTURE_TYPE_NONE)
-                compactFfmpegCheck(avcodec_send_frame(codecContext, convertedFrame), "encode AV1 frame")
+                ffmpegCheck(avcodec_send_frame(codecContext, convertedFrame), "encode AV1 frame")
                 drainEncodedPackets(codecContext, outputContext, stream, encodedPacket)
                 frameCount++
                 framesSinceKeyframe++
             }
             if (frameCount == 0L) throw IOException("Compact export decoded no video frames")
-            compactFfmpegCheck(avcodec_send_frame(codecContext, null), "flush AV1 encoder")
+            ffmpegCheck(avcodec_send_frame(codecContext, null), "flush AV1 encoder")
             drainEncodedPackets(codecContext, outputContext, stream, encodedPacket, flushing = true)
             checkCompactInterrupted()
-            compactFfmpegCheck(av_write_trailer(outputContext), "finalize Compact video")
+            ffmpegCheck(av_write_trailer(outputContext), "finalize Compact video")
             headerWritten = false
             progress.finish()
             return needsPacketCopyMux
@@ -403,7 +386,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
             convertedFrame?.let { if (!it.isNull) av_frame_free(it) }
             scaler?.let { if (!it.isNull) sws_freeContext(it) }
             codecContext?.let { if (!it.isNull) org.bytedeco.ffmpeg.global.avcodec.avcodec_free_context(it) }
-            if (outputOpened && output != null && !output.isNull) closeCompactOutputIo(output)
+            if (outputOpened && output != null && !output.isNull) closeOutputIo(output)
             if (output != null && !output.isNull) avformat_free_context(output)
             headerOptions?.let { if (!it.isNull) av_dict_free(it) }
             outputPointer.close()
@@ -451,7 +434,7 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
             // from source PTS once the keyframe interval has elapsed, or sooner when the frame cap is
             // reached (see compactKeyframeDue). gop_size is only the encoder's own backstop.
             av_dict_set(options, "svtav1-params", "lp=$logicalProcessors:enable-force-key-frames=true", 0)
-            compactFfmpegCheck(avcodec_open2(context, encoder, options), "open bundled AV1 encoder")
+            ffmpegCheck(avcodec_open2(context, encoder, options), "open bundled AV1 encoder")
             if (!options.isNull) {
                 val rejected = av_dict_get(options, "", null as AVDictionaryEntry?, AV_DICT_IGNORE_SUFFIX)
                 if (rejected != null && !rejected.isNull) {
@@ -480,10 +463,10 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
                 )
                 CompactDrainStep.PACKET -> Unit
             }
-            compactFfmpegCheck(result, "receive AV1 packet")
+            ffmpegCheck(result, "receive AV1 packet")
             av_packet_rescale_ts(packet, codec.time_base(), stream.time_base())
             packet.stream_index(stream.index()).pos(-1L)
-            compactFfmpegCheck(av_interleaved_write_frame(output, packet), "write AV1 packet")
+            ffmpegCheck(av_interleaved_write_frame(output, packet), "write AV1 packet")
             av_packet_unref(packet)
         }
     }
@@ -502,17 +485,11 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
                 var headerWritten = false
                 var headerOptions: AVDictionary? = null
                 try {
-                    BytePointer("matroska").use { formatName ->
-                        BytePointer(destination.absolutePath).use { destinationName ->
-                            compactFfmpegCheck(
-                                avformat_alloc_output_context2(outputPointer, null, formatName, destinationName),
-                                "allocate final Compact archive video",
-                            )
-                        }
-                    }
-                    output = AVFormatContext(outputPointer.get())
-                    if (output.isNull) throw IOException("FFmpeg could not allocate final Compact output")
-                    val outputContext = output
+                    val outputContext = allocateOutputContext(
+                        outputPointer, "matroska", destination,
+                        "allocate final Compact archive video", "FFmpeg could not allocate final Compact output",
+                    )
+                    output = outputContext
                     val videoOutputIndex = copyCompactStream(videoInput, encodedVideoIndex, outputContext)
                     val videoStreamMap = IntArray(videoInput.nb_streams()) { -1 }
                     videoStreamMap[encodedVideoIndex] = videoOutputIndex
@@ -527,12 +504,12 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
                     copyRational(sourceVideo.r_frame_rate(), compactVideoStream.r_frame_rate())
                     copyRational(sourceVideo.sample_aspect_ratio(), compactVideoStream.sample_aspect_ratio())
                     if ((outputContext.oformat().flags() and AVFMT_NOFILE) == 0) {
-                        openCompactOutputIo(outputContext, destination)
+                        openOutputIo(outputContext, destination, "open Compact output", "FFmpeg could not allocate Compact output I/O")
                         outputOpened = true
                     }
                     headerOptions = AVDictionary(null)
-                    copyCompactMetadata(sourceInput.metadata(), "copy Compact container metadata") { outputContext.metadata(it) }
-                    compactFfmpegCheck(avformat_write_header(outputContext, headerOptions), "write final Compact header")
+                    copyMetadata(sourceInput.metadata(), "copy Compact container metadata") { outputContext.metadata(it) }
+                    ffmpegCheck(avformat_write_header(outputContext, headerOptions), "write final Compact header")
                     headerWritten = true
 
                     CompactPacketCursor(videoInput, videoStreamMap).use { videoCursor ->
@@ -554,18 +531,18 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
                                 val outputStream = outputContext.streams(mapping[inputIndex])
                                 av_packet_rescale_ts(cursor.packet, inputStream.time_base(), outputStream.time_base())
                                 cursor.packet.stream_index(outputStream.index()).pos(-1L)
-                                compactFfmpegCheck(av_interleaved_write_frame(outputContext, cursor.packet), "write Compact media packet")
+                                ffmpegCheck(av_interleaved_write_frame(outputContext, cursor.packet), "write Compact media packet")
                                 cursor.consumed()
                                 if (chooseVideo) hasVideo = videoCursor.advance() else hasAudio = audioCursor.advance()
                             }
                         }
                     }
                     checkCompactInterrupted()
-                    compactFfmpegCheck(av_write_trailer(outputContext), "finalize Compact archive video")
+                    ffmpegCheck(av_write_trailer(outputContext), "finalize Compact archive video")
                     headerWritten = false
                 } finally {
                     if (headerWritten && output != null && !output.isNull) runCatching { av_write_trailer(output) }
-                    if (outputOpened && output != null && !output.isNull) closeCompactOutputIo(output)
+                    if (outputOpened && output != null && !output.isNull) closeOutputIo(output)
                     if (output != null && !output.isNull) avformat_free_context(output)
                     headerOptions?.let { if (!it.isNull) av_dict_free(it) }
                     outputPointer.close()
@@ -589,36 +566,10 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
     }
 
     private fun copyCompactStream(input: AVFormatContext, inputIndex: Int, output: AVFormatContext): Int {
-        val inputStream = input.streams(inputIndex)
-        val outputStream = avformat_new_stream(output, null)
-            ?: throw IOException("FFmpeg could not allocate output stream $inputIndex")
-        compactFfmpegCheck(
-            avcodec_parameters_copy(outputStream.codecpar(), inputStream.codecpar()),
-            "copy media stream $inputIndex codec",
-        )
+        val outputStream = copyStreamTo(input, inputIndex, output, "media stream")
         outputStream.codecpar().codec_tag(0)
-        outputStream.id(inputStream.id())
-        outputStream.disposition(inputStream.disposition())
-        copyRational(inputStream.time_base(), outputStream.time_base())
-        copyRational(inputStream.avg_frame_rate(), outputStream.avg_frame_rate())
-        copyRational(inputStream.r_frame_rate(), outputStream.r_frame_rate())
-        copyRational(inputStream.sample_aspect_ratio(), outputStream.sample_aspect_ratio())
-        outputStream.duration(inputStream.duration())
-        copyCompactMetadata(inputStream.metadata(), "copy media stream $inputIndex metadata") { outputStream.metadata(it) }
+        outputStream.duration(input.streams(inputIndex).duration())
         return outputStream.index()
-    }
-
-    private fun copyCompactMetadata(source: AVDictionary?, operation: String, install: (AVDictionary) -> Unit) {
-        if (source == null || source.isNull) return
-        val destination = PointerPointer<Pointer>(1)
-        try {
-            destination.put(null as Pointer?)
-            compactFfmpegCheck(av_dict_copy(destination, source, 0), operation)
-            val copy = AVDictionary(destination.get())
-            if (!copy.isNull) install(copy)
-        } finally {
-            destination.close()
-        }
     }
 
     private fun addDisplayMatrix(stream: AVStream, angle: Double) {
@@ -651,39 +602,11 @@ class FfmpegAv1CompactVideoTranscoder internal constructor(
         }
     }
 
-    private fun openCompactOutputIo(output: AVFormatContext, destination: File) {
-        val ioPointer = PointerPointer<Pointer>(1)
-        try {
-            ioPointer.put(null as Pointer?)
-            BytePointer(destination.absolutePath).use { name ->
-                compactFfmpegCheck(avio_open(ioPointer, name, AVIO_FLAG_WRITE), "open Compact output")
-            }
-            val io = AVIOContext(ioPointer.get())
-            if (io.isNull) throw IOException("FFmpeg could not allocate Compact output I/O")
-            output.pb(io)
-        } finally {
-            ioPointer.close()
-        }
-    }
-
-    private fun closeCompactOutputIo(output: AVFormatContext) {
-        val io = output.pb() ?: return
-        if (io.isNull) return
-        val ioPointer = PointerPointer<Pointer>(1)
-        try {
-            ioPointer.put(io)
-            avio_closep(ioPointer)
-            output.pb(null)
-        } finally {
-            ioPointer.close()
-        }
-    }
-
     private fun <T> withCompactInput(file: File, block: (AVFormatContext) -> T): T {
         checkCompactInterrupted()
         return withGuardedFormatInput(file) { input ->
             val info = avformat_find_stream_info(input, null as AVDictionary?)
-            if (info < 0 && input.nb_streams() == 0) compactFfmpegCheck(info, "read staged capture stream information")
+            if (info < 0 && input.nb_streams() == 0) ffmpegCheck(info, "read staged capture stream information")
             block(input)
         }
     }
@@ -708,7 +631,7 @@ private class CompactPacketCursor(
             checkCompactInterrupted()
             val result = av_read_frame(input, packet)
             if (result == AVERROR_EOF) return false
-            compactFfmpegCheck(result, "read compact media packet")
+            ffmpegCheck(result, "read compact media packet")
             if (streamMap.getOrElse(packet.stream_index()) { -1 } >= 0) return true
             av_packet_unref(packet)
         }
@@ -807,11 +730,6 @@ internal fun compactEncoderProcessorCount(availableProcessors: Int): Int {
         .coerceAtMost(COMPACT_AV1_MAX_THREADS)
 }
 
-private fun copyRational(source: AVRational, destination: AVRational) {
-    if (source.isNull || destination.isNull) return
-    destination.num(source.num()).den(source.den())
-}
-
 private fun Long.roundToNearestMillisecond(): Long = (this.toDouble() / MICROS_PER_MILLISECOND).roundToLong()
 
 private fun isAgain(result: Int): Boolean = result == AVERROR_EAGAIN_LINUX || result == AVERROR_EAGAIN_MACOS
@@ -823,7 +741,7 @@ internal enum class CompactDrainStep { PACKET, DONE, TRUNCATED }
  * While encoding, EAGAIN just means "send more input" and EOF means the encoder is finished. After
  * the flush request ([flushing]) only EOF ends the stream: EAGAIN there would silently drop whatever
  * the encoder still holds, so it is reported as [CompactDrainStep.TRUNCATED]. Any other value is
- * handed to the caller as a packet/error result for `compactFfmpegCheck`.
+ * handed to the caller as a packet/error result for [ffmpegCheck].
  */
 internal fun compactDrainStep(result: Int, flushing: Boolean): CompactDrainStep = when {
     result == AVERROR_EOF -> CompactDrainStep.DONE
@@ -833,15 +751,4 @@ internal fun compactDrainStep(result: Int, flushing: Boolean): CompactDrainStep 
 
 private fun checkCompactInterrupted() {
     if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Compact AV1 export interrupted")
-}
-
-private fun compactFfmpegCheck(result: Int, operation: String) {
-    if (result >= 0) return
-    val buffer = BytePointer(FFMPEG_ERROR_BUFFER_BYTES)
-    try {
-        av_strerror(result, buffer, FFMPEG_ERROR_BUFFER_BYTES)
-        throw IOException("Could not $operation: ${buffer.string}")
-    } finally {
-        buffer.close()
-    }
 }

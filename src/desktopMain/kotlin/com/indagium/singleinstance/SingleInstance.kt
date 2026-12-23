@@ -1,5 +1,6 @@
 package com.indagium.singleinstance
 
+import com.indagium.utils.toHex
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.InetAddress
@@ -147,7 +148,7 @@ object SingleInstance {
     private fun generateToken(): String {
         val bytes = ByteArray(16)
         SecureRandom().nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
+        return bytes.toHex()
     }
 
     // Best-effort: throws UnsupportedOperationException on Windows (no POSIX permission model),

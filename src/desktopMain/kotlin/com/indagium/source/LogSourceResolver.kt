@@ -1,7 +1,7 @@
 package com.indagium.source
 
+import com.indagium.utils.sha256Hex
 import java.io.File
-import java.security.MessageDigest
 
 // Sites whose matcher literal content is shorter than this are "generic" (e.g. "done", "start")
 // — on their own they're too likely to coincidentally match unrelated log lines, so a specific
@@ -17,9 +17,6 @@ private const val MAX_CONFIDENCE = 1.0
 // Log parser's marker tag for lines it couldn't parse into a structured entry (see
 // utils/LogParser.kt) — queried the same as a genuinely absent tag: search every bucket.
 private const val RAW_TAG = "RAW"
-
-// Widens a signed Byte to its unsigned Int value before hex-formatting it.
-private const val BYTE_MASK = 0xff
 
 /** Cheap indexed lookup from a log line's (tag, message) back to the source call site(s) that
  *  could have emitted it. Sites are bucketed by tag at construction time and each site's regex
@@ -91,11 +88,7 @@ class LogSourceResolver(index: SourceIndex) {
                 FileMeta(
                     mtime = file.lastModified(),
                     size = file.length(),
-                    sha256 = expected.sha256?.let {
-                        MessageDigest.getInstance("SHA-256")
-                            .digest(file.readBytes())
-                            .joinToString("") { byte -> (byte.toInt() and BYTE_MASK).toString(16).padStart(2, '0') }
-                    },
+                    sha256 = expected.sha256?.let { sha256Hex(file.readBytes()) },
                 )
             }
         }

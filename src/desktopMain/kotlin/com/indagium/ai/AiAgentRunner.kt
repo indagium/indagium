@@ -1,6 +1,7 @@
 package com.indagium.ai
 
 import com.indagium.debug.IndagiumToolGateway
+import com.indagium.utils.deleteTree
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -11,7 +12,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -47,9 +47,7 @@ internal class AiSession internal constructor(@Volatile var tabId: String) {
     internal fun deleteClaudeCodeWorkspace() {
         val workspace = claudeCodeWorkspace ?: return
         claudeCodeWorkspace = null
-        runCatching {
-            Files.walk(workspace).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
-        }
+        deleteTree(workspace.toFile())
     }
 
     private val _runs = ArrayDeque<AiRun>()

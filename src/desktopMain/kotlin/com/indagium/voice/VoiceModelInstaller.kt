@@ -3,6 +3,7 @@
 package com.indagium.voice
 
 import com.indagium.utils.moveReplacingAtomically
+import com.indagium.utils.sha256Hex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -17,7 +18,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
-import java.security.MessageDigest
 
 data class VoiceModelDescriptor(
     val id: String,
@@ -273,20 +273,7 @@ class VoiceModelInstaller(
 
     private fun isExpectedModel(file: File): Boolean {
         if (!file.isFile || file.length() != model.sizeBytes) return false
-        return sha256(file).equals(model.sha256, ignoreCase = true)
-    }
-
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return sha256Hex(file).equals(model.sha256, ignoreCase = true)
     }
 
     private class SharedStatusEntry(initial: VoiceModelCheckState) {

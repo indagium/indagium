@@ -8,7 +8,6 @@ import com.indagium.video.seekToTimestampUs
 import com.indagium.video.withGuardedFormatInput
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avformat.AVFormatContext
-import org.bytedeco.ffmpeg.avformat.AVIOContext
 import org.bytedeco.ffmpeg.avformat.AVStream
 import org.bytedeco.ffmpeg.avutil.AVDictionary
 import org.bytedeco.ffmpeg.global.avcodec.AV_PKT_FLAG_KEY
@@ -16,19 +15,13 @@ import org.bytedeco.ffmpeg.global.avcodec.av_packet_free
 import org.bytedeco.ffmpeg.global.avcodec.av_packet_rescale_ts
 import org.bytedeco.ffmpeg.global.avcodec.av_packet_unref
 import org.bytedeco.ffmpeg.global.avcodec.avcodec_find_encoder_by_name
-import org.bytedeco.ffmpeg.global.avcodec.avcodec_parameters_copy
 import org.bytedeco.ffmpeg.global.avformat.AVFMT_NOFILE
-import org.bytedeco.ffmpeg.global.avformat.AVIO_FLAG_WRITE
 import org.bytedeco.ffmpeg.global.avformat.av_interleaved_write_frame
 import org.bytedeco.ffmpeg.global.avformat.av_read_frame
 import org.bytedeco.ffmpeg.global.avformat.av_write_trailer
-import org.bytedeco.ffmpeg.global.avformat.avformat_alloc_output_context2
 import org.bytedeco.ffmpeg.global.avformat.avformat_find_stream_info
 import org.bytedeco.ffmpeg.global.avformat.avformat_free_context
-import org.bytedeco.ffmpeg.global.avformat.avformat_new_stream
 import org.bytedeco.ffmpeg.global.avformat.avformat_write_header
-import org.bytedeco.ffmpeg.global.avformat.avio_closep
-import org.bytedeco.ffmpeg.global.avformat.avio_open
 import org.bytedeco.ffmpeg.global.avutil.AVERROR_EOF
 import org.bytedeco.ffmpeg.global.avutil.AVERROR_INVALIDDATA
 import org.bytedeco.ffmpeg.global.avutil.AVMEDIA_TYPE_AUDIO
@@ -36,11 +29,8 @@ import org.bytedeco.ffmpeg.global.avutil.AVMEDIA_TYPE_VIDEO
 import org.bytedeco.ffmpeg.global.avutil.AV_NOPTS_VALUE
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_YUV420P
 import org.bytedeco.ffmpeg.global.avutil.AV_SAMPLE_FMT_S16
-import org.bytedeco.ffmpeg.global.avutil.av_dict_copy
 import org.bytedeco.ffmpeg.global.avutil.av_dict_free
 import org.bytedeco.ffmpeg.global.avutil.av_dict_set
-import org.bytedeco.ffmpeg.global.avutil.av_strerror
-import org.bytedeco.javacpp.BytePointer
 import org.bytedeco.javacpp.Pointer
 import org.bytedeco.javacpp.PointerPointer
 import org.bytedeco.javacv.FFmpegFrameGrabber
@@ -68,7 +58,6 @@ private const val COPY_BUFFER_BYTES = 1024 * 1024
 
 // Packets read past a window's end: more than any encoder's reorder depth (H.264/HEVC allow at most 16 frames).
 private const val FRAMES_READ_PAST_WINDOW_END = 32
-private const val FFMPEG_ERROR_BUFFER_BYTES = 256L
 private val NO_FORMAT_OPTIONS: PointerPointer<*>? = null
 
 /**
@@ -1628,20 +1617,14 @@ private fun remux(snapshot: File, staging: File, window: ExportWindow, mp4: Bool
         var headerWritten = false
         var headerOptions: AVDictionary? = null
         try {
-            BytePointer(muxFormatFor(mp4)).use { formatName ->
-                BytePointer(staging.absolutePath).use { destinationName ->
-                    ffmpegCheck(
-                        avformat_alloc_output_context2(outputPointer, null, formatName, destinationName),
-                        "allocate ${muxFormatFor(mp4)} output",
-                    )
-                }
-            }
-            output = AVFormatContext(outputPointer.get())
-            if (output.isNull) throw IOException("FFmpeg did not allocate an output context")
-            val context = output
+            val context = allocateOutputContext(
+                outputPointer, muxFormatFor(mp4), staging,
+                "allocate ${muxFormatFor(mp4)} output", "FFmpeg did not allocate an output context",
+            )
+            output = context
             val streamMap = copyStreams(input, context)
             if ((context.oformat().flags() and AVFMT_NOFILE) == 0) {
-                openOutputIo(context, staging)
+                openOutputIo(context, staging, "open export output", "FFmpeg did not allocate export output I/O")
                 outputOpened = true
             }
             copyMetadata(input.metadata(), "copy container metadata") { context.metadata(it) }
@@ -1677,66 +1660,11 @@ private fun remux(snapshot: File, staging: File, window: ExportWindow, mp4: Bool
     }
 }
 
-private fun openOutputIo(output: AVFormatContext, destination: File) {
-    val ioPointer = PointerPointer<Pointer>(1)
-    try {
-        ioPointer.put(null as Pointer?)
-        BytePointer(destination.absolutePath).use { destinationName ->
-            ffmpegCheck(avio_open(ioPointer, destinationName, AVIO_FLAG_WRITE), "open export output")
-        }
-        val io = AVIOContext(ioPointer.get())
-        if (io.isNull) throw IOException("FFmpeg did not allocate export output I/O")
-        output.pb(io)
-    } finally {
-        ioPointer.close()
-    }
-}
-
-private fun closeOutputIo(output: AVFormatContext) {
-    val io = output.pb() ?: return
-    if (io.isNull) return
-    val ioPointer = PointerPointer<Pointer>(1)
-    try {
-        ioPointer.put(io)
-        avio_closep(ioPointer)
-        output.pb(null)
-    } finally {
-        ioPointer.close()
-    }
-}
-
-/** Copies into a real native pointer slot, then transfers ownership to the format context. */
-private fun copyMetadata(source: AVDictionary?, operation: String, install: (AVDictionary) -> Unit) {
-    if (source == null || source.isNull) return
-    val destination = PointerPointer<Pointer>(1)
-    try {
-        destination.put(null as Pointer?)
-        ffmpegCheck(av_dict_copy(destination, source, 0), operation)
-        val copy = AVDictionary(destination.get())
-        if (!copy.isNull) install(copy)
-    } finally {
-        destination.close()
-    }
-}
-
 private fun copyStreams(input: AVFormatContext, output: AVFormatContext): IntArray {
     val mapping = IntArray(input.nb_streams()) { -1 }
     repeat(input.nb_streams()) { index ->
         checkInterrupted()
-        val inputStream = input.streams(index)
-        val outputStream = avformat_new_stream(output, null)
-        if (outputStream == null || outputStream.isNull) throw IOException("FFmpeg could not allocate output stream $index")
-        ffmpegCheck(avcodec_parameters_copy(outputStream.codecpar(), inputStream.codecpar()), "copy stream $index codec")
-        outputStream.id(inputStream.id())
-        outputStream.disposition(inputStream.disposition())
-        outputStream.time_base().num(inputStream.time_base().num()).den(inputStream.time_base().den())
-        outputStream.avg_frame_rate().num(inputStream.avg_frame_rate().num()).den(inputStream.avg_frame_rate().den())
-        outputStream.r_frame_rate().num(inputStream.r_frame_rate().num()).den(inputStream.r_frame_rate().den())
-        outputStream.sample_aspect_ratio()
-            .num(inputStream.sample_aspect_ratio().num())
-            .den(inputStream.sample_aspect_ratio().den())
-        copyMetadata(inputStream.metadata(), "copy stream $index metadata") { outputStream.metadata(it) }
-        mapping[index] = outputStream.index()
+        mapping[index] = copyStreamTo(input, index, output, "stream").index()
     }
     return mapping
 }
@@ -1861,15 +1789,4 @@ private fun microsToTicks(micros: Long, stream: AVStream): Long =
 
 private fun checkInterrupted() {
     if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Video export interrupted")
-}
-
-private fun ffmpegCheck(result: Int, operation: String) {
-    if (result >= 0) return
-    val buffer = BytePointer(FFMPEG_ERROR_BUFFER_BYTES)
-    try {
-        av_strerror(result, buffer, FFMPEG_ERROR_BUFFER_BYTES)
-        throw IOException("Could not $operation: ${buffer.string}")
-    } finally {
-        buffer.close()
-    }
 }

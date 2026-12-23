@@ -15,6 +15,7 @@ import com.indagium.testing.script.toToolResult
 import com.indagium.testing.script.untrustedData
 import com.indagium.ui.AppState
 import com.indagium.ui.STREAM_DEVICE_UNSUPPORTED
+import com.indagium.utils.toHex
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -51,15 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
 import java.security.MessageDigest
@@ -155,7 +148,7 @@ private const val TOKEN_HEX_LENGTH = 32 // 16 bytes, hex-encoded
 private fun generateAuthToken(): String {
     val bytes = ByteArray(16)
     SecureRandom().nextBytes(bytes)
-    return bytes.joinToString("") { "%02x".format(it) }
+    return bytes.toHex()
 }
 
 // Reuses the token already on disk if it looks like one of ours; otherwise generates and persists
@@ -532,7 +525,7 @@ class ControlServer(
         )
         toolGateway.tools.forEach { tool ->
             server.addTool(name = tool.name, description = tool.description, inputSchema = tool.schema) { request ->
-                val arguments = request.arguments?.toArgMap() ?: emptyMap()
+                val arguments = request.arguments?.toPlainMap() ?: emptyMap()
                 val clientName = server.sessions[sessionId]?.clientVersion?.name
                 val result = when (tool.name) {
                     in DEVICE_CONTROL_MCP_TOOLS -> executeExternalDeviceTool(tool.name, arguments, sessionId, clientName)
@@ -560,7 +553,7 @@ class ControlServer(
                         val (raw, content) = try {
                             // The target is read once per call: the run that books the call and the gateway that executes it stay together.
                             val target = checkNotNull(managed.currentTarget()) { NO_ACTIVE_MCP_TARGET_MESSAGE }
-                            val executed = target.toolExecutor.executeManaged(target.run, tool.name, request.arguments?.toArgMap() ?: emptyMap())
+                            val executed = target.toolExecutor.executeManaged(target.run, tool.name, request.arguments?.toPlainMap() ?: emptyMap())
                             executed.raw to executed.content
                         } catch (error: Exception) {
                             null to "{\"error\":${Json.encode(error.message ?: "managed MCP tool failed")}}"
@@ -899,23 +892,6 @@ private const val SAVED_TEST_REFERENCE_CONTEXT =
 private fun bearerToken(rawHeader: String?): String? = rawHeader
     ?.takeIf { it.startsWith(AUTH_SCHEME_PREFIX) }
     ?.removePrefix(AUTH_SCHEME_PREFIX)
-
-// MCP tool argument objects arrive as kotlinx JsonObject; flatten to the same String/Int/Boolean/
-// List/Map shapes Json.decode produces for REST bodies, so gateway handlers' accessors work identically.
-private fun JsonObject.toArgMap(): Map<String, Any?> = entries.associate { (k, v) -> k to v.toAny() }
-
-private fun JsonElement.toAny(): Any? = when (this) {
-    is JsonNull -> null
-    is JsonArray -> map { it.toAny() }
-    is JsonObject -> entries.associate { (k, v) -> k to v.toAny() }
-    is JsonPrimitive -> when {
-        isString -> content
-        booleanOrNull != null -> booleanOrNull
-        longOrNull != null -> longOrNull!!.let { if (it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) it.toInt() else it }
-        doubleOrNull != null -> doubleOrNull
-        else -> content
-    }
-}
 
 // One declaration per operation, shared by the MCP tool registry and the REST route table so the
 // two transports can never drift on tool name or path.

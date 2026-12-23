@@ -1,13 +1,14 @@
 package com.indagium.capture
 
 import com.indagium.debug.AppLogger
+import com.indagium.utils.deleteTree
+import com.indagium.utils.sha256Hex
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -87,8 +88,7 @@ internal object CaptureExtractionCache {
     fun keyFor(source: File): String {
         val canonical = runCatching { source.canonicalPath }.getOrDefault(source.absolutePath)
         val identity = "$canonical|${source.length()}|${source.lastModified()}"
-        val digest = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }.take(KEY_HEX_CHARS)
+        return sha256Hex(identity).take(KEY_HEX_CHARS)
     }
 
     fun directoryFor(cacheDirectory: File, key: String): File = File(cacheDirectory, "capture-$key")
@@ -345,8 +345,7 @@ internal object CaptureExtractionCache {
         // A deleted directory is no longer in use, and on Windows an open lease file would block its removal.
         forget(keyOf(directory))
         releaseLease(directory)
-        if (!directory.exists()) return
-        runCatching { directory.walkBottomUp().forEach { it.delete() } }
+        deleteTree(directory)
     }
 
     /** An exclusive lease on a directory a sweep is about to delete; [channel] is null when it has no lease file. */

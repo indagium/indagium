@@ -12,7 +12,6 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
-import io.ktor.utils.io.readLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -102,24 +101,12 @@ class AnthropicMessagesProvider(
                 setBody(request.toAnthropicJson().toString())
             }.execute { response ->
                 if (!response.status.isSuccess()) {
-                    val details = runCatching { response.bodyAsText().take(MAX_ERROR_BODY_CHARS) }.getOrNull().orEmpty()
-                    val message = if (request.messages.any { it.images.isNotEmpty() }) {
-                        "The selected Anthropic model rejected the screen image input (HTTP ${response.status.value}). " +
-                            details.ifBlank { "Choose a model that accepts image inputs." }
-                    } else {
-                        "Provider request failed (HTTP ${response.status.value})."
-                    }
-                    emit(LlmStreamEvent.Error(message))
+                    emit(httpFailureEvent(request, response, "The selected Anthropic model", "Choose a model that accepts image inputs."))
                     terminalHttpFailure = true
                     return@execute
                 }
 
-                val dataLines = mutableListOf<String>()
-
-                suspend fun dispatchFrame() {
-                    if (dataLines.isEmpty()) return
-                    val data = dataLines.joinToString("\n")
-                    dataLines.clear()
+                readSseData(response.bodyAsChannel(), isDone = { state.terminal }) { data ->
                     if (data == "[DONE]") {
                         completePendingToolCalls(state).forEach { emit(it) }
                         state.terminal = true
@@ -128,17 +115,6 @@ class AnthropicMessagesProvider(
                         parseEvent(data, state).forEach { emit(it) }
                     }
                 }
-
-                val channel = response.bodyAsChannel()
-                while (!state.terminal) {
-                    val line = channel.readLine() ?: break
-                    if (line.isEmpty()) {
-                        dispatchFrame()
-                    } else if (line.startsWith("data:")) {
-                        dataLines += line.removePrefix("data:").removePrefix(" ")
-                    }
-                }
-                dispatchFrame()
             }
             if (!state.terminal && !terminalHttpFailure) {
                 emit(LlmStreamEvent.Warning("Provider stream ended before its completion marker."))
@@ -507,9 +483,6 @@ class AnthropicMessagesProvider(
         const val THINKING_BUDGET_LOW = 4_096
         const val THINKING_BUDGET_MEDIUM = 12_288
         const val THINKING_BUDGET_HIGH = 24_576
-
-        // Bounds how much of a failed Messages response body is echoed into the error event.
-        const val MAX_ERROR_BODY_CHARS = 1_000
 
         // Reasoning levels offered for thinking-capable models (see thinkingBudgetFor and adaptiveEffort). Anthropic exposes
         // no per-model effort list, so this is a fixed set.

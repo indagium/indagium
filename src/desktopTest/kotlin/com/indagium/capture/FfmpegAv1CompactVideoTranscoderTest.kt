@@ -203,7 +203,7 @@ class FfmpegAv1CompactVideoTranscoderTest {
         val eof = org.bytedeco.ffmpeg.global.avutil.AVERROR_EOF
         val eagain = -11
         assertEquals(CompactDrainStep.PACKET, compactDrainStep(0, flushing = false))
-        assertEquals(CompactDrainStep.PACKET, compactDrainStep(-22, flushing = true), "other errors reach compactFfmpegCheck")
+        assertEquals(CompactDrainStep.PACKET, compactDrainStep(-22, flushing = true), "other errors reach ffmpegCheck")
         assertEquals(CompactDrainStep.DONE, compactDrainStep(eof, flushing = false))
         assertEquals(CompactDrainStep.DONE, compactDrainStep(eof, flushing = true))
         assertEquals(CompactDrainStep.DONE, compactDrainStep(eagain, flushing = false), "mid-stream EAGAIN means send more input")

@@ -102,7 +102,7 @@ private fun StringBuilder.appendNoteHtml(
         if (!embedImages && diagram.exportMode == com.indagium.diagram3.DiagramExportMode.IMAGE) {
             if (diagram.caption.isNotBlank()) append(annotationMarkdownToHtml(maskText(diagram.caption)))
             append("<p><em>Sequence diagram image: ")
-                .append("<code>").append(escapeHtml(diagramFileName.orEmpty())).append("</code>")
+                .append("<code>").append(escapeHtmlText(diagramFileName.orEmpty())).append("</code>")
                 .append(". Export frames from Notes to attach it.</em></p>")
         } else if (!embedImages && diagram.exportMode == com.indagium.diagram3.DiagramExportMode.SOURCE) {
             if (diagram.caption.isNotBlank()) append(annotationMarkdownToHtml(maskText(diagram.caption)))
@@ -139,7 +139,7 @@ private fun StringBuilder.appendLogRefHtml(
     sourceLine: String?,
 ): Int {
     var num = blockNumber
-    val sourceHtml = sourceLine?.let { "<p><i>" + escapeHtml(maskText("From $it")) + "</i></p>" }
+    val sourceHtml = sourceLine?.let { "<p><i>" + escapeHtmlText(maskText("From $it")) + "</i></p>" }
     // Grouped, the line heads its run of notes, so it goes above the first one.
     if (settings.groupNoteSourceLines) sourceHtml?.let(::append)
     if (block.caption.isNotBlank() || settings.numberAnnotationBlocks) {
@@ -158,7 +158,7 @@ private fun StringBuilder.appendLogRefHtml(
     val context = if (block.presentation == null) annotationLogLineContext(tab, settings, localSource, lineContext) else null
     append("<pre><code>")
     rows.forEach { row ->
-        appendLine(escapeHtml(maskText(presentAnnotationLogLine(block, row, tab, settings, context, allowProcessName = localSource))))
+        appendLine(escapeHtmlText(maskText(presentAnnotationLogLine(block, row, tab, settings, context, allowProcessName = localSource))))
     }
     append("</code></pre>")
     rows.forEach { row -> block.recordDetailLines(row)?.let { appendJsonHtml(it, maskText) } }
@@ -168,7 +168,7 @@ private fun StringBuilder.appendLogRefHtml(
 /** A JSON record or the chosen fields of one, as a preformatted block. */
 private fun StringBuilder.appendJsonHtml(lines: List<String>, maskText: (String) -> String) {
     append("<pre><code>")
-    lines.forEach { appendLine(escapeHtml(maskText(it))) }
+    lines.forEach { appendLine(escapeHtmlText(maskText(it))) }
     append("</code></pre>")
 }
 
@@ -191,13 +191,13 @@ private fun StringBuilder.appendImageHtml(
         val prefix = if (settings.numberAnnotationBlocks) "${num++}. " else ""
         append(annotationMarkdownToHtml(prefix + maskText(block.caption)))
     }
-    block.displayProvenance?.let { append("<p><i>").append(escapeHtml(maskText(it))).append("</i></p>") }
+    block.displayProvenance?.let { append("<p><i>").append(escapeHtmlText(maskText(it))).append("</i></p>") }
     if (embedImage) {
         val encoded = Base64.getEncoder().encodeToString(block.bytes)
         append("<p><img src=\"data:image/${safeAnnotationImageSubtype(block.format)};base64,")
             .append(encoded).append("\" style=\"max-width:100%\"></p>")
     } else {
-        append("<p><em>Image file: <code>").append(escapeHtml(imageFileName))
+        append("<p><em>Image file: <code>").append(escapeHtmlText(imageFileName))
             .append("</code>. Export frames from Notes to attach it.</em></p>")
     }
     return num
@@ -213,13 +213,6 @@ private fun safeAnnotationImageSubtype(format: String): String = when (format.lo
     else -> "jpeg"
 }
 
-private fun escapeHtml(text: String): String = text
-    .replace("&", "&amp;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-    .replace("\"", "&quot;")
-    .replace("'", "&#39;")
-
 // For text that may contain user-typed line breaks (notes, prefix/suffix) — HTML collapses raw
 // newlines, so they need an explicit <br> once the surrounding text has been entity-escaped.
-private fun escapeHtmlMultiline(text: String): String = escapeHtml(text).replace("\n", "<br>")
+private fun escapeHtmlMultiline(text: String): String = escapeHtmlText(text).replace("\n", "<br>")

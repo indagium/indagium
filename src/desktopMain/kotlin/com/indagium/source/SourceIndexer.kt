@@ -2,9 +2,9 @@ package com.indagium.source
 
 import com.indagium.debug.AppLogger
 import com.indagium.model.SourceWrapperRule
+import com.indagium.utils.sha256Hex
 import java.io.File
 import java.nio.file.Files
-import java.security.MessageDigest
 
 // ── Public entry point ───────────────────────────────────────────────────
 
@@ -15,9 +15,8 @@ import java.security.MessageDigest
  *  (the default `{ false }`) never sees it. */
 class SourceIndexCancelledException : RuntimeException("Source index build was cancelled")
 
-// Widens a signed Byte to its unsigned Int value before hex-formatting it (shared by both hex
-// digest sites in this file).
-private const val BYTE_MASK = 0xff
+// How much of the digest names an index revision.
+private const val REVISION_HEX_CHARS = 24
 
 // Reports (scanned, total) progress across every phase of build() — file reads, whole-project
 // analysis, per-file declaration scanning, direct-call resolution, and final extraction — not
@@ -444,7 +443,7 @@ object SourceIndexer {
         canonicalRoots: List<File>,
         options: SourceIndexBuildOptions,
         fileMeta: Map<String, FileMeta>,
-    ): String = MessageDigest.getInstance("SHA-256").digest(
+    ): String = sha256Hex(
         buildString {
             append(SOURCE_INDEX_VERSION).append('|')
             canonicalRoots.forEach { append(it.path).append(';') }
@@ -454,8 +453,8 @@ object SourceIndexer {
             fileMeta.toSortedMap().forEach { (path, meta) ->
                 append(path).append('|').append(meta.mtime).append('|').append(meta.size).append('|').append(meta.sha256.orEmpty()).append(';')
             }
-        }.toByteArray(Charsets.UTF_8),
-    ).take(12).joinToString("") { (it.toInt() and BYTE_MASK).toString(16).padStart(2, '0') }
+        },
+    ).take(REVISION_HEX_CHARS)
 
     // Enumeration is the one build phase that is pure filesystem latency, and on a network-mounted
     // root it can dominate everything else — so it takes [checkCancelled] (previously the walk ran
@@ -506,10 +505,6 @@ private fun rootConfigFingerprintsForRevision(
     root.path to (options.configurationFingerprint
         ?: sourceConfigurationFingerprint(emptyList(), options.autoDiscover))
 }
-
-private fun sha256Hex(value: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(value.toByteArray(Charsets.UTF_8))
-    .joinToString("") { (it.toInt() and BYTE_MASK).toString(16).padStart(2, '0') }
 
 data class SourceIndexBuildOptions(
     val wrapperRules: List<SourceWrapperRule> = emptyList(),

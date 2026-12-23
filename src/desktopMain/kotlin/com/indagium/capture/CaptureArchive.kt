@@ -11,12 +11,15 @@ import com.indagium.ui.annotationsToken
 import com.indagium.utils.CaptureZstd
 import com.indagium.utils.MAX_ARCHIVE_ENTRIES_SCANNED
 import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
+import com.indagium.utils.deleteTree
 import com.indagium.utils.moveReplacingAtomically
 import com.indagium.utils.moveWithoutReplacing
 import com.indagium.utils.openLogTextReader
 import com.indagium.utils.parseLogcat
 import com.indagium.utils.parseLogcatLines
 import com.indagium.utils.readTextShared
+import com.indagium.utils.sha256Hex
+import com.indagium.utils.toHex
 import com.indagium.utils.unrollLogTimeline
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -430,16 +433,13 @@ class CaptureArchiveExporter(
         val stagingDescriptor = File(staging, CAPTURE_DESCRIPTOR_NAME)
         val descriptorFile = File(session.directory, CAPTURE_DESCRIPTOR_NAME)
         try {
-            val selection = freezeSelection(
+            val frozenRecordCount = freezeSelection(
                 indexFile = session.indexFile,
                 frozenBytes = session.indexFile.length(),
                 frozenLogBytes = session.logFile.length(),
-                selectedStartMs = Long.MIN_VALUE,
-                selectedEndMs = Long.MAX_VALUE,
-                excludeStart = false,
                 destination = stagingSelection,
             )
-            require(selection.recordCount >= input.indexRecordCount) {
+            require(frozenRecordCount >= input.indexRecordCount) {
                 "Capture index changed while finalizing"
             }
             // Archive v3: no row-by-row mapping file is published any more (see this file's module
@@ -2736,14 +2736,6 @@ private fun rewriteExportedVideoFrames(
     )
 }
 
-private data class FrozenSelection(
-    val indexFile: File,
-    val recordCount: Long,
-    val logBytes: Long,
-    val firstElapsedMs: Long?,
-    val lastElapsedMs: Long?,
-)
-
 private data class FinalizationInput(
     val indexRecordCount: Long,
     val firstElapsedMs: Long?,
@@ -2888,26 +2880,9 @@ private data class SelectionBounds(
     val lastVideoMs: Long? = null,
 )
 
-/** Spools the frozen legacy selection without retaining its per-row mapping in memory. */
-private fun freezeSelection(
-    indexFile: File,
-    frozenBytes: Long,
-    frozenLogBytes: Long,
-    selectedStartMs: Long,
-    selectedEndMs: Long,
-    excludeStart: Boolean,
-    selectedFirstRowOrdinal: Int? = null,
-    selectedLastRowOrdinal: Int? = null,
-    destination: File,
-): FrozenSelection {
-    val accumulator = FrozenSelectionAccumulator(
-        frozenLogBytes,
-        selectedStartMs,
-        selectedEndMs,
-        excludeStart,
-        selectedFirstRowOrdinal,
-        selectedLastRowOrdinal,
-    )
+/** Spools the frozen legacy index to [destination] without retaining its rows in memory; returns its record count. */
+private fun freezeSelection(indexFile: File, frozenBytes: Long, frozenLogBytes: Long, destination: File): Long {
+    val accumulator = FrozenSelectionAccumulator(frozenLogBytes)
     destination.bufferedWriter(Charsets.UTF_8).use { output ->
         indexFile.inputStream().use { base ->
             val input = LimitedInputStream(BufferedInputStream(base), frozenBytes)
@@ -2917,68 +2892,20 @@ private fun freezeSelection(
             }
         }
     }
-    return accumulator.result(destination)
+    return accumulator.recordCount
 }
 
-private class FrozenSelectionAccumulator(
-    private val frozenLogBytes: Long,
-    private val selectedStartMs: Long,
-    private val selectedEndMs: Long,
-    private val excludeStart: Boolean,
-    private val selectedFirstRowOrdinal: Int?,
-    private val selectedLastRowOrdinal: Int?,
-) {
-    private var recordCount = 0L
+private class FrozenSelectionAccumulator(private val frozenLogBytes: Long) {
+    var recordCount = 0L
+        private set
     private var mappingRecordCount = 0L
     private var logBytes = 0L
     private var spooledIndexBytes = 0L
-    private var firstElapsedMs: Long? = null
-    private var lastElapsedMs: Long? = null
     private var lastRecord: CaptureLogIndexRecord? = null
-    private var selectionStarted = false
-    private var selectionEnded = false
 
     fun append(record: CaptureLogIndexRecord, line: String, output: java.io.BufferedWriter) {
         validateRecord(record)
         lastRecord = record
-        if (!isSelected(record)) return
-        appendSelectedRecord(record, line, output)
-    }
-
-    private fun validateRecord(record: CaptureLogIndexRecord) {
-        require(record.byteOffset >= 0 && record.byteLength >= 0) { "Capture index contains a negative byte range" }
-        require(record.byteOffset <= frozenLogBytes - record.byteLength) {
-            "Capture index points beyond the frozen log boundary"
-        }
-        val previous = lastRecord
-        require(previous == null || record.byteOffset >= previous.byteOffset + previous.byteLength) {
-            "Capture index byte ranges are not ordered"
-        }
-        require(previous == null || record.elapsedMs >= previous.elapsedMs) { "Capture index times are not ordered" }
-    }
-
-    private fun isSelected(record: CaptureLogIndexRecord): Boolean {
-        if (selectedFirstRowOrdinal != null && selectedLastRowOrdinal != null) {
-            return isSelectedOrdinal(record.rowOrdinal, selectedFirstRowOrdinal, selectedLastRowOrdinal)
-        }
-        val afterStart = if (excludeStart) record.elapsedMs > selectedStartMs else record.elapsedMs >= selectedStartMs
-        return afterStart && record.elapsedMs <= selectedEndMs
-    }
-
-    private fun isSelectedOrdinal(rowOrdinal: Int?, first: Int, last: Int): Boolean {
-        if (selectionEnded) return false
-        if (rowOrdinal == null) return selectionStarted
-        if (rowOrdinal < first) return false
-        if (rowOrdinal > last) {
-            selectionEnded = selectionStarted
-            return false
-        }
-        selectionStarted = true
-        if (rowOrdinal == last) selectionEnded = true
-        return true
-    }
-
-    private fun appendSelectedRecord(record: CaptureLogIndexRecord, line: String, output: java.io.BufferedWriter) {
         val encodedLineBytes = line.toByteArray(Charsets.UTF_8).size.toLong() + 1L
         require(spooledIndexBytes <= MAX_MAPPING_BYTES - encodedLineBytes) {
             "Selected capture mapping exceeds the size limit"
@@ -2995,13 +2922,19 @@ private class FrozenSelectionAccumulator(
         recordCount++
         logBytes += record.byteLength
         spooledIndexBytes += encodedLineBytes
-        if (firstElapsedMs == null) firstElapsedMs = record.elapsedMs
-        lastElapsedMs = record.elapsedMs
-        if (selectedFirstRowOrdinal != null && record.rowOrdinal == selectedLastRowOrdinal) selectionEnded = true
     }
 
-    fun result(destination: File): FrozenSelection =
-        FrozenSelection(destination, recordCount, logBytes, firstElapsedMs, lastElapsedMs)
+    private fun validateRecord(record: CaptureLogIndexRecord) {
+        require(record.byteOffset >= 0 && record.byteLength >= 0) { "Capture index contains a negative byte range" }
+        require(record.byteOffset <= frozenLogBytes - record.byteLength) {
+            "Capture index points beyond the frozen log boundary"
+        }
+        val previous = lastRecord
+        require(previous == null || record.byteOffset >= previous.byteOffset + previous.byteLength) {
+            "Capture index byte ranges are not ordered"
+        }
+        require(previous == null || record.elapsedMs >= previous.elapsedMs) { "Capture index times are not ordered" }
+    }
 }
 
 private fun forEachSelectedRecord(indexFile: File, block: (CaptureLogIndexRecord) -> Unit) {
@@ -3769,19 +3702,7 @@ internal fun JsonObject.nullableLong(key: String): Long? {
 internal fun asset(path: String, file: File): CaptureArchiveAsset =
     CaptureArchiveAsset(path, file.length(), sha256(file))
 
-private fun sha256(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(COPY_BUFFER_BYTES)
-        while (true) {
-            checkNotInterrupted()
-            val count = input.read(buffer)
-            if (count < 0) break
-            digest.update(buffer, 0, count)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
+private fun sha256(file: File): String = sha256Hex(file, COPY_BUFFER_BYTES) { checkNotInterrupted() }
 
 private val ALREADY_COMPRESSED_EXTENSIONS = setOf("mkv", "mp4", "png", "jpg", "jpeg", "webp")
 
@@ -3936,7 +3857,7 @@ private fun extractVerified(input: InputStream, target: File, asset: CaptureArch
     // No exact-size cross-check any more — v3's own JSON carries no per-asset declared size (see
     // CaptureArchiveAsset's own doc), only a limit and a SHA-256, and the hash below is a strictly
     // stronger integrity guarantee than a size match ever was on its own.
-    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+    val actual = digest.digest().toHex()
     require(actual == asset.sha256) { "Capture asset checksum mismatch: ${asset.path}" }
 }
 
@@ -4064,11 +3985,6 @@ internal fun hasSymbolicLink(root: File, target: File): Boolean {
 }
 
 private fun descriptorFile(directory: File): File = File(directory, CAPTURE_DESCRIPTOR_NAME)
-
-private fun deleteTree(root: File) {
-    if (!root.exists()) return
-    root.walkBottomUp().forEach { it.delete() }
-}
 
 internal fun checkNotInterrupted() {
     if (Thread.currentThread().isInterrupted) throw InterruptedException("Capture export cancelled")

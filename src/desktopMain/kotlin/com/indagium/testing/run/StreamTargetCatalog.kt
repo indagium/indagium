@@ -17,7 +17,7 @@ import com.indagium.testing.model.RunConfig
 import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.model.key
 import com.indagium.testing.model.label
-import java.security.MessageDigest
+import com.indagium.utils.sha256Hex
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -225,7 +225,7 @@ private fun fingerprint(fields: List<Any?>): String {
             if (value == null) append("-;") else append(value.length).append(':').append(value).append(';')
         }
     }
-    return MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    return sha256Hex(text)
 }
 
 private const val MAX_PORT = 65_535

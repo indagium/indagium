@@ -10,11 +10,11 @@ import com.indagium.testing.store.RecordingEvidenceFiles
 import com.indagium.testing.store.StoreResult
 import com.indagium.testing.store.readBoundedTestAsset
 import com.indagium.utils.moveReplacingAtomically
+import com.indagium.utils.sha256Hex
 import com.indagium.utils.writeFileAtomically
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
-import java.security.MessageDigest
 
 // Saving and reading the evidence of an applied recording. Saving builds the whole recording folder in a staging folder next to the final
 // ones and publishes it with one rename, so a crash or a full disk never leaves half a recording where a reopen would find it. Privacy
@@ -25,7 +25,6 @@ const val MAX_RECORDING_EVIDENCE_BYTES = 200L * 1024L * 1024L
 
 private const val IMAGE_REF_CHARS = 32
 private const val BYTES_PER_MB = 1024L * 1024L
-private const val SHA_256 = "SHA-256"
 
 /** Resource id of the one node a screen reading kept inside a password window: it says a password field was possibly on screen. */
 internal const val REDACTED_NODE_RESOURCE_ID = "indagium:redacted-password-window"
@@ -176,8 +175,7 @@ internal class CollectingRecordingImages : RecordingImageStore {
     override fun get(ref: String): ByteArray? = images[ref]
 }
 
-private fun referenceOf(bytes: ByteArray): String =
-    MessageDigest.getInstance(SHA_256).digest(bytes).joinToString("") { "%02x".format(it) }.take(IMAGE_REF_CHARS)
+private fun referenceOf(bytes: ByteArray): String = sha256Hex(bytes).take(IMAGE_REF_CHARS)
 
 private fun writeBytesAtomically(target: File, bytes: ByteArray) {
     val temporary = File(target.parentFile, ".${target.name}.tmp-${System.nanoTime()}")

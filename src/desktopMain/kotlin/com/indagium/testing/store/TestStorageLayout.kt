@@ -1,5 +1,6 @@
 package com.indagium.testing.store
 
+import com.indagium.utils.deleteTreeOrThrow
 import com.indagium.utils.moveWithoutReplacing
 import java.io.File
 import java.io.IOException
@@ -133,10 +134,10 @@ private class TreeMover(private val moved: MutableList<String>, private val kept
         try {
             copyTree(source, target)
         } catch (failure: IOException) {
-            runCatching { deleteTree(target) }
+            runCatching { deleteTreeOrThrow(target) }
             throw failure
         }
-        deleteTree(source)
+        deleteTreeOrThrow(source)
     }
 
     private fun copyTree(source: Path, target: Path) {
@@ -150,24 +151,6 @@ private class TreeMover(private val moved: MutableList<String>, private val kept
 
                 override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                     Files.copy(file, target.resolve(source.relativize(file).toString()), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.COPY_ATTRIBUTES)
-                    return FileVisitResult.CONTINUE
-                }
-            },
-        )
-    }
-
-    private fun deleteTree(root: Path) {
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
-        Files.walkFileTree(
-            root,
-            object : SimpleFileVisitor<Path>() {
-                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                    Files.delete(file)
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
-                    Files.delete(dir)
                     return FileVisitResult.CONTINUE
                 }
             },

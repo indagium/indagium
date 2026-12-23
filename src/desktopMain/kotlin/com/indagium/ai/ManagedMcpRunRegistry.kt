@@ -2,6 +2,7 @@ package com.indagium.ai
 
 import com.indagium.debug.IndagiumToolDescriptor
 import com.indagium.debug.IndagiumToolGateway
+import com.indagium.utils.toHex
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 
@@ -87,7 +88,7 @@ internal class ManagedMcpRunRegistry(
     private fun newToken(): String {
         val bytes = ByteArray(TOKEN_BYTES)
         secureRandom.nextBytes(bytes)
-        return bytes.joinToString("") { "%02x".format(it) }
+        return bytes.toHex()
     }
 
     private companion object {

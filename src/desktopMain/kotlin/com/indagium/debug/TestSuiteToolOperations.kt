@@ -1,7 +1,6 @@
 package com.indagium.debug
 
 import com.indagium.edition.Edition
-import com.indagium.model.AiUsageStats
 import com.indagium.testing.authoring.ImproveEvidenceSummary
 import com.indagium.testing.authoring.ImproveStepEdit
 import com.indagium.testing.authoring.ImproveStepProposal
@@ -50,7 +49,6 @@ import com.indagium.testing.store.suiteToJson
 import com.indagium.testing.store.validateStep
 import com.indagium.ui.AppState
 import com.indagium.ui.tryTestScript
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,19 +57,6 @@ import java.nio.file.Files
 
 private const val MAX_PASTED_LOG_CHARS = 100_000
 
-private fun usageResultMap(usage: AiUsageStats?): Map<String, Any?>? = usage?.let {
-    buildMap {
-        it.toolCalls?.let { value -> put("toolCalls", value) }
-        it.inputTokens?.let { value -> put("inputTokens", value) }
-        it.outputTokens?.let { value -> put("outputTokens", value) }
-        it.totalTokens?.let { value -> put("totalTokens", value) }
-        it.cacheCreationTokens?.let { value -> put("cacheCreationTokens", value) }
-        it.cachedInputTokens?.let { value -> put("cachedInputTokens", value) }
-        it.cachedInputIncludedInInput?.let { value -> put("cachedInputIncludedInInput", value) }
-        it.reasoningOutputTokens?.let { value -> put("reasoningOutputTokens", value) }
-        put("partial", it.partial)
-    }
-}
 // Handlers of the AI test-suite authoring tools (catalogue: TestSuiteToolCatalog.kt), merged into
 // IndagiumToolOperations.operationHandlers. Every handler returns a plain Map, and every expected
 // failure is DATA: { "error": message } for a missing id, an invalid value or a bad argument, and
@@ -153,24 +138,6 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
     )
 
     private val library: TestLibrary get() = appState.testLibrary
-
-    private fun tool(body: (ToolArgs) -> Any?): (Map<String, Any?>) -> Any? = { raw ->
-        try {
-            body(ToolArgs(raw))
-        } catch (e: ToolArgException) {
-            errorMap(e.message ?: "Invalid arguments.")
-        }
-    }
-
-    private fun suspendTool(body: suspend (ToolArgs) -> Any?): suspend (Map<String, Any?>) -> Any? = { raw ->
-        try {
-            body(ToolArgs(raw))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: ToolArgException) {
-            errorMap(e.message ?: "Invalid arguments.")
-        }
-    }
 
     // ── Suites ───────────────────────────────────────────────────────
 
@@ -521,8 +488,8 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
                 "profileId" to draft.profileId,
                 "steps" to draft.steps.map(::stepResult),
             ) + listOfNotNull(
-                usageResultMap(draft.latestUsage)?.let { "latestUsage" to it },
-                usageResultMap(draft.creationUsage)?.let { "creationUsage" to it },
+                usageMap(draft.latestUsage)?.let { "latestUsage" to it },
+                usageMap(draft.creationUsage)?.let { "creationUsage" to it },
             ).toMap()
         }
     }
@@ -548,7 +515,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         put("evidence", evidenceMap(proposal.evidence))
         put("changedSteps", proposal.steps.count { it.changed })
         put("steps", proposal.steps.map(::improvedStepMap))
-        usageResultMap(proposal.usage)?.let { put("latestUsage", it) }
+        usageMap(proposal.usage)?.let { put("latestUsage", it) }
     }
 
     private fun evidenceMap(evidence: ImproveEvidenceSummary): Map<String, Any?> = mapOf(
@@ -672,8 +639,8 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             put("pendingSnapshots", snapshot.pendingSnapshots)
             put("rewritten", snapshot.rewriteApplied)
             put("excludedSourceInputIds", snapshot.excludedSourceInputIds.sorted())
-            usageResultMap(snapshot.rewriteUsage)?.let { put("latestRewriteUsage", it) }
-            usageResultMap(snapshot.rewriteUsageTotal)?.let { put("rewriteSessionUsage", it) }
+            usageMap(snapshot.rewriteUsage)?.let { put("latestRewriteUsage", it) }
+            usageMap(snapshot.rewriteUsageTotal)?.let { put("rewriteSessionUsage", it) }
             put("rewriteAttempts", snapshot.rewriteAttemptCount)
             put("rewriteInProgress", snapshot.rewriteInProgress)
             snapshot.reopened?.let { info ->
@@ -1010,8 +977,6 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
     }
 
     // ── Result mapping ───────────────────────────────────────────────
-
-    private fun errorMap(message: String): Map<String, Any?> = mapOf("error" to message)
 
     private fun notFoundMap(kind: String, id: String): Map<String, Any?> =
         errorMap("${kind.replaceFirstChar { it.uppercase() }} '$id' not found.")

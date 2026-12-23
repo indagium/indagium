@@ -1,6 +1,6 @@
 package com.indagium.source
 
-import java.security.MessageDigest
+import com.indagium.utils.sha256Hex
 import java.util.Base64
 
 /** A lightweight, source-preserving declaration scanner for Kotlin and Java files.
@@ -42,9 +42,7 @@ object SourceStructureParser {
         return ParsedSourceStructure(scanner.parse())
     }
 
-    fun revision(text: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(text.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
+    fun revision(text: String): String = sha256Hex(text)
 }
 
 private class StructureMask(text: String) {

@@ -13,7 +13,6 @@ import com.indagium.ui.deliverIssue
 import com.indagium.ui.exportIssueStepClip
 import com.indagium.ui.issueMarkdown
 import com.indagium.ui.updateIssueFields
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -35,18 +34,6 @@ internal class IssueToolOperations(private val appState: AppState) {
         "collect_android_bugreport" to suspendTool { a -> collectBugreport(a.requiredString("issueId")) },
         "export_issue_step_clip" to suspendTool { a -> exportStepClip(a) },
     )
-
-    private fun suspendTool(body: suspend (ToolArgs) -> Any?): suspend (Map<String, Any?>) -> Any? = { raw ->
-        try {
-            body(ToolArgs(raw))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: ToolArgException) {
-            errorMap(e.message ?: "Invalid arguments.")
-        }
-    }
-
-    private fun errorMap(message: String): Map<String, Any?> = mapOf("error" to message)
 
     private fun IssueRecord.toMap(): Map<String, Any?> = issueToJson(this).toPlainMap() + ("folder" to appState.issueStore.issueDir(id).absolutePath)
 

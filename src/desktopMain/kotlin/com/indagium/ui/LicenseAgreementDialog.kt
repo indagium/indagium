@@ -19,19 +19,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.indagium.generated.BuildInfo
+import com.indagium.utils.sha256Hex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.security.MessageDigest
 
 internal val LICENSE_VERSION: String = BuildInfo.LICENSE_VERSION
 
 internal fun loadLicenseAgreement(readResource: (String) -> String? = ::readLicenseResource): String? = runCatching {
     readResource("licenses/indagium-license-agreement.md")?.takeIf { text ->
-        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        digest == BuildInfo.LICENSE_AGREEMENT_SHA256
+        sha256Hex(text) == BuildInfo.LICENSE_AGREEMENT_SHA256
     }
 }.getOrNull()
 

@@ -7,14 +7,12 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
-import io.ktor.utils.io.readLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -109,16 +107,11 @@ class OpenAiCompatibleProvider(
             setBody(request.toOpenAiJson().toString())
         }.execute { response ->
             if (!response.status.isSuccess()) {
-                emit(httpFailureEvent(request, response))
+                emit(httpFailureEvent(request, response, "The selected model/provider", "Choose a vision-capable model or provider."))
                 terminalHttpFailure = true
                 return@execute
             }
-            val dataLines = mutableListOf<String>()
-
-            suspend fun dispatchFrame() {
-                if (dataLines.isEmpty()) return
-                val data = dataLines.joinToString("\n")
-                dataLines.clear()
+            readSseData(response.bodyAsChannel(), isDone = { receivedTerminator }) { data ->
                 if (data == "[DONE]") {
                     toolCalls.values.forEach { accumulator ->
                         accumulator.completeOrNull()?.let { emit(LlmStreamEvent.ToolCall(it)) }
@@ -126,38 +119,14 @@ class OpenAiCompatibleProvider(
                     }
                     receivedTerminator = true
                     emit(LlmStreamEvent.Completed)
-                    return
-                }
-                parseChunk(data, toolCalls).forEach { emit(it) }
-            }
-
-            val channel = response.bodyAsChannel()
-            while (!receivedTerminator) {
-                val line = channel.readLine() ?: break
-                if (line.isEmpty()) {
-                    dispatchFrame()
-                } else if (line.startsWith("data:")) {
-                    dataLines += line.removePrefix("data:").removePrefix(" ")
+                } else {
+                    parseChunk(data, toolCalls).forEach { emit(it) }
                 }
             }
-            dispatchFrame()
         }
         if (!receivedTerminator && !terminalHttpFailure) {
             emit(LlmStreamEvent.Warning("Provider stream ended before its completion marker."))
         }
-    }
-
-    /** Builds the one error event a non-2xx chat-completion response reports, with a specific
-     *  vision-support hint when the request itself included an image. */
-    private suspend fun httpFailureEvent(request: LlmRequest, response: HttpResponse): LlmStreamEvent.Error {
-        val details = runCatching { response.bodyAsText().take(MAX_ERROR_BODY_CHARS) }.getOrNull().orEmpty()
-        val message = if (request.messages.any { it.images.isNotEmpty() }) {
-            "The selected model/provider rejected the screen image input (HTTP ${response.status.value}). " +
-                details.ifBlank { "Choose a vision-capable model or provider." }
-        } else {
-            "Provider request failed (HTTP ${response.status.value})."
-        }
-        return LlmStreamEvent.Error(message)
     }
 
     override fun close() {
@@ -343,9 +312,6 @@ class OpenAiCompatibleProvider(
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
-
-        // Bounds how much of a failed chat-completion response body is echoed into the error event.
-        const val MAX_ERROR_BODY_CHARS = 1_000
 
         // Reasoning levels offered for reasoning-capable models; LM Studio and other
         // llama.cpp-based servers accept this fixed low/medium/high set for gpt-oss's harmony

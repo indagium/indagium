@@ -84,7 +84,7 @@ class SharedNoteToolsTest {
         app = AppState(File(dir, "attachment-test.cache"), restoreOnCreate = false, autoExportNotes = false, diagramLibraryStore = library)
         try {
             app.tabs = listOf(mkTab("source", "source.log", listOf(entry(1))))
-            val item = library.create("Diagram", "", DiagramSourceIdentity.NONE, DiagramLibrarySnapshot.create(Seq3Document()))
+            val item = library.tryCreate("Diagram", "", DiagramSourceIdentity.NONE, DiagramLibrarySnapshot.create(Seq3Document())).getOrThrow()
             val blockId = assertNotNull(app.seq3Sessions.attachLibraryLink("source", item.id))
             inspectWrite = true
 

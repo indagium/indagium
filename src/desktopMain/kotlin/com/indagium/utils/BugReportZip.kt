@@ -8,21 +8,21 @@ import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.archivers.zip.ZipFile
+import java.io.Closeable
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
-import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 
-// Applies to extractZipCandidate/extractSevenZCandidate, which fully materialize a candidate's
-// decompressed content into a List<LogEntry> in memory (unlike openZipCandidateStream/
-// openSevenZCandidateStream, used only by the split-to-disk path, which already keeps a bounded
-// working set regardless of entry size). Mirrors SPLIT_PROMPT_BYTES — the same size that prompts a
-// plain file to be split instead of opened whole now bounds how much of one archive entry gets
-// decompressed into memory before giving up with a clear error.
+// Applies to extractCandidateResultWithProfiles, which fully materializes a candidate's
+// decompressed content into a List<LogEntry> in memory (unlike the split-to-disk path, which streams
+// openArchiveCandidateStream and already keeps a bounded working set regardless of entry size).
+// Mirrors SPLIT_PROMPT_BYTES — the same size that prompts a plain file to be split instead of
+// opened whole bounds how much of one archive entry gets decompressed into memory before giving up
+// with a clear error.
 const val MAX_ARCHIVE_ENTRY_BYTES: Long = 500L * 1024L * 1024L
 
 // Caps how many entries listArchiveLogCandidates will examine — an archive
@@ -459,8 +459,7 @@ fun archiveVideoCacheFileName(archiveFile: File, candidate: ZipLogCandidate): St
         candidate.entryPath,
         candidate.sizeBytes.toString(),
     ).joinToString("\u0000")
-    val key = MessageDigest.getInstance("SHA-256").digest(fingerprint.toByteArray())
-        .joinToString("") { byte -> "%02x".format(byte) }
+    val key = sha256Hex(fingerprint)
     val suffix = candidate.displayName.substringAfterLast('.', missingDelimiterValue = "bin")
         .lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "bin" }
     return "$key.$suffix"
@@ -493,16 +492,8 @@ fun extractArchiveVideoToCache(
             BoundedInputStream(stream, maxEntryBytes).use { input ->
                 partial.outputStream().use { output -> input.copyTo(output) }
             }
-            if (!partial.renameTo(destination) && !(destination.delete() && partial.renameTo(destination))) {
-                // Only reachable if renameTo fails for a reason deletion-and-retry can't fix
-                // (e.g. a permissions issue) — a genuine failure, not a truncation risk: unlike
-                // the old fallback here (a second, non-atomic stream copy straight into
-                // `destination`'s name), nothing between these two attempts ever leaves a
-                // partially-written file at `destination` for the cache-hit check above to find
-                // and reuse as if it were complete.
-                partial.delete()
-                return@synchronized null
-            }
+            // A failed move throws and never leaves part of a file at `destination`, which the cache-hit check above would reuse.
+            moveReplacingAtomically(partial.toPath(), destination.toPath())
             destination
         } catch (t: Throwable) {
             partial.delete()
@@ -524,49 +515,16 @@ fun extractCandidateResultWithProfiles(
     maxEntryBytes: Long,
     profiles: List<LogFormatProfile>,
     profile: LogFormatProfile? = null,
-): ParsedLog =
-    when (val format = detectArchiveFormat(zipFile)) {
-        ArchiveFormat.Zip -> extractZipCandidate(zipFile, candidate, maxEntryBytes, profiles, profile)
-        ArchiveFormat.SevenZ -> extractSevenZCandidate(zipFile, candidate, maxEntryBytes, profiles, profile)
-        is ArchiveFormat.Sequential -> extractSequentialCandidate(zipFile, format, candidate, maxEntryBytes, profiles, profile)
-        else -> ParsedLog(com.indagium.model.LogFormat.LOGCAT, emptyList())
-    }
-
-fun openArchiveCandidateStream(archiveFile: File, candidate: ZipLogCandidate): InputStream? =
-    when (val format = detectArchiveFormat(archiveFile)) {
-        ArchiveFormat.Zip -> openZipCandidateStream(archiveFile, candidate)
-        ArchiveFormat.SevenZ -> openSevenZCandidateStream(archiveFile, candidate)
-        is ArchiveFormat.Sequential -> openSequentialCandidateStream(archiveFile, format, candidate)
-        else -> null
-    }
-
-private fun extractZipCandidate(
-    zipFile: File,
-    candidate: ZipLogCandidate,
-    maxEntryBytes: Long,
-    profiles: List<LogFormatProfile>,
-    profile: LogFormatProfile?,
 ): ParsedLog {
-    val nested = splitNestedEntryPath(candidate.entryPath)
+    val format = detectArchiveFormat(zipFile)
+    val nestedPath = if (format is ArchiveFormat.Sequential) null else splitNestedEntryPath(candidate.entryPath)?.second
     val result = runCatching {
-        openCommonsZip(zipFile).use { zf ->
-            if (nested != null) {
-                val (outerPath, innerPath) = nested
-                val outerEntry = zf.getEntry(outerPath) ?: return@use emptyParsedLog()
-                extractNestedTarEntry(
-                    zf.getInputStream(outerEntry), innerPath, maxEntryBytes, profiles, profile,
-                    "${zipFile.absolutePath}!${candidate.entryPath}",
-                )
-            } else {
-                val entry = zf.getEntry(candidate.entryPath) ?: return@use emptyParsedLog()
-                BoundedInputStream(zf.getInputStream(entry), maxEntryBytes).use { stream ->
-                    parseLogContent(
-                        stream, fileName = candidate.entryPath.substringAfterLast('/'), profile = profile, profiles = profiles,
-                        sourceClockId = "${zipFile.absolutePath}!${candidate.entryPath}",
-                    )
-                }
-            }
-        }
+        openCandidateStreamOrThrow(zipFile, format, candidate)?.use { stream ->
+            parseLogContent(
+                BoundedInputStream(stream, maxEntryBytes), fileName = (nestedPath ?: candidate.entryPath).substringAfterLast('/'),
+                profile = profile, profiles = profiles, sourceClockId = "${zipFile.absolutePath}!${candidate.entryPath}",
+            )
+        } ?: emptyParsedLog()
     }
     // Budget breaches and DLT parse failures propagate. A DLT candidate that reaches extraction
     // has already passed the bounded content sniff; silently converting an identifiable v2 frame
@@ -578,177 +536,62 @@ private fun extractZipCandidate(
     return result.getOrDefault(emptyParsedLog())
 }
 
-private fun extractSevenZCandidate(
-    archiveFile: File,
-    candidate: ZipLogCandidate,
-    maxEntryBytes: Long,
-    profiles: List<LogFormatProfile>,
-    profile: LogFormatProfile?,
-): ParsedLog {
-    val nested = splitNestedEntryPath(candidate.entryPath)
-    val result = runCatching {
-        sevenZFile(archiveFile).use { sevenZ ->
-            if (nested != null) {
-                val (outerPath, innerPath) = nested
-                val outerEntry = sevenZ.entries.firstOrNull { it.name == outerPath } ?: return@use emptyParsedLog()
-                extractNestedTarEntry(
-                    sevenZ.getInputStream(outerEntry), innerPath, maxEntryBytes, profiles, profile,
-                    "${archiveFile.absolutePath}!${candidate.entryPath}",
-                )
-            } else {
-                val entry = sevenZ.entries.firstOrNull { it.name == candidate.entryPath } ?: return@use emptyParsedLog()
-                BoundedInputStream(sevenZ.getInputStream(entry), maxEntryBytes).use { stream ->
-                    parseLogContent(
-                        stream, fileName = candidate.entryPath.substringAfterLast('/'), profile = profile, profiles = profiles,
-                        sourceClockId = "${archiveFile.absolutePath}!${candidate.entryPath}",
-                    )
-                }
+fun openArchiveCandidateStream(archiveFile: File, candidate: ZipLogCandidate): InputStream? {
+    val format = detectArchiveFormat(archiveFile)
+    return runCatching { openCandidateStreamOrThrow(archiveFile, format, candidate) }.onFailure(::rethrowArchiveCancellation).getOrNull()
+}
+
+/** The candidate's content, or null when the archive has no such entry. Closing the stream closes the archive. */
+private fun openCandidateStreamOrThrow(archiveFile: File, format: ArchiveFormat, candidate: ZipLogCandidate): InputStream? =
+    when (format) {
+        ArchiveFormat.Zip -> {
+            val zip = openCommonsZip(archiveFile)
+            openPerEntry(zip, candidate.entryPath) { name -> zip.getEntry(name)?.let { zip.getInputStream(it) } }
+        }
+        ArchiveFormat.SevenZ -> {
+            val sevenZ = sevenZFile(archiveFile)
+            openPerEntry(sevenZ, candidate.entryPath) { name ->
+                sevenZ.entries.firstOrNull { it.name == name }?.let { sevenZ.getInputStream(it) }
+            }
+        }
+        is ArchiveFormat.Sequential -> {
+            // `archive` is the one stream behind every entry (unlike zip/7z there is no per-entry stream), so it is what gets returned.
+            val archive = openSequentialArchive(archiveFile, format)
+            openOrClose(archive) { archive.takeIf { findSequentialEntry(it, candidate.entryPath) != null } }
+        }
+        else -> null
+    }
+
+// Zip and 7z hand out a stream per entry. A nested "outer.tar!inner" path reads on into that entry (see scanNestedTar).
+private fun openPerEntry(archive: Closeable, entryPath: String, openEntry: (String) -> InputStream?): InputStream? {
+    val stream = openOrClose(archive) {
+        val nested = splitNestedEntryPath(entryPath)
+        if (nested == null) openEntry(entryPath) else openEntry(nested.first)?.let { openNestedTarEntry(it, nested.second) }
+    } ?: return null
+    return object : FilterInputStream(stream) {
+        override fun close() {
+            try {
+                super.close()
+            } finally {
+                archive.close()
             }
         }
     }
-    result.exceptionOrNull()?.let { error ->
-        rethrowArchiveCancellation(error)
-        if (error is ArchiveBudgetExceededException || candidate.kind == ZipLogCandidateKind.DLT) throw error
-    }
-    return result.getOrDefault(emptyParsedLog())
 }
 
-private fun extractSequentialCandidate(
-    file: File,
-    format: ArchiveFormat.Sequential,
-    candidate: ZipLogCandidate,
-    maxEntryBytes: Long,
-    profiles: List<LogFormatProfile>,
-    profile: LogFormatProfile?,
-): ParsedLog {
-    val result = runCatching {
-        openSequentialArchive(file, format).use { archive ->
-            val found = findSequentialEntry(archive, candidate.entryPath)
-            if (found == null) {
-                emptyParsedLog()
-            } else {
-                // Bounded-wrapping `archive` itself (not a fresh per-entry stream — sequential
-                // formats don't have those) is safe here specifically because this is the
-                // terminal read: we return right after, so there's no remaining entry that a
-                // premature close could truncate away. Not `.use {}`'d separately — the outer
-                // openSequentialArchive(...).use{} below already closes `archive` (and therefore
-                // this wrapper's delegate) once the lambda returns.
-                parseLogContent(
-                    BoundedInputStream(archive, maxEntryBytes), fileName = candidate.entryPath.substringAfterLast('/'),
-                    profile = profile, profiles = profiles, sourceClockId = "${file.absolutePath}!${candidate.entryPath}",
-                )
-            }
-        }
-    }
-    result.exceptionOrNull()?.let { error ->
-        rethrowArchiveCancellation(error)
-        if (error is ArchiveBudgetExceededException || candidate.kind == ZipLogCandidateKind.DLT) throw error
-    }
-    return result.getOrDefault(emptyParsedLog())
+private fun openNestedTarEntry(outerStream: InputStream, innerPath: String): InputStream? {
+    val tar = TarArchiveInputStream(outerStream)
+    return openOrClose(tar) { tar.takeIf { findTarEntry(it, innerPath) != null } }
 }
 
-// Reads forward until [innerPath] is found inside the tar wrapped around [outerStream] (an already
-// -open entry stream from the enclosing zip/7z), then parses just that entry — the same "terminal
-// read, safe to close the shared stream now" reasoning as extractSequentialCandidate above.
-private fun extractNestedTarEntry(
-    outerStream: InputStream,
-    innerPath: String,
-    maxEntryBytes: Long,
-    profiles: List<LogFormatProfile>,
-    profile: LogFormatProfile?,
-    sourceClockId: String,
-): ParsedLog =
-    TarArchiveInputStream(outerStream).use { tar ->
-        val found = findTarEntry(tar, innerPath)
-        if (found == null) {
-            emptyParsedLog()
-        } else {
-            // Not `.use {}`'d separately — see extractSequentialCandidate's identical note on why
-            // wrapping `tar` itself (rather than a fresh per-entry stream) is safe for this,
-            // the terminal read, and why the outer `.use {}` above is enough cleanup on its own.
-            parseLogContent(
-                BoundedInputStream(tar, maxEntryBytes), fileName = innerPath.substringAfterLast('/'),
-                profile = profile, profiles = profiles, sourceClockId = sourceClockId,
-            )
-        }
-    }
+/** Runs [open] and closes [source] when it finds nothing or fails, so only a returned stream keeps it open. */
+private fun openOrClose(source: Closeable, open: () -> InputStream?): InputStream? {
+    val stream = runCatching(open).onFailure { failure -> runCatching { source.close() }.onFailure(failure::addSuppressed) }.getOrThrow()
+    if (stream == null) source.close()
+    return stream
+}
 
 private fun emptyParsedLog(): ParsedLog = ParsedLog(com.indagium.model.LogFormat.LOGCAT, emptyList())
-
-private fun openZipCandidateStream(zipFile: File, candidate: ZipLogCandidate): InputStream? = runCatching {
-    val zf = openCommonsZip(zipFile)
-    val nested = splitNestedEntryPath(candidate.entryPath)
-    if (nested != null) {
-        val (outerPath, innerPath) = nested
-        val outerEntry = zf.getEntry(outerPath) ?: run { zf.close(); return@runCatching null }
-        val tar = TarArchiveInputStream(zf.getInputStream(outerEntry))
-        val found = findTarEntry(tar, innerPath)
-        if (found == null) {
-            tar.close()
-            zf.close()
-            return@runCatching null
-        }
-        object : FilterInputStream(tar) {
-            override fun close() {
-                super.close()
-                zf.close()
-            }
-        }
-    } else {
-        val entry = zf.getEntry(candidate.entryPath) ?: run { zf.close(); return@runCatching null }
-        object : FilterInputStream(zf.getInputStream(entry)) {
-            override fun close() {
-                super.close()
-                zf.close()
-            }
-        }
-    }
-}.onFailure(::rethrowArchiveCancellation).getOrNull()
-
-private fun openSevenZCandidateStream(archiveFile: File, candidate: ZipLogCandidate): InputStream? = runCatching {
-    val sevenZ = sevenZFile(archiveFile)
-    val nested = splitNestedEntryPath(candidate.entryPath)
-    if (nested != null) {
-        val (outerPath, innerPath) = nested
-        val outerEntry = sevenZ.entries.firstOrNull { it.name == outerPath } ?: run { sevenZ.close(); return@runCatching null }
-        val tar = TarArchiveInputStream(sevenZ.getInputStream(outerEntry))
-        val found = findTarEntry(tar, innerPath)
-        if (found == null) {
-            tar.close()
-            sevenZ.close()
-            return@runCatching null
-        }
-        object : FilterInputStream(tar) {
-            override fun close() {
-                super.close()
-                sevenZ.close()
-            }
-        }
-    } else {
-        val entry = sevenZ.entries.firstOrNull { it.name == candidate.entryPath } ?: run { sevenZ.close(); return@runCatching null }
-        object : FilterInputStream(sevenZ.getInputStream(entry)) {
-            override fun close() {
-                super.close()
-                sevenZ.close()
-            }
-        }
-    }
-}.onFailure(::rethrowArchiveCancellation).getOrNull()
-
-private fun openSequentialCandidateStream(file: File, format: ArchiveFormat.Sequential, candidate: ZipLogCandidate): InputStream? = runCatching {
-    val archive = openSequentialArchive(file, format)
-    val found = findSequentialEntry(archive, candidate.entryPath)
-    if (found == null) {
-        archive.close()
-        null
-    } else {
-        // `archive` (an ArchiveInputStream, itself an InputStream) IS the one and only stream
-        // backing every entry — unlike zip/7z there's no separate per-entry stream to wrap, so
-        // returning it directly and letting the caller close it closes the whole archive, which
-        // is exactly right here.
-        archive
-    }
-}.onFailure(::rethrowArchiveCancellation).getOrNull()
 
 private fun rethrowArchiveCancellation(failure: Throwable) {
     when (failure) {

@@ -6,6 +6,8 @@ import com.indagium.utils.TS_UNKNOWN
 import com.indagium.utils.elapsedMillisOfDay
 import com.indagium.utils.logDaySlot
 import com.indagium.utils.parseMillisOfDay
+import com.indagium.utils.sha256Hex
+import com.indagium.utils.toHex
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -30,7 +32,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.BitSet
-import java.util.Locale
 
 /** Persistent layout version used by newly-created captures. Missing in old session.json means v1. */
 enum class CaptureStorageVersion(val value: Int) {
@@ -172,7 +173,7 @@ data class CaptureSyncMetadata(
 
     fun toJson(): String {
         val payload = payloadJson()
-        val digest = sha256(payload.toString().toByteArray(Charsets.UTF_8))
+        val digest = sha256Hex(payload.toString())
         return buildJsonObject {
             put("payload", payload)
             put("sha256", digest)
@@ -194,7 +195,7 @@ data class CaptureSyncMetadata(
             val root = Json.parseToJsonElement(raw).jsonObject
             val payload = root.objectValue("payload")
             val actual = root.stringValue("sha256")
-            require(sha256(payload.toString().toByteArray(Charsets.UTF_8)) == actual) {
+            require(sha256Hex(payload.toString()) == actual) {
                 "Capture sync metadata checksum mismatch"
             }
             require(payload.intValue("version") == SYNC_METADATA_VERSION) { "Unsupported capture sync metadata version" }
@@ -1221,8 +1222,6 @@ private fun JsonObject.objectValue(name: String): JsonObject = getValue(name).js
 
 private fun JsonObject.arrayValue(name: String): JsonArray = getValue(name).jsonArray
 
-private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHex()
-
 private fun sha256Range(file: File, start: Long, end: Long): String {
     require(start >= 0 && end >= start && end <= file.length()) { "Capture block is outside the raw log" }
     val digest = MessageDigest.getInstance("SHA-256")
@@ -1239,8 +1238,6 @@ private fun sha256Range(file: File, start: Long, end: Long): String {
     }
     return digest.digest().toHex()
 }
-
-private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(Locale.ROOT, it) }
 
 private fun saturatingSubtract(left: Long, right: Long): Long =
     runCatching { Math.subtractExact(left, right) }.getOrElse { if (left < right) Long.MIN_VALUE else Long.MAX_VALUE }

@@ -34,14 +34,12 @@ import org.bytedeco.ffmpeg.global.avutil.av_channel_layout_default
 import org.bytedeco.ffmpeg.global.avutil.av_dict_free
 import org.bytedeco.ffmpeg.global.avutil.av_dict_set
 import org.bytedeco.ffmpeg.global.avutil.av_malloc
-import org.bytedeco.ffmpeg.global.avutil.av_strerror
 import org.bytedeco.javacpp.BytePointer
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
 
 private const val MICROS_TIME_BASE_DEN = 1_000_000
-private const val FFMPEG_ERROR_BUFFER_BYTES = 256L
 
 /**
  * Writes H.264 (+ optional Opus) packets straight from the embedded scrcpy device stream into a
@@ -318,14 +316,3 @@ internal class StreamingMkvWriter(
 }
 
 private fun microsecondTimeBase(): AVRational = AVRational().num(1).den(MICROS_TIME_BASE_DEN)
-
-private fun ffmpegCheck(result: Int, operation: String) {
-    if (result >= 0) return
-    val buffer = BytePointer(FFMPEG_ERROR_BUFFER_BYTES)
-    try {
-        av_strerror(result, buffer, FFMPEG_ERROR_BUFFER_BYTES)
-        throw IOException("Could not $operation: ${buffer.string.substringBefore('\u0000')}")
-    } finally {
-        buffer.close()
-    }
-}

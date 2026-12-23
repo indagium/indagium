@@ -311,7 +311,7 @@ private fun safeMarkdownUrl(raw: String, image: Boolean): String? {
     }
 }
 
-private fun escapeHtmlText(text: String): String = text
+internal fun escapeHtmlText(text: String): String = text
     .replace("&", "&amp;")
     .replace("<", "&lt;")
     .replace(">", "&gt;")

@@ -7,6 +7,7 @@ import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.caseOutcomes
 import com.indagium.testing.model.isSafeId
 import com.indagium.testing.model.summary
+import com.indagium.utils.deleteTree
 import com.indagium.utils.writeFileAtomically
 import java.io.File
 import java.io.IOException
