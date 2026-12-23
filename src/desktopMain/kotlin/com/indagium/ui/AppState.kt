@@ -677,6 +677,26 @@ private fun builtinProfileFor(format: LogFormat): LogFormatProfile = BUILTIN_LOG
     it.engine == if (format == LogFormat.DLT) LogFormatEngine.DLT else LogFormatEngine.LOGCAT
 }
 
+/** [item] in place of the entry with its id, or appended when there is none. */
+private fun <T> List<T>.upsertedById(item: T, id: (T) -> String): List<T> =
+    if (any { id(it) == id(item) }) map { if (id(it) == id(item)) item else it } else this + item
+
+private fun List<CaptureScriptParameter>.withValue(name: String, value: String): List<CaptureScriptParameter> =
+    map { if (it.name == name) it.copy(value = value) else it }
+
+private fun isJsonFileName(name: String): Boolean = name.endsWith(".json", ignoreCase = true)
+
+/** The native open prompt, filtered to the names [accepts] takes; null when cancelled. */
+private fun pickImportFile(title: String, accepts: (String) -> Boolean): File? {
+    val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD).apply {
+        setFilenameFilter { _, name -> accepts(name) }
+        isVisible = true
+    }
+    val name = dialog.file ?: return null
+    val directory = dialog.directory ?: return null
+    return File(directory, name)
+}
+
 fun mkTab(
     id: String,
     filename: String,
@@ -3098,25 +3118,7 @@ class AppState(
     internal val testStepDraftService by lazy {
         com.indagium.testing.authoring.TestStepDraftService(
             library = { testLibrary },
-            preflight = { suiteId, caseId ->
-                val lib = testLibrary
-                val suite = lib.suite(suiteId)
-                val case = suite?.cases?.firstOrNull { it.id == caseId }
-                when {
-                    suite == null -> com.indagium.testing.store.StoreResult.NotFound("suite", suiteId)
-                    case == null -> com.indagium.testing.store.StoreResult.NotFound("case", caseId)
-                    lib.readOnly -> com.indagium.testing.store.StoreResult.Invalid(LIBRARY_READ_ONLY_MESSAGE)
-                    suite.readOnly -> com.indagium.testing.store.StoreResult.Invalid(SUITE_READ_ONLY_MESSAGE)
-                    else -> when (val decision = com.indagium.testing.limits.decide(
-                        lib,
-                        com.indagium.testing.limits.LimitOperation.EditCase(suiteId, caseId),
-                        editionService.limits(),
-                    )) {
-                        is com.indagium.testing.limits.LimitDecision.Refused -> com.indagium.testing.store.StoreResult.LimitReached(decision)
-                        else -> com.indagium.testing.store.StoreResult.Ok(Unit)
-                    }
-                }
-            },
+            preflight = ::recordingTargetPreflight,
             generate = { profileId, prompt, model, effort -> generateTestStepDraft(profileId, prompt, model, effort) },
             insert = { caseId, steps, index -> createTestSteps(caseId, steps, index) },
             assetExists = { suiteId, assetPath -> testGoldenImageFile(suiteId, assetPath)?.isFile == true },
@@ -6326,14 +6328,9 @@ class AppState(
     internal fun saveScriptCaptureConfiguration(configuration: ScriptCaptureConfiguration) {
         if (configuration.validationMessage() != null) return
         updateSettings { current ->
-            val configurations = current.scriptCaptureConfigurations
             current.copy(
                 selectedScriptCaptureId = configuration.id,
-                scriptCaptureConfigurations = if (configurations.any { it.id == configuration.id }) {
-                    configurations.map { if (it.id == configuration.id) configuration else it }
-                } else {
-                    configurations + configuration
-                },
+                scriptCaptureConfigurations = current.scriptCaptureConfigurations.upsertedById(configuration) { it.id },
             )
         }
     }
@@ -6341,9 +6338,7 @@ class AppState(
     internal fun updateScriptCaptureParameter(id: String, name: String, value: String) {
         updateSettings { current ->
             current.copy(scriptCaptureConfigurations = current.scriptCaptureConfigurations.map { configuration ->
-                if (configuration.id != id) configuration else configuration.copy(
-                    parameters = configuration.parameters.map { if (it.name == name) it.copy(value = value) else it },
-                )
+                if (configuration.id != id) configuration else configuration.copy(parameters = configuration.parameters.withValue(name, value))
             })
         }
     }
@@ -6367,14 +6362,9 @@ class AppState(
     internal fun saveScriptVideoConfiguration(configuration: ScriptVideoConfiguration) {
         if (configuration.validationMessage() != null) return
         updateSettings { current ->
-            val configurations = current.scriptVideoConfigurations
             current.copy(
                 selectedScriptVideoId = configuration.id,
-                scriptVideoConfigurations = if (configurations.any { it.id == configuration.id }) {
-                    configurations.map { if (it.id == configuration.id) configuration else it }
-                } else {
-                    configurations + configuration
-                },
+                scriptVideoConfigurations = current.scriptVideoConfigurations.upsertedById(configuration) { it.id },
             )
         }
     }
@@ -6382,9 +6372,7 @@ class AppState(
     internal fun updateScriptVideoParameter(id: String, name: String, value: String) {
         updateSettings { current ->
             current.copy(scriptVideoConfigurations = current.scriptVideoConfigurations.map { configuration ->
-                if (configuration.id != id) configuration else configuration.copy(
-                    parameters = configuration.parameters.map { if (it.name == name) it.copy(value = value) else it },
-                )
+                if (configuration.id != id) configuration else configuration.copy(parameters = configuration.parameters.withValue(name, value))
             })
         }
     }
@@ -6411,14 +6399,9 @@ class AppState(
     internal fun saveScriptControlConfiguration(configuration: ScriptControlConfiguration) {
         if (configuration.validationMessage() != null) return
         updateSettings { current ->
-            val configurations = current.scriptControlConfigurations
             current.copy(
                 selectedScriptControlId = configuration.id,
-                scriptControlConfigurations = if (configurations.any { it.id == configuration.id }) {
-                    configurations.map { if (it.id == configuration.id) configuration else it }
-                } else {
-                    configurations + configuration
-                },
+                scriptControlConfigurations = current.scriptControlConfigurations.upsertedById(configuration) { it.id },
             )
         }
     }
@@ -6426,9 +6409,7 @@ class AppState(
     internal fun updateScriptControlParameter(id: String, name: String, value: String) {
         updateSettings { current ->
             current.copy(scriptControlConfigurations = current.scriptControlConfigurations.map { configuration ->
-                if (configuration.id != id) configuration else configuration.copy(
-                    parameters = configuration.parameters.map { if (it.name == name) it.copy(value = value) else it },
-                )
+                if (configuration.id != id) configuration else configuration.copy(parameters = configuration.parameters.withValue(name, value))
             })
         }
     }
@@ -6528,11 +6509,10 @@ class AppState(
         val clean = target.copy(name = target.name.trim(), host = target.host.trim())
         if (clean.host.isEmpty() || !isValidTcpPort(clean.port)) return
         updateSettings { current ->
-            val targets = current.dltTargets
             current.copy(
                 dltCaptureHost = clean.host,
                 dltCapturePort = clean.port,
-                dltTargets = if (targets.any { it.id == clean.id }) targets.map { if (it.id == clean.id) clean else it } else targets + clean,
+                dltTargets = current.dltTargets.upsertedById(clean) { it.id },
             )
         }
     }
@@ -9517,13 +9497,7 @@ class AppState(
     /** Native save dialog for a selected custom layout. */
     internal fun exportLogViewLayout(layout: com.indagium.model.CustomLogViewLayout) {
         val slug = layout.name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "layout" }
-        val dlg = FileDialog(null as Frame?, "Export log layout", FileDialog.SAVE).apply {
-            file = "indagium_layout_$slug.json"
-            isVisible = true
-        }
-        val path = dlg.file ?: return
-        val dir = dlg.directory ?: return
-        val target = File(dir, path)
+        val target = pickSaveFile("Export log layout", "indagium_layout_$slug.json", null) ?: return
         ioScope.launch {
             writeLogViewLayoutFile(target, layout).fold(
                 onSuccess = { AppLogger.info("layouts", "Exported log layout to ${target.absolutePath}") },
@@ -9537,13 +9511,7 @@ class AppState(
 
     /** Native file dialog; a valid import is added and applied, with errors shown in the app dialog. */
     internal fun importLogViewLayout() {
-        val dlg = FileDialog(null as Frame?, "Import log layout", FileDialog.LOAD).apply {
-            setFilenameFilter { _, n -> n.endsWith(".json", ignoreCase = true) }
-            isVisible = true
-        }
-        val path = dlg.file ?: return
-        val dir = dlg.directory ?: return
-        val file = File(dir, path)
+        val file = pickImportFile("Import log layout", ::isJsonFileName) ?: return
         ioScope.launch {
             importLogViewLayoutFrom(file).fold(
                 onSuccess = { AppLogger.info("layouts", "Imported log layout from ${file.absolutePath}") },
@@ -9569,13 +9537,8 @@ class AppState(
         val bundledLayout = (spec.layout as? com.indagium.model.ProfileLayoutRef.Saved)?.let { ref ->
             settings.customLogViewLayouts.firstOrNull { it.id == ref.id }
         }
-        val dlg = FileDialog(null as Frame?, "Export workspace profile", FileDialog.SAVE).apply {
-            file = "indagium_profile_${name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "profile" }}.json"
-            isVisible = true
-        }
-        val path = dlg.file ?: return
-        val dir = dlg.directory ?: return
-        val target = File(dir, path)
+        val slug = name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "profile" }
+        val target = pickSaveFile("Export workspace profile", "indagium_profile_$slug.json", null) ?: return
         ioScope.launch {
             writeWorkspaceProfileFile(target, name, spec, bundledLayout).fold(
                 onSuccess = { AppLogger.info("profiles", "Exported workspace profile to ${target.absolutePath}") },
@@ -9623,13 +9586,7 @@ class AppState(
 
     /** Open dialog + import; [onImported] runs after a successful import (off the UI thread). */
     internal fun importWorkspaceProfile(onImported: (CustomWorkspaceProfile) -> Unit = {}) {
-        val dlg = FileDialog(null as Frame?, "Import workspace profile", FileDialog.LOAD).apply {
-            setFilenameFilter { _, n -> n.endsWith(".json") }
-            isVisible = true
-        }
-        val path = dlg.file ?: return
-        val dir = dlg.directory ?: return
-        val file = File(dir, path)
+        val file = pickImportFile("Import workspace profile", ::isJsonFileName) ?: return
         ioScope.launch {
             importWorkspaceProfileFrom(file).fold(
                 onSuccess = {
@@ -9964,13 +9921,7 @@ class AppState(
         private set
 
     internal fun chooseLogFormatProfilesToImport(onPreview: (File, Result<List<LogFormatProfile>>) -> Unit) {
-        val dialog = FileDialog(null as Frame?, "Import log format profile JSON", FileDialog.LOAD).apply {
-            setFilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
-            isVisible = true
-        }
-        val path = dialog.file ?: return
-        val directory = dialog.directory ?: return
-        val file = File(directory, path)
+        val file = pickImportFile("Import log format profile JSON", ::isJsonFileName) ?: return
         ioScope.launch {
             onPreview(file, previewLogFormatProfilesImport(file))
         }
@@ -10061,13 +10012,7 @@ class AppState(
     }
 
     internal fun importLogFormatProfiles(updateConflicts: Boolean) {
-        val dialog = FileDialog(null as Frame?, "Import log format profile JSON", FileDialog.LOAD).apply {
-            setFilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
-            isVisible = true
-        }
-        val path = dialog.file ?: return
-        val directory = dialog.directory ?: return
-        val file = File(directory, path)
+        val file = pickImportFile("Import log format profile JSON", ::isJsonFileName) ?: return
         ioScope.launch {
             importLogFormatProfilesFrom(file, updateConflicts).onFailure { failure ->
                 logFormatProfileError = failure.message ?: "Could not import these log formats."
@@ -10076,13 +10021,8 @@ class AppState(
     }
 
     internal fun exportLogFormatProfiles(profiles: List<LogFormatProfile>) {
-        val dialog = FileDialog(null as Frame?, "Export log format profiles", FileDialog.SAVE).apply {
-            file = if (profiles.size == 1) "${profiles.single().id}.logformat.json" else "indagium_log_formats.json"
-            isVisible = true
-        }
-        val path = dialog.file ?: return
-        val directory = dialog.directory ?: return
-        val file = File(directory, path)
+        val suggested = if (profiles.size == 1) "${profiles.single().id}.logformat.json" else "indagium_log_formats.json"
+        val file = pickSaveFile("Export log format profiles", suggested, null) ?: return
         ioScope.launch {
             writeLogFormatProfilesFile(file, profiles).onFailure { failure ->
                 logFormatProfileError = failure.message ?: "Could not export these log formats."
@@ -10350,28 +10290,15 @@ class AppState(
         // The prefix comes from the tab that was reparsed: it already carries the user's prefix label and
         // an archive entry's qualified name, exactly as the ordinary open path made it.
         val prefix = sourceTab.annotations.prefix.ifBlank { "From ${sourceTab.filename}" }
-        val newTab = mkTab(
+        val newTab = tabFromParsed(
             newId,
             "${sourceTab.filename} · ${profile.name}",
-            result.entries,
-            analysis = pendingAnalysis(result.entries, result.format, profile),
-            processNameMode = sourceTab.processNameMode,
-            logFormat = result.format,
-            profile = profile,
-            parsedLog = result,
-            sourceLookupSupported = sourceLookupConfigured(),
-        ).copy(
+            result,
             sourcePath = sourceTab.sourcePath,
             largeFileMode = sourceTab.largeFileMode,
-            archiveCandidate = sourceTab.archiveCandidate,
-            annotations = Annotations(prefix = prefix),
-            showUnfiltered = settings.openNewFilesWithUnfiltered,
-            logFormatDiagnostics = result.diagnostics,
-            logSections = result.sections.map { it.description() },
-            selectedLogSectionId = result.selectedSectionId,
-            logFormatCandidateIds = result.candidateProfileIds,
-            profileSourceLineCount = result.sourceLineCount,
-        )
+            profile = profile,
+            processNameMode = sourceTab.processNameMode,
+        ).copy(archiveCandidate = sourceTab.archiveCandidate, annotations = Annotations(prefix = prefix))
         val publishedRows = synchronized(stateLock) {
             publishOpenedTab(newTab, originLauncherId = null)
             rememberLogSectionIndex(newId, result.metadataSectionIndex)
@@ -10387,11 +10314,16 @@ class AppState(
         return newId
     }
 
-    /** Stores [analysis] on tab [tabId] only while the tab still shows [rows], the very list it was computed from. */
-    private fun applyAnalysisIfRowsUnchanged(tabId: String, rows: List<LogEntry>?, analysis: LogAnalysis) {
+    /**
+     * Stores [analysis] on tab [tabId] only while the tab still shows [rows], the very list it was computed from. With
+     * [issueRules] given, the custom issue rules must also still be the ones it was computed with.
+     */
+    private fun applyAnalysisIfRowsUnchanged(tabId: String, rows: List<LogEntry>?, analysis: LogAnalysis, issueRules: List<CustomIssueRule>? = null) {
         if (rows == null) return
         upTab(tabId) { current ->
-            if (current.logData === rows && current.contentState == TabContentState.LOADED) current.copy(analysis = analysis) else current
+            val rulesUnchanged = issueRules == null || settings.customIssueRules == issueRules
+            val rowsUnchanged = current.logData === rows && current.contentState == TabContentState.LOADED
+            if (rulesUnchanged && rowsUnchanged) current.copy(analysis = analysis) else current
         }
     }
 
@@ -15184,6 +15116,41 @@ class AppState(
             ?.takeIf { id -> surface == null || (surface is ActiveSurface.Log && surface.tabId == id) }
     }
 
+    /** The note header prefix for a log called [name]: the prefix label from Settings, then the name. */
+    private fun notesPrefixFor(name: String): String = "${settings.annotationPrefixLabel.trim().ifBlank { "From" }} $name"
+
+    /**
+     * The tab for a parsed source: everything a tab takes from the [ParsedLog] itself, the same however it was opened.
+     * Callers add what is their own (note prefix, archive entry, capture fields).
+     */
+    private fun tabFromParsed(
+        tabId: String,
+        filename: String,
+        parsed: ParsedLog,
+        sourcePath: String?,
+        largeFileMode: Boolean,
+        profile: LogFormatProfile? = parsed.profile,
+        processNameMode: ProcessNameMode = newTabProcessNameMode(),
+        analysis: LogAnalysis = pendingAnalysis(parsed.entries, parsed.format, profile),
+    ): LogTab = mkTab(
+        tabId, filename, parsed.entries,
+        analysis = analysis,
+        processNameMode = processNameMode,
+        logFormat = parsed.format,
+        profile = profile,
+        parsedLog = parsed,
+        sourceLookupSupported = sourceLookupConfigured(),
+    ).copy(
+        sourcePath = sourcePath,
+        largeFileMode = largeFileMode,
+        showUnfiltered = settings.openNewFilesWithUnfiltered,
+        logFormatDiagnostics = parsed.diagnostics,
+        logSections = parsed.sections.map { it.description() },
+        selectedLogSectionId = parsed.selectedSectionId,
+        logFormatCandidateIds = parsed.candidateProfileIds,
+        profileSourceLineCount = parsed.sourceLineCount,
+    )
+
     /**
      * Publishes a tab produced by a user "open" action. When [originLauncherId] (see
      * [activeLauncherTabId]) still exists and is still the active tab, the new tab takes the
@@ -16027,63 +15994,51 @@ class AppState(
             file.length() >= LARGE_FILE_MODE_BYTES
         }
         beginLoading()
+        launchFileOpen(tabId) {
+            val parsed = runCatching { runInterruptible { parseFileWithFormatProfile(file, profile) } }.getOrElse { error ->
+                rethrowFileLoadCancellation(error)
+                removeRecentFile(file)
+                showOpenError(
+                    title = "Could not open file",
+                    path = path,
+                    message = error.message ?: error::class.simpleName.orEmpty().ifBlank { "Unknown error" },
+                )
+                return@launchFileOpen null
+            }
+            ensureActive()
+            val t = tabFromParsed(tabId, file.name, parsed, sourcePath = path, largeFileMode = largeFile)
+                .copy(annotations = Annotations(prefix = notesPrefixFor(file.name)))
+            val ready = streamRecording?.let { withStreamRecordingVideo(t, it) } ?: t
+            synchronized(stateLock) {
+                ensureActive()
+                publishOpenedTab(ready, originLauncherId, originGroupId)
+                rememberLogSectionIndex(tabId, parsed.metadataSectionIndex)
+                if (ready.attachedVideo != null) videoPanelVisible = true
+            }
+            AppLogger.info("open", "Opened ${file.name} (${parsed.entries.size} entries)")
+            parsed to ready.logData
+        }
+        return tabId
+    }
+
+    /**
+     * Runs one file open in its own load job. [openTab] parses and publishes the tab, and returns the parse with the rows the tab
+     * was published with, or null when nothing was opened. Then the load stops counting, the tab's own notes load, and the full
+     * analysis fills in — in the same job, so closing the tab cancels it.
+     */
+    private fun launchFileOpen(tabId: String, openTab: suspend CoroutineScope.() -> Pair<ParsedLog, List<LogEntry>>?) {
         val job = ioScope.launch(start = CoroutineStart.LAZY) {
             var published = false
             try {
-                val parsed = runCatching { runInterruptible { parseFileWithFormatProfile(file, profile) } }.getOrElse { error ->
-                    rethrowFileLoadCancellation(error)
-                    removeRecentFile(file)
-                    showOpenError(
-                        title = "Could not open file",
-                        path = path,
-                        message = error.message ?: error::class.simpleName.orEmpty().ifBlank { "Unknown error" },
-                    )
-                    return@launch
-                }
-                ensureActive()
-                val logData = parsed.entries
-                val prefixLabel = settings.annotationPrefixLabel.trim().ifBlank { "From" }
-                // Publish the tab as soon as parsing finishes — the stack/crash analysis costs
-                // as much as the parse on multi-GB files and fills in below, in the same job so
-                // closing the tab cancels it.
-                val logFormat = parsed.format
-                val t = mkTab(
-                    tabId, file.name, logData,
-                    analysis = pendingAnalysis(logData, logFormat, parsed.profile),
-                    processNameMode = newTabProcessNameMode(),
-                    logFormat = logFormat,
-                    profile = parsed.profile,
-                    parsedLog = parsed,
-                    sourceLookupSupported = sourceLookupConfigured(),
-                )
-                    .copy(
-                        sourcePath = path,
-                        annotations = Annotations(prefix = "$prefixLabel ${file.name}"),
-                        largeFileMode = largeFile,
-                        showUnfiltered = settings.openNewFilesWithUnfiltered,
-                        logFormatDiagnostics = parsed.diagnostics,
-                        logSections = parsed.sections.map { it.description() },
-                        selectedLogSectionId = parsed.selectedSectionId,
-                        logFormatCandidateIds = parsed.candidateProfileIds,
-                        profileSourceLineCount = parsed.sourceLineCount,
-                    )
-                val ready = streamRecording?.let { withStreamRecordingVideo(t, it) } ?: t
-                synchronized(stateLock) {
-                    ensureActive()
-                    publishOpenedTab(ready, originLauncherId, originGroupId)
-                    rememberLogSectionIndex(tabId, parsed.metadataSectionIndex)
-                    if (ready.attachedVideo != null) videoPanelVisible = true
-                }
-                AppLogger.info("open", "Opened ${file.name} (${logData.size} entries)")
+                val (parsed, publishedRows) = openTab() ?: return@launch
                 markActiveLoadFinished(tabId)
                 published = true
                 autoLoadOwnNotesIfAny(tabId)
+                // The stack/crash analysis costs as much as the parse on multi-GB files, so the tab was published without it.
                 val issueRules = settings.customIssueRules
-                val full = buildLogAnalysis(logData, issueRules, logFormat, profile = parsed.profile)
+                val full = buildLogAnalysis(parsed.entries, issueRules, parsed.format, profile = parsed.profile)
                 ensureActive()
-                upTab(tabId) { current ->
-                    if (settings.customIssueRules == issueRules && current.logData == logData) current.copy(analysis = full) else current
-                }
+                applyAnalysisIfRowsUnchanged(tabId, publishedRows, full, issueRules)
             } finally {
                 val load = activeLoads.remove(tabId)
                 if (!published) finishActiveLoad(load)
@@ -16091,7 +16046,6 @@ class AppState(
         }
         activeLoads[tabId] = ActiveLoad(job)
         job.start()
-        return tabId
     }
 
     private fun promptToSplitFile(
@@ -16395,26 +16349,15 @@ class AppState(
         } else {
             "${file.absolutePath}!${descriptor.log.path}"
         }
-        var streamTab = mkTab(
-            tabId, captureArchiveTitle(file), rows,
-            analysis = pendingAnalysis(rows, parsed.format, profile),
-            processNameMode = newTabProcessNameMode(),
-            logFormat = parsed.format,
-            profile = profile,
-            parsedLog = parsed,
-            sourceLookupSupported = sourceLookupConfigured(),
-        ).copy(
+        var streamTab = tabFromParsed(
+            tabId, captureArchiveTitle(file), parsed,
             sourcePath = sourcePath,
+            largeFileMode = imported.logFile.length() >= LARGE_FILE_MODE_BYTES,
+            profile = profile,
+        ).copy(
             captureTimeline = null,
             captureSourceSessionId = descriptor.sessionId,
             captureArchivePath = file.absolutePath,
-            largeFileMode = imported.logFile.length() >= LARGE_FILE_MODE_BYTES,
-            showUnfiltered = settings.openNewFilesWithUnfiltered,
-            logFormatDiagnostics = parsed.diagnostics,
-            logSections = parsed.sections.map { it.description() },
-            selectedLogSectionId = parsed.selectedSectionId,
-            logFormatCandidateIds = parsed.candidateProfileIds,
-            profileSourceLineCount = parsed.sourceLineCount,
         )
         val link = streamArchiveVideoLink(streamTab, imported)
         val video = link?.let { streamArchiveVideoAttachment(file, imported, it) }
@@ -17136,84 +17079,52 @@ class AppState(
         val originLauncherId = activeLauncherTabId()
         val largeFile = candidate.sizeBytes >= LARGE_FILE_MODE_BYTES
         beginLoading()
-        val job = ioScope.launch(start = CoroutineStart.LAZY) {
-            var published = false
-            try {
-                val parsed = runCatching {
+        launchFileOpen(tabId) {
+            // Detected (and cached) outside the interruptible block: an interrupt during detection would be cached as "not an archive".
+            detectArchiveFormat(zipFile)
+            val parsed = runCatching {
+                runInterruptible {
                     extractCandidateResultWithProfiles(zipFile, candidate, archiveEntryByteBudget, availableLogFormatProfiles(), profile)
-                }.getOrElse { error ->
-                    AppLogger.error("archive", "Archive entry extraction failed", error)
-                    // A budget breach (S-03: bounded archive extraction) is a real, actionable
-                    // failure — surface it instead of silently opening an empty tab, which used to
-                    // look indistinguishable from "this entry legitimately has nothing in it."
-                    // Every other extraction failure keeps the prior silent-empty-tab behavior.
-                    if (error is ArchiveBudgetExceededException) {
-                        showOpenError(
-                            title = "Archive entry too large to open",
-                            path = path,
-                            message = error.message ?: "This entry exceeded the extraction safety limit.",
-                        )
-                        return@launch
-                    }
-                    if (candidate.kind == ZipLogCandidateKind.DLT) {
-                        showOpenError(
-                            title = "Could not open DLT",
-                            path = path,
-                            message = error.message ?: "The DLT entry could not be parsed.",
-                        )
-                        return@launch
-                    }
-                    ParsedLog(LogFormat.LOGCAT, emptyList(), BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.LOGCAT })
                 }
+            }.getOrElse { error ->
+                // A cancelled load can surface as any read failure from the interrupted extraction: report nothing for it.
                 ensureActive()
-                val logData = parsed.entries
-                val prefixLabel = settings.annotationPrefixLabel.trim().ifBlank { "From" }
-                // Archive-sourced tabs always get an archive-qualified prefix ("archive.zip/entry/
-                // path.log") — the bare display name alone doesn't say which archive it came from.
-                val prefixName = archiveQualifiedLabel(path) ?: candidate.displayName
-                val logFormat = parsed.format
-                val t = mkTab(
-                    tabId, candidate.displayName, logData,
-                    analysis = pendingAnalysis(logData, logFormat, parsed.profile),
-                    processNameMode = newTabProcessNameMode(),
-                    logFormat = logFormat,
-                    profile = parsed.profile,
-                    parsedLog = parsed,
-                    sourceLookupSupported = sourceLookupConfigured(),
-                )
-                    .copy(
-                        sourcePath = path,
-                        annotations = Annotations(prefix = "$prefixLabel $prefixName"),
-                        largeFileMode = largeFile,
-                        showUnfiltered = settings.openNewFilesWithUnfiltered,
-                        archiveCandidate = candidate,
-                        logFormatDiagnostics = parsed.diagnostics,
-                        logSections = parsed.sections.map { it.description() },
-                        selectedLogSectionId = parsed.selectedSectionId,
-                        logFormatCandidateIds = parsed.candidateProfileIds,
-                        profileSourceLineCount = parsed.sourceLineCount,
+                AppLogger.error("archive", "Archive entry extraction failed", error)
+                // A budget breach (S-03: bounded archive extraction) is a real, actionable
+                // failure — surface it instead of silently opening an empty tab, which used to
+                // look indistinguishable from "this entry legitimately has nothing in it."
+                // Every other extraction failure keeps the prior silent-empty-tab behavior.
+                if (error is ArchiveBudgetExceededException) {
+                    showOpenError(
+                        title = "Archive entry too large to open",
+                        path = path,
+                        message = error.message ?: "This entry exceeded the extraction safety limit.",
                     )
-                synchronized(stateLock) {
-                    ensureActive()
-                    publishOpenedTab(t, originLauncherId, originGroupId)
+                    return@launchFileOpen null
                 }
-                AppLogger.info("open", "Opened ${candidate.displayName} from archive (${logData.size} entries)")
-                markActiveLoadFinished(tabId)
-                published = true
-                autoLoadOwnNotesIfAny(tabId)
-                val issueRules = settings.customIssueRules
-                val full = buildLogAnalysis(logData, issueRules, logFormat, profile = parsed.profile)
-                ensureActive()
-                upTab(tabId) { current ->
-                    if (settings.customIssueRules == issueRules && current.logData == logData) current.copy(analysis = full) else current
+                if (candidate.kind == ZipLogCandidateKind.DLT) {
+                    showOpenError(
+                        title = "Could not open DLT",
+                        path = path,
+                        message = error.message ?: "The DLT entry could not be parsed.",
+                    )
+                    return@launchFileOpen null
                 }
-            } finally {
-                val load = activeLoads.remove(tabId)
-                if (!published) finishActiveLoad(load)
+                ParsedLog(LogFormat.LOGCAT, emptyList(), BUILTIN_LOG_FORMAT_PROFILES.first { it.engine == LogFormatEngine.LOGCAT })
             }
+            ensureActive()
+            // Archive-sourced tabs always get an archive-qualified prefix ("archive.zip/entry/
+            // path.log") — the bare display name alone doesn't say which archive it came from.
+            val prefixName = archiveQualifiedLabel(path) ?: candidate.displayName
+            val t = tabFromParsed(tabId, candidate.displayName, parsed, sourcePath = path, largeFileMode = largeFile)
+                .copy(annotations = Annotations(prefix = notesPrefixFor(prefixName)), archiveCandidate = candidate)
+            synchronized(stateLock) {
+                ensureActive()
+                publishOpenedTab(t, originLauncherId, originGroupId)
+            }
+            AppLogger.info("open", "Opened ${candidate.displayName} from archive (${parsed.entries.size} entries)")
+            parsed to t.logData
         }
-        activeLoads[tabId] = ActiveLoad(job)
-        job.start()
         return tabId
     }
 
@@ -17577,29 +17488,12 @@ class AppState(
             )
             return null
         }
-        val logData = parsed.entries
-        val prefixLabel = settings.annotationPrefixLabel.trim().ifBlank { "From" }
-        val logFormat = parsed.format
-        val t = mkTab(
-            tabId, file.name, logData,
-            analysis = buildLogAnalysis(logData, settings.customIssueRules, logFormat, profile = parsed.profile),
-            processNameMode = newTabProcessNameMode(),
-            logFormat = logFormat,
-            profile = parsed.profile,
-            parsedLog = parsed,
-            sourceLookupSupported = sourceLookupConfigured(),
-        )
-            .copy(
-                sourcePath = path,
-                annotations = Annotations(prefix = "$prefixLabel ${file.name}"),
-                largeFileMode = file.length() >= LARGE_FILE_MODE_BYTES,
-                showUnfiltered = settings.openNewFilesWithUnfiltered,
-                logFormatDiagnostics = parsed.diagnostics,
-                logSections = parsed.sections.map { it.description() },
-                selectedLogSectionId = parsed.selectedSectionId,
-                logFormatCandidateIds = parsed.candidateProfileIds,
-                profileSourceLineCount = parsed.sourceLineCount,
-            )
+        val t = tabFromParsed(
+            tabId, file.name, parsed,
+            sourcePath = path,
+            largeFileMode = file.length() >= LARGE_FILE_MODE_BYTES,
+            analysis = buildLogAnalysis(parsed.entries, settings.customIssueRules, parsed.format, profile = parsed.profile),
+        ).copy(annotations = Annotations(prefix = notesPrefixFor(file.name)))
         publishOpenedTab(t, originLauncherId = null, originGroupId = originGroupId)
         rememberLogSectionIndex(tabId, parsed.metadataSectionIndex)
         autoLoadOwnNotesIfAny(tabId)
@@ -18436,10 +18330,10 @@ class AppState(
         val t = noteTab(tabId) ?: return
         val newName = freeNoteTargetName(analysisNoteMarkdownName(t.filename, t.sourcePath), exceptNoteId = tabId)
         val sourceName = archiveQualifiedLabel(t.sourcePath) ?: t.filename
-        val prefixLabel = settings.annotationPrefixLabel.trim().ifBlank { "From" }
+        val prefix = notesPrefixFor(sourceName)
         upTab(tabId) {
             it.copy(
-                annotations = Annotations(prefix = "$prefixLabel $sourceName"),
+                annotations = Annotations(prefix = prefix),
                 noteTargetName = newName,
                 recoveredNoteRows = emptyMap(),
                 noteClosedSources = emptyList(),
@@ -19950,14 +19844,7 @@ class AppState(
             wrapperRules = configuration.wrapperRules.filter { it.ownerType.isNotBlank() && it.methodName.isNotBlank() },
         )
         updateSettings { current ->
-            val replaced = current.sourceLogConfigurations.any { it.id == normalized.id }
-            current.copy(
-                sourceLogConfigurations = if (replaced) {
-                    current.sourceLogConfigurations.map { if (it.id == normalized.id) normalized else it }
-                } else {
-                    current.sourceLogConfigurations + normalized
-                },
-            )
+            current.copy(sourceLogConfigurations = current.sourceLogConfigurations.upsertedById(normalized) { it.id })
         }
     }
 
@@ -20522,12 +20409,7 @@ class AppState(
     }
 
     fun exportFiltersToFile(selectedIds: Set<String>? = null) {
-        val dlg = FileDialog(null as Frame?, "Export Filters", FileDialog.SAVE).apply {
-            file = "indagium_filters.json"; isVisible = true
-        }
-        val path = dlg.file ?: return
-        val dir = dlg.directory ?: return
-        val file = File(dir, path)
+        val file = pickSaveFile("Export Filters", "indagium_filters.json", null) ?: return
         ioScope.launch {
             runCatching { file.writeText(exportFilters(selectedIds)) }.fold(
                 onSuccess = { AppLogger.info("filters", "Exported filters to ${file.absolutePath}") },
@@ -20538,13 +20420,10 @@ class AppState(
     }
 
     fun importFiltersFromFile() {
-        val dlg = FileDialog(null as Frame?, "Import Filters", FileDialog.LOAD).apply {
-            setFilenameFilter { _, n -> n.lowercase().let { it.endsWith(".json") || it.endsWith(".conf") || it.endsWith(".ini") } }
-            isVisible = true
-        }
-        val path = dlg.file ?: return
-        val dir = dlg.directory ?: return
-        importFiltersFromFileAsync(File(dir, path))
+        val file = pickImportFile("Import Filters") { name ->
+            name.lowercase().let { it.endsWith(".json") || it.endsWith(".conf") || it.endsWith(".ini") }
+        } ?: return
+        importFiltersFromFileAsync(file)
     }
 
     fun importFiltersFromFile(file: File) {
