@@ -223,7 +223,7 @@ class Seq3MergedLogDiagramSourceTest {
             state.tabs = state.tabs + replacement
             val snapshot = DiagramLibrarySnapshot.create(Seq3Document(lifelines = listOf(Seq3Lifeline("manual", "Manual", emptySet(), 0))))
             val source = DiagramSourceIdentity(MERGED, computeLogFingerprint(original.logData))
-            val item = store.create("Legacy diagram", "", source, snapshot)
+            val item = store.tryCreate("Legacy diagram", "", source, snapshot).getOrThrow()
             val host = assertNotNull(state.createSharedNote("Review", listOf(original.id, replacement.id, "b")))
             val coordinator = state.seq3Sessions
             val blockId = assertNotNull(coordinator.attachLibraryLink(host, item.id))

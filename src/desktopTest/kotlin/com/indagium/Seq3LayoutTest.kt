@@ -336,9 +336,8 @@ class Seq3LayoutTest {
     // ── Item 5 (phase-5 round-2 post-ship plan): TRUE timeline order, not grouped-by-message ──────
     //
     // This directly reverses the round-1 assumption that "one message's occurrences render as one
-    // contiguous block" was correct — that was only ever true of `expandForLayout`'s per-message
-    // grouping (kept, unchanged, for the queue PANEL's convenience), never of what the CANVAS should
-    // draw. Two messages on two different lifeline pairs, interleaved in real time (A@t0, B@t1,
+    // contiguous block" was correct — that was only ever true of the per-message expansion, never of
+    // what the CANVAS should draw. Two messages on two different lifeline pairs, interleaved in real time (A@t0, B@t1,
     // A@t2, B@t3), must produce four canvas rows that alternate A/B/A/B by Y position — not two
     // contiguous blocks of A then B.
 
@@ -348,7 +347,7 @@ class Seq3LayoutTest {
             lifelines = listOf(lifeline("X", 0), lifeline("Y", 1), lifeline("Z", 2)),
             messages = listOf(
                 // Message A (X->Y) fires at t0 and t2; message B (Y->Z) fires at t1 and t3 — genuinely
-                // interleaved in real time, but grouped contiguously in doc.messages/expandForLayout
+                // interleaved in real time, but grouped contiguously in doc.messages
                 // order (all of A's occurrences, then all of B's).
                 message(
                     "msgA", "X", "Y", repeat = Seq3Repeat.EVERY,
@@ -1154,7 +1153,7 @@ class Seq3LayoutTest {
 
     @Test
     fun collapseAboveBelowThresholdGetsOrdinaryGapTagsNotASpan() {
-        // Below threshold, expandForLayout draws every occurrence as its OWN row (the else branch
+        // Below threshold, expandSeq3Message draws every occurrence as its OWN row (the else branch
         // in the COLLAPSE_ABOVE `when`) — spanEndTimestampMillis is never set on those, so each row
         // keeps the ordinary previous-row gap tag WP15 already gave it.
         val occs = listOf(occurrence(1, ts = 2_000L), occurrence(2, ts = 2_010L))

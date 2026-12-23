@@ -1876,8 +1876,8 @@ private fun DrawScope.drawSeq3ActivationBars(
 // ── Phase 2: manual activation bars — end candidates, snapping, and the interactive overlay ────
 //
 // Rebuilds its own emission-index space from [Seq3Layout.rows] (`seq3ActivationEventFromRow`
-// below) rather than reaching into `Seq3Layout.kt`'s own PRIVATE one (`buildActivationBars`'
-// `rowYByIndex`, `expandForLayout`) — this file already walks `layout.rows` for hit testing, so a
+// below) rather than reaching into the diagram3 layout's own (`buildActivationBars`'
+// `rowYByIndex`, the emission plan) — this file already walks `layout.rows` for hit testing, so a
 // second, ui-local mirror of "row -> activation event" keeps every consumer here in one place, and
 // stays consistent BY CONSTRUCTION with [Seq3Layout.activations]' own geometry: every candidate's
 // [Seq3ActivationEndCandidate.bottomY] is read directly off a row the SAME [layout] already placed.

@@ -1675,8 +1675,8 @@ class Seq3SessionTest {
             val sameLogIdentity = DiagramSourceIdentity(tab.filename, computeLogFingerprint(tab.logData))
             val otherLogIdentity = DiagramSourceIdentity(other.filename, computeLogFingerprint(other.logData))
             val snapshot = DiagramLibrarySnapshot.create(Seq3Document())
-            val first = libraryStore.create("Untitled diagram", "", sameLogIdentity, snapshot)
-            val second = libraryStore.create("Untitled diagram 2", "", otherLogIdentity, snapshot)
+            val first = libraryStore.tryCreate("Untitled diagram", "", sameLogIdentity, snapshot).getOrThrow()
+            val second = libraryStore.tryCreate("Untitled diagram 2", "", otherLogIdentity, snapshot).getOrThrow()
             val session = state.seq3Sessions
 
             assertEquals(listOf(first.id), session.libraryForTab(tab).map { it.id })
@@ -2194,7 +2194,7 @@ class Seq3SessionTest {
     @Test
     fun beginOverA3000EntryTabReachesGeneratingFalseWithANonNullLibraryItemId() {
         // This exact assertion FAILED before W1a/W1c: a range this size produced an over-budget
-        // header, `DiagramLibraryStore.save`'s `require(item.snapshot.parsed() != null)` threw from
+        // header, the library's `require(item.snapshot.parsed() != null)` threw from
         // inside `publishGenerated`'s `replace(id) { ... }` lambda, the assignment never landed, and
         // `generating` stayed latched at `true` forever with a null `libraryItemId` — see the plan's
         // own PROBE output (`PROBE n=3000 stillGenerating=true lifelines=0 messages=0 libraryItemId=null`).

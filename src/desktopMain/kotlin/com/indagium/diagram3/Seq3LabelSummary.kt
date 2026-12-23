@@ -224,8 +224,7 @@ internal fun seq3EmissionRawTimestamp(message: Seq3Message, occurrenceRawTimesta
 /** Elapsed-timeline counterpart of [seq3EmissionTimestamp] — identical override-wins shape, reading
  *  [Seq3Occurrence.elapsedMillis] (day-unrolled, monotonic) instead of [Seq3Occurrence.timestampMillis]
  *  (raw millis-of-day). Used ONLY for ordering and elapsed-gap math — [seq3ChronologicalOrder]'s
- *  callers below, and each renderer's own WP15 fold (`prefixEmissionLabels`/
- *  `prefixSeq3EmissionLabels`) — never for what a row actually DISPLAYS, which stays
+ *  callers below, and the emission plan's elapsed-tag fold — never for what a row actually DISPLAYS, which stays
  *  [seq3EmissionTimestamp]'s millis-of-day value untouched: unrolled elapsed time is not a
  *  wall-clock reading and must never be shown as one. [manualTimestampMillis] winning here, exactly
  *  as it already does in [seq3EmissionTimestamp], is deliberate — see
@@ -282,11 +281,10 @@ private fun seq3FormatMillisOfDay(millis: Long): String {
 /**
  * Composes the displayed label as `[#n] [ts] [+elapsed] label` — the ONE place this string is built
  * (see this section's own header). [sequenceNumber] is this row's own already-assigned call number
- * (1-based, counting only numbered rows — Arrow/Self/Stub in Seq3Layout, Arrow/NeedsTarget in
- * Seq3Emitters — in canvas/emission order; never assigned to a Note or an elision marker, which
+ * (1-based, counting only numbered rows — [Seq3Emission.Arrow]/[Seq3Emission.Stub] — in emission order; never assigned to a Note or an elision marker, which
  * aren't calls); pass null when [showSequenceNumbers] is off or this row isn't numbered. [elapsedMillis]
  * (WP15) is the already rollover-corrected gap from the previous DRAWN row's real timestamp to this
- * row's own (see each caller's fold — `prefixEmissionLabels`/`prefixSeq3EmissionLabels` — for how it
+ * row's own (see the emission plan's fold for how it
  * is accumulated); pass null when either endpoint has no real timestamp, which this function renders
  * as "nothing", never a fabricated "+0.000". Formatted with [formatDelta] (signed `+`/`-`, never
  * clamped — a negative gap from out-of-order merged sources is real data, not an error to hide; see
@@ -341,14 +339,10 @@ internal fun seq3PrefixedLabel(
 // [Seq3Layout] draws every row at its TRUE chronological position (item 5 of the phase-5 post-ship
 // plan) rather than in `Seq3Document.messages`' own list order — a repeated queue reorder
 // (`Seq3Command.MoveRow`) or an authored message inserted with a `manualTimestampMillis` that
-// disagrees with its list position both leave the list order stale. `Seq3Emitters.planEmissions`
-// used to never re-sort at all: it walked `document.messages` in plain list order, so the exported
-// Mermaid/PlantUML text could draw a DIFFERENT row order — and therefore a different `[#n]` call
-// number — for the exact same document the canvas just showed. [seq3ChronologicalFallbacks] (the
-// untimestamped-message interpolation) and [seq3ChronologicalOrder] (the sort itself) are now the
-// ONE place this happens; both Seq3Layout.kt and Seq3Emitters.kt call through here instead of
-// keeping their own copy — the same anti-drift reasoning as `occurrenceLabel` above, applied to
-// row ORDER instead of row TEXT.
+// disagrees with its list position both leave the list order stale. [seq3ChronologicalFallbacks] (the
+// untimestamped-message interpolation) and [seq3ChronologicalOrder] (the sort itself) order the one
+// emission plan (Seq3EmissionPlan.kt) that both the canvas and the exported text read, so the two
+// show the same row order and the same `[#n]` call numbers.
 
 /**
  * For every message in [document] with no timestamp of its own, interpolates a stable fallback
@@ -398,11 +392,7 @@ internal fun seq3ChronologicalFallbacks(document: Seq3Document): Map<String, Lon
  * message — e.g. every occurrence of an [Seq3Repeat.EVERY] call, which share one timestamp
  * fallback but must still draw in evidence order).
  *
- * Generic over [T] because [Seq3Layout]'s private `Emission` and [Seq3Emitters]'s private
- * `Seq3Emission` are two independent sealed hierarchies (each file's own header explains why they
- * are not unified into one shared shape) that nonetheless both need this EXACT comparator; this
- * function is the one place it is written down, so the two can never again quietly diverge on
- * ORDER the way they already had on the untimestamped-fallback math itself.
+ * Generic over [T]: it needs only a message id, a time and an entry id from each item.
  *
  * Midnight-rollover fix: [timestampMillisOf] deciding what "real timestamp" means is exactly what
  * lets this stay a signature-compatible fix — every caller below now supplies the day-unrolled,

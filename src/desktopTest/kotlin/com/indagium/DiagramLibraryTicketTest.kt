@@ -30,7 +30,7 @@ class DiagramLibraryTicketTest {
     fun noneIdentityIsEmptyAndRoundTripsThroughTheFileFormat() {
         val file = newFile()
         val store = DiagramLibraryStore(file)
-        val saved = store.create("Standalone", "", DiagramSourceIdentity.NONE, snapshot("Standalone"), now = 100L)
+        val saved = store.tryCreate("Standalone", "", DiagramSourceIdentity.NONE, snapshot("Standalone"), now = 100L).getOrThrow()
 
         val restored = assertNotNull(DiagramLibraryStore(file).get(saved.id))
 
@@ -48,9 +48,9 @@ class DiagramLibraryTicketTest {
     @Test
     fun filtersSplitTicketAndTicketlessDiagramsNewestUpdatedFirst() {
         val store = DiagramLibraryStore(newFile())
-        val a = store.create("No ticket old", "", DiagramSourceIdentity.NONE, snapshot("No ticket old"), now = 100L)
-        val b = store.create("Ticket", "", ticket, snapshot("Ticket"), now = 200L)
-        val c = store.create("No ticket new", "", DiagramSourceIdentity.NONE, snapshot("No ticket new"), now = 300L)
+        val a = store.tryCreate("No ticket old", "", DiagramSourceIdentity.NONE, snapshot("No ticket old"), now = 100L).getOrThrow()
+        val b = store.tryCreate("Ticket", "", ticket, snapshot("Ticket"), now = 200L).getOrThrow()
+        val c = store.tryCreate("No ticket new", "", DiagramSourceIdentity.NONE, snapshot("No ticket new"), now = 300L).getOrThrow()
         // Opening an item must not reorder the "most recently updated" list.
         store.markOpened(a.id, now = 900L)
 
@@ -66,15 +66,15 @@ class DiagramLibraryTicketTest {
     @Test
     fun summariesCarryHasTicketAndTicketLabel() {
         val store = DiagramLibraryStore(newFile())
-        store.create("Free", "", DiagramSourceIdentity.NONE, snapshot("Free"), now = 1L)
-        store.create("Plain", "", ticket, snapshot("Plain"), now = 2L)
-        store.create(
+        store.tryCreate("Free", "", DiagramSourceIdentity.NONE, snapshot("Free"), now = 1L).getOrThrow()
+        store.tryCreate("Plain", "", ticket, snapshot("Plain"), now = 2L).getOrThrow()
+        store.tryCreate(
             "Zip",
             "",
             DiagramSourceIdentity("/home/me/tickets/BUG-42.zip!FS/logs/logcat.log", "9:abc"),
             snapshot("Zip"),
             now = 3L,
-        )
+        ).getOrThrow()
 
         val byTitle = store.list().associateBy { it.title }
 
@@ -89,7 +89,7 @@ class DiagramLibraryTicketTest {
     @Test
     fun existingItemsWrittenBeforeTicketlessDiagramsStillLoadAsTicketDiagrams() {
         val file = newFile()
-        DiagramLibraryStore(file).create("Old", "", ticket, snapshot("Old"), now = 5L)
+        DiagramLibraryStore(file).tryCreate("Old", "", ticket, snapshot("Old"), now = 5L).getOrThrow()
 
         val reloaded = DiagramLibraryStore(file)
 

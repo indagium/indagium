@@ -809,7 +809,7 @@ data class Seq3GenerateOptions(
      *  as its own arrow by default — collapsing a repeated call behind a `×n` badge is something a
      *  user opts into per-message via the Inspector, never the generator's own starting point. Only
      *  this canvas/export fan-out changes; [Seq3Tokenizer]'s occurrence-merging into one queue row
-     *  is a completely separate axis and stays exactly as-is (see [Seq3Layout]'s `expandForLayout`). */
+     *  is a completely separate axis and stays exactly as-is (see [seq3EmissionPlan]). */
     val defaultRepeat: Seq3Repeat = Seq3Repeat.EVERY,
     val defaultRepeatThreshold: Int = DEFAULT_SEQ3_REPEAT_THRESHOLD,
     /** Same-thread (pid+tid, bounded gap) handoff evidence — see Seq3Correlation.isThreadHandoff.

@@ -434,12 +434,9 @@ class Seq3Session(
     internal fun beginEmpty(tabId: String, origin: TabRef?): String? {
         val originGroupId = appState.tabGroupIdForOrigin(origin)
         val tab = appState.tab(tabId) ?: return null
-        val titles = libraryForTab(tab).map { it.title }.toSet()
-        val title = defaultSeq3Title(titles)
-        val document = Seq3Document(title = title)
-        val id = "seq3-${UUID.randomUUID()}"
+        val document = Seq3Document(title = defaultSeq3Title(libraryForTab(tab).map { it.title }.toSet()))
         val session = Seq3WorkspaceSession(
-            id = id,
+            id = "seq3-${UUID.randomUUID()}",
             sourceTabId = tab.id,
             document = document,
             range = document.range,
@@ -448,15 +445,7 @@ class Seq3Session(
             // generation actually runs.
             generateOptions = Seq3GenerateOptions(sourceFile = File(tab.filename).name),
         )
-        publishSession(session, originGroupId, document)
-
-        val exportMode = appState.settings.diagramDefaultExportMode
-        val encoded = encodeSeq3Note(document, session.dialect, exportMode = exportMode)
-        val item = saveToLibrary(session, encoded)
-        if (item != null) {
-            replace(id) { it.copy(libraryItemId = item.id, exportMode = exportMode) }
-        }
-        return id
+        return openBlankSession(session, originGroupId)
     }
 
     /** Creates a diagram with no log (no ticket) and opens it as its own Diagram tab, in no tab
@@ -472,21 +461,26 @@ class Seq3Session(
         val originGroupId = appState.tabGroupIdForOrigin(origin)
         val title = defaultSeq3Title(libraryStore.forSource(DiagramSourceIdentity.NONE).map { it.title }.toSet())
         val document = Seq3Document(title = title)
-        val id = "seq3-${UUID.randomUUID()}"
         val session = Seq3WorkspaceSession(
-            id = id,
+            id = "seq3-${UUID.randomUUID()}",
             sourceTabId = null,
             document = document,
             range = document.range,
             hasTicket = false,
         )
-        publishSession(session, originGroupId, document)
+        return openBlankSession(session, originGroupId)
+    }
+
+    /** Opens [session] on a new blank diagram and writes its first library snapshot before returning, so
+     *  closing it before the first edit still leaves a reopenable draft. */
+    private fun openBlankSession(session: Seq3WorkspaceSession, originGroupId: String?): String {
+        publishSession(session, originGroupId, session.document)
         val exportMode = appState.settings.diagramDefaultExportMode
-        val item = saveToLibrary(session, encodeSeq3Note(document, session.dialect, exportMode = exportMode))
+        val item = saveToLibrary(session, encodeSeq3Note(session.document, session.dialect, exportMode = exportMode))
         if (item != null) {
-            replace(id) { it.copy(libraryItemId = item.id, exportMode = exportMode) }
+            replace(session.id) { it.copy(libraryItemId = item.id, exportMode = exportMode) }
         }
-        return id
+        return session.id
     }
 
     /**
@@ -2164,12 +2158,11 @@ class Seq3Session(
     }
 
     /**
-     * W1c: routed through [DiagramLibraryStore.tryCreate]/[DiagramLibraryStore.tryUpdate] instead of
-     * the throwing [DiagramLibraryStore.create]/[DiagramLibraryStore.update] — every one of this
-     * function's four callers (generation just landed, an edit's autosave, an explicit note update, an
-     * explicit attach) runs on either a background coroutine or a UI-thread command handler, and an
-     * escaping `IllegalArgumentException` from either is exactly the original blocker bug (a
-     * permanently latched "Generating…", or a crashed window). A rejection reports through
+     * W1c: saves through [DiagramLibraryStore.tryCreate]/[DiagramLibraryStore.tryUpdate], which never
+     * throw — the callers (generation just landed, an edit's autosave, an explicit note update, an
+     * explicit attach, a new blank diagram) run on a background coroutine or a UI-thread command
+     * handler, where an escaping exception means a permanently latched "Generating…" or a crashed
+     * window. A rejection reports through
      * [reportSaveRejection] and this returns null, same as the pre-existing "nothing to return"
      * contract every caller already handles with `?.`/`?:`.
      */
@@ -2209,9 +2202,8 @@ class Seq3Session(
      *  turn a caught exception back into a typed reason instead of duplicating the same `as?` cast.
      *  Almost always a [DiagramSaveRejectedException] ([DiagramLibraryStore.rejectionFor] already
      *  screened the save before `trySave` attempted it); the generic [DiagramSaveRejection.Invalid]
-     *  fallback exists only in case the underlying `save()` throws for a reason `rejectionFor`'s
-     *  mirrored checks didn't anticipate, so an unknown failure still gets reported/logged/unlatched
-     *  instead of silently swallowed. */
+     *  fallback covers a failed write or anything `rejectionFor` didn't anticipate, so an unknown
+     *  failure still gets reported/logged/unlatched instead of silently swallowed. */
     private fun Result<DiagramLibraryItem>?.toDiagramSaveRejection(): DiagramSaveRejection? {
         val exception = this?.exceptionOrNull() ?: return null
         return (exception as? DiagramSaveRejectedException)?.rejection
@@ -2607,12 +2599,7 @@ class Seq3Session(
                 activateLocked(duplicate.id)
                 duplicate.id
             } else {
-                sessions = sessions + session
-                appState.inheritTabGroupForOpenedRef(originGroupId, TabRef.Diagram(sessionId))
-                appState.revealTabGroupForActivation(TabRef.Diagram(sessionId))
-                generatedBaselines[sessionId] = openedDocument
-                activeSessionId = sessionId
-                appState.activeSurface = ActiveSurface.Diagram3(sessionId)
+                publishSession(session, originGroupId, openedDocument)
                 sessionId
             }
         }

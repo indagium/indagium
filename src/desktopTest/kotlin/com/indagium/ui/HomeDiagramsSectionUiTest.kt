@@ -89,7 +89,7 @@ class HomeDiagramsSectionUiTest {
             range = Seq3Range.VisibleView,
             lifelines = participants.mapIndexed { index, name -> Seq3Lifeline("l$index", name, emptySet(), index) },
         )
-        return store.create(title, "", source, DiagramLibrarySnapshot.create(document))
+        return store.tryCreate(title, "", source, DiagramLibrarySnapshot.create(document)).getOrThrow()
     }
 
     private fun show(launcherTabId: String? = null) {

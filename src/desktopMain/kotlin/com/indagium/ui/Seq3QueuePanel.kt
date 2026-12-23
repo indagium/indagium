@@ -4174,7 +4174,7 @@ internal fun seq3CanSwapEndpoints(message: Seq3Message): Boolean =
     message.kind != Seq3Kind.NOTE && message.toLifelineId != null
 
 /** Non-null exactly when [message] is currently drawn as one collapsed/badged arrow (spec §04's
- *  third inset row line) — the same condition Seq3Layout's own `expandForLayout` uses for
+ *  third inset row line) — the same condition the diagram's emission plan uses for
  *  [Seq3Repeat.COLLAPSE_ABOVE]. */
 internal fun seq3CollapsedOccurrenceCount(message: Seq3Message): Int? =
     message.occurrences.count { it.visibility == Seq3Visibility.VISIBLE }.let { visibleCount ->

@@ -9,7 +9,7 @@ import com.indagium.debug.intList
 import com.indagium.debug.mapList
 import com.indagium.debug.str
 import com.indagium.debug.strList
-import java.security.MessageDigest
+import com.indagium.utils.sha256Hex
 
 // ── On-disk convention for a v3 diagram note ────────────────────────────────────────────────
 //
@@ -127,9 +127,7 @@ data class ParsedSeq3(
 )
 
 /** Stable lowercase hexadecimal SHA-256 of [source] — the exact fenced body, never the header. */
-fun seq3SourceHash(source: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(source.toByteArray(Charsets.UTF_8))
-    .joinToString(separator = "") { byte -> "%02x".format(byte) }
+fun seq3SourceHash(source: String): String = sha256Hex(source)
 
 /**
  * Encodes [document] as a complete diagram note: the header comment (carrying [document] itself)

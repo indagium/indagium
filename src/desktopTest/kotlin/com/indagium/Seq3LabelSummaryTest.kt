@@ -139,8 +139,8 @@ class Seq3LabelSummaryTest {
     @Test
     fun elapsedOnIsANoOpWhenNoMeasuredGapIsAvailable() {
         // Rule 1's rendering half: seq3PrefixedLabel itself must never fabricate a tag when the
-        // fold handed it null (either endpoint unknown) — see prefixEmissionLabels/
-        // prefixSeq3EmissionLabels for where that null actually comes from.
+        // fold handed it null (either endpoint unknown) — see prefixSeq3Labels for where that null
+        // actually comes from.
         val result = seq3PrefixedLabel(
             "hello",
             sequenceNumber = null,
@@ -160,8 +160,8 @@ class Seq3LabelSummaryTest {
         // plain subtraction — this pins the exact contract at the point seq3PrefixedLabel actually
         // renders it. 23:59:59.900 -> 00:00:00.100 the next day is a real ~200ms gap; PLAIN
         // subtraction (100 - 86_399_900 = -86_399_800) would print as a huge, nonsensical backwards
-        // jump instead. Both prefixEmissionLabels' and prefixSeq3EmissionLabels' own `elapsedFor`
-        // helpers route through this exact function (elapsedMillisOfDay's own doc: "the ONE place
+        // jump instead. prefixSeq3Labels, which the canvas and the text share, routes through this
+        // exact function (elapsedMillisOfDay's own doc: "the ONE place
         // the ROLLOVER_THRESHOLD_MS correction is written"), so pinning its output here pins theirs
         // too. (In today's pipeline the global chronological sort — seq3ChronologicalOrder — always
         // hands the fold two ASCENDING real timestamps, so this negative-delta branch can't actually

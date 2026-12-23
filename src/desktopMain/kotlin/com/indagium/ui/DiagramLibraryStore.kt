@@ -78,7 +78,7 @@ internal fun diagramTicketLabel(source: DiagramSourceIdentity): String {
  */
 data class DiagramLibrarySnapshot(val encodedDiagramNote: String) {
     // W3: memoized. DiagramLibraryItem.parsed (a get() below), DiagramLibraryStore.toSummary()
-    // (called for EVERY item on EVERY library-list render) and requireValidItem/itemLevelRejection
+    // (called for EVERY item on EVERY library-list render) and itemLevelRejection
     // (called on every save, sometimes twice per save — see rejectionFor's own doc) all used to
     // re-run parseSeq3Note's full header decode + body walk on every access; measured ~15ms at
     // 1,400 occurrences. A body-only `by lazy` property — never a primary-constructor property —
@@ -211,14 +211,9 @@ private fun DiagramLibraryItem.toSummary(): DiagramLibrarySummary {
 }
 
 /**
- * W1c/W2: the non-throwing counterpart to [DiagramLibraryStore]'s own `require`-based validation.
- * [DiagramLibraryStore.save]/[DiagramLibraryStore.create]/[DiagramLibraryStore.update] keep
- * throwing [IllegalArgumentException] exactly as before ([Seq3LibraryStoreTest.
- * saveRejectsOversizedMetadataAndAttachmentCollections] pins that) — an escaping `require` is fine
- * for a caller that treats a rejected save as a programming error, but `Seq3Session` treats it as
- * an ordinary, user-facing "this didn't fit" outcome (an over-wide diagram, a full library), so it
- * calls [DiagramLibraryStore.trySave]/[DiagramLibraryStore.tryCreate]/[DiagramLibraryStore.
- * tryUpdate] instead, which return this type rather than throwing.
+ * W1c/W2: why [DiagramLibraryStore] refused a save. A diagram that does not fit (too wide, a full library) is an ordinary,
+ * user-facing outcome for `Seq3Session`, so [DiagramLibraryStore.trySave]/[DiagramLibraryStore.tryCreate]/
+ * [DiagramLibraryStore.tryUpdate] return it as a [Result.failure] and never throw.
  */
 sealed interface DiagramSaveRejection {
     /** The header's JSON span (or, when that scan itself fails, the whole encoded note's char
@@ -230,9 +225,8 @@ sealed interface DiagramSaveRejection {
      *  triggers this. */
     data object LibraryFull : DiagramSaveRejection
 
-    /** Any other `requireValidItem`/`requireValidLibrary` check ([reason] is that check's own
-     *  message) — metadata too long, too many attachments, or a snapshot that fails to parse for a
-     *  reason other than its size. */
+    /** Any other check, [reason] being its message: metadata too long, too many attachments, or a
+     *  snapshot that fails to parse for a reason other than its size. */
     data class Invalid(val reason: String) : DiagramSaveRejection
 }
 
@@ -337,50 +331,10 @@ class DiagramLibraryStore(
             .take(limit.coerceAtLeast(0))
     }
 
-    fun save(item: DiagramLibraryItem): DiagramLibraryItem {
-        settleDisk().getOrThrow()
-        // W3: only the in-memory publish needs [lock]; [persist] re-reads `items` itself once it
-        // actually holds [writeLock] rather than being handed a value captured here — see that
-        // function's own doc for why that distinction is the whole race-safety argument.
-        synchronized(lock) {
-            requireValidItem(item)
-            val updated = LinkedHashMap(items).apply { put(item.id, item) }
-            requireValidLibrary(updated.values)
-            items = updated
-        }
-        persist()
-        return item
-    }
-
-    fun create(
-        title: String,
-        description: String,
-        source: DiagramSourceIdentity,
-        snapshot: DiagramLibrarySnapshot,
-        now: Long = System.currentTimeMillis(),
-    ): DiagramLibraryItem = save(
-        DiagramLibraryItem(UUID.randomUUID().toString(), title, description, source, snapshot, now, now),
-    )
-
-    fun update(id: String, transform: (DiagramLibraryItem) -> DiagramLibraryItem): DiagramLibraryItem? {
-        val updated = synchronized(lock) {
-            val old = items[id] ?: return@synchronized null
-            val updated = transform(old).copy(id = id)
-            requireValidItem(updated)
-            val updatedItems = LinkedHashMap(items).apply { put(id, updated) }
-            requireValidLibrary(updatedItems.values)
-            items = updatedItems
-            updated
-        } ?: return null
-        persist()
-        return updated
-    }
-
     /**
-     * Every check [requireValidItem]/[requireValidLibrary] make below, evaluated against what the
-     * library WOULD contain after this save, but returning the first violation found instead of
-     * throwing. [isNew] must reflect whether [item]'s id is already in the library — a caller adding
-     * a genuinely new record (grows the count by one) is held to [MAX_DIAGRAM_LIBRARY_ITEMS]
+     * The first reason the library cannot take [item], or null. Item bounds are checked on [item] alone, library bounds
+     * against what the library WOULD contain after this save. [isNew] must reflect whether [item]'s id is already in the
+     * library — a caller adding a genuinely new record (grows the count by one) is held to [MAX_DIAGRAM_LIBRARY_ITEMS]
      * differently than one replacing an existing record in place (count unchanged), which is why W2
      * ("editing an existing diagram still saves when the library is full") falls out of this
      * distinction rather than needing its own special case.
@@ -429,7 +383,7 @@ class DiagramLibraryStore(
 
     // A (violation?, message) list rather than a chain of individual `if`/`return` statements —
     // functionally identical (first true wins), but keeps this under detekt's ReturnCount limit
-    // without hiding any of the individual bounds `requireValidItem` also enforces.
+    // without hiding any of the individual bounds.
     private fun metadataRejection(item: DiagramLibraryItem): DiagramSaveRejection? {
         val badAttachment = item.attachments.any { attachment ->
             attachment.tabId.isBlank() || attachment.tabId.length > MAX_DIAGRAM_LIBRARY_ID_CHARS ||
@@ -448,8 +402,8 @@ class DiagramLibraryStore(
         return violations.firstOrNull { (violated, _) -> violated }?.let { (_, message) -> DiagramSaveRejection.Invalid(message) }
     }
 
-    /** Non-throwing counterpart to [save] — see [DiagramSaveRejection]'s own doc for why this exists
-     *  alongside (not instead of) the throwing API. */
+    /** Adds or replaces [item] and writes the library. A refused save or a failed write is a [Result.failure], see
+     *  [DiagramSaveRejection]. */
     fun trySave(item: DiagramLibraryItem): Result<DiagramLibraryItem> =
         settleDisk().mapCatching { synchronized(lock) { tryPublishLocked(item) }.getOrThrow() }.persistOnSuccess()
 
@@ -465,7 +419,7 @@ class DiagramLibraryStore(
         item
     }
 
-    /** Non-throwing counterpart to [create]. */
+    /** [trySave] of a new item with its own id. */
     fun tryCreate(
         title: String,
         description: String,
@@ -476,9 +430,8 @@ class DiagramLibraryStore(
         DiagramLibraryItem(UUID.randomUUID().toString(), title, description, source, snapshot, now, now),
     )
 
-    /** Non-throwing counterpart to [update]. Returns null (matching [update]'s own contract) when
-     *  [id] names no existing item — a rejection has nothing to report if there's no record to have
-     *  rejected changing. */
+    /** [trySave] of the item [id] changed by [transform]. Returns null when [id] names no existing item — a rejection
+     *  has nothing to report if there's no record to have rejected changing. */
     fun tryUpdate(id: String, transform: (DiagramLibraryItem) -> DiagramLibraryItem): Result<DiagramLibraryItem>? =
         tryUpdateInMemory(id, transform)?.persistOnSuccess()
 
@@ -499,8 +452,13 @@ class DiagramLibraryStore(
         return true
     }
 
-    fun markOpened(id: String, now: Long = System.currentTimeMillis()): DiagramLibraryItem? =
-        update(id) { it.copy(lastOpenedAt = now) }
+    /** Stamps [id] as just opened and returns it, or null for an unknown id. A stamp that cannot be saved is only logged:
+     *  opening a diagram does not depend on it. */
+    fun markOpened(id: String, now: Long = System.currentTimeMillis()): DiagramLibraryItem? {
+        tryUpdate(id) { it.copy(lastOpenedAt = now) }
+            ?.onFailure { AppLogger.error("diagram3", "Could not record that a diagram was opened", it) }
+        return get(id)
+    }
 
     fun addAttachment(id: String, attachment: DiagramLibraryAttachment): DiagramLibraryItem? =
         addAttachmentInMemory(id, attachment)?.persistOnSuccess()?.getOrNull()
@@ -584,7 +542,7 @@ class DiagramLibraryStore(
     /**
      * W3: the disk write — `writeFileAtomically` replaces the whole file — runs OUTSIDE [lock],
      * serialized instead by [writeLock] (mirrors `AutosaveScheduler`'s `schedulingLock`/`writerLock`
-     * split; see that class's own header comment). save/update/delete each mutate `items` under
+     * split; see that class's own header comment). Every save and delete mutates `items` under
      * [lock] and THEN call this with no argument — deliberately: [items] is re-read fresh, under
      * [lock], only once this call actually holds [writeLock], not handed a value captured back at
      * mutation time. That distinction is what makes concurrent writers race free: whichever call's
@@ -624,46 +582,6 @@ class DiagramLibraryStore(
                 }
             }
         }
-    }
-
-    private fun requireValidItem(item: DiagramLibraryItem) {
-        require(item.id.isNotBlank() && item.id.length <= MAX_DIAGRAM_LIBRARY_ID_CHARS) {
-            "Diagram library id must contain 1..$MAX_DIAGRAM_LIBRARY_ID_CHARS characters"
-        }
-        require(item.title.length <= MAX_DIAGRAM_LIBRARY_TITLE_CHARS) { "Diagram library title is too long" }
-        require(item.description.length <= MAX_DIAGRAM_LIBRARY_DESCRIPTION_CHARS) { "Diagram library description is too long" }
-        require(item.source.sourcePath.length <= MAX_DIAGRAM_LIBRARY_SOURCE_PATH_CHARS) { "Diagram source path is too long" }
-        require(item.source.contentFingerprint.length <= MAX_DIAGRAM_LIBRARY_FINGERPRINT_CHARS) {
-            "Diagram source fingerprint is too long"
-        }
-        require(item.snapshot.encodedDiagramNote.length <= MAX_DIAGRAM_LIBRARY_SNAPSHOT_CHARS) {
-            "Diagram library snapshot is too large"
-        }
-        require(item.snapshot.encodedDiagramNote.toByteArray(Charsets.UTF_8).size <= MAX_SNAPSHOT_TOKEN_BYTES) {
-            "Diagram library snapshot uses too many encoded bytes"
-        }
-        require(item.snapshot.parsed() != null) { "A diagram library snapshot must be a valid DiagramSpecCodec note" }
-        require(item.attachments.size <= MAX_DIAGRAM_LIBRARY_ATTACHMENTS_PER_ITEM) {
-            "A diagram library item has too many attachments"
-        }
-        item.attachments.forEach(::requireValidAttachment)
-    }
-
-    private fun requireValidAttachment(attachment: DiagramLibraryAttachment) {
-        require(attachment.tabId.isNotBlank() && attachment.tabId.length <= MAX_DIAGRAM_LIBRARY_ID_CHARS) {
-            "Diagram attachment tab id must be non-blank and bounded"
-        }
-        require(attachment.blockId.isNotBlank() && attachment.blockId.length <= MAX_DIAGRAM_LIBRARY_ID_CHARS) {
-            "Diagram attachment block id must be non-blank and bounded"
-        }
-    }
-
-    private fun requireValidLibrary(records: Collection<DiagramLibraryItem>) {
-        require(records.size <= MAX_DIAGRAM_LIBRARY_ITEMS) { "Diagram library has too many items" }
-        require(records.sumOf { it.attachments.size } <= MAX_DIAGRAM_LIBRARY_ATTACHMENTS) {
-            "Diagram library has too many attachments"
-        }
-        require(estimatedPersistedBytes(records) <= MAX_DIAGRAM_LIBRARY_FILE_BYTES) { "Diagram library is too large" }
     }
 
     private fun estimatedPersistedBytes(records: Collection<DiagramLibraryItem>): Long {

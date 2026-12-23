@@ -136,7 +136,7 @@ private fun visibleLifecycleEmissions(message: Seq3Message, visibleLifelineIds: 
             else -> listOf(visibleOccurrences.first(), visibleOccurrences.last())
         }
         // COLLAPSE_ABOVE emits every row through its threshold and only then becomes one collapsed
-        // arrow, matching expandMessage/expandForLayout rather than treating queue grouping as a
+        // arrow, matching the emission plan rather than treating queue grouping as a
         // visual collapse.
         else -> if (visibleOccurrences.size <= message.repeatThreshold) visibleOccurrences else listOf(visibleOccurrences.first())
     }

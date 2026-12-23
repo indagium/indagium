@@ -10,6 +10,7 @@ import com.indagium.model.LogLevel
 import com.indagium.ui.AppState
 import com.indagium.ui.DiagramAttachmentKind
 import com.indagium.ui.DiagramLibraryAttachment
+import com.indagium.ui.DiagramLibraryItem
 import com.indagium.ui.DiagramLibrarySnapshot
 import com.indagium.ui.DiagramLibraryStatus
 import com.indagium.ui.DiagramLibraryStore
@@ -34,8 +35,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -59,7 +60,7 @@ class Seq3LibraryStoreTest {
     fun savedDiagramRoundTripsAsItsOriginalCodecArtifact() {
         val file = File(createTempDirectory("seq3-library").toFile(), "diagram-library-v1")
         val store = DiagramLibraryStore(file)
-        val saved = store.create("Boot flow", "Saved before reproduction", source, snapshot("Boot flow"), now = 100L)
+        val saved = store.tryCreate("Boot flow", "Saved before reproduction", source, snapshot("Boot flow"), now = 100L).getOrThrow()
 
         val restored = assertNotNull(DiagramLibraryStore(file).get(saved.id))
 
@@ -74,8 +75,9 @@ class Seq3LibraryStoreTest {
     fun summariesAreGlobalSearchableAndReflectDraftAttachedAndRecentStates() {
         val file = File(createTempDirectory("seq3-library").toFile(), "diagram-library-v1")
         val store = DiagramLibraryStore(file)
-        val draft = store.create("Bluetooth startup", "adapter handoff", source, snapshot("Bluetooth startup"), now = 100L)
-        val attached = store.create("Network retry", "socket", source.copy(contentFingerprint = "5:cafe"), snapshot("Network retry"), now = 200L)
+        val draft = store.tryCreate("Bluetooth startup", "adapter handoff", source, snapshot("Bluetooth startup"), now = 100L).getOrThrow()
+        val otherLog = source.copy(contentFingerprint = "5:cafe")
+        val attached = store.tryCreate("Network retry", "socket", otherLog, snapshot("Network retry"), now = 200L).getOrThrow()
 
         store.addAttachment(attached.id, DiagramLibraryAttachment("tab-1", "note-1", DiagramAttachmentKind.LINK, 300L))
         store.markOpened(draft.id, now = 400L)
@@ -91,8 +93,8 @@ class Seq3LibraryStoreTest {
     fun malformedLinesDoNotDiscardOtherLibraryRecords() {
         val file = File(createTempDirectory("seq3-library").toFile(), "diagram-library-v1")
         val store = DiagramLibraryStore(file)
-        val first = store.create("First", "", source, snapshot("First"), now = 100L)
-        val second = store.create("Second", "", source, snapshot("Second"), now = 200L)
+        val first = store.tryCreate("First", "", source, snapshot("First"), now = 100L).getOrThrow()
+        val second = store.tryCreate("Second", "", source, snapshot("Second"), now = 200L).getOrThrow()
         // A torn/corrupt record is expected after a hand edit or a bad older build. The store
         // must preserve valid records around it instead of treating the entire library as lost.
         file.appendText("item\tnot-valid-base64\nattachment\tbad\n")
@@ -116,7 +118,7 @@ class Seq3LibraryStoreTest {
     fun oversizedLineIsDiscardedWithoutLosingEarlierValidRecords() {
         val file = File(createTempDirectory("seq3-library-long-line").toFile(), "diagram-library-v1")
         val store = DiagramLibraryStore(file)
-        val saved = store.create("Valid", "", source, snapshot("Valid"), now = 100L)
+        val saved = store.tryCreate("Valid", "", source, snapshot("Valid"), now = 100L).getOrThrow()
         file.appendText("x".repeat(MAX_DIAGRAM_LIBRARY_LINE_CHARS + 1) + "\n")
 
         val restored = DiagramLibraryStore(file)
@@ -129,7 +131,7 @@ class Seq3LibraryStoreTest {
     fun loadCapsItemCountAndRejectsOversizedDecodedMetadataToken() {
         val file = File(createTempDirectory("seq3-library-bounded-records").toFile(), "diagram-library-v1")
         val store = DiagramLibraryStore(file)
-        store.create("Seed", "", source, snapshot("Seed"), now = 100L)
+        store.tryCreate("Seed", "", source, snapshot("Seed"), now = 100L).getOrThrow()
         val lines = file.readLines()
         val itemFields = lines.single { it.startsWith("item\t") }.split('\t').toMutableList()
         val records = buildList {
@@ -155,27 +157,21 @@ class Seq3LibraryStoreTest {
     fun saveRejectsOversizedMetadataAndAttachmentCollections() {
         val file = File(createTempDirectory("seq3-library-save-bounds").toFile(), "diagram-library-v1")
         val store = DiagramLibraryStore(file)
-        val valid = store.create("Valid", "", source, snapshot("Valid"), now = 100L)
+        val valid = store.tryCreate("Valid", "", source, snapshot("Valid"), now = 100L).getOrThrow()
 
-        assertFailsWith<IllegalArgumentException> {
-            store.save(valid.copy(title = "x".repeat(MAX_DIAGRAM_LIBRARY_TITLE_CHARS + 1)))
+        fun assertRefused(item: DiagramLibraryItem) {
+            val rejection = (store.trySave(item).exceptionOrNull() as? DiagramSaveRejectedException)?.rejection
+            assertIs<DiagramSaveRejection.Invalid>(rejection)
         }
-        assertFailsWith<IllegalArgumentException> {
-            store.save(valid.copy(description = "x".repeat(MAX_DIAGRAM_LIBRARY_DESCRIPTION_CHARS + 1)))
-        }
-        assertFailsWith<IllegalArgumentException> {
-            store.save(valid.copy(source = source.copy(sourcePath = "x".repeat(MAX_DIAGRAM_LIBRARY_SOURCE_PATH_CHARS + 1))))
-        }
-        assertFailsWith<IllegalArgumentException> {
-            store.save(valid.copy(source = source.copy(contentFingerprint = "x".repeat(MAX_DIAGRAM_LIBRARY_FINGERPRINT_CHARS + 1))))
-        }
-        assertFailsWith<IllegalArgumentException> {
-            store.save(valid.copy(id = "x".repeat(MAX_DIAGRAM_LIBRARY_ID_CHARS + 1)))
-        }
+        assertRefused(valid.copy(title = "x".repeat(MAX_DIAGRAM_LIBRARY_TITLE_CHARS + 1)))
+        assertRefused(valid.copy(description = "x".repeat(MAX_DIAGRAM_LIBRARY_DESCRIPTION_CHARS + 1)))
+        assertRefused(valid.copy(source = source.copy(sourcePath = "x".repeat(MAX_DIAGRAM_LIBRARY_SOURCE_PATH_CHARS + 1))))
+        assertRefused(valid.copy(source = source.copy(contentFingerprint = "x".repeat(MAX_DIAGRAM_LIBRARY_FINGERPRINT_CHARS + 1))))
+        assertRefused(valid.copy(id = "x".repeat(MAX_DIAGRAM_LIBRARY_ID_CHARS + 1)))
         val attachments = List(MAX_DIAGRAM_LIBRARY_ATTACHMENTS_PER_ITEM + 1) { index ->
             DiagramLibraryAttachment("tab", "block-$index", DiagramAttachmentKind.LINK, index.toLong())
         }
-        assertFailsWith<IllegalArgumentException> { store.save(valid.copy(attachments = attachments)) }
+        assertRefused(valid.copy(attachments = attachments))
         assertEquals(listOf(valid.id), store.all().map { it.id })
     }
 
@@ -186,7 +182,7 @@ class Seq3LibraryStoreTest {
         val file = File(createTempDirectory("seq3-library-cap-create").toFile(), "diagram-library-v1")
         val store = DiagramLibraryStore(file)
         repeat(MAX_DIAGRAM_LIBRARY_ITEMS) { index ->
-            store.create("Item $index", "", source, snapshot("Item $index"), now = index.toLong())
+            store.tryCreate("Item $index", "", source, snapshot("Item $index"), now = index.toLong()).getOrThrow()
         }
 
         val result = store.tryCreate("One too many", "", source, snapshot("One too many"))
@@ -202,10 +198,10 @@ class Seq3LibraryStoreTest {
         val file = File(createTempDirectory("seq3-library-cap-update").toFile(), "diagram-library-v1")
         val store = DiagramLibraryStore(file)
         val items = List(MAX_DIAGRAM_LIBRARY_ITEMS) { index ->
-            store.create("Item $index", "", source, snapshot("Item $index"), now = index.toLong())
+            store.tryCreate("Item $index", "", source, snapshot("Item $index"), now = index.toLong()).getOrThrow()
         }
 
-        // update() does not grow the item count — this must succeed even though the library is
+        // An update does not grow the item count — this must succeed even though the library is
         // already at MAX_DIAGRAM_LIBRARY_ITEMS (the W2 "editing an existing diagram still saves
         // when the library is full" contract).
         val result = store.tryUpdate(items.first().id) { it.copy(title = "Renamed while full") }
@@ -229,7 +225,7 @@ class Seq3LibraryStoreTest {
         // joined, matches the full in-memory state (no writer's disk write ever clobbers a LATER
         // one with a snapshot captured before writeLock was actually acquired).
         val threads = (0 until concurrency).map { index ->
-            Thread { store.create("Item $index", "", source, snapshot("Item $index"), now = index.toLong()) }
+            Thread { store.tryCreate("Item $index", "", source, snapshot("Item $index"), now = index.toLong()).getOrThrow() }
         }
         threads.forEach { it.start() }
         threads.forEach { it.join(10_000) }
@@ -247,7 +243,7 @@ class Seq3LibraryStoreTest {
     fun sessionOpensCachedLibraryDiagramWithoutRequiringALogTab() {
         val dir = createTempDirectory("seq3-library-offline").toFile()
         val store = DiagramLibraryStore(File(dir, "diagram-library-v1"))
-        val saved = store.create("Offline", "", source, snapshot("Offline"), now = 100L)
+        val saved = store.tryCreate("Offline", "", source, snapshot("Offline"), now = 100L).getOrThrow()
         val state = AppState(
             autosaveFile = File(dir, "autosave.cache"),
             restoreOnCreate = false,

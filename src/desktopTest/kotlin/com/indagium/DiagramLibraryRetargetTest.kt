@@ -19,12 +19,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DiagramLibraryRetargetTest {
-    private fun newItem(store: DiagramLibraryStore, title: String) = store.create(
+    private fun newItem(store: DiagramLibraryStore, title: String) = store.tryCreate(
         title,
         "",
         DiagramSourceIdentity.NONE,
         DiagramLibrarySnapshot(encodeSeq3Note(Seq3Document(title = title), Seq3Dialect.PLANTUML)),
-    )
+    ).getOrThrow()
 
     private fun attachment(tab: String, block: String) = DiagramLibraryAttachment(tab, block, DiagramAttachmentKind.SNAPSHOT, 1L)
 

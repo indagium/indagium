@@ -736,8 +736,8 @@ class Seq3EmitterTest {
     fun aDividerOnACrossingFragmentIsClampedAwayRatherThanEmittedAfterEnd() {
         // X spans m1..m2 (emission indices 0..1). Y spans m2..m4 (raw indices 1..3). X and Y
         // CROSS rather than nest (Y starts before X ends but ends after X does), so
-        // normalizedBrackets clamps Y's bracket end down to X's own end (index 1) instead of Y's
-        // raw end (index 3) — see Seq3Emitters.kt's normalizedBrackets/operandDividersByAnchor
+        // fragmentBrackets clamps Y's bracket end down to X's own end (index 1) instead of Y's
+        // raw end (index 3) — see fragmentBrackets and operandDividersByAnchor's
         // "THE TRAP" doc. Y's operand anchors at m4 (raw index 3): past the CLAMPED range (1..1),
         // so its divider must be dropped, never emitted after Y's own (index-1) 'end'.
         val messages = (1..4).map { i -> message(id = "m$i", label = "step$i", occurrences = listOf(occurrence(i, "step$i"))) }
@@ -1202,10 +1202,8 @@ class Seq3EmitterTest {
     }
 
     // ── Parity: layout row label and both emitted dialects must be byte-identical (WP10's whole
-    //    point is a single shared prefix helper — see Seq3LabelSummary.seq3PrefixedLabel). This
-    //    document's messages are already in chronological/declaration order, so Seq3Layout's
-    //    canvas-order numbering and Seq3Emitters' declaration-order numbering agree exactly — see
-    //    prefixSeq3EmissionLabels' own doc for why that agreement isn't guaranteed in general. ────
+    //    point is a single shared prefix helper — see Seq3LabelSummary.seq3PrefixedLabel). The
+    //    canvas and the text number the same rows of one plan (see Seq3EmissionPlan.kt). ────────
 
     @Test
     fun theSamePrefixIsProducedByTheLayoutRowLabelAndBothEmittedDialects() {

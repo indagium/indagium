@@ -48,7 +48,7 @@ class HomeDiagramsTest {
                 range = Seq3Range.VisibleView,
                 lifelines = participants.mapIndexed { index, name -> Seq3Lifeline("l$index", name, emptySet(), index) },
             )
-            store.create(title, "", source, DiagramLibrarySnapshot.create(document), now = at)
+            store.tryCreate(title, "", source, DiagramLibrarySnapshot.create(document), now = at).getOrThrow()
         }
         add("Login flow", DiagramSourceIdentity.NONE, "Client", "Auth server", at = now - 1_000)
         add("Payment retry", logTicket, "Checkout", "Gateway", "Bank", "Ledger", "Audit", at = now - 2 * 3_600_000L)
@@ -179,7 +179,7 @@ class HomeDiagramsTest {
     @Test
     fun aBlankTitleReadsAsUntitled() {
         val store = DiagramLibraryStore(File(createTempDirectory("home-diagrams-blank").toFile(), "library.cache"))
-        store.create("", "", DiagramSourceIdentity.NONE, DiagramLibrarySnapshot.create(Seq3Document()), now = now)
+        store.tryCreate("", "", DiagramSourceIdentity.NONE, DiagramLibrarySnapshot.create(Seq3Document()), now = now).getOrThrow()
         assertEquals("Untitled diagram", homeDiagramRows(store.list(), HomeDiagramSegment.NO_TICKET, "", now).single().title)
     }
 

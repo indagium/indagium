@@ -239,6 +239,15 @@ private fun applied(document: Seq3Document, label: String) = Outcome(document, t
 
 private fun unapplied(document: Seq3Document, reason: String) = Outcome(document, false, "", reason)
 
+/** [label] applied as [updated], or "No change" when that is the document the command started from. */
+private fun changed(document: Seq3Document, updated: Seq3Document, label: String): Outcome =
+    if (updated == document) unapplied(document, "No change") else applied(updated, label)
+
+private fun edited(document: Seq3Document, result: Seq3MessageEditResult, label: String): Outcome = when (result) {
+    is Seq3MessageEditResult.Updated -> changed(document, result.document, label)
+    is Seq3MessageEditResult.Rejected -> unapplied(document, result.reason)
+}
+
 @Suppress("CyclomaticComplexMethod")
 private fun dispatch(document: Seq3Document, command: Seq3Command): Outcome = when (command) {
     is Seq3Command.Bulk -> dispatchBulk(document, command)
@@ -254,12 +263,17 @@ private fun dispatch(document: Seq3Document, command: Seq3Command): Outcome = wh
     is Seq3Command.ReplaceDocument -> dispatchReplaceDocument(document, command)
     is Seq3Command.AddCustomMessage -> dispatchAddCustomMessage(document, command)
     is Seq3Command.AddSelectionMessage -> dispatchAddSelectionMessage(document, command)
-    is Seq3Command.MoveRow -> dispatchMoveRow(document, command)
+    is Seq3Command.MoveRow -> edited(document, moveSeq3Row(document, command.rowRef, command.position), "Move row")
     Seq3Command.ResetRowOrder -> dispatchResetRowOrder(document)
-    is Seq3Command.MoveOccurrenceOut -> dispatchMoveOccurrenceOut(document, command)
+    is Seq3Command.MoveOccurrenceOut ->
+        edited(document, moveSeq3OccurrenceOut(document, command.messageId, command.entryId), "Move occurrence out")
     is Seq3Command.MoveOccurrenceOutAndRename -> dispatchMoveOccurrenceOutAndRename(document, command)
     is Seq3Command.MoveOccurrenceBack -> dispatchMoveOccurrenceBack(document, command)
-    is Seq3Command.SetOccurrenceVisibility -> dispatchSetOccurrenceVisibility(document, command)
+    is Seq3Command.SetOccurrenceVisibility -> edited(
+        document,
+        setSeq3OccurrenceVisibility(document, command.messageId, command.entryId, command.visibility),
+        "Set occurrence visibility",
+    )
     is Seq3Command.SetNoteGeometry -> dispatchSetNoteGeometry(document, command)
     is Seq3Command.SetNoteStyle -> dispatchSetNoteStyle(document, command)
     is Seq3Command.SetFragmentStyle -> dispatchSetFragmentStyle(document, command)
@@ -374,18 +388,8 @@ private fun dispatchAddCustomMessage(document: Seq3Document, command: Seq3Comman
 
 private fun dispatchAddSelectionMessage(document: Seq3Document, command: Seq3Command.AddSelectionMessage): Outcome =
     when (val result = addSeq3MessageFromSelection(document, command.selectedEntries, command.position)) {
-        is Seq3AddResult.Added -> if (result.document == document) unapplied(document, "No change") else applied(result.document, "Add message")
+        is Seq3AddResult.Added -> changed(document, result.document, "Add message")
         is Seq3AddResult.Rejected -> unapplied(document, result.reason)
-    }
-
-private fun dispatchMoveRow(document: Seq3Document, command: Seq3Command.MoveRow): Outcome =
-    when (val result = moveSeq3Row(document, command.rowRef, command.position)) {
-        is Seq3MessageEditResult.Updated -> if (result.document == document) {
-            unapplied(document, "No change")
-        } else {
-            applied(result.document, "Move row")
-        }
-        is Seq3MessageEditResult.Rejected -> unapplied(document, result.reason)
     }
 
 private fun dispatchResetRowOrder(document: Seq3Document): Outcome =
@@ -393,16 +397,6 @@ private fun dispatchResetRowOrder(document: Seq3Document): Outcome =
         unapplied(document, "No change")
     } else {
         applied(document.copy(rowOrder = emptyList()), "Reset message order")
-    }
-
-private fun dispatchMoveOccurrenceOut(document: Seq3Document, command: Seq3Command.MoveOccurrenceOut): Outcome =
-    when (val result = moveSeq3OccurrenceOut(document, command.messageId, command.entryId)) {
-        is Seq3MessageEditResult.Updated -> if (result.document == document) {
-            unapplied(document, "No change")
-        } else {
-            applied(result.document, "Move occurrence out")
-        }
-        is Seq3MessageEditResult.Rejected -> unapplied(document, result.reason)
     }
 
 private fun dispatchMoveOccurrenceOutAndRename(document: Seq3Document, command: Seq3Command.MoveOccurrenceOutAndRename): Outcome {
@@ -435,16 +429,6 @@ private fun dispatchMoveOccurrenceBack(document: Seq3Document, command: Seq3Comm
     }
 }
 
-private fun dispatchSetOccurrenceVisibility(document: Seq3Document, command: Seq3Command.SetOccurrenceVisibility): Outcome =
-    when (val result = setSeq3OccurrenceVisibility(document, command.messageId, command.entryId, command.visibility)) {
-        is Seq3MessageEditResult.Updated -> if (result.document == document) {
-            unapplied(document, "No change")
-        } else {
-            applied(result.document, "Set occurrence visibility")
-        }
-        is Seq3MessageEditResult.Rejected -> unapplied(document, result.reason)
-    }
-
 private fun dispatchSetNoteGeometry(document: Seq3Document, command: Seq3Command.SetNoteGeometry): Outcome {
     if (document.notes.none { it.id == command.noteId }) return unapplied(document, "Unknown note")
     if (command.width <= 1.0 || command.height <= 1.0) return unapplied(document, "Note size must be positive")
@@ -458,19 +442,19 @@ private fun dispatchSetNoteGeometry(document: Seq3Document, command: Seq3Command
             ) else note
         },
     )
-    return if (updated == document) unapplied(document, "No change") else applied(updated, "Move/resize note")
+    return changed(document, updated, "Move/resize note")
 }
 
 private fun dispatchSetNoteStyle(document: Seq3Document, command: Seq3Command.SetNoteStyle): Outcome {
     if (document.notes.none { it.id == command.noteId }) return unapplied(document, "Unknown note")
     val updated = document.copy(notes = document.notes.map { if (it.id == command.noteId) it.copy(style = command.style) else it })
-    return if (updated == document) unapplied(document, "No change") else applied(updated, "Style note")
+    return changed(document, updated, "Style note")
 }
 
 private fun dispatchSetFragmentStyle(document: Seq3Document, command: Seq3Command.SetFragmentStyle): Outcome {
     if (document.fragments.none { it.id == command.fragmentId }) return unapplied(document, "Unknown fragment")
     val updated = document.copy(fragments = document.fragments.map { if (it.id == command.fragmentId) it.copy(style = command.style) else it })
-    return if (updated == document) unapplied(document, "No change") else applied(updated, "Style fragment")
+    return changed(document, updated, "Style fragment")
 }
 
 private fun dispatchSetMessageNoteStyle(document: Seq3Document, command: Seq3Command.SetMessageNoteStyle): Outcome {
@@ -595,7 +579,7 @@ private fun mergeLifelines(document: Seq3Document, keepId: String, mergeIds: Set
             )
         },
     )
-    return if (result == document) unapplied(document, "No change") else applied(result, "Merge lifelines")
+    return changed(document, result, "Merge lifelines")
 }
 
 private fun dispatchSplitLifeline(document: Seq3Document, command: Seq3Command.SplitLifeline): Outcome {

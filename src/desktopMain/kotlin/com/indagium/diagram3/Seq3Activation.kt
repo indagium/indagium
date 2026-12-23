@@ -11,18 +11,8 @@ package com.indagium.diagram3
 // `activate`/`deactivate` (PlantUML) text. Neither exists yet — this file only has to be correct
 // on its own terms, checkable without a renderer in the loop.
 //
-// Why this must be ONE shared function and not two independent loops:
-// `Seq3Layout.expandForLayout` (~line 604) and `Seq3Emitters.expandMessage` (~line 151) are two
-// DELIBERATELY independent expansions of a message into drawn/emitted rows — both files' own
-// comments say the duplication is intentional (it is how WP9's `occurrenceLabel` drift and this
-// package's `Seq3ArrowStyle.kt` divergence both got fixed: give the two renderers a single shared
-// source for the one piece of logic they must agree on, and let everything else about "how to walk
-// a message into rows" keep evolving independently). If each of those two files grew its own
-// call/return stack, the exported PNG and the exported Mermaid/PlantUML text could close different
-// bars at different rows — this is the identical class of bug that produced `Seq3ArrowStyle.kt`
-// (raster branched on `Seq3Kind`, the Compose canvas did not, so a RETURN looked like a CALL on
-// screen until you exported it) and that pushed `seq3ChronologicalOrder` out into
-// `Seq3LabelSummary.kt`. The expansions stay duplicated; the pairing is shared.
+// The canvas/PNG and the Mermaid/PlantUML text both get their spans from here, through
+// [Seq3EmissionPlan.activationSpans], so they cannot close bars at different rows.
 //
 // Deliberately UI-free, like every other file in this package (see Seq3Model.kt's own header):
 // no Compose import, no geometry, and no `com.indagium.model` import — a caller hands in the bare
@@ -139,10 +129,7 @@ private const val SEQ3_MAX_ACTIVATION_DEPTH = 8
  * drawn/emitted row, so under `Seq3Repeat.COLLAPSE_ABOVE` one row standing for *n* occurrences
  * yields exactly one push/pop, and under `Seq3Repeat.FIRST_LAST` a single message contributes two
  * rows (and therefore pushes twice, if it is a `CALL`). This function makes no attempt to
- * reconcile occurrence counts across repeat modes — doing so would require `Seq3Layout` and
- * `Seq3Emitters`'s two independent expansions to agree on something beyond row order, which is
- * exactly the coupling this package spent WP9/the arrow-style fix removing (see this file's own
- * header). Any mismatch a repeat mode introduces between pushes and pops is absorbed by rule 1
+ * reconcile occurrence counts across repeat modes. Any mismatch a repeat mode introduces between pushes and pops is absorbed by rule 1
  * (an extra open push just closes unmatched) or rule 2 (an extra pop just drops) — never a defect
  * to guard against here.
  *
@@ -216,8 +203,8 @@ fun seq3ActivationSpans(events: List<Seq3ActivationEvent>, lastIndex: Int): List
             }
             // WP9 enum append forces a decision here (this file is otherwise off limits per that
             // package's brief) — LOST/FOUND join the existing neutral bucket, not a new one: both
-            // always have a null `toLifelineId` (same as NOTE) and Seq3Emitters' own
-            // `activationEventOf` already maps their emission to a neutral Seq3Kind.NOTE
+            // always have a null `toLifelineId` (same as NOTE) and the emission plan
+            // already maps their row to a neutral Seq3Kind.NOTE
             // activation event for the identical reason, so this is the one answer consistent
             // with that precedent, not a new decision made from scratch.
             //
@@ -253,9 +240,8 @@ fun seq3ActivationSpans(events: List<Seq3ActivationEvent>, lastIndex: Int): List
 // USER-PLACED bars ([Seq3ManualActivation], Seq3Model.kt) so the canvas (WP2, phase 2), the raster,
 // and both text emitters read the merged result from ONE shared function — exactly the reasoning
 // this file's own header gives for why the auto pairing itself is a single shared function rather
-// than two independent loops. A caller (Seq3Layout.kt's `buildActivationBars`, Seq3Emitters.kt's
-// `activationMaps`) resolves its OWN (messageId, occurrenceEntryId) -> index maps — each has a
-// different Emission type in a different index space — and hands the resolved result here.
+// than two independent loops. The caller ([Seq3EmissionPlan.activationSpans]) supplies the
+// (messageId, occurrenceEntryId) -> row index maps and hands the resolved result here.
 
 /** One [Seq3ManualActivation] resolved to concrete emission-space indices by its caller — see
  *  [seq3ResolveManualActivations]'s own doc for the exact resolution rules. [endIndex] is never
@@ -462,7 +448,7 @@ fun seq3MergedActivationSpans(
 /** A sentinel [Seq3ManualActivation.id] that can never collide with a real (user/UUID-minted) one —
  *  used only internally by [seq3ManualActivationEndLimit] to probe [seq3MergedActivationSpans]
  *  without a real id. */
-private const val SEQ3_PROBE_MANUAL_ID = " seq3-manual-activation-probe"
+private const val SEQ3_PROBE_MANUAL_ID = "\u0000seq3-manual-activation-probe"
 
 /**
  * The maximum emission index a manual activation bar starting at [startIndex] on [lifelineId] could

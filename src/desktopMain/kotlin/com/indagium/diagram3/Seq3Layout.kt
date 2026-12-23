@@ -2,7 +2,6 @@
 
 package com.indagium.diagram3
 
-import com.indagium.utils.elapsedMillisOfDay
 import kotlin.math.max
 import kotlin.math.min
 
@@ -20,7 +19,7 @@ import kotlin.math.min
 //
 // Column-gap solving is a fairly direct adaptation of `diagram/SeqDiagramRenderer.kt:517-569`'s
 // `solveColumnGaps` (widen-only, distribute-across-span, never shrink), generalized from
-// `DiagramMessage` to this package's own [Emission] shape. Label wrapping is a trimmed adaptation
+// `DiagramMessage` to this package's own [Seq3Emission] shape. Label wrapping is a trimmed adaptation
 // of that file's `wrapLines`/`ellipsize` (`:356-436`) — v3 defaults to one label line (the design
 // mock never wraps a label), but the general N-line path is kept because [Seq3LayoutOptions] still
 // exposes it.
@@ -112,8 +111,8 @@ sealed class Seq3RowGeometry {
     abstract val y: Double
     abstract val occurrenceEntryId: Int?
 
-    /** WP10 (item 7): the chronological value this row's [Emission] carried — [Emission
-     *  .timestampMillis]'s own doc explains where it comes from. Carried on every row type (not
+    /** WP10 (item 7): the chronological value this row carried — see
+     *  [Seq3Emission.timestampMillis]. Carried on every row type (not
      *  just the ones whose [label][Seq3ArrowRow.label]-equivalent field is actually prefixed with
      *  it today), on the base class rather than duplicated per-subtype, matching how
      *  [messageId]/[y]/[occurrenceEntryId] are already shared here — a future consumer (e.g. WP11's
@@ -141,8 +140,8 @@ data class Seq3ArrowRow(
     val toX: Double,
     /** Already `[#n] [ts] label` prefixed when the document has either toggle on (WP10) — measured
      *  and drawn as exactly this string, never the bare [Seq3Message.labelTemplate]/occurrence
-     *  substitution; see [prefixEmissionLabels]'s own doc for why prefixing happens before
-     *  measurement, not after. */
+     *  substitution; [seq3EmissionPlan] prefixes before anything is measured, so the box fits the
+     *  string that gets drawn. */
     val label: String,
     val labelBox: Seq3Box,
     val repeatCount: Int,
@@ -582,18 +581,9 @@ private const val ELLIPSIS = "…"
  * of this package's "never throw on bad/degenerate input" posture (see Seq3Generator.kt's header).
  */
 fun layoutSeq3(doc: Seq3Document, opts: Seq3LayoutOptions): Seq3Layout {
-    val lifelinesSorted = doc.lifelines
-        .filter { it.visibility == Seq3Visibility.VISIBLE }
-        .sortedBy { it.ordinal }
-    val lifelineIndex = lifelinesSorted.withIndex().associate { (i, l) -> l.id to i }
-    // A message whose source or target lifeline is hidden cannot be drawn without inventing a
-    // dangling endpoint. Keep it in the durable queue, but omit it from the canvas until all of
-    // its required lifelines are visible again.
-    val visibleMessages = doc.messages.filter {
-        it.visibility == Seq3Visibility.VISIBLE &&
-            it.fromLifelineId in lifelineIndex &&
-            (it.toLifelineId == null || it.toLifelineId in lifelineIndex)
-    }
+    val plan = seq3EmissionPlan(doc)
+    val lifelinesSorted = plan.lifelines
+    val lifelineIndex = plan.lifelineIndex
     if (lifelinesSorted.isEmpty()) {
         return Seq3Layout(0.0, 0.0, emptyList(), emptyList(), emptyList(), emptyList())
     }
@@ -629,39 +619,9 @@ fun layoutSeq3(doc: Seq3Document, opts: Seq3LayoutOptions): Seq3Layout {
     val actorReserve = if (hasActorLifeline) ACTOR_HEADER_RESERVE else 0.0
     val headerHeight = nameBoxHeight + actorReserve
 
-    // Item 5 (phase-5 round-2 post-ship plan): the canvas must draw every arrow at its true
-    // chronological position, interleaved with every other lifeline's activity exactly as it
-    // happened — grouping a message's repeated occurrences together (`expandForLayout`, per
-    // message) exists ONLY so the queue panel is convenient to edit; it must never dictate canvas
-    // row order. A timestamp override is authoritative for every emission of that message. For an
-    // untimestamped authored message, interpolate a stable fallback between its nearest timestamped
-    // neighbours so inserting it before/after a row also places it there on the canvas.
-    // Task 0 (round-2 corrections plan, WP11 prerequisite): the interpolation + comparator below
-    // used to live here as a private, inline copy — Seq3Emitters.kt never sorted its own emissions
-    // at all, so the exported Mermaid/PlantUML text could draw a different row order (and therefore
-    // a different `[#n]` call number) than this canvas/PNG geometry for the same document. Both
-    // files now call through `seq3ChronologicalOrder`/`seq3ChronologicalFallbacks`
-    // (Seq3LabelSummary.kt) so the two can never again quietly disagree about order.
-    // Midnight-rollover fix: `elapsedByEntryId` (Seq3LabelSummary.kt) is the day-unrolled,
-    // monotonic value per occurrence — looked up by `entryId` rather than added as a field to
-    // `Emission` itself, since an emission's occurrence identity (`entryId`) is already exactly what
-    // this needs and a new field on every one of `Emission`'s five subtypes would duplicate data
-    // this map already has. A miss (an emission with no occurrence — an authored arrow/stub/note, or
-    // `Emission.Elision`, which never carries one) falls back to `emission.timestampMillis`, its own
-    // pre-existing (and, for those cases, already-correct — see `Seq3Message.primaryElapsedMillis`'s
-    // own doc on manual overrides) value.
-    val elapsedByEntryId = seq3ElapsedByEntryId(doc)
-    val chronologicalEmissions = seq3ChronologicalOrder(
-        doc,
-        visibleMessages.flatMap { message -> expandForLayout(message, doc.messageLabelStyle) },
-        messageIdOf = { emission -> emission.messageId },
-        timestampMillisOf = { emission -> emissionOrderingMillis(emission, elapsedByEntryId) },
-        entryIdOf = { emission -> emission.entryId },
-    )
-    // WP10 (item 7): number/timestamp-prefix each call's label BEFORE measurement — see
-    // prefixEmissionLabels' own doc for why doing this after measureRequirement would reintroduce
-    // WP9's clipping bug in a worse form (a toggle the user can flip live, not just a one-off typo).
-    val emissions = prefixEmissionLabels(chronologicalEmissions, doc.showSequenceNumbers, doc.showTimestamps, doc.showElapsed, elapsedByEntryId)
+    // Rows arrive in chronological order with their labels already prefixed, so what is measured
+    // here is what gets drawn.
+    val emissions = plan.rows
     val requirements = emissions.map { measureRequirement(it, tm, opts.maxLabelLines) }
     val gapSolve = solveGaps(emissions, requirements, lifelineIndex, headerWidths)
 
@@ -689,9 +649,9 @@ fun layoutSeq3(doc: Seq3Document, opts: Seq3LayoutOptions): Seq3Layout {
             ?: candidateIndices.last()
         delaysByRowIndex.getOrPut(targetIndex) { mutableListOf() } += delay
     }
-    val fragmentOpeners = fragmentOpenerCounts(doc.fragments, emissions, doc.messages.associateBy { it.id })
+    val fragmentOpeners = plan.fragmentBrackets(doc.fragments).groupingBy { it.range.first }.eachCount()
     val siblingBoundaryPadding = fragmentOpeningPadding(fragmentOpeners, emissions, requirements, delaysByRowIndex)
-    val fragmentNotePadding = fragmentNoteTailPadding(doc, emissions, tm, fragmentOpeners)
+    val fragmentNotePadding = fragmentNoteTailPadding(plan, doc, tm, fragmentOpeners)
     val bandLeft = lefts.firstOrNull() ?: MARGIN
     val rowBuild = buildRows(
         emissions,
@@ -740,9 +700,7 @@ fun layoutSeq3(doc: Seq3Document, opts: Seq3LayoutOptions): Seq3Layout {
     // this needs (the showActivations gate, plus one mapNotNull per dangling-reference check) is
     // real work, just work that reads more clearly, and counts against a fresh budget, as its own
     // named function rather than another inline block bolted onto an already-long orchestrator.
-    val activationBars = buildActivationBars(
-        doc, emissions, rowBuild.rowYByIndex, lifelineIndex, centers, lifecycle, minLifelineTop, rowBuild.bottomY,
-    )
+    val activationBars = buildActivationBars(plan, rowBuild.rowYByIndex, centers, lifecycle, minLifelineTop, rowBuild.bottomY)
     val fragments = layoutFragments(
         doc, rowBuild.firstRowIndex, rowsWithCreateStop, headerHeight,
         fragmentNoteAnchors(doc.notes, notes, rowBuild.lastRowIndex), activationBars, tm,
@@ -801,11 +759,11 @@ fun layoutSeq3(doc: Seq3Document, opts: Seq3LayoutOptions): Seq3Layout {
 // file's detekt threshold.
 private class Seq3Lifecycle(val createRowYByLifeline: Map<Int, Double>, val destroyRowYByLifeline: Map<Int, Double>)
 
-private fun resolveSeq3Lifecycle(emissions: List<Emission>, lifelineIndex: Map<String, Int>, rowYByIndex: Map<Int, Pair<Double, Double>>): Seq3Lifecycle {
+private fun resolveSeq3Lifecycle(emissions: List<Seq3Emission>, lifelineIndex: Map<String, Int>, rowYByIndex: Map<Int, Pair<Double, Double>>): Seq3Lifecycle {
     val createRowYByLifeline = HashMap<Int, Double>()
     val destroyRowYByLifeline = HashMap<Int, Double>()
     emissions.forEachIndexed { i, emission ->
-        if (emission !is Emission.Arrow) return@forEachIndexed
+        if (emission !is Seq3Emission.Arrow) return@forEachIndexed
         val toIdx = lifelineIndex[emission.toLifelineId] ?: return@forEachIndexed
         val rowY = rowYByIndex[i]?.first ?: return@forEachIndexed
         when (emission.kind) {
@@ -899,344 +857,20 @@ private fun applyCreateArrowStops(
     }
 }
 
-// ── Emission: one message -> one-or-more drawn rows ─────────────────────────────────────────
-//
-// Deliberately mirrors Seq3Emitters.kt's own private `expandMessage`/`Seq3Emission` shape (same
-// repeat-mode fan-out rules) so the canvas and the exported Mermaid/PlantUML text can never
-// disagree about how many arrows one message draws — but this is its OWN small copy, not a shared
-// call, because Seq3Emitters.kt is phase-1 and this phase's brief says not to modify it.
-
-private sealed class Emission {
-    abstract val messageId: String
-    abstract val fromLifelineId: String
-
-    /** True chronological position (item 5) — the sort key [layoutSeq3] reorders the flat emission
-     *  list by, AFTER the per-message `expandForLayout` grouping, so canvas row order reflects the
-     *  real log clock rather than which message it belongs to. */
-    abstract val timestampMillis: Long?
-
-    /** The real log line this emission jumps to on click — `null` only for [Elision] (which has no
-     *  occurrence of its own); kept on the base class purely as this sort's stable tiebreak. */
-    abstract val entryId: Int?
-
-    data class Arrow(
-        override val messageId: String,
-        override val fromLifelineId: String,
-        val toLifelineId: String,
-        val kind: Seq3Kind,
-        val label: String,
-        val repeatCount: Int,
-        override val entryId: Int?,
-        override val timestampMillis: Long?,
-        val rawTimestamp: String,
-        // WP16: appended LAST (this file's own field-versioning convention — file-local sealed
-        // type, no codec, no round-trip; see this field's twin on [Self] and
-        // Seq3Emitters.kt's `Seq3Emission.Arrow` for the full doc). Non-null ONLY on a
-        // [Seq3Repeat.COLLAPSE_ABOVE] row above threshold, where it is
-        // `occurrences.last().timestampMillis` — the row's own internal span end, as opposed to
-        // [timestampMillis] (the span START, i.e. the first occurrence this row stands for). See
-        // [expandForLayout]'s COLLAPSE_ABOVE branch for where it's set and
-        // [seq3PrefixedLabel]'s doc for how it renders.
-        val spanEndTimestampMillis: Long? = null,
-    ) : Emission()
-
-    data class Self(
-        override val messageId: String,
-        override val fromLifelineId: String,
-        val label: String,
-        val repeatCount: Int,
-        override val entryId: Int?,
-        override val timestampMillis: Long?,
-        val rawTimestamp: String,
-        // WP16: see [Arrow.spanEndTimestampMillis]'s own doc — identical meaning here.
-        val spanEndTimestampMillis: Long? = null,
-    ) : Emission()
-
-    data class Stub(
-        override val messageId: String,
-        override val fromLifelineId: String,
-        val label: String,
-        val repeatCount: Int,
-        override val entryId: Int?,
-        override val timestampMillis: Long?,
-        val rawTimestamp: String,
-        /** WP9: which [Seq3StubTerminal] `buildStubRow` should draw — derived from the owning
-         *  message's [Seq3Kind] once, here, rather than re-deriving it at build time. */
-        val kind: Seq3Kind,
-    ) : Emission()
-
-    data class Note(
-        override val messageId: String,
-        override val fromLifelineId: String,
-        val text: String,
-        override val entryId: Int?,
-        override val timestampMillis: Long?,
-        val rawTimestamp: String,
-        val style: Seq3ArtifactStyle? = null,
-    ) : Emission()
-
-    /** The "N more" marker between a [Seq3Repeat.FIRST_LAST] message's first and last drawn rows —
-     *  represents the elided middle, so it has no occurrence (hence [entryId] is `null`) of its own.
-     *  [timestampMillis] remains the FIRST occurrence's wall-clock time for display and gap folding;
-     *  [orderingMillis] is its separate day-unrolled position, needed because the marker cannot
-     *  look up elapsed time by an entry id of its own. */
-    data class Elision(
-        override val messageId: String,
-        override val fromLifelineId: String,
-        val count: Int,
-        override val timestampMillis: Long?,
-        val rawTimestamp: String,
-        val orderingMillis: Long? = null,
-    ) : Emission() {
-        override val entryId: Int? get() = null
-    }
-}
-
-/** The elapsed axis used for ordering and measured gaps; [Emission.Elision] supplies its own
- * position because it deliberately has no occurrence id, while retaining its raw timestamp for
- * display. */
-private fun emissionOrderingMillis(emission: Emission, elapsedByEntryId: Map<Int, Long>): Long? =
-    (emission as? Emission.Elision)?.orderingMillis
-        ?: emission.entryId?.let(elapsedByEntryId::get)
-        ?: emission.timestampMillis
-
-// occurrenceLabel/collapsedRepeatLabel/seq3EmissionTimestamp/seq3EmissionRawTimestamp now live in
-// Seq3LabelSummary.kt, shared with Seq3Emitters — see that file's header on why (WP9: the two
-// copies of occurrenceLabel had drifted apart once already, the same class of bug round 1 hit with
-// arrow styles).
-
-private fun expandForLayout(
-    message: Seq3Message,
-    labelStyle: Seq3MessageLabelStyle = Seq3MessageLabelStyle.FREE_TEXT,
-): List<Emission> {
-    val visibleOccurrences = message.occurrences.filter { it.visibility == Seq3Visibility.VISIBLE }
-    if (message.occurrences.isNotEmpty() && visibleOccurrences.isEmpty()) return emptyList()
-    if (message.kind == Seq3Kind.NOTE) {
-        val occ = visibleOccurrences.firstOrNull()
-        // WP15 Part 2: was the bare `message.labelTemplate` — a capture-bearing NOTE drew its
-        // literal `{name}` slots on screen with no value in sight. `collapsedRepeatLabel` already
-        // does exactly the right thing here with zero new logic: it substitutes the one occurrence
-        // when there is exactly one, summarizes a few distinct values as `A|B|C`, falls back to the
-        // honest template above COLLAPSED_SUMMARY_MAX_DISTINCT, and — the case that matters for an
-        // authored NOTE with no occurrences at all — returns the template unchanged when there is
-        // nothing to substitute from (distinctLabels.size == 0 misses its 1..3 range).
-        return listOf(
-            Emission.Note(
-                message.id,
-                message.fromLifelineId,
-                collapsedRepeatLabel(message, visibleOccurrences, labelStyle),
-                occ?.entryId,
-                message.primaryTimestampMillis,
-                message.primaryRawTimestamp,
-                message.noteStyle,
-            ),
-        )
-    }
-    if (message.toLifelineId == null) {
-        val occ = visibleOccurrences.firstOrNull()
-        // WP15 Part 2: same fix as the NOTE branch above, same reasoning — an unresolved/LOST/FOUND
-        // stub used to draw the bare template too.
-        return listOf(
-            Emission.Stub(
-                message.id,
-                message.fromLifelineId,
-                collapsedRepeatLabel(message, visibleOccurrences, labelStyle),
-                visibleOccurrences.size.coerceAtLeast(1),
-                occ?.entryId,
-                message.primaryTimestampMillis,
-                message.primaryRawTimestamp,
-                message.kind,
-            ),
-        )
-    }
-    val occurrences = visibleOccurrences
-    val isSelf = message.kind == Seq3Kind.SELF
-
-    // spanEndTimestampMillis: trailing optional, omitted by every caller except the COLLAPSE_ABOVE
-    // above-threshold branch below — see [Emission.Arrow.spanEndTimestampMillis]'s own doc. Kept as
-    // a 6th default param (not a 6-arg call everywhere) so `::arrow` still adapts to
-    // [firstLastEmissions]'s 5-arg function-type parameter (Kotlin's callable-reference-to-
-    // default-arg-function adaptation), rather than duplicating the isSelf branch a second time.
-    fun arrow(
-        label: String,
-        count: Int,
-        entryId: Int?,
-        timestampMillis: Long?,
-        rawTimestamp: String,
-        spanEndTimestampMillis: Long? = null,
-    ): Emission = if (isSelf) {
-        Emission.Self(message.id, message.fromLifelineId, label, count, entryId, timestampMillis, rawTimestamp, spanEndTimestampMillis)
-    } else {
-        Emission.Arrow(
-            message.id, message.fromLifelineId, message.toLifelineId, message.kind,
-            label, count, entryId, timestampMillis, rawTimestamp, spanEndTimestampMillis,
-        )
-    }
-    if (occurrences.isEmpty()) {
-        return listOf(arrow(seq3MessageLabelTemplate(message, labelStyle), 1, null, message.primaryTimestampMillis, message.primaryRawTimestamp))
-    }
-    return when (message.repeat) {
-        Seq3Repeat.EVERY -> occurrences.map { occ ->
-            arrow(
-                occurrenceLabel(message, occ, labelStyle),
-                1,
-                occ.entryId,
-                seq3EmissionTimestamp(message, occ.timestampMillis),
-                seq3EmissionRawTimestamp(message, occ.rawTimestamp),
-            )
-        }
-        Seq3Repeat.FIRST_LAST -> firstLastEmissions(message, occurrences, labelStyle, ::arrow)
-        Seq3Repeat.COLLAPSE_ABOVE -> if (occurrences.size > message.repeatThreshold) {
-            listOf(
-                arrow(
-                    collapsedRepeatLabel(message, occurrences, labelStyle),
-                    // COUNT, not "how many rows do I draw" (this branch always draws exactly one) —
-                    // read the true pre-trim total (W1a) when generation elided evidence, so the
-                    // badge never under-reports how many times this call actually happened.
-                    message.totalOccurrenceCount ?: occurrences.size,
-                    occurrences.first().entryId,
-                    seq3EmissionTimestamp(message, occurrences.first().timestampMillis),
-                    seq3EmissionRawTimestamp(message, occurrences.first().rawTimestamp),
-                    // WP16: the row's own internal span end. `occurrences` here may be a
-                    // trimSeq3MessageOccurrences first/last WINDOW rather than the true full
-                    // evidence (when message.totalOccurrenceCount != null) — but that trim keeps
-                    // exactly the first and last real occurrences (Seq3Generator.kt's
-                    // trimSeq3MessageOccurrences: `occurrences.take(keepFirst) + occurrences
-                    // .takeLast(keepLast)`, itself walking an already-chronologically-sorted list),
-                    // so `.last()` is still the TRUE last occurrence's timestamp even on a trimmed
-                    // message — the span stays honest.
-                    occurrences.last().timestampMillis,
-                ),
-            )
-        } else {
-            occurrences.map { occ ->
-                arrow(
-                    occurrenceLabel(message, occ, labelStyle),
-                    1,
-                    occ.entryId,
-                    seq3EmissionTimestamp(message, occ.timestampMillis),
-                    seq3EmissionRawTimestamp(message, occ.rawTimestamp),
-                )
-            }
-        }
-    }
-}
-
-private fun firstLastEmissions(
-    message: Seq3Message,
-    occurrences: List<Seq3Occurrence>,
-    labelStyle: Seq3MessageLabelStyle,
-    arrow: (String, Int, Int?, Long?, String) -> Emission,
-): List<Emission> {
-    if (occurrences.size <= 1) {
-        val only = occurrences.firstOrNull()
-        return listOf(
-            arrow(
-                occurrenceLabel(message, occurrences.first(), labelStyle),
-                1,
-                only?.entryId,
-                seq3EmissionTimestamp(message, only?.timestampMillis),
-                seq3EmissionRawTimestamp(message, only?.rawTimestamp.orEmpty()),
-            ),
-        )
-    }
-    // COUNT, not "how many rows do I draw" — this function always draws exactly first + elision +
-    // last regardless of list size. Read the true pre-trim total (W1a) when generation elided
-    // evidence, so the elision row's own count never under-reports what got dropped.
-    val elided = (message.totalOccurrenceCount ?: occurrences.size) - 2
-    return buildList {
-        add(
-            arrow(
-                occurrenceLabel(message, occurrences.first(), labelStyle),
-                1,
-                occurrences.first().entryId,
-                seq3EmissionTimestamp(message, occurrences.first().timestampMillis),
-                seq3EmissionRawTimestamp(message, occurrences.first().rawTimestamp),
-            ),
-        )
-        if (elided > 0) {
-            add(
-                Emission.Elision(
-                    message.id,
-                    message.fromLifelineId,
-                    elided,
-                    seq3EmissionTimestamp(message, occurrences.first().timestampMillis),
-                    seq3EmissionRawTimestamp(message, occurrences.first().rawTimestamp),
-                    seq3EmissionElapsed(message, occurrences.first().elapsedMillis),
-                ),
-            )
-        }
-        add(
-            arrow(
-                occurrenceLabel(message, occurrences.last(), labelStyle),
-                1,
-                occurrences.last().entryId,
-                seq3EmissionTimestamp(message, occurrences.last().timestampMillis),
-                seq3EmissionRawTimestamp(message, occurrences.last().rawTimestamp),
-            ),
-        )
-    }
-}
-
-// ── WP2: Emission -> Seq3ActivationEvent ────────────────────────────────────────────────────
-//
-// `seq3ActivationSpans` (Seq3Activation.kt, WP1) needs one [Seq3ActivationEvent] per drawn row, in
-// row order — exactly what `emissions` (post `seq3ChronologicalOrder`, pre `prefixEmissionLabels`
-// or post it, doesn't matter — this reads no label) already is. [index] is deliberately the
-// position in THIS list, the same index space `rowYByIndex` above is keyed by — see
-// [layoutSeq3]'s own "index-space trap" note for why that space, not `rows`' own, is the one that
-// matters here.
+// ── WP2: activation bars ────────────────────────────────────────────────────────────────────
 
 /**
- * Maps one [Emission] to the bare per-row fact [seq3ActivationSpans] needs. Only [Emission.Arrow]
- * carries a real UML message [Seq3Kind] (CALL/RETURN/ASYNC) AND both endpoints a bar could
- * open/close on — every other case in this file's own `Emission` hierarchy maps to
- * [Seq3Kind.NOTE], [seq3ActivationSpans]' designated neutral no-push/no-pop case:
- *  - [Emission.Self] never carries a [Seq3Kind] of its own (a same-lifeline call IS the self kind,
- *    always) — mapped with its real [Seq3Kind.SELF], which [seq3ActivationSpans] already treats as
- *    neutral, so this is the honest kind rather than a second alias for "neutral".
- *  - [Emission.Stub] has no `toLifelineId` (design spec: unresolved messages draw as a dashed
- *    stub with no target) — there is no lifeline a bar could open ON, so it cannot be a CALL/
- *    RETURN either, regardless of what the underlying message's own (unresolved) kind might be.
- *  - [Emission.Note]/[Emission.Elision] are annotations, not calls — they carry no execution
- *    semantics at all.
- * NONE of these four are skipped, even though all four map to the same neutral kind: every one
- * still becomes an event so it participates in [seq3ActivationSpans]' rule-1 fallback ("an
- * unmatched call closes at the last row index that touches its lifeline") — a self-call or note
- * logged after a lifeline's last real RETURN must still push an unmatched bar's close index out to
- * cover it, not leave the bar ending one row too early. Skipping these emissions instead of giving
- * them a neutral event would silently shrink that fallback's own row-order evidence.
- */
-private fun activationEventOf(index: Int, emission: Emission): Seq3ActivationEvent = when (emission) {
-    is Emission.Arrow -> Seq3ActivationEvent(index, emission.messageId, emission.kind, emission.fromLifelineId, emission.toLifelineId)
-    is Emission.Self -> Seq3ActivationEvent(index, emission.messageId, Seq3Kind.SELF, emission.fromLifelineId, emission.fromLifelineId)
-    is Emission.Stub -> Seq3ActivationEvent(index, emission.messageId, Seq3Kind.NOTE, emission.fromLifelineId, null)
-    is Emission.Note -> Seq3ActivationEvent(index, emission.messageId, Seq3Kind.NOTE, emission.fromLifelineId, null)
-    is Emission.Elision -> Seq3ActivationEvent(index, emission.messageId, Seq3Kind.NOTE, emission.fromLifelineId, null)
-}
-
-/**
- * Turns [emissions] into [Seq3ActivationBar]s. The AUTO call/return pairing
- * ([seq3ActivationSpans], Seq3Activation.kt, WP1) is gated on [Seq3Document.showActivations] exactly
- * as before — an old/toggled-off document with no manual activations either allocates NOTHING here
- * (not even the `events` list), preserving the original zero-cost-when-off invariant. Phase 1 of the
- * manual-activation-bars feature adds a SECOND, INDEPENDENT source: [Seq3Document.manualActivations]
- * is resolved and merged in via `seq3ResolveManualActivations`/`seq3MergedActivationSpans`
- * (Seq3Activation.kt) regardless of [Seq3Document.showActivations] — see [Seq3ManualActivation]'s
- * own doc for why a user-placed bar is never gated on that flag. When BOTH are empty this still
- * returns `emptyList()` without building the emission-index maps, matching the "nothing to draw,
- * nothing computed" posture the empty-manual-list case had before this feature existed.
+ * Turns [plan]'s activation spans (see [Seq3EmissionPlan.activationSpans]) into [Seq3ActivationBar]s.
  *
- * [seq3ActivationSpans]/`seq3MergedActivationSpans` both work in EMISSION-index space — see
- * [activationEventOf]'s own doc — so [rowYByIndex] (also emission-index-keyed, precisely to make
- * this lookup possible; see `buildRows`' own doc on why that map exists) converts each span's
+ * The spans are in row-index space, so [rowYByIndex] (keyed the same way, precisely to make this
+ * lookup possible; see `buildRows`' own doc on why that map exists) converts each span's
  * start/end index back to real y geometry. A span whose either endpoint's row never got built
  * (`buildRow` returned null — an unresolvable lifeline) is dropped entirely via `mapNotNull`:
  * "dangling reference draws nothing, never crash" is this package's documented contract for every
  * geometry lookup that can fail, the same posture [layoutFragments]/[layoutNotes] already take on
  * their own dangling references.
  *
- * "End of diagram" (a manual bar with `endMessageId == null`) resolves to [Emission]s' own
+ * "End of diagram" (a manual bar with `endMessageId == null`) resolves to the rows' own
  * `lastIndex` in INDEX space — the same fallback index [seq3ActivationSpans]' own rule 1 already
  * uses for an unmatched AUTO call, and what [Seq3ActivationSpan.toDiagramEnd] being true actually
  * signals. Its drawn BOTTOM, though (user-observed correction), is the owning lifeline's own
@@ -1249,10 +883,8 @@ private fun activationEventOf(index: Int, emission: Emission): Seq3ActivationEve
  * means — see that field's own doc.
  */
 private fun buildActivationBars(
-    doc: Seq3Document,
-    emissions: List<Emission>,
+    plan: Seq3EmissionPlan,
     rowYByIndex: Map<Int, Pair<Double, Double>>,
-    lifelineIndex: Map<String, Int>,
     centers: DoubleArray,
     // Phase 2 fix: a manual bar with a null end (`Seq3ActivationSpan.toDiagramEnd`) draws to the
     // owning lifeline's own bottom — [lifecycle]/[minLifelineTop]/[naturalBottomY] are exactly what
@@ -1263,26 +895,9 @@ private fun buildActivationBars(
     minLifelineTop: Double,
     naturalBottomY: Double,
 ): List<Seq3ActivationBar> {
-    if (!doc.showActivations && doc.manualActivations.isEmpty()) return emptyList()
-    val autoSpans = if (doc.showActivations) {
-        seq3ActivationSpans(emissions.mapIndexed(::activationEventOf), emissions.lastIndex)
-    } else {
-        emptyList()
-    }
-    val firstIndexByMessage = HashMap<String, Int>()
-    val lastIndexByMessage = HashMap<String, Int>()
-    val indexByOccurrence = HashMap<Seq3OccurrenceRef, Int>()
-    emissions.forEachIndexed { index, emission ->
-        firstIndexByMessage.putIfAbsent(emission.messageId, index)
-        lastIndexByMessage[emission.messageId] = index
-        emission.entryId?.let { entryId -> indexByOccurrence[Seq3OccurrenceRef(emission.messageId, entryId)] = index }
-    }
-    val resolvedManual = seq3ResolveManualActivations(
-        doc.manualActivations, lifelineIndex.keys, firstIndexByMessage, lastIndexByMessage, indexByOccurrence, emissions.lastIndex,
-    )
-    return seq3MergedActivationSpans(autoSpans, resolvedManual, emissions.lastIndex).mapNotNull { span ->
+    return plan.activationSpans(selfStaysOnSender = true).mapNotNull { span ->
         val (top, _) = rowYByIndex[span.startIndex] ?: return@mapNotNull null
-        val lifelineIdx = lifelineIndex[span.lifelineId] ?: return@mapNotNull null
+        val lifelineIdx = plan.lifelineIndex[span.lifelineId] ?: return@mapNotNull null
         // toDiagramEnd (only ever true for a MANUAL span, and only when it survived
         // seq3ResolveActivationCrossings unclamped — see that field's own doc): the lifeline's own
         // bottom, exactly like resolveSeq3LifelineColumn computes it for the dashed guide line,
@@ -1308,11 +923,10 @@ private fun buildActivationBars(
  * the (messageId, occurrenceEntryId) of the next drawn row AFTER (startMessageId,
  * startOccurrenceEntryId) that touches [lifelineId] as EITHER endpoint (sender or receiver), or
  * `null` meaning "until the end of the diagram" ([Seq3ManualActivation.endMessageId]'s own contract)
- * when nothing later ever touches it. Walks the SAME chronological emission order
- * [layoutSeq3]/`buildActivationBars` itself draws rows in (`expandForLayout` + `seq3ChronologicalOrder`),
- * rebuilt here rather than threaded through from a live layout call so this stays a small, pure,
- * layout-independent helper phase 2 can call from a context-menu handler with just a [Seq3Document]
- * in hand.
+ * when nothing later ever touches it. Walks the SAME [seq3EmissionPlan] order
+ * [layoutSeq3] draws rows in, rebuilt here rather than threaded through from a live layout call so
+ * this stays a small, pure, layout-independent helper a context-menu handler can call with just a
+ * [Seq3Document] in hand.
  *
  * A [startMessageId] naming no visible message, or a [lifelineId] that is hidden/unknown, returns
  * `null` too — same as "no later row found" from this function's own caller's point of view, there
@@ -1326,22 +940,9 @@ fun seq3DefaultManualActivationEnd(
     startMessageId: String,
     startOccurrenceEntryId: Int?,
 ): Pair<String, Int?>? {
-    val lifelinesSorted = document.lifelines.filter { it.visibility == Seq3Visibility.VISIBLE }.sortedBy { it.ordinal }
-    val lifelineIndex = lifelinesSorted.withIndex().associate { (i, l) -> l.id to i }
-    if (lifelineId !in lifelineIndex) return null
-    val visibleMessages = document.messages.filter {
-        it.visibility == Seq3Visibility.VISIBLE &&
-            it.fromLifelineId in lifelineIndex &&
-            (it.toLifelineId == null || it.toLifelineId in lifelineIndex)
-    }
-    val elapsedByEntryId = seq3ElapsedByEntryId(document)
-    val emissions = seq3ChronologicalOrder(
-        document,
-        visibleMessages.flatMap { message -> expandForLayout(message, document.messageLabelStyle) },
-        messageIdOf = { emission -> emission.messageId },
-        timestampMillisOf = { emission -> emissionOrderingMillis(emission, elapsedByEntryId) },
-        entryIdOf = { emission -> emission.entryId },
-    )
+    val plan = seq3EmissionPlan(document)
+    if (lifelineId !in plan.lifelineIndex) return null
+    val emissions = plan.rows
     val startIndex = startOccurrenceEntryId
         ?.let { entryId -> emissions.indexOfFirst { it.messageId == startMessageId && it.entryId == entryId } }
         ?.takeIf { it >= 0 }
@@ -1349,13 +950,9 @@ fun seq3DefaultManualActivationEnd(
         ?: return null
     for (i in (startIndex + 1)..emissions.lastIndex) {
         val emission = emissions[i]
-        val touches = when (emission) {
-            is Emission.Arrow -> emission.fromLifelineId == lifelineId || emission.toLifelineId == lifelineId
-            is Emission.Self -> emission.fromLifelineId == lifelineId
-            is Emission.Stub -> emission.fromLifelineId == lifelineId
-            is Emission.Note -> emission.fromLifelineId == lifelineId
-            is Emission.Elision -> emission.fromLifelineId == lifelineId
-        }
+        // A self call's loop touches its sender only, whatever its target says.
+        val touches = emission.fromLifelineId == lifelineId ||
+            (emission is Seq3Emission.Arrow && !emission.isSelf && emission.toLifelineId == lifelineId)
         if (touches) return emission.messageId to emission.entryId
     }
     return null
@@ -1365,8 +962,8 @@ fun seq3DefaultManualActivationEnd(
  * WP18: turns every VISIBLE [Seq3Document.stateInvariants] into [Seq3StateInvariantBox]es, one per
  * DRAWN ROW of the message it promotes a capture from — see [Seq3StateInvariantBox]'s own doc for
  * why the text differs per row. A pure post-pass over [rows] (already-placed geometry, like
- * [buildActivationBars] above), not folded into `buildRows`/`expandForLayout` themselves: those two
- * only ever see ONE message at a time and have no reason to know `doc.stateInvariants` exists at
+ * [buildActivationBars] above), not folded into `buildRows` or the emission plan: those two
+ * have no reason to know `doc.stateInvariants` exists at
  * all — this needs nothing they don't already hand back (`messageId`/`y`/`occurrenceEntryId`, all on
  * [Seq3RowGeometry]'s own base class).
  *
@@ -1380,7 +977,7 @@ fun seq3DefaultManualActivationEnd(
  * **The collapsed-row decision** (deliverable's own open question): a message that draws FEWER rows
  * than it has visible occurrences — a [Seq3Repeat.COLLAPSE_ABOVE] row above threshold (one row, all
  * occurrences), or a [Seq3Kind.NOTE]/needs-target message (always exactly one row regardless of
- * `repeat`, see `expandForLayout`'s own NOTE/stub branches) — has no single occurrence for that lone
+ * `repeat`, see [seq3EmissionPlan]'s NOTE/stub rows) — has no single occurrence for that lone
  * row to represent. [collapsedStateInvariantValue] (Seq3LabelSummary.kt) already solves this EXACT
  * problem for [collapsedRepeatLabel]'s own label text, so it is reused here rather than a second
  * answer invented for a value instead of a label: substitute the one value when every occurrence
@@ -1437,139 +1034,6 @@ private fun buildStateInvariantBoxes(
     }
 }
 
-// ── WP10 (item 7): inline call numbering / timestamps ───────────────────────────────────────
-//
-// Runs BEFORE [measureRequirement] (see [layoutSeq3]'s own call site) — measuring the bare label
-// and only prefixing it afterward would size every labelBox to a string shorter than what actually
-// gets drawn, exactly the class of bug [withMeasurementSlack] exists to guard against, just
-// triggered by a toggle instead of a font-rasterizer mismatch. Only [Emission.Arrow]/[Emission
-// .Self]/[Emission.Stub] are numbered — those are the rows that are actual CALLS; a [Emission.Note]
-// isn't a call (nothing to number) and [Emission.Elision] represents elided rows it itself is not
-// one of, so it never consumes a number either. A hidden message/occurrence never reaches this
-// list at all ([expandForLayout] already dropped it), so "hidden rows don't consume a number" falls
-// out for free rather than needing its own check here. A collapsed [Seq3Repeat.COLLAPSE_ABOVE] row
-// above threshold is exactly ONE [Emission.Arrow]/[Emission.Self] at this point (see
-// [expandForLayout]'s own COLLAPSE_ABOVE branch), so it takes exactly one number, matching what the
-// design brief asks for.
-// WP15 Part 1: [showElapsed] adds a fourth tag, `[+0.140]` — the measured gap from the previous
-// DRAWN row's real timestamp to this row's own, per THE FOUR RULES (this function's own call site
-// doc / the work package brief). This is now a fold carrying `lastRealTimestampMillis` alongside
-// the pre-existing `callNumber` var — same "mutate a local while mapping in emission order" shape,
-// just a second piece of running state. The accumulator advances on EVERY emission, numbered or
-// not (rule 4): a [Emission.Note]/[Emission.Elision] row is never itself tagged, but its own
-// [Emission.timestampMillis] still becomes the next row's "previous real timestamp" — this is what
-// makes [Seq3Repeat.FIRST_LAST]'s elision row come out right. That row is seeded with the FIRST
-// occurrence's own timestamp (see [Emission.Elision]'s own doc), so folding it through unchanged
-// means the LAST row's tag measures the true span of the whole elided run, not just its own
-// immediate (and meaningless) predecessor. [elapsedFor] returns null — never a fabricated `+0.000`
-// — the moment either endpoint is unknown (rule 1), and deliberately does NOT fall back to an older
-// non-null accumulator value once a null has been folded through: reaching further back past a null
-// predecessor would silently measure across a gap this function has no evidence for and report it
-// as if it were real. [elapsedMillisOfDay] (not plain subtraction) is still what performs the
-// subtraction (rule 3), but — midnight-rollover fix — what it now reads is [orderingValue]'s
-// day-unrolled, monotonic value (via [elapsedByEntryId], falling back to the emission's own raw
-// [Emission.timestampMillis] where no unrolled value exists), not [Emission.timestampMillis]
-// directly. Before [elapsedByEntryId] existed, this fold measured gaps off bare millis-of-day, so a
-// message range that crossed midnight had ALREADY been drawn in swapped, wrong order by the time
-// this fold ever ran (see `seq3ChronologicalOrder`'s own history) — the row right after the seam
-// then read back a spurious ~24h `[+86399.860]` tag instead of the true short gap, and
-// [elapsedMillisOfDay]'s own rollover correction inside THIS fold could never catch that: both
-// values it ever saw were already millis-of-day and already on the "wrong" side of each other
-// relative to real time, which looks like an ordinary small gap to the correction, not a crossing.
-// Feeding it the unrolled value instead fixes the problem at its source — the fold now walks
-// genuinely ascending elapsed time, and the tag it reports for that same seam is the true short
-// gap. [seq3PrefixedLabel]'s own `timestampMillis` argument below is deliberately left reading
-// [Emission.timestampMillis] (never [orderingValue]) in every call — that argument is what gets
-// DISPLAYED as `[HH:MM:SS.mmm]`, and unrolled elapsed time is not a wall-clock reading.
-private fun prefixEmissionLabels(
-    emissions: List<Emission>,
-    showSequenceNumbers: Boolean,
-    showTimestamps: Boolean,
-    showElapsed: Boolean,
-    elapsedByEntryId: Map<Int, Long>,
-): List<Emission> {
-    if (!showSequenceNumbers && !showTimestamps && !showElapsed) return emissions
-    var callNumber = 0
-    var lastRealElapsedMillis: Long? = null
-
-    // The value this fold's ACCUMULATOR reads and measures gaps on — see this function's own header
-    // for why this must not be [Emission.timestampMillis] itself. A miss (no occurrence, e.g. an
-    // authored arrow/stub/note, or [Emission.Elision]) falls back to that same raw value, exactly
-    // preserving pre-fix behaviour for a message/document with no unrolled data.
-    fun orderingValue(emission: Emission): Long? = emissionOrderingMillis(emission, elapsedByEntryId)
-
-    fun elapsedFor(currentElapsedMillis: Long?): Long? {
-        val previous = lastRealElapsedMillis
-        return if (previous != null && currentElapsedMillis != null) elapsedMillisOfDay(previous, currentElapsedMillis) else null
-    }
-    return emissions.map { emission ->
-        when (emission) {
-            is Emission.Arrow -> {
-                callNumber++
-                val elapsed = elapsedFor(orderingValue(emission))
-                val result = emission.copy(
-                    label = seq3PrefixedLabel(
-                        emission.label,
-                        callNumber,
-                        emission.rawTimestamp,
-                        emission.timestampMillis,
-                        showSequenceNumbers,
-                        showTimestamps,
-                        elapsed,
-                        showElapsed,
-                        emission.spanEndTimestampMillis,
-                    ),
-                )
-                lastRealElapsedMillis = orderingValue(emission)
-                result
-            }
-            is Emission.Self -> {
-                callNumber++
-                val elapsed = elapsedFor(orderingValue(emission))
-                val result = emission.copy(
-                    label = seq3PrefixedLabel(
-                        emission.label,
-                        callNumber,
-                        emission.rawTimestamp,
-                        emission.timestampMillis,
-                        showSequenceNumbers,
-                        showTimestamps,
-                        elapsed,
-                        showElapsed,
-                        emission.spanEndTimestampMillis,
-                    ),
-                )
-                lastRealElapsedMillis = orderingValue(emission)
-                result
-            }
-            is Emission.Stub -> {
-                callNumber++
-                val elapsed = elapsedFor(orderingValue(emission))
-                val result = emission.copy(
-                    label = seq3PrefixedLabel(
-                        emission.label,
-                        callNumber,
-                        emission.rawTimestamp,
-                        emission.timestampMillis,
-                        showSequenceNumbers,
-                        showTimestamps,
-                        elapsed,
-                        showElapsed,
-                    ),
-                )
-                lastRealElapsedMillis = orderingValue(emission)
-                result
-            }
-            is Emission.Note, is Emission.Elision -> {
-                // Untagged (rule 4's own case), but the accumulator still advances — see this
-                // function's own header.
-                lastRealElapsedMillis = orderingValue(emission)
-                emission
-            }
-        }
-    }
-}
-
 // ── Label/requirement measurement ───────────────────────────────────────────────────────────
 
 private class RowRequirement(
@@ -1594,8 +1058,8 @@ private const val LABEL_SLACK_RATIO = 0.02
 private fun withMeasurementSlack(width: Double): Double =
     if (width <= 0.0) width else width + LABEL_SLACK_CONSTANT + width * LABEL_SLACK_RATIO
 
-private fun measureRequirement(emission: Emission, tm: Seq3TextMetrics, maxLines: Int): RowRequirement {
-    if (emission is Emission.Note) {
+private fun measureRequirement(emission: Seq3Emission, tm: Seq3TextMetrics, maxLines: Int): RowRequirement {
+    if (emission is Seq3Emission.Note) {
         // NOTE rows use a fixed, bounded box. Their full text is wrapped within that width,
         // including explicit newlines and single unbroken tokens; other message labels retain
         // the existing one-line/optional-wrap behavior.
@@ -1604,11 +1068,10 @@ private fun measureRequirement(emission: Emission, tm: Seq3TextMetrics, maxLines
         return RowRequirement(lines, contentWidth, 0.0, tm.lineHeight(Seq3FontRole.NOTE))
     }
     val (text, repeatCount) = when (emission) {
-        is Emission.Arrow -> emission.label to emission.repeatCount
-        is Emission.Self -> emission.label to emission.repeatCount
-        is Emission.Stub -> emission.label to emission.repeatCount
-        is Emission.Note -> error("NOTE requirements are handled above")
-        is Emission.Elision -> return RowRequirement(emptyList(), 0.0, 0.0)
+        is Seq3Emission.Arrow -> emission.label to emission.repeatCount
+        is Seq3Emission.Stub -> emission.label to emission.repeatCount
+        is Seq3Emission.Note -> error("NOTE requirements are handled above")
+        is Seq3Emission.Elision -> return RowRequirement(emptyList(), 0.0, 0.0)
     }
     val role = Seq3FontRole.LABEL
     val lines = wrapLines(text, tm, role, maxLines.coerceAtLeast(1))
@@ -1722,7 +1185,7 @@ private fun ellipsize(text: String, tm: Seq3TextMetrics, role: Seq3FontRole, max
 private class GapSolveResult(val gaps: DoubleArray, val leftExtra: Double, val rightExtra: Double)
 
 private fun solveGaps(
-    emissions: List<Emission>,
+    emissions: List<Seq3Emission>,
     requirements: List<RowRequirement>,
     lifelineIndex: Map<String, Int>,
     headerWidths: List<Double>,
@@ -1734,17 +1197,17 @@ private fun solveGaps(
     emissions.forEachIndexed { i, emission ->
         val req = requirements[i]
         when (emission) {
-            is Emission.Arrow -> {
+            is Seq3Emission.Arrow -> {
                 val a = lifelineIndex[emission.fromLifelineId] ?: return@forEachIndexed
-                val b = lifelineIndex[emission.toLifelineId] ?: return@forEachIndexed
-                widenSpan(gaps, headerWidths, min(a, b), max(a, b), req.labelWidth + req.badgeWidth + 2 * LABEL_PAD + ARROWHEAD_LEN)
+                if (emission.isSelf) {
+                    val need = SELF_LOOP_W + LABEL_PAD + req.labelWidth + req.badgeWidth
+                    rightExtra = widenSingle(gaps, headerWidths, a, need, rightExtra)
+                } else {
+                    val b = lifelineIndex[emission.toLifelineId] ?: return@forEachIndexed
+                    widenSpan(gaps, headerWidths, min(a, b), max(a, b), req.labelWidth + req.badgeWidth + 2 * LABEL_PAD + ARROWHEAD_LEN)
+                }
             }
-            is Emission.Self -> {
-                val c = lifelineIndex[emission.fromLifelineId] ?: return@forEachIndexed
-                val need = SELF_LOOP_W + LABEL_PAD + req.labelWidth + req.badgeWidth
-                rightExtra = widenSingle(gaps, headerWidths, c, need, rightExtra)
-            }
-            is Emission.Stub -> {
+            is Seq3Emission.Stub -> {
                 // WP7 item 2: the stub now draws to the LEFT of its own lifeline (buildStubRow's
                 // own doc) — it needs room widened on the lifeline's LEFT side, the mirror image of
                 // how a self-loop/note widens to its right. widenLeftSingle is the exact mirror of
@@ -1756,7 +1219,7 @@ private fun solveGaps(
                 val need = STUB_W + LABEL_PAD + req.labelWidth + 2 * PILL_PAD_H
                 leftExtra = widenLeftSingle(gaps, headerWidths, c, need, leftExtra)
             }
-            is Emission.Note -> {
+            is Seq3Emission.Note -> {
                 val c = lifelineIndex[emission.fromLifelineId] ?: return@forEachIndexed
                 val halfBoxWidth = max(NOTE_ROW_W, req.labelWidth + 2 * NOTE_PAD) / 2
                 // A NOTE row is centered on its source lifeline. Reserve its full half-width on
@@ -1767,7 +1230,7 @@ private fun solveGaps(
                 val rightNeed = if (c == n - 1) (halfBoxWidth - headerWidths[c] / 2).coerceAtLeast(0.0) else halfBoxWidth
                 rightExtra = widenSingle(gaps, headerWidths, c, rightNeed, rightExtra)
             }
-            is Emission.Elision -> Unit
+            is Seq3Emission.Elision -> Unit
         }
     }
     for (j in gaps.indices) gaps[j] = gaps[j].coerceAtMost(COLUMN_GAP_MAX)
@@ -1887,7 +1350,7 @@ private class RowBuildSpacing(
 }
 
 private fun buildRows(
-    emissions: List<Emission>,
+    emissions: List<Seq3Emission>,
     requirements: List<RowRequirement>,
     lifelineIndex: Map<String, Int>,
     centers: DoubleArray,
@@ -1986,7 +1449,7 @@ private fun delayBandHeight(tm: Seq3TextMetrics): Double {
  * row pitch already leaves is not added again, so a row that was far enough away stays where it was. */
 private fun fragmentOpeningPadding(
     openers: Map<Int, Int>,
-    emissions: List<Emission>,
+    emissions: List<Seq3Emission>,
     requirements: List<RowRequirement>,
     delaysByRowIndex: Map<Int, List<Seq3Delay>>,
 ): Map<Int, Double> {
@@ -2000,66 +1463,18 @@ private fun fragmentOpeningPadding(
     }.toMap()
 }
 
-/** How many visible fragments open on each emission index, keyed by that index. */
-private fun fragmentOpenerCounts(
-    fragments: List<Seq3Fragment>,
-    emissions: List<Emission>,
-    messagesById: Map<String, Seq3Message>,
-): Map<Int, Int> {
-    if (fragments.isEmpty() || emissions.isEmpty()) return emptyMap()
-    return fragmentEmissionSpans(fragments, emissions, messagesById).groupingBy { it.first }.eachCount()
-}
-
-private data class FragmentEmissionSpan(val start: Int, val end: Int, val depth: Int)
-
-private fun fragmentEmissionSpans(
-    fragments: List<Seq3Fragment>,
-    emissions: List<Emission>,
-    messagesById: Map<String, Seq3Message>,
-): List<IntRange> {
-    return fragments.asSequence()
-        .filter { it.visibility == Seq3Visibility.VISIBLE }
-        .mapNotNull { fragment ->
-            val indices = emissions.indices.filter { index ->
-                val row = emissionMembershipRowRef(emissions[index])
-                fragmentContainsDrawnRow(fragment, row, messagesById[row.messageId])
-            }
-            val first = indices.minOrNull() ?: return@mapNotNull null
-            val last = indices.maxOrNull() ?: return@mapNotNull null
-            first..last
-        }
-        .sortedWith(compareBy<IntRange>({ it.first }, { -it.last }))
-        .toList()
-}
-
-private fun emissionMembershipRowRef(emission: Emission): Seq3RowRef = when (emission) {
-    is Emission.Arrow -> Seq3RowRef(emission.messageId, emission.entryId.takeUnless { emission.repeatCount > 1 })
-    is Emission.Self -> Seq3RowRef(emission.messageId, emission.entryId.takeUnless { emission.repeatCount > 1 })
-    is Emission.Stub, is Emission.Note, is Emission.Elision -> Seq3RowRef(emission.messageId)
-}
-
-private fun nestFragmentEmissionSpans(spans: List<IntRange>): List<FragmentEmissionSpan> {
-    val nested = mutableListOf<FragmentEmissionSpan>()
-    val stack = ArrayDeque<FragmentEmissionSpan>()
-    spans.forEach { range ->
-        while (stack.isNotEmpty() && stack.last().end < range.first) stack.removeLast()
-        val parent = stack.lastOrNull()
-        val span = FragmentEmissionSpan(range.first, parent?.let { min(range.last, it.end) } ?: range.last, stack.size)
-        nested += span
-        stack.addLast(span)
-    }
-    return nested
-}
-
-private fun fragmentBoundaryPadding(row: Emission, req: RowRequirement, hasDelay: Boolean, openers: Int): Double {
+private fun fragmentBoundaryPadding(row: Seq3Emission, req: RowRequirement, hasDelay: Boolean, openers: Int): Double {
     val headerReserve = ROW_H / 2 + openers * FRAGMENT_LABEL_H
     val (pitch, bottomOffset) = when (row) {
-        is Emission.Note -> max(ROW_H, req.lines.size * req.lineHeight + 2 * NOTE_PAD + NOTE_ROW_GAP) to
+        is Seq3Emission.Note -> max(ROW_H, req.lines.size * req.lineHeight + 2 * NOTE_PAD + NOTE_ROW_GAP) to
             max(ROW_H / 2, -ROW_H / 2 + req.lines.size * req.lineHeight + 2 * NOTE_PAD)
-        is Emission.Self -> (ROW_H + max(SELF_EXTRA, ROW_H / 2)) to max(ROW_H / 2, max(SELF_EXTRA, ROW_H / 2))
-        is Emission.Stub -> (ROW_H + STUB_LABEL_PILL_GAP + PILL_H) to max(ROW_H / 2, -ROW_H / 2 + STUB_LABEL_PILL_GAP + PILL_H)
-        is Emission.Elision -> (ROW_H / 2) to ROW_H / 4
-        is Emission.Arrow -> ROW_H to ROW_H / 2
+        is Seq3Emission.Stub -> (ROW_H + STUB_LABEL_PILL_GAP + PILL_H) to max(ROW_H / 2, -ROW_H / 2 + STUB_LABEL_PILL_GAP + PILL_H)
+        is Seq3Emission.Elision -> (ROW_H / 2) to ROW_H / 4
+        is Seq3Emission.Arrow -> if (row.isSelf) {
+            (ROW_H + max(SELF_EXTRA, ROW_H / 2)) to max(ROW_H / 2, max(SELF_EXTRA, ROW_H / 2))
+        } else {
+            ROW_H to ROW_H / 2
+        }
     }
     // With a delay, the band occupies the space after the previous row. The next fragment's opening
     // control needs its own reserve after that band; the delay cannot stand in for the header gap.
@@ -2089,16 +1504,19 @@ private fun rowVerticalExtent(geometry: Seq3RowGeometry): Pair<Double, Double> =
 
 private class BuiltRow(val geometry: Seq3RowGeometry, val pitch: Double, val rightEdge: Double)
 
-private fun buildRow(emission: Emission, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? =
+private fun buildRow(emission: Seq3Emission, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? =
     when (emission) {
-        is Emission.Arrow -> buildArrowRow(emission, req, lifelineIndex, centers, y)
-        is Emission.Self -> buildSelfRow(emission, req, lifelineIndex, centers, y)
-        is Emission.Stub -> buildStubRow(emission, req, lifelineIndex, centers, y)
-        is Emission.Note -> buildNoteRow(emission, req, lifelineIndex, centers, y)
-        is Emission.Elision -> buildElisionRow(emission, lifelineIndex, centers, y)
+        is Seq3Emission.Arrow -> if (emission.isSelf) {
+            buildSelfRow(emission, req, lifelineIndex, centers, y)
+        } else {
+            buildArrowRow(emission, req, lifelineIndex, centers, y)
+        }
+        is Seq3Emission.Stub -> buildStubRow(emission, req, lifelineIndex, centers, y)
+        is Seq3Emission.Note -> buildNoteRow(emission, req, lifelineIndex, centers, y)
+        is Seq3Emission.Elision -> buildElisionRow(emission, lifelineIndex, centers, y)
     }
 
-private fun buildArrowRow(e: Emission.Arrow, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
+private fun buildArrowRow(e: Seq3Emission.Arrow, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
     val fromIdx = lifelineIndex[e.fromLifelineId] ?: return null
     val toIdx = lifelineIndex[e.toLifelineId] ?: return null
     val fromX = centers[fromIdx]
@@ -2125,7 +1543,7 @@ private fun buildArrowRow(e: Emission.Arrow, req: RowRequirement, lifelineIndex:
     return BuiltRow(arrow, ROW_H, max(fromX, toX))
 }
 
-private fun buildSelfRow(e: Emission.Self, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
+private fun buildSelfRow(e: Seq3Emission.Arrow, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
     val idx = lifelineIndex[e.fromLifelineId] ?: return null
     val x = centers[idx]
     val loopH = max(SELF_EXTRA, ROW_H / 2)
@@ -2163,7 +1581,7 @@ private fun buildSelfRow(e: Emission.Self, req: RowRequirement, lifelineIndex: M
 // y-ranges never overlap — item 10 of the phase-5 post-ship plan) is unchanged.
 // No `else`: exhaustive on purpose (WP8) so a new Seq3Kind forces a decision here instead of
 // silently inheriting the DROP_PILL terminal meant for a genuinely unresolved CALL/RETURN/ASYNC/
-// SELF. NOTE never reaches buildStubRow (expandForLayout intercepts it into Emission.Note first).
+// SELF. NOTE never reaches buildStubRow (the plan turns it into a Seq3Emission.Note first).
 private fun seq3StubTerminalFor(kind: Seq3Kind): Seq3StubTerminal = when (kind) {
     Seq3Kind.LOST -> Seq3StubTerminal.LOST
     Seq3Kind.FOUND -> Seq3StubTerminal.FOUND
@@ -2176,7 +1594,7 @@ private fun seq3StubTerminalFor(kind: Seq3Kind): Seq3StubTerminal = when (kind) 
     Seq3Kind.CALL, Seq3Kind.RETURN, Seq3Kind.ASYNC, Seq3Kind.SELF, Seq3Kind.NOTE, Seq3Kind.CREATE, Seq3Kind.DESTROY -> Seq3StubTerminal.DROP_PILL
 }
 
-private fun buildStubRow(e: Emission.Stub, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
+private fun buildStubRow(e: Seq3Emission.Stub, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
     val idx = lifelineIndex[e.fromLifelineId] ?: return null
     val fromX = centers[idx]
     val terminal = seq3StubTerminalFor(e.kind)
@@ -2225,7 +1643,7 @@ private fun buildStubRow(e: Emission.Stub, req: RowRequirement, lifelineIndex: M
     return BuiltRow(row, pitch, if (extendRight) stubEndX else fromX)
 }
 
-private fun buildNoteRow(e: Emission.Note, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
+private fun buildNoteRow(e: Seq3Emission.Note, req: RowRequirement, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
     val idx = lifelineIndex[e.fromLifelineId] ?: return null
     val cx = centers[idx]
     val width = max(NOTE_ROW_W, req.labelWidth + 2 * NOTE_PAD)
@@ -2241,7 +1659,7 @@ private fun buildNoteRow(e: Emission.Note, req: RowRequirement, lifelineIndex: M
     return BuiltRow(row, max(ROW_H, box.height + NOTE_ROW_GAP), box.x + box.width)
 }
 
-private fun buildElisionRow(e: Emission.Elision, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
+private fun buildElisionRow(e: Seq3Emission.Elision, lifelineIndex: Map<String, Int>, centers: DoubleArray, y: Double): BuiltRow? {
     val idx = lifelineIndex[e.fromLifelineId] ?: return null
     val x = centers[idx]
     val box = Seq3Box(x - ELISION_BOX_W / 2, y - ROW_H / 4, ELISION_BOX_W, ROW_H / 2)
@@ -2251,9 +1669,8 @@ private fun buildElisionRow(e: Emission.Elision, lifelineIndex: Map<String, Int>
 
 // ── Fragments (correctly nested) ────────────────────────────────────────────────────────────
 //
-// Clamp-to-parent nesting, the same algorithm as `diagram.DiagramEmitters.normalizeFramesForNesting`
-// (also re-adapted in Seq3Emitters.kt's own `normalizedBrackets`) — kept a THIRD time here rather
-// than shared because this one operates on row Y-ranges instead of emission-index ranges; the
+// Clamp-to-parent nesting, the same algorithm as [Seq3EmissionPlan.fragmentBrackets] — kept separately
+// here because this one operates on row Y-ranges instead of emission-index ranges; the
 // invariant (never let a child's clamped range escape its parent's) is identical.
 
 private fun layoutFragments(
@@ -2347,17 +1764,14 @@ private fun Seq3Note.hasExplicitGeometry(): Boolean = x != null && y != null && 
  *  a fragment opens would hang into that fragment's label strip, so it reserves its height too; the
  *  opening reserve already carries the clearance, so only the note's own height is added there. */
 private fun fragmentNoteTailPadding(
+    plan: Seq3EmissionPlan,
     doc: Seq3Document,
-    emissions: List<Emission>,
     tm: Seq3TextMetrics,
     openers: Map<Int, Int>,
 ): Map<Int, Double> {
-    if (doc.fragments.isEmpty() || doc.notes.isEmpty() || emissions.isEmpty()) return emptyMap()
-    val lastIndexByMessage = HashMap<String, Int>()
-    emissions.forEachIndexed { index, emission -> lastIndexByMessage[emission.messageId] = index }
-    val closingRows = nestFragmentEmissionSpans(
-        fragmentEmissionSpans(doc.fragments, emissions, doc.messages.associateBy { it.id }),
-    ).map { it.end }.toSet()
+    if (doc.fragments.isEmpty() || doc.notes.isEmpty() || plan.rows.isEmpty()) return emptyMap()
+    val lastIndexByMessage = plan.lastIndexByMessage
+    val closingRows = plan.fragmentBrackets(doc.fragments).map { it.range.last }.toSet()
     val padding = HashMap<Int, Double>()
     doc.notes.filter { it.visibility == Seq3Visibility.VISIBLE && !it.hasExplicitGeometry() }.forEach { note ->
         val anchor = note.messageIds.mapNotNull { lastIndexByMessage[it] }.maxOrNull() ?: return@forEach
