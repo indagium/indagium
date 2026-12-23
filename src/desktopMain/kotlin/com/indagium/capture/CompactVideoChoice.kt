@@ -5,7 +5,7 @@ import java.io.File
 import java.io.IOException
 
 /*
- * The video a Compact (.ind) export ships, shared by the Logcat exporter (CaptureArchive.kt) and the stream exporter
+ * The video a Compact (.ind) export ships, shared by the Logcat exporter (CaptureArchiveExporter.kt) and the stream exporter
  * (StreamCaptureArchive.kt): AV1 when it is smaller, an existing AV1 stream copied, otherwise the staged original.
  */
 
@@ -86,4 +86,31 @@ internal fun compactMessage(outcome: CompactVideoOutcome, videoUnavailableForRan
     CompactVideoOutcome.NO_VIDEO ->
         if (videoUnavailableForRange) "Compact capture exported; video has no usable coverage for this range"
         else "Compact capture exported without video"
+}
+
+internal const val COMPACT_ENCODING_STATUS = "Encoding AV1 video…"
+private const val COMPACT_STATUS_MIN_INTERVAL_NANOS = 250_000_000L
+private const val COMPACT_STATUS_PERCENT_SCALE = 100
+
+/** Turns the transcoder's progress fractions into "Encoding AV1 video… 42%" status updates: only when the
+ *  whole percent changes, and at most four times per second (the final 100% always goes through). A throwing
+ *  status listener never fails the export. */
+internal class CompactEncodingStatusReporter(
+    private val onStatus: ((String) -> Unit)?,
+    private val nanoTime: () -> Long = System::nanoTime,
+) {
+    private var lastPercent = -1
+    private var lastEmitNanos = 0L
+
+    fun onProgress(fraction: Double) {
+        if (onStatus == null || !fraction.isFinite()) return
+        val percent = (fraction * COMPACT_STATUS_PERCENT_SCALE).toInt().coerceIn(0, COMPACT_STATUS_PERCENT_SCALE)
+        if (percent == lastPercent) return
+        val now = nanoTime()
+        val complete = percent == COMPACT_STATUS_PERCENT_SCALE
+        if (lastPercent >= 0 && !complete && now - lastEmitNanos < COMPACT_STATUS_MIN_INTERVAL_NANOS) return
+        lastPercent = percent
+        lastEmitNanos = now
+        runCatching { onStatus?.invoke("$COMPACT_ENCODING_STATUS $percent%") }
+    }
 }

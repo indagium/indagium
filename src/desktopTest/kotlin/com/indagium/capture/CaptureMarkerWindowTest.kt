@@ -12,7 +12,7 @@ private const val MARKER_TEST_ROW_MS = 1_000L
 /**
  * `ordinalRangeForElapsedWindow`/`captureLogEntriesForOrdinals` back AppState.markIssue's window
  * scan (restyle plan Phase 3). Both stream a synthetic `capture-index.jsonl` built by hand here —
- * same JSON shape `parseIndexRecord` (CaptureArchive.kt) reads: byteOffset/byteLength/elapsedMs/
+ * same JSON shape `parseIndexRecord` (CaptureIndexRecords.kt) reads: byteOffset/byteLength/elapsedMs/
  * rowOrdinal, with a separator row's rowOrdinal written as `null`.
  */
 class CaptureMarkerWindowTest {

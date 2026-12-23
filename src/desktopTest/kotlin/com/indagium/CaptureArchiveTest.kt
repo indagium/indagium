@@ -1585,7 +1585,7 @@ class CaptureArchiveTest {
 
     // Archive v3: the flat layout an export actually produces on disk, and every entry name is on
     // openZip's allowlist — including captured_with_indagium.txt, which carries no descriptor asset
-    // entry of its own (see CaptureArchive.kt's scanZipEntries/writeZip).
+    // entry of its own (see scanZipEntries in CaptureArchiveReader.kt and writeZip in CaptureArchiveIo.kt).
     @Test
     fun v5ExportAddsSparseBlocksAndSyncMetadataToTheFlatLayout() {
         val root = createTempDirectory("capture-archive-v5-layout").toFile()
@@ -1629,7 +1629,7 @@ class CaptureArchiveTest {
 
     // Archive v3: the reader keeps parsing the old nested logs/video/mapping layout and
     // {path,sizeBytes,sha256}-per-asset descriptor shape a pre-v3 build wrote — see
-    // CaptureArchive.kt's parseDescriptorLegacy. v1 never had notes/markers keys at all.
+    // CaptureArchiveDescriptorCodec.kt's parseDescriptorLegacy. v1 never had notes/markers keys at all.
     @Test
     fun v1LegacyNestedLayoutStillOpensWithNoNotes() {
         val root = createTempDirectory("capture-archive-v1-legacy").toFile()

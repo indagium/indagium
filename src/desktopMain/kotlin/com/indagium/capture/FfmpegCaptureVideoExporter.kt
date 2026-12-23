@@ -230,7 +230,7 @@ class FfmpegCaptureVideoExporter(
         awaitFfmpegNatives()
 
         // MP4 export (archive v3): the container is chosen by the DESTINATION's own extension —
-        // CaptureArchive.kt's export() picks "screen.mp4" or "screen.mkv" per the session's
+        // CaptureArchiveExporter.kt's export() picks "screen.mp4" or "screen.mkv" per the session's
         // CaptureSettings.videoContainer — rather than a new exporter parameter, so every existing
         // `CaptureVideoExporter { source, destination, start, end -> ... }` test fake (this codebase
         // has dozens) keeps compiling unchanged. See [muxFormatFor]'s own doc for what each format

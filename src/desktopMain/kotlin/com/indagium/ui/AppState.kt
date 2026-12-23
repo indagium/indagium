@@ -3937,7 +3937,7 @@ class AppState(
     private suspend fun performScreenshotCapture(tabId: String, controller: TabCaptureController): ScreenshotCaptureOutcome {
         val screenshot = controller.screenshotCapture()
         // manualOffsetMs matches every other session-elapsed -> video-position conversion (see
-        // CaptureArchive.kt's writeMapping/finalizeSessionInPlace) — omitting it here used to leave
+        // CaptureArchiveExporter.kt's finalizeSessionInPlace) — omitting it here used to leave
         // a fresh screenshot's frame link off by whatever calibration offset the session had
         // accumulated.
         val manualOffsetMs = controller.selectedSession.value?.manualOffsetMs ?: 0L
@@ -15263,7 +15263,7 @@ class AppState(
                 // (LogEntry.ids don't restart at 1 for a filtered/time-windowed export) — re-anchor
                 // against the log this coroutine just parsed before it becomes this tab's Annotations.
                 // repointPortableVideoFrames then re-points every marker screenshot's export-time
-                // portable video source (CaptureArchive.kt's rewriteExportedVideoFrames) at THIS
+                // portable video source (CaptureArchiveExporter.kt's rewriteExportedVideoFrames) at THIS
                 // tab's own actual attached-video source — computed just above — so Notes clicks seek
                 // it instead of failing navigateToVideoFrame's exact-source-identity check.
                 val importedNotes = imported.notes?.let { notes ->

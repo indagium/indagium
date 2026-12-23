@@ -400,7 +400,7 @@ class CaptureArchiveNotesTest {
 
     // A frame whose live position falls outside what this export actually covered (or no video was
     // exported at all) must be DETACHED, not shipped with a stale/wrong position — see
-    // CaptureArchive.kt's rewriteExportedVideoFrames doc.
+    // CaptureArchiveExporter.kt's rewriteExportedVideoFrames doc.
     @Test
     fun exportDropsAVideoFrameThatFallsOutsideTheExportedClip() {
         val root = createTempDirectory("capture-notes-video-frame-outside").toFile()

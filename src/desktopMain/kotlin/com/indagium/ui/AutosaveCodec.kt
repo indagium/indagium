@@ -1519,7 +1519,7 @@ private fun String.videoFrameFromToken(): VideoFrameReference? = runCatching {
     val source = when (p.getOrNull(2)) {
         "LOCAL" -> p.getOrNull(3)?.takeIf { it.isNotBlank() }?.let(VideoSource::LocalFile)
         "ARCHIVE" -> {
-            // archivePath alone may legitimately be BLANK: CaptureArchive.kt's
+            // archivePath alone may legitimately be BLANK: CaptureArchiveExporter.kt's
             // rewriteExportedVideoFrames stamps a marker screenshot with a portable
             // `VideoSource.ArchiveEntry("", entryPath, displayName)` — empty archivePath meaning
             // "this same archive" — which AppState.repointPortableVideoFrames only re-points at a

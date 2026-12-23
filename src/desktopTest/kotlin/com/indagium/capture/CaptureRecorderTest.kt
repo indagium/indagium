@@ -1533,7 +1533,7 @@ class CaptureRecorderTest {
     // updateSuccessfulExportCheckpoints' in-memory video cursor was silently forgotten on the next
     // app restart even though CaptureArchiveExporter now depends on it surviving one (see
     // CaptureModels.effectiveVideoCheckpointMs and the Since-last-save video range in
-    // CaptureArchive.kt). This proves both cursors round-trip through a fresh CaptureRecorder
+    // CaptureArchiveExporter.kt). This proves both cursors round-trip through a fresh CaptureRecorder
     // reading the same session directory back from disk, independently of each other.
     @Test
     fun videoCheckpointSurvivesAReloadIndependentlyOfTheLogCheckpoint() {

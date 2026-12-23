@@ -6,7 +6,7 @@ import com.indagium.model.LogEntry
 import com.indagium.model.VideoSource
 import com.indagium.ui.detachUnverifiedCitationSources
 
-// Phase 4 (snapshot archive + import) — the import-side counterpart to CaptureArchive.kt's
+// Phase 4 (snapshot archive + import) — the import-side counterpart to CaptureArchiveExporter.kt's
 // stageNotes. These transforms take snapshots and never access live AppState.
 
 /** How AppState.resolveCaptureNotesImport applies a pending re-import decision — see
@@ -136,7 +136,7 @@ fun reanchorImportedCaptureNotes(notes: Annotations, markers: List<CaptureArchiv
 }
 
 /**
- * Import-side counterpart to CaptureArchive.kt's `rewriteExportedVideoFrames` (see its own doc):
+ * Import-side counterpart to CaptureArchiveExporter.kt's `rewriteExportedVideoFrames` (see its own doc):
  * re-points every [AnnBlock.Image] whose [com.indagium.model.VideoFrameReference.source] is that
  * function's portable export-time marker — `VideoSource.ArchiveEntry("", entryPath, displayName)`,
  * empty `archivePath` meaning "this same archive" — at [actualSource], the durable identity the

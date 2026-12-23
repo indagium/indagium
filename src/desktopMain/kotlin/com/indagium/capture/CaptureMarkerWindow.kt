@@ -16,7 +16,7 @@ import java.io.RandomAccessFile
 // TabCaptureController.snapshotForExport reports, so a press mid-write can never race the
 // recorder's own in-flight append. Malformed/unparsable lines are skipped rather than thrown, and
 // a separator row (CaptureLogIndexRecord.rowOrdinal == null) never contributes an ordinal — same
-// posture as every other index scan in CaptureArchive.kt, just tolerant instead of `require`-based
+// posture as every other index scan in CaptureIndexRecords.kt, just tolerant instead of `require`-based
 // since this path backs an optional UI action, not an export users depend on for data integrity.
 
 private const val MAX_MARKER_INDEX_LINE_BYTES = 64 * 1024
@@ -193,9 +193,8 @@ private fun readMarkerLogEntry(raf: RandomAccessFile, record: CaptureLogIndexRec
     }.getOrNull()
 }
 
-/** File-local duplicate of CaptureArchive.kt's private `LimitedInputStream` — that one is `private`
- *  (file-scoped in Kotlin, not package-scoped), so this window scan carries its own tiny copy
- *  rather than widening that file's visibility for a two-method helper. */
+/** File-local duplicate of CaptureArchiveIo.kt's `LimitedInputStream`, so this window scan carries
+ *  its own tiny copy of a two-method helper. */
 private class LimitedWindowInputStream(delegate: InputStream, private var remaining: Long) : FilterInputStream(delegate) {
     override fun read(): Int {
         if (remaining <= 0) return -1
@@ -212,7 +211,7 @@ private class LimitedWindowInputStream(delegate: InputStream, private var remain
     }
 }
 
-/** File-local duplicate of CaptureArchive.kt's private `forEachCompleteLine`, trimmed to what this
+/** File-local duplicate of CaptureArchiveIo.kt's `forEachCompleteLine`, trimmed to what this
  *  file needs (no `rejectTrailingPartial` mode — a trailing partial line here is simply the
  *  recorder mid-write, not a corruption to flag). */
 private fun forEachWindowLine(input: InputStream, block: (String) -> Unit) {

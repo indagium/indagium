@@ -297,7 +297,7 @@ class FfmpegCaptureVideoExporterTest {
     // Archive v3 / MP4 export: the container is chosen from the DESTINATION file's own extension
     // (see isMp4Destination/muxFormatFor) — no new CaptureVideoExporter parameter, so this is
     // exercised the same way every other test here drives a container choice, just with a ".mp4"
-    // destination instead of ".mkv". Uses a VIDEO-ONLY fixture: CaptureArchive.kt's export() never
+    // destination instead of ".mkv". Uses a VIDEO-ONLY fixture: CaptureArchiveExporter.kt's export() never
     // actually requests an MP4 destination when the session recorded audio (see its own doc for the
     // scoped-down fallback), so an audio track is deliberately out of scope for this exporter test.
     @Test

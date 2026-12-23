@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 /**
  * Phase 1 (buffer modes) regression coverage. `CaptureSettingsCodec` is shared by three writers —
  * app settings (`ui/AutosaveCodec.kt`), `session.json` (`CaptureRecorder.sessionJson`), and the
- * portable archive descriptor (`CaptureArchive.kt`) — all reading through the same `optional`
+ * portable archive descriptor (`CaptureArchiveDescriptorCodec.kt`) — all reading through the same `optional`
  * helper, so a key that is optional-with-a-default here is safe for all three.
  */
 class CaptureSettingsCodecTest {
