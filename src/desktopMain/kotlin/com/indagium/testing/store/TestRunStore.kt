@@ -99,15 +99,6 @@ class TestRunStore(private val baseDir: () -> File) {
             .sortedByDescending { it.createdAt }
     }
 
-    /** Full persisted run snapshots, newest first; bounded by the same on-disk listing limit as [list]. */
-    fun listRecords(): List<TestRun> {
-        val folders = baseDir().listFiles { file -> file.isDirectory && isSafeId(file.name) }.orEmpty()
-        return folders.sortedByDescending { File(it, TEST_RUN_FILE_NAME).lastModified() }
-            .take(MAX_LISTED_RUNS)
-            .mapNotNull { load(it.name) }
-            .sortedByDescending { it.createdAt }
-    }
-
     /**
      * Filter a suite before limiting, so unrelated recent runs cannot hide its history. The Runs tab keeps lightweight
      * summaries; only the five most recent full snapshots and the latest terminal snapshot are retained.
@@ -207,8 +198,4 @@ class TestRunStore(private val baseDir: () -> File) {
             StoreResult.Invalid("Could not delete everything in run $runId. Some files may be in use.")
         }
     }
-
-    fun listRecordsForSuite(suiteId: String): List<TestRun> = listSuiteHistory(suiteId).recentRecords
-
-    fun listSummariesForSuite(suiteId: String): List<RunSummary> = listSuiteHistory(suiteId).summaries
 }

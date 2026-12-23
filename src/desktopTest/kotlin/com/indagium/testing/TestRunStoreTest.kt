@@ -187,11 +187,11 @@ class TestRunStoreTest {
     }
 
     @Test
-    fun fullRunListingCanRestoreSuiteHistoryAfterRestart() {
+    fun suiteHistoryRestoresTheFullRunAfterRestart() {
         val run = sampleRun(RunStatus.CANCELLED)
         assertTrue(store.save(run).isSuccess)
 
-        val listed = store.listRecords()
+        val listed = TestRunStore { File(dir, "test-runs") }.listSuiteHistory(run.config.suiteId).recentRecords
 
         assertEquals(listOf(run), listed)
         assertEquals(run.lanes, listed.single().lanes)
@@ -397,9 +397,10 @@ class TestRunStoreTest {
         }
 
         val reloadedStore = TestRunStore { File(dir, "test-runs") }
-        assertTrue(reloadedStore.listRecords().none { it.suite.id == targetSuiteId }, "global newest-200 list is allowed to omit old target runs")
-        assertEquals(targetRuns.takeLast(5).asReversed().map { it.id }, reloadedStore.listRecordsForSuite(targetSuiteId).map { it.id })
-        assertEquals(targetRuns.asReversed().map { it.id }, reloadedStore.listSummariesForSuite(targetSuiteId).map { it.id })
+        assertTrue(reloadedStore.list().none { it.suiteId == targetSuiteId }, "global newest-200 list is allowed to omit old target runs")
+        val history = reloadedStore.listSuiteHistory(targetSuiteId)
+        assertEquals(targetRuns.takeLast(5).asReversed().map { it.id }, history.recentRecords.map { it.id })
+        assertEquals(targetRuns.asReversed().map { it.id }, history.summaries.map { it.id })
     }
 
     // ── Latest finished run per suite ───────────────────────────────

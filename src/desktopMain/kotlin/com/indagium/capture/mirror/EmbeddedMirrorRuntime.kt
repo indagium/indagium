@@ -98,7 +98,7 @@ internal data class MirrorStreamOptions(
 
 internal interface EmbeddedMirrorConnection : Closeable {
     /** Raw scrcpy v4.1 frame-meta video socket bytes — parse with [ScrcpyPacketReader], or wrap
-     * with [ScrcpyToAnnexBInputStream] for a plain decodable Annex-B stream (what [runSession] does
+     * with [BoundedScrcpyAnnexBFeed] for a plain decodable Annex-B stream (what [runSession] does
      * for the mirror decoder). */
     val videoInput: InputStream
 
@@ -131,41 +131,6 @@ internal fun interface H264Decoder : Closeable {
     fun decode(input: InputStream, codecId: Int, onFrame: (MirrorFrame) -> Unit) = decode(input, onFrame)
 
     override fun close() = Unit
-}
-
-/** Bounded latest-frame queue. Slow Compose consumers never back up the device socket. */
-internal class LatestFrameBuffer(private val capacity: Int = 2) : Closeable {
-    private val lock = Any()
-    private val frames = ArrayDeque<MirrorFrame>()
-    private var dropped = 0L
-    private var closed = false
-
-    init { require(capacity > 0) }
-
-    fun offer(frame: MirrorFrame): Boolean = synchronized(lock) {
-        if (closed) return@synchronized false
-        if (frames.size == capacity) {
-            frames.removeFirst()
-            dropped++
-        }
-        frames.addLast(frame)
-        true
-    }
-
-    /** Returns the newest frame and discards stale frames in one atomic operation. */
-    fun pollLatest(): MirrorFrame? = synchronized(lock) {
-        if (frames.isEmpty()) return@synchronized null
-        val latest = frames.removeLast()
-        frames.clear()
-        latest
-    }
-
-    fun droppedFrames(): Long = synchronized(lock) { dropped }
-
-    override fun close() = synchronized(lock) {
-        closed = true
-        frames.clear()
-    }
 }
 
 /**
@@ -379,34 +344,6 @@ internal class EmbeddedMirrorRuntime(
                 }
                 false
             }
-    }
-
-    fun sendTouch(
-        mapper: MirrorCoordinateMapper,
-        action: MirrorTouchAction,
-        pointerId: Long,
-        viewportX: Float,
-        viewportY: Float,
-        pressure: Float = 1f,
-        actionButton: Long = 0,
-        buttons: Long = 0,
-    ): Boolean {
-        // Only a press is confined to the picture; MOVE/UP/CANCEL clamp to its edge so a touch that
-        // started inside and ends in the letterbox still releases (else the device stays pressed).
-        val point = mapper.map(viewportX, viewportY, clamp = action != MirrorTouchAction.DOWN) ?: return false
-        return send(
-            MirrorControlCommand.Touch(
-                action = action,
-                pointerId = pointerId,
-                x = point.x,
-                y = point.y,
-                pressure = pressure,
-                actionButton = actionButton,
-                buttons = buttons,
-                screenWidth = mapper.screenWidth,
-                screenHeight = mapper.screenHeight,
-            ),
-        )
     }
 
     override fun close() {
@@ -787,9 +724,8 @@ internal class AdbScrcpyTransport(
                 // 12-byte session-meta records carrying width/height — see ScrcpyPacketReader's
                 // doc). This replaces raw_stream=true, which stripped that metadata and is unusable
                 // for muxing a durable recording (no PTS, no config/key-frame boundaries).
-                // ScrcpyPacketReader parses this directly for recording; ScrcpyToAnnexBInputStream
-                // re-flattens it back to a plain Annex-B stream for the mirror decoder, which never
-                // sees this change.
+                // ScrcpyPacketReader parses this directly for recording; BoundedScrcpyAnnexBFeed
+                // flattens it to a plain Annex-B stream for the mirror decoder.
                 add("send_device_meta=false")
                 add("send_frame_meta=true")
                 add("send_stream_meta=true")

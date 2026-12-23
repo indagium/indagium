@@ -49,13 +49,15 @@ class CaptureVideoMappingTest {
         val entries = listOf(
             entry(41, "23:59:59.500"),
             entry(99, "00:00:00.500"),
-            entry(7, "23:59:58.000"),
+            entry(120, "23:59:58.000"),
         )
         val tab = tab(rows, entries)
         val state = AppState()
 
         assertEquals(1_100L, state.logIdToVideoMs(tab, 99))
-        assertEquals(7, state.videoMsToNearestLogId(tab, 1_900))
+        state.tabs = listOf(tab)
+        assertEquals(99, state.followTargetVisibleLogId(tab.id, 1_900))
+        assertEquals(120, state.followTargetVisibleLogId(tab.id, 2_100))
     }
 
     @Test
@@ -74,7 +76,6 @@ class CaptureVideoMappingTest {
         }
 
         assertNull(state.logIdToVideoMs(tab, 30))
-        assertNull(state.videoMsToNearestLogId(tab, 2_500))
         assertNull(state.followTargetVisibleLogId(tab.id, 2_500))
         assertEquals(FollowMappingStatus.UNMAPPED_GAP, state.videoFollowMapping(tab.id, 2_500).status)
         assertEquals(40, state.followTargetVisibleLogId(tab.id, 4_000))
@@ -94,7 +95,6 @@ class CaptureVideoMappingTest {
             it.noteVisibleItems(tab.id, summarizeItems(computeItems(tab, applyFilter = true)))
         }
 
-        assertEquals(30, state.videoMsToNearestLogId(tab, 1_000))
         assertEquals(30, state.followTargetVisibleLogId(tab.id, 1_000))
     }
 
@@ -113,7 +113,6 @@ class CaptureVideoMappingTest {
             logRowCount = 5,
         )
 
-        assertEquals(2, index.nearest(1_000).point?.ordinal)
         assertEquals(2, index.floor(1_000).point?.ordinal)
         assertEquals(CaptureTimelineIndex.CapturePositionKind.GAP, index.floor(1_500).kind)
     }
@@ -152,7 +151,7 @@ class CaptureVideoMappingTest {
         val state = AppState().also { it.tabs = listOf(initial) }
 
         assertEquals(1_500L, state.logIdToVideoMs(initial, 20))
-        assertEquals(20, state.videoMsToNearestLogId(initial, 1_500))
+        assertEquals(20, state.followTargetVisibleLogId(initial.id, 1_500))
 
         state.setVideoAnchor(initial.id, videoMs = 2_500, logId = 20)
         val calibrated = state.tab(initial.id)!!

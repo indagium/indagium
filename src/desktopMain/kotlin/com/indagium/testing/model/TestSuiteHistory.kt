@@ -27,35 +27,6 @@ data class TestSuiteHistory(
     val cases: Map<String, SuiteCaseHistory>,
 )
 
-data class TestRunMetrics(
-    val passed: Int,
-    val failed: Int,
-    val blocked: Int,
-    val errors: Int,
-    val disagreements: Int,
-    val unresolvedJudging: Int,
-)
-
-/** Shared metrics for report cards and the suite's latest-run summary. */
-fun TestRun.metrics(): TestRunMetrics {
-    val cases = lanes.flatMap { it.cases }.filter { it.caseId != SUITE_SETUP_CASE_ID && it.caseId != SUITE_TEARDOWN_CASE_ID }
-    val statuses = cases.mapNotNull { it.status }
-    val grouped = lanes.flatMap { lane ->
-        lane.cases.filter { it.caseId != SUITE_SETUP_CASE_ID && it.caseId != SUITE_TEARDOWN_CASE_ID }.map { lane to it }
-    }.groupBy { (_, result) -> result.caseId to result.iteration }
-    val disagreements = grouped.values.count { group -> group.mapNotNull { it.second.status }.distinct().size > 1 }
-    val steps = lanes.flatMap { it.cases }.flatMap { it.steps }
-    val unresolved = steps.count { it.hasUnresolvedJudgeOutcome() }
-    return TestRunMetrics(
-        passed = statuses.count { it == CaseStatus.PASS },
-        failed = statuses.count { it == CaseStatus.FAIL },
-        blocked = statuses.count { it == CaseStatus.BLOCKED },
-        errors = statuses.count { it == CaseStatus.ERROR },
-        disagreements = disagreements,
-        unresolvedJudging = unresolved,
-    )
-}
-
 /** Counts only judge verdicts left unresolved; timeout may also mark deterministic checks NOT_EVALUATED. */
 internal fun StepResult.hasUnresolvedJudgeOutcome(): Boolean =
     judgeInconclusive || checks.any { it.status == CheckStatus.NOT_EVALUATED && it.kind in EXPLICIT_JUDGE_CHECK_KINDS }

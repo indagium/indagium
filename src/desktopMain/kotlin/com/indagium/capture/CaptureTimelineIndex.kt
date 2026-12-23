@@ -191,13 +191,8 @@ class CaptureTimelineIndex(
     fun segmentIdForOrdinal(ordinal: Int): Int? = timingResolver?.segmentIdForOrdinal(ordinal)
         ?: timeline.syncSegments.firstOrNull { it.contains(ordinal) }?.id
 
-    /** Closest captured row in the segment containing [videoMs], with earlier rows winning ties. */
-    fun nearest(videoMs: Long, offsetMs: Long = 0L): Resolution = resolve(videoMs, offsetMs, nearest = true)
-
     /** Last captured row at or before [videoMs], constrained to its continuous mapped segment. */
-    fun floor(videoMs: Long, offsetMs: Long = 0L): Resolution = resolve(videoMs, offsetMs, nearest = false)
-
-    private fun resolve(videoMs: Long, offsetMs: Long, nearest: Boolean): Resolution {
+    fun floor(videoMs: Long, offsetMs: Long = 0L): Resolution {
         if (segments.isEmpty()) return Resolution(CapturePositionKind.EMPTY)
         val target = videoMs - offsetMs
         if (target < minVideoMs) return Resolution(CapturePositionKind.BEFORE_FIRST)
@@ -217,16 +212,9 @@ class CaptureTimelineIndex(
             }
         }
         if (floor < segment.firstIndex) return Resolution(CapturePositionKind.GAP)
-        val chosen = if (!nearest || floor == segment.lastIndex) {
-            floor
-        } else {
-            val before = searchKeys[floor]
-            val after = searchKeys[floor + 1]
-            if (target - before <= after - target) floor else floor + 1
-        }
         return Resolution(
             CapturePositionKind.MAPPED,
-            Point(ordinalAt(chosen), elapsedAt(chosen), rowKeyAt(chosen) + offsetMs, ordinalAt(segment.firstIndex)),
+            Point(ordinalAt(floor), elapsedAt(floor), rowKeyAt(floor) + offsetMs, ordinalAt(segment.firstIndex)),
         )
     }
 

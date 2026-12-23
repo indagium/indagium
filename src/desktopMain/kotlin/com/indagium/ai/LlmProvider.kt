@@ -96,7 +96,6 @@ data class LlmRequest(
     val model: String,
     val messages: List<LlmMessage>,
     val tools: List<LlmToolDefinition> = emptyList(),
-    val temperature: Double? = null,
     val maxTokens: Int? = null,
     /** Provider-neutral reasoning level; blank/null means the model's default. Only providers that
      *  advertise [LlmModel.reasoningEfforts] act on it (currently Anthropic extended thinking). */

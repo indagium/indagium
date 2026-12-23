@@ -39,8 +39,14 @@ const val RECORDING_SCREEN_EXTENSION = ".jpg"
 /** Prefix of a recording id; the id is also the folder name. */
 const val RECORDING_ID_PREFIX = "rec-"
 
-/** A folder being written; it is renamed to its final name only when complete, and a leftover one is removed on the next cleanup. */
+/** A folder being written; it is renamed to its final name only when complete. [RecordingEvidenceFiles.removeLeftovers] removes a crash's. */
 private const val STAGING_PREFIX = ".staging-"
+
+/** Ends the staging name a recording's previous folder is moved to while [RecordingEvidenceFiles.publish] replaces it. */
+private const val REPLACED_SUFFIX = "-old"
+
+/** How long a staging folder must be untouched before it counts as left behind: far longer than any save takes. */
+private const val LEFTOVER_MIN_AGE_MS = 24L * 60L * 60L * 1000L
 
 /** The key of `recording.json` that names the case a recording belongs to (a case id is unique across the library and survives a move). */
 private const val CASE_ID_KEY = "caseId"
@@ -77,7 +83,7 @@ class RecordingEvidenceFiles(private val rootDir: File) {
      */
     fun publish(suiteId: String, recordingId: String, staging: File): Boolean {
         val target = recordingDir(suiteId, recordingId) ?: return false
-        val old = if (target.exists()) File(target.parentFile, "$STAGING_PREFIX${target.name}-old").also { deleteTree(it) } else null
+        val old = if (target.exists()) File(target.parentFile, "$STAGING_PREFIX${target.name}$REPLACED_SUFFIX").also { deleteTree(it) } else null
         if (old != null) moveWithoutReplacing(target.toPath(), old.toPath())
         try {
             moveWithoutReplacing(staging.toPath(), target.toPath())
@@ -166,9 +172,25 @@ class RecordingEvidenceFiles(private val rootDir: File) {
         }
     }
 
-    /** Removes staging folders a crash left behind. */
-    fun removeLeftovers(suiteId: String) {
-        recordingsDir(suiteId)?.listFiles { file -> file.name.startsWith(STAGING_PREFIX) }.orEmpty().forEach(::deleteTree)
+    /**
+     * Removes the staging folders a crash left behind, in every suite. Only a folder untouched for a day goes, so a save still
+     * running here or in another instance keeps its own. A recording's previous folder stays while the recording itself is
+     * missing, since it is then the only copy. Blocking disk work.
+     */
+    fun removeLeftovers() {
+        val cutoff = System.currentTimeMillis() - LEFTOVER_MIN_AGE_MS
+        for (suiteId in suiteIdsWithRecordings()) {
+            recordingsDir(suiteId)?.listFiles { file -> file.name.startsWith(STAGING_PREFIX) }.orEmpty()
+                .filter { isLeftover(it, cutoff) }
+                .forEach(::deleteTree)
+        }
+    }
+
+    private fun isLeftover(staging: File, cutoffMs: Long): Boolean {
+        val name = staging.name.removePrefix(STAGING_PREFIX)
+        if (name.endsWith(REPLACED_SUFFIX) && !File(staging.parentFile, name.removeSuffix(REPLACED_SUFFIX)).exists()) return false
+        val newest = staging.walkTopDown().maxOfOrNull { it.lastModified() } ?: return false
+        return newest < cutoffMs
     }
 }
 

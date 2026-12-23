@@ -115,18 +115,3 @@ data class IssueRecord(
     val recheck: IssueRecheck? = null,
     val readOnly: Boolean = false,
 )
-
-/** A one-line view of an issue for lists. */
-data class IssueSummary(
-    val id: String,
-    val title: String,
-    val severity: IssueSeverity,
-    val status: IssueStatus,
-    val caseName: String,
-    val runId: String,
-    val createdAt: Long,
-    val recheck: RecheckOutcome?,
-)
-
-fun IssueRecord.summary(): IssueSummary =
-    IssueSummary(id, draft.title, draft.severity, status, source.caseName, source.runId, createdAt, recheck?.outcome)

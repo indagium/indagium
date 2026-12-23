@@ -183,11 +183,9 @@ class CaptureRecorder internal constructor(
     private var loggingRestoreThread: Thread? = null
     private val loggingRestoreGeneration = AtomicLong(0)
     private var logFileOutput: FileOutputStream? = null
-    private var indexFileOutput: FileOutputStream? = null
     private var blockWriter: CaptureBlockWriter? = null
     private var syncRecorder: CaptureSyncRecorder? = null
     private var logOutput: BufferedOutputStream? = null
-    private var indexOutput: BufferedOutputStream? = null
     private var logBytes: Long = 0
     private var rowOrdinal: Int = 0
     private var lastPublishMs: Long = Long.MIN_VALUE
@@ -349,17 +347,12 @@ class CaptureRecorder internal constructor(
             throw failure
         }
         var openedLogFile: FileOutputStream? = null
-        var openedIndexFile: FileOutputStream? = null
         var openedBlockWriter: CaptureBlockWriter? = null
         try {
             openedLogFile = seams.openStorage(session.logFile)
-            if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-                openedBlockWriter = CaptureBlockWriter(session.blockIndexFile, openStream = seams.openStorage)
-            } else {
-                openedIndexFile = seams.openStorage(session.indexFile)
-            }
+            openedBlockWriter = CaptureBlockWriter(session.blockIndexFile, openStream = seams.openStorage)
         } catch (failure: IOException) {
-            closeOpenedStorage(openedLogFile, openedIndexFile, openedBlockWriter)
+            closeOpenedStorage(openedLogFile, openedBlockWriter)
             try {
                 session = session.copy(
                     status = CaptureStatus.INTERRUPTED,
@@ -372,7 +365,7 @@ class CaptureRecorder internal constructor(
             }
             throw failure
         } catch (failure: RuntimeException) {
-            closeOpenedStorage(openedLogFile, openedIndexFile, openedBlockWriter)
+            closeOpenedStorage(openedLogFile, openedBlockWriter)
             lease?.close()
             throw failure
         }
@@ -392,15 +385,9 @@ class CaptureRecorder internal constructor(
                 lastMetadataPersistMs = Long.MIN_VALUE
                 stopLatch = CountDownLatch(1)
                 logFileOutput = requireNotNull(openedLogFile)
-                indexFileOutput = openedIndexFile
                 blockWriter = openedBlockWriter
-                syncRecorder = if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-                    CaptureSyncRecorder(session.startedEpochMs)
-                } else {
-                    null
-                }
+                syncRecorder = CaptureSyncRecorder(session.startedEpochMs)
                 logOutput = BufferedOutputStream(requireNotNull(logFileOutput), CAPTURE_WRITE_BUFFER_BYTES)
-                indexOutput = openedIndexFile?.let { BufferedOutputStream(it, CAPTURE_WRITE_BUFFER_BYTES) }
                 active.set(true)
                 recordingLease = lease
                 LiveCaptureSessions.add(session.directory)
@@ -411,7 +398,6 @@ class CaptureRecorder internal constructor(
         }
         if (cancelledBeforeActivation) {
             runCatching { openedLogFile.close() }
-            runCatching { openedIndexFile?.close() }
             runCatching { openedBlockWriter?.close() }
             session = session.copy(
                 status = CaptureStatus.INTERRUPTED,
@@ -545,9 +531,8 @@ class CaptureRecorder internal constructor(
         return synchronized(lock) { requireNotNull(currentSession) }
     }
 
-    private fun closeOpenedStorage(log: FileOutputStream?, index: FileOutputStream?, blocks: CaptureBlockWriter?) {
+    private fun closeOpenedStorage(log: FileOutputStream?, blocks: CaptureBlockWriter?) {
         runCatching { log?.close() }
-        runCatching { index?.close() }
         runCatching { blocks?.close() }
     }
 
@@ -1021,8 +1006,6 @@ class CaptureRecorder internal constructor(
     private fun flushCaptureWriters() {
         logOutput?.flush()
         logFileOutput?.fd?.sync()
-        indexOutput?.flush()
-        indexFileOutput?.fd?.sync()
     }
 
     private fun frozenIndexBytes(session: CaptureSession, isActiveSession: Boolean): Long =
@@ -1364,7 +1347,7 @@ class CaptureRecorder internal constructor(
             var storageFailure: String? = null
             synchronized(lock) {
                 val session = currentSession ?: return@synchronized
-                if (logOutput == null || (indexOutput == null && blockWriter == null)) return@synchronized
+                if (logOutput == null || blockWriter == null) return@synchronized
                 storageFailure = runStorage("Capture storage failed", ::recordStopStorageFailureLocked) {
                     enforceStorageLimitsLocked(session, elapsed, emitted.raw.size)
                     val offset = logBytes
@@ -1372,26 +1355,21 @@ class CaptureRecorder internal constructor(
                     val ordinal = if (separator) null else ++rowOrdinal
                     requireNotNull(logOutput).write(emitted.raw)
                     logBytes += emitted.raw.size
-                    if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-                        val tracker = requireNotNull(syncRecorder)
-                        val synthetic = emitted.text.contains("IndagiumCapture:")
-                        val segmentId = ordinal?.let {
-                            tracker.observe(it, emitted.text, elapsed, eligibleForAnchor && !synthetic)
-                        } ?: rowOrdinal.takeIf { it > 0 }?.let(tracker::segmentIdForRow)
-                        val timing = tracker.rowTiming(emitted.text, elapsed, resolvable = ordinal != null && !synthetic)
-                        requireNotNull(blockWriter).append(
-                            byteOffset = offset,
-                            rawLine = emitted.raw,
-                            rowOrdinal = ordinal,
-                            elapsedMs = elapsed,
-                            segmentId = segmentId,
-                            resolvedCaptureElapsedMs = timing.resolvedElapsedMs,
-                            envelopeSettled = timing.settled,
-                        )
-                    } else {
-                        val record = CaptureLogIndexRecord(offset, emitted.raw.size, elapsed, ordinal)
-                        requireNotNull(indexOutput).write((indexRecordJson(record) + "\n").toByteArray(Charsets.UTF_8))
-                    }
+                    val tracker = requireNotNull(syncRecorder)
+                    val synthetic = emitted.text.contains("IndagiumCapture:")
+                    val segmentId = ordinal?.let {
+                        tracker.observe(it, emitted.text, elapsed, eligibleForAnchor && !synthetic)
+                    } ?: rowOrdinal.takeIf { it > 0 }?.let(tracker::segmentIdForRow)
+                    val timing = tracker.rowTiming(emitted.text, elapsed, resolvable = ordinal != null && !synthetic)
+                    requireNotNull(blockWriter).append(
+                        byteOffset = offset,
+                        rawLine = emitted.raw,
+                        rowOrdinal = ordinal,
+                        elapsedMs = elapsed,
+                        segmentId = segmentId,
+                        resolvedCaptureElapsedMs = timing.resolvedElapsedMs,
+                        envelopeSettled = timing.settled,
+                    )
                     if (!separator) state.record(emitted.text)
                 }
             }
@@ -2452,14 +2430,8 @@ class CaptureRecorder internal constructor(
         requireNotNull(logOutput).write(raw)
         logBytes += raw.size
         val ordinal = ++rowOrdinal
-        if (session.storageVersion == CaptureStorageVersion.BLOCKS_V2) {
-            val segmentId = requireNotNull(syncRecorder).observe(ordinal, raw.toString(Charsets.UTF_8), elapsed, eligibleForAnchor = false)
-            requireNotNull(blockWriter).append(offset, raw, ordinal, elapsed, segmentId)
-        } else {
-            requireNotNull(indexOutput).write(
-                (indexRecordJson(CaptureLogIndexRecord(offset, raw.size, elapsed, ordinal)) + "\n").toByteArray(Charsets.UTF_8),
-            )
-        }
+        val segmentId = requireNotNull(syncRecorder).observe(ordinal, raw.toString(Charsets.UTF_8), elapsed, eligibleForAnchor = false)
+        requireNotNull(blockWriter).append(offset, raw, ordinal, elapsed, segmentId)
     }
 
     private fun formatAvailabilityDuration(milliseconds: Long): String =
@@ -2614,7 +2586,6 @@ class CaptureRecorder internal constructor(
                     }
                 }
                 guarded { logOutput?.flush(); logFileOutput?.fd?.sync() }
-                guarded { indexOutput?.flush(); indexFileOutput?.fd?.sync() }
                 var finalSyncMetadata: CaptureSyncMetadata? = null
                 guarded {
                     currentSession?.takeIf { it.storageVersion == CaptureStorageVersion.BLOCKS_V2 }?.let { sparse ->
@@ -2622,13 +2593,10 @@ class CaptureRecorder internal constructor(
                     }
                 }
                 guarded { logOutput?.close() }
-                guarded { indexOutput?.close() }
                 guarded { blockWriter?.close() }
                 stopStorageFailure = null
                 logOutput = null
-                indexOutput = null
                 logFileOutput = null
-                indexFileOutput = null
                 blockWriter = null
                 syncRecorder = null
                 logProcess = null
@@ -2703,13 +2671,11 @@ class CaptureRecorder internal constructor(
         ) return
         if (active.get()) {
             logOutput?.flush()
-            indexOutput?.flush()
         } else {
             // Stop path: stopInternal has claimed the stop and still has processes to terminate and
             // streams to close. Record the failure; the final flush there decides the session status.
             try {
                 logOutput?.flush()
-                indexOutput?.flush()
             } catch (failure: IOException) {
                 recordStopStorageFailureLocked(failure)
             } catch (failure: RuntimeException) {
@@ -2860,9 +2826,8 @@ class CaptureRecorder internal constructor(
             elapsed - lastSpaceCheckMs < spaceCheckIntervalMs
         ) return
         lastSpaceCheckMs = elapsed
-        // Include buffered log/index bytes in the directory accounting before checking a limit.
+        // Include buffered log bytes in the directory accounting before checking a limit.
         logOutput?.flush()
-        indexOutput?.flush()
         val used = directorySize(session.directory)
         check(used < session.settings.sessionLimitBytes) { "Capture stopped at the configured session size limit" }
         check(diskSpace.usableBytes(session.directory) >= session.settings.freeSpaceReserveBytes) {
@@ -2905,7 +2870,6 @@ class CaptureRecorder internal constructor(
             finalize = finalize,
         )
         writeFileAtomically(session.syncFile) { it.write(metadata.toJson()) }
-        syncRecorder?.markPersisted(elapsedMs)
         return metadata
     }
 
@@ -2987,13 +2951,6 @@ private class BoundedInputStream(input: InputStream, limitBytes: Long) : FilterI
 
 private fun isSeparator(raw: ByteArray): Boolean =
     raw.toString(Charsets.UTF_8).trim().let { it.isEmpty() || it.startsWith("-----") }
-
-internal fun indexRecordJson(record: CaptureLogIndexRecord): String = buildJsonObject {
-    put("byteOffset", record.byteOffset)
-    put("byteLength", record.byteLength)
-    put("elapsedMs", record.elapsedMs)
-    record.rowOrdinal?.let { put("rowOrdinal", it) }
-}.toString()
 
 internal fun sessionJson(session: CaptureSession): String = buildJsonObject {
     put("formatVersion", 1)

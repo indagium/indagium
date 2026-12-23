@@ -310,7 +310,6 @@ class AnthropicMessagesProvider(
         put("max_tokens", (maxTokens ?: DEFAULT_MAX_TOKENS).let { if (thinkingRoom != null) it.coerceAtLeast(thinkingRoom + DEFAULT_MAX_TOKENS) else it })
         put("stream", true)
         when {
-            // Extended thinking requires the model's default temperature; a custom value is rejected.
             effort != null && support.thinking == AnthropicThinking.BUDGET -> put("thinking", buildJsonObject {
                 put("type", "enabled")
                 put("budget_tokens", thinkingBudgetFor(effort))
@@ -323,7 +322,6 @@ class AnthropicMessagesProvider(
                 })
                 put("output_config", buildJsonObject { put("effort", adaptiveEffort(effort, support)) })
             }
-            !support.sinceVersion47 -> temperature?.let { put("temperature", it) }
         }
 
         // Only what precedes the first message is the system prompt. It has to stay the same for the whole conversation: newer

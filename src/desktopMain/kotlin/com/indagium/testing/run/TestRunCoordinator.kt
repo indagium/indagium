@@ -439,17 +439,6 @@ internal class TestRunCoordinator(
         return (live + stored.filter { s -> live.none { it.id == s.id } }).sortedByDescending { it.createdAt }
     }
 
-    /** Full run snapshots for suite history. Disk records are loaded first, then the freshest in-memory copy wins per id. */
-    suspend fun listRunRecords(): List<TestRun> {
-        val stored = withContext(Dispatchers.IO) { deps.store.listRecords() }
-        return mergeRunSnapshots(runs.values.map { it.state.current }, stored)
-    }
-
-    /** Same-suite history is selected before the bounded result window, independent of unrelated recent runs. */
-    suspend fun listRunRecordsForSuite(suiteId: String): List<TestRun> {
-        return loadSuiteRunHistory(suiteId).recentRecords
-    }
-
     /** Full snapshots stay bounded while the Runs tab keeps the complete same-suite lightweight summary list. */
     suspend fun loadSuiteRunHistory(suiteId: String): StoredSuiteRunHistory {
         val stored = withContext(Dispatchers.IO) { deps.store.listSuiteHistory(suiteId) }
@@ -497,8 +486,6 @@ internal class TestRunCoordinator(
 
     /** The folder of [runId] (its screenshots, logs and transcript live under it). */
     fun runDir(runId: String): java.io.File = deps.store.runDir(runId)
-
-    fun laneConfig(runId: String, laneId: String): LaneConfig? = run(runId)?.lane(laneId)?.config
 
     /**
      * How the lane's capture archive is exported while the lane is still recording (a live Save ZIP), or null when it is not

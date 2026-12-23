@@ -114,7 +114,6 @@ class StreamRecordIndexTest {
             selectedRecords = 0..3, sinceEpochMs = 0, explicitStartEpochMs = 0, explicitEndEpochMs = 99 * minute,
         )
         CaptureRange.entries.forEach { assertNull(empty.recordsForRange(it, full), it.name) }
-        assertNull(empty.lastRecordAtOrBefore(Long.MAX_VALUE))
         assertNull(empty.recordIndexForLine(1))
     }
 
@@ -141,19 +140,19 @@ class StreamRecordIndexTest {
         assertEquals(1..4, unordered.recordsForRange(CaptureRange.SINCE_SAVE, StreamRangeWindow(endEpochMs = 400, sinceEpochMs = 100)))
         assertNull(unordered.recordsForRange(CaptureRange.SINCE_SAVE, StreamRangeWindow(endEpochMs = 400, sinceEpochMs = 400)))
         // The highest index received at or before the time, not the latest time.
-        assertEquals(4, unordered.lastRecordAtOrBefore(160))
-        assertEquals(0, unordered.lastRecordAtOrBefore(120))
-        assertNull(unordered.lastRecordAtOrBefore(99))
+        assertEquals(4, unordered.lastSavedUpTo(160))
+        assertEquals(0, unordered.lastSavedUpTo(120))
+        assertNull(unordered.lastSavedUpTo(99))
     }
 
     @Test
-    fun lastRecordAtOrBeforeBinarySearchesAnAscendingIndex() {
+    fun aCutUpToATimeBinarySearchesAnAscendingIndex() {
         assertTrue(index.ascending)
-        assertNull(index.lastRecordAtOrBefore(-1))
-        assertEquals(0, index.lastRecordAtOrBefore(0))
-        assertEquals(1, index.lastRecordAtOrBefore(5 * minute))
-        assertEquals(2, index.lastRecordAtOrBefore(6 * minute))
-        assertEquals(4, index.lastRecordAtOrBefore(Long.MAX_VALUE))
+        assertNull(index.lastSavedUpTo(-1))
+        assertEquals(0, index.lastSavedUpTo(0))
+        assertEquals(1, index.lastSavedUpTo(5 * minute))
+        assertEquals(2, index.lastSavedUpTo(6 * minute))
+        assertEquals(4, index.lastSavedUpTo(Long.MAX_VALUE))
     }
 
     @Test
@@ -162,7 +161,7 @@ class StreamRecordIndexTest {
         assertTrue(flat.ascending)
         val span = window.copy(explicitStartEpochMs = 5 * minute, explicitEndEpochMs = 5 * minute)
         assertEquals(0..2, flat.recordsForRange(CaptureRange.EXPLICIT, span))
-        assertEquals(2, flat.lastRecordAtOrBefore(5 * minute))
+        assertEquals(2, flat.lastSavedUpTo(5 * minute))
     }
 
     @Test
@@ -202,6 +201,9 @@ class StreamRecordIndexTest {
     private fun indexWithoutLines() = StreamRecordIndex.of(listOf(StreamRecord(0, 4, 1, null)))
 
     private fun StreamRecordIndex.records(): List<StreamRecord> = (0 until size).map { record(it) }
+
+    /** The last record a cut from the start of the file takes when nothing received after [epochMs] may be saved. */
+    private fun StreamRecordIndex.lastSavedUpTo(epochMs: Long): Int? = recordsFromByte(0, epochMs)?.last
 
     @Test
     fun aRecordThatGrewPastTheSaveCursorIsSavedAgainWhole() {

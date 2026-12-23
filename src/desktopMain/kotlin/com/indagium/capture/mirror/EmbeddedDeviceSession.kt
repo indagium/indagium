@@ -30,7 +30,7 @@ import kotlin.concurrent.thread
  * Owns one embedded scrcpy device stream end to end for [com.indagium.capture.CaptureRecorder]:
  * opens the transport, parses the frame-meta protocol directly (no Annex-B re-flattening — the
  * muxer needs real PTS/config/key-frame boundaries, unlike the mirror-only path in
- * [EmbeddedMirrorRuntime]/[ScrcpyToAnnexBInputStream]), writes video (+ optional audio) straight
+ * [EmbeddedMirrorRuntime]/[BoundedScrcpyAnnexBFeed]), writes video (+ optional audio) straight
  * into [StreamingMkvWriter], and reconnects with PTS continuity on a stream drop. A live mirror
  * decoder can be attached/detached at any time via [attachDecoder]/[detachDecoder] without
  * disturbing the recording — see [BoundedAnnexBFeed] for how a slow/stalled decoder is kept from

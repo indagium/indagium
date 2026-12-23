@@ -230,7 +230,7 @@ data class CaptureArchiveStreamSource(val type: StreamCaptureKind, val title: St
  * LogParser reproduces 1:1 (see CaptureMarkerCodec's doc on why
  * "ordinal" always means that), already clipped to whatever this export actually kept. A marker
  * whose window shares no row with the export is simply absent from [CaptureArchiveDescriptor.markers]
- * — see [clipMarkersForExport] (export side) and [reanchorImportedCaptureNotes] (import side, which
+ * — see [SparseStageAccumulator.markerClips] (export side) and [reanchorImportedCaptureNotes] (import side, which
  * treats the absence as "drop this marker's jump, keep its note and screenshot").
  */
 data class CaptureArchiveMarker(
@@ -1202,7 +1202,7 @@ class CaptureArchiveExporter(
                     staged.syncFile.writeText(rebased.toJson(), Charsets.UTF_8)
                 }
                 val stagedScreenshots = stageScreenshots(screenshots, work)
-                val (notesAsset, markerAssets) = stageNotes(work, session, notes, null, effectiveClip, shippedVideoEntryName, staged.markerClips)
+                val (notesAsset, markerAssets) = stageNotes(work, session, notes, effectiveClip, shippedVideoEntryName, staged.markerClips)
                 val logCodec = if (isCompact && zstdAvailable()) CaptureArchiveLogCodec.ZSTD else CaptureArchiveLogCodec.DEFLATE
                 writeCapturedWithIndagiumBlurb(work, compact = isCompact, zstdLog = logCodec == CaptureArchiveLogCodec.ZSTD)
                 val logAsset = asset("logcat.log", staged.logFile)
@@ -1916,11 +1916,11 @@ private fun stageScreenshots(screenshots: List<FrozenScreenshot>, work: File): L
 private val SCREENSHOT_NAME = Regex("screenshot-(\\d+)\\.[A-Za-z0-9]{1,8}")
 
 /**
- * Writes `notes.ann` (gated on [CaptureSettings.markerNotesInSnapshot]) and computes each marker's
+ * Writes `notes.ann` (gated on [CaptureSettings.markerNotesInSnapshot]) and returns each marker's
  * clipped [CaptureArchiveMarker] alongside it. Deliberately does NOT rewrite the ordinal numbering
  * on [notes]' blocks before serializing them — the shipped notes.ann keeps every marker's
  * Note/LogRef exactly as the live tab had them (ORIGINAL, session-wide ordinals and all), and it's
- * [markers] (this function's second return value) that carries the export-local translation. Import-
+ * [markerClips] (this function's second return value) that carries the export-local translation. Import-
  * side reconciliation — dropping an out-of-range marker's jump, clipping a partially-covered one,
  * and clearing stale sourceEntries — all happens once, at re-open time, in
  * [reanchorImportedCaptureNotes]; duplicating that logic here (to also produce "clean" shipped
@@ -1935,19 +1935,15 @@ private fun stageNotes(
     work: File,
     session: CaptureSession,
     notes: Annotations?,
-    selectionIndexFile: File?,
     clip: CaptureVideoClip?,
     videoEntryName: String?,
-    sparseMarkers: List<CaptureArchiveMarker>? = null,
+    markerClips: List<CaptureArchiveMarker>,
 ): Pair<CaptureArchiveAsset?, List<CaptureArchiveMarker>> {
     if (!session.settings.markerNotesInSnapshot || notes == null) return null to emptyList()
-    val markers = notes.blocks.filterIsInstance<AnnBlock.Note>()
-        .mapNotNull { note -> parseMarkerHeader(note.text)?.copy(noteBlockId = note.id) }
-    val clipped = sparseMarkers ?: clipMarkersForExport(markers, requireNotNull(selectionIndexFile))
     val rewritten = rewriteExportedVideoFrames(notes, session, clip, videoEntryName)
     val target = File(work, "notes.ann")
     target.writeText(rewritten.annotationsToken(), Charsets.UTF_8)
-    return asset("notes.ann", target) to clipped
+    return asset("notes.ann", target) to markerClips
 }
 
 internal data class LegacySparseAdapter(val session: CaptureSession, val directory: File)
@@ -2740,38 +2736,6 @@ private fun rewriteExportedVideoFrames(
     )
 }
 
-/**
- * Computes each marker's EXPORT-LOCAL ordinal bounds — the numbering [forEachSelectedRecord] assigns
- * this export's own rows, which the reopened tab's own LogParser reproduces 1:1 (see
- * CaptureMarkerCodec's doc on why "ordinal" always means that) — by intersecting the marker's
- * ORIGINAL, session-wide [CaptureMarker.firstOrdinal]/[CaptureMarker.lastOrdinal] window against
- * exactly the rows this export kept. A marker with no intersection at all is simply absent from the
- * result. [selectionIndexFile] must be the SAME frozen, already-filtered index [computeCaptureSyncAnchor]
- * reads for this same export — this scans it with the identical local-ordinal counter (one
- * increment per row that carries a `rowOrdinal`) so the two can never disagree about what row N of
- * the exported log is.
- */
-private fun clipMarkersForExport(markers: List<CaptureMarker>, selectionIndexFile: File): List<CaptureArchiveMarker> {
-    val ranged = markers.filter { it.noteBlockId != null && it.firstOrdinal != null && it.lastOrdinal != null }
-    if (ranged.isEmpty()) return emptyList()
-    val clip = HashMap<String, IntRange>()
-    var localOrdinal = 0
-    forEachSelectedRecord(selectionIndexFile) { record ->
-        val original = record.rowOrdinal ?: return@forEachSelectedRecord
-        localOrdinal += 1
-        ranged.forEach { marker ->
-            val first = requireNotNull(marker.firstOrdinal)
-            val last = requireNotNull(marker.lastOrdinal)
-            if (original in first..last) {
-                val noteId = requireNotNull(marker.noteBlockId)
-                val prior = clip[noteId]
-                clip[noteId] = minOf(prior?.first ?: localOrdinal, localOrdinal)..maxOf(prior?.last ?: localOrdinal, localOrdinal)
-            }
-        }
-    }
-    return clip.map { (noteId, range) -> CaptureArchiveMarker(noteId, range.first, range.last) }
-}
-
 private data class FrozenSelection(
     val indexFile: File,
     val recordCount: Long,
@@ -3061,7 +3025,7 @@ private const val INDEX_KEY_ORDINAL = ",\"rowOrdinal\":"
 private const val NO_NUMBER = Long.MIN_VALUE
 
 /**
- * Allocation-free parse of the exact canonical line `indexRecordJson` writes:
+ * Allocation-free parse of the exact canonical line of a legacy `capture-index.jsonl`:
  * `{"byteOffset":N,"byteLength":N,"elapsedMs":N}` optionally followed by `,"rowOrdinal":N` before the
  * closing `}`. No whitespace, no other keys, no `null`; N is an optional `-` and decimal digits with
  * no leading zero. Returns null on ANY deviation (or a number out of range) so the caller falls back
@@ -3304,7 +3268,7 @@ private fun clipAvailabilityIntervals(
  * (ordinals 1..N in export-local numbering); for [finalizeSessionInPlace], it is the session's own
  * full, never-restaged log (finalization keeps every row, so export-local ordinal == session
  * ordinal there). [selectionIndex] must be the SAME frozen, already-filtered index the caller used
- * to stage/select that same log — see [clipMarkersForExport]'s own doc for why this ordinal
+ * to stage/select that same log: this ordinal
  * counter (one increment per row that carries a `rowOrdinal`) must stay in lockstep with the one
  * LogParser reproduces when the shipped log is reopened.
  */

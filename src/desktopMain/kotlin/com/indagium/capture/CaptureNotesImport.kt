@@ -7,7 +7,7 @@ import com.indagium.model.VideoSource
 import com.indagium.ui.detachUnverifiedCitationSources
 
 // Phase 4 (snapshot archive + import) — the import-side counterpart to CaptureArchive.kt's
-// stageNotes/clipMarkersForExport. These transforms take snapshots and never access live AppState.
+// stageNotes. These transforms take snapshots and never access live AppState.
 
 /** How AppState.resolveCaptureNotesImport applies a pending re-import decision — see
  *  AppState.pendingCaptureNotesImport's own doc for when this dialog appears at all (only when

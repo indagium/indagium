@@ -38,11 +38,6 @@ internal class AiUsageAccumulator(toolCallsKnown: Boolean = false) {
     }
 
     @Synchronized
-    fun markPartial() {
-        explicitPartial = true
-    }
-
-    @Synchronized
     fun snapshot(partial: Boolean = false): AiUsageStats {
         val requestReports = startedRequestIds.map { id -> requestSnapshots[id]?.toStats() ?: AiUsageStats(partial = true) }
         val reports = requestReports + listOfNotNull(cumulativeSnapshot?.toStats())

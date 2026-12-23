@@ -17,31 +17,14 @@ import kotlin.test.assertTrue
 
 class ScrcpyStreamAdaptersTest {
     @Test
-    fun annexBAdapterConcatenatesPacketPayloadsAndSkipsSessionMeta() {
-        val bytes = ByteArrayOutputStream().also { out ->
-            DataOutputStream(out).apply {
-                writeInt(ScrcpyCodecIds.H264)
-                writeInt(0x80000000.toInt())
-                writeInt(640)
-                writeInt(480)
-                writeLong(1L shl 62)
-                writeInt(4)
-                write(byteArrayOf(0, 0, 0, 1))
-                writeLong(0L or (1L shl 61))
-                writeInt(3)
-                write(byteArrayOf(9, 8, 7))
-            }
-        }.toByteArray()
-        val adapter = ScrcpyToAnnexBInputStream(ByteArrayInputStream(bytes))
-        val out = adapter.readBytes()
-        assertContentEquals(byteArrayOf(0, 0, 0, 1, 9, 8, 7), out)
-    }
-
-    @Test
-    fun annexBAdapterReturnsEofWhenStreamIsDisabled() {
+    fun standalonePacketFeedEndsItsInputWhenTheStreamIsDisabled() {
         val bytes = ByteArrayOutputStream().also { out -> DataOutputStream(out).writeInt(ScrcpyCodecIds.STREAM_DISABLED) }.toByteArray()
-        val adapter = ScrcpyToAnnexBInputStream(ByteArrayInputStream(bytes))
-        assertEquals(-1, adapter.read())
+        val feed = BoundedScrcpyAnnexBFeed(ByteArrayInputStream(bytes))
+        try {
+            assertEquals(-1, feed.input.read())
+        } finally {
+            feed.close()
+        }
     }
 
     @Test

@@ -86,6 +86,12 @@ class TestLibraryStore(
 ) {
     /** The recordings stored beside this library's golden screenshots (see [RecordingEvidenceFiles]). */
     val evidence = RecordingEvidenceFiles(rootDir)
+
+    init {
+        // Once per opened folder, off the caller's thread.
+        cleanup { evidence.removeLeftovers() }
+    }
+
     private val suitesDir = File(rootDir, TEST_SUITES_DIR_NAME)
     private val libraryFile = File(rootDir, TEST_LIBRARY_FILE_NAME)
     private val lock = Any()

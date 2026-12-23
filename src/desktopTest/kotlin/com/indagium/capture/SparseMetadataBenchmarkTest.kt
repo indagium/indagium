@@ -147,7 +147,7 @@ class SparseMetadataBenchmarkTest {
             repeat(lookupCount) { index ->
                 val ordinal = ((index.toLong() * 7_919) % rowCount).toInt() + 1
                 checksum += requireNotNull(navigation.videoMsForOrdinal(ordinal))
-                checksum += requireNotNull(navigation.nearest(ordinal - 1L).point).ordinal
+                checksum += requireNotNull(navigation.floor(ordinal - 1L).point).ordinal
             }
         }
         assertTrue(checksum > 0)

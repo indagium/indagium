@@ -4,8 +4,6 @@ package com.indagium.capture.mirror
 
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.roundToInt
 
 /** Device-side coordinates after viewport conversion. */
@@ -168,64 +166,6 @@ internal object ScrcpyControlEncoder {
             }
         }
     }.toByteArray()
-}
-
-/** Extracts Annex-B NAL units without retaining an unbounded stream. */
-internal class H264AnnexBFramer {
-    private var pending = ByteArray(0)
-
-    fun append(bytes: ByteArray): List<ByteArray> {
-        if (bytes.isEmpty()) return emptyList()
-        pending += bytes
-        val starts = mutableListOf<Int>()
-        var index = 0
-        while (index + 3 < pending.size) {
-            val length = when {
-                pending[index] == 0.toByte() && pending[index + 1] == 0.toByte() &&
-                    pending[index + 2] == 1.toByte() -> 3
-                index + 4 < pending.size && pending[index] == 0.toByte() && pending[index + 1] == 0.toByte() &&
-                    pending[index + 2] == 0.toByte() && pending[index + 3] == 1.toByte() -> 4
-                else -> 0
-            }
-            if (length != 0) {
-                starts += index
-                index += length
-            } else {
-                index++
-            }
-        }
-        if (starts.size < 2) return emptyList()
-        val output = starts.dropLast(1).map { start -> pending.copyOfRange(start, starts[starts.indexOf(start) + 1]) }
-        pending = pending.copyOfRange(starts.last(), pending.size)
-        return output
-    }
-
-    fun finish(): List<ByteArray> {
-        if (pending.isEmpty()) return emptyList()
-        val result = listOf(pending)
-        pending = ByteArray(0)
-        return result
-    }
-}
-
-/** Small helper for tests and any future length-prefixed server extension. */
-internal class BigEndianLengthFramer(private val maxPacketBytes: Int = 16 * 1024 * 1024) {
-    private var pending = ByteArray(0)
-
-    init { require(maxPacketBytes > 0) }
-
-    fun append(bytes: ByteArray): List<ByteArray> {
-        pending += bytes
-        val packets = mutableListOf<ByteArray>()
-        while (pending.size >= 4) {
-            val length = ByteBuffer.wrap(pending, 0, 4).order(ByteOrder.BIG_ENDIAN).int
-            require(length in 0..maxPacketBytes) { "packet length $length exceeds limit $maxPacketBytes" }
-            if (pending.size < 4 + length) break
-            packets += pending.copyOfRange(4, 4 + length)
-            pending = pending.copyOfRange(4 + length, pending.size)
-        }
-        return packets
-    }
 }
 
 private fun Int.absoluteQuarterTurns(): Int = (this.mod(360) + 360).mod(360) / 90

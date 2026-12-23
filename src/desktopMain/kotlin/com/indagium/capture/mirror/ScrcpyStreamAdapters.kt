@@ -11,75 +11,6 @@ import java.io.PipedOutputStream
 import kotlin.concurrent.thread
 
 /**
- * Adapts a raw scrcpy v4.1 frame-meta video socket ([EmbeddedMirrorConnection.videoInput]) back
- * into a plain decodable Annex-B elementary stream, by discarding [ScrcpyPacketReader]'s per-packet
- * metadata (pts/config/key flags, session-meta records) and concatenating each packet's payload —
- * which is already Annex-B NAL data with start codes, exactly as the device's MediaCodec emitted it.
- * [JavaCvH264Decoder] (and its tests) keep consuming a plain [InputStream] unmodified; only the
- * transport underneath changed from `raw_stream=true` to the frame-meta protocol.
- *
- * The recording path ([com.indagium.capture.mirror.EmbeddedDeviceSession]) does NOT use this
- * adapter — it needs the per-packet PTS/config/key metadata this class discards, so it reads
- * [ScrcpyPacketReader] events directly instead.
- */
-internal class ScrcpyToAnnexBInputStream(rawInput: InputStream) : InputStream() {
-    private val reader = ScrcpyPacketReader(rawInput)
-    private var headerRead = false
-    private var pending: ByteArray? = null
-    private var pendingOffset = 0
-    private var eof = false
-
-    override fun read(): Int {
-        val single = ByteArray(1)
-        val count = read(single, 0, 1)
-        return if (count <= 0) -1 else single[0].toInt() and 0xff
-    }
-
-    // A premature EOFException from readNext() (the socket closing mid-record) is deliberately
-    // treated the same as a clean end of stream here: the mirror decoder already tolerates an
-    // ordinary InputStream EOF (see JavaCvH264Decoder), and re-throwing would surface a decode
-    // error for what is, from the mirror's perspective, just "the connection ended" — the runtime's
-    // own reconnect logic (EmbeddedMirrorRuntime) is what actually needs to see and act on this.
-    @Suppress("SwallowedException")
-    override fun read(destination: ByteArray, off: Int, len: Int): Int {
-        if (len == 0) return 0
-        if (eof) return -1
-        if (!headerRead) {
-            headerRead = true
-            when (reader.readHeader()) {
-                is ScrcpyStreamHeader.Codec -> Unit
-                ScrcpyStreamHeader.Disabled -> {
-                    eof = true
-                    return -1
-                }
-                ScrcpyStreamHeader.Error -> throw IOException("scrcpy reported a server configuration error")
-            }
-        }
-        while (pending == null || pendingOffset >= requireNotNull(pending).size) {
-            val event = try {
-                reader.readNext()
-            } catch (failure: EOFException) {
-                eof = true
-                return -1
-            } ?: run {
-                eof = true
-                return -1
-            }
-            pending = when (event) {
-                is ScrcpyStreamEvent.SessionMeta -> null
-                is ScrcpyStreamEvent.Packet -> event.data
-            }
-            pendingOffset = 0
-        }
-        val data = requireNotNull(pending)
-        val count = minOf(len, data.size - pendingOffset)
-        System.arraycopy(data, pendingOffset, destination, off, count)
-        pendingOffset += count
-        return count
-    }
-}
-
-/**
  * Reads scrcpy frame metadata on a transport-side pump and exposes a bounded Annex-B decoder
  * input. Config/SPS-PPS packets always survive queue pressure; delta packets are discarded after
  * an overflow until the next keyframe, so a decoder never receives an unbounded stale backlog or
@@ -439,14 +370,6 @@ internal class BoundedScrcpyPacketFeed(
  * are dropped until the next key frame (config packets are always delivered — a decoder that missed
  * SPS/PPS can never recover without them).
  */
-internal data class MirrorFeedDiagnostics(
-    val queuedPackets: Int,
-    val queuedBytes: Long,
-    val oldestPacketAgeMs: Long,
-    val droppedPackets: Long,
-    val resyncPending: Boolean,
-)
-
 internal class BoundedAnnexBFeed(
     private val capacity: Int = DEFAULT_CAPACITY,
     private val maxAgeMs: Long = DEFAULT_MAX_AGE_MS,
@@ -541,26 +464,6 @@ internal class BoundedAnnexBFeed(
             return@synchronized
         }
         enqueueLocked(copy)
-    }
-
-    /** A low-rate, allocation-free snapshot suitable for capture diagnostics. */
-    fun diagnostics(): MirrorFeedDiagnostics = synchronized(lock) {
-        expireStaleLocked()
-        val now = nanoTime()
-        MirrorFeedDiagnostics(
-            queuedPackets = queue.size,
-            queuedBytes = queuedBytes,
-            oldestPacketAgeMs = queue.firstOrNull()?.let { (now - it.enqueuedAtNs).coerceAtLeast(0L) / NANOS_PER_MILLI } ?: 0L,
-            droppedPackets = droppedPackets,
-            resyncPending = droppedSinceKeyframe,
-        )
-    }
-
-    /** Discards queued deltas after a decoder replacement and waits for a fresh key frame. */
-    fun requestResync() = synchronized(lock) {
-        if (closed || finished) return@synchronized
-        clearQueuedLocked()
-        droppedSinceKeyframe = true
     }
 
     private fun fitsLocked(data: ByteArray): Boolean =

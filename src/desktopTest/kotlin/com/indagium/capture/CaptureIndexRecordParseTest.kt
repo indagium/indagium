@@ -1,5 +1,7 @@
 package com.indagium.capture
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.lang.management.ManagementFactory
 import kotlin.random.Random
 import kotlin.test.Test
@@ -20,6 +22,14 @@ private const val MAX_TEST_ORDINAL = 5_000_000
 /** Fast path of [parseIndexRecord] must behave exactly like the JSON implementation it shortcuts. */
 class CaptureIndexRecordParseTest {
     private fun outcome(block: () -> CaptureLogIndexRecord): Result<CaptureLogIndexRecord> = runCatching(block)
+
+    /** One line of a legacy `capture-index.jsonl`, as older builds wrote it. */
+    private fun indexLine(record: CaptureLogIndexRecord): String = buildJsonObject {
+        put("byteOffset", record.byteOffset)
+        put("byteLength", record.byteLength)
+        put("elapsedMs", record.elapsedMs)
+        record.rowOrdinal?.let { put("rowOrdinal", it) }
+    }.toString()
 
     private fun assertSameOutcome(line: String) {
         val fast = outcome { parseIndexRecord(line) }
@@ -50,25 +60,25 @@ class CaptureIndexRecordParseTest {
     }
 
     @Test
-    fun writerOutputRoundTrips() {
+    fun canonicalLinesRoundTrip() {
         for (record in randomRecords()) {
-            assertEquals(record, parseIndexRecord(indexRecordJson(record)))
+            assertEquals(record, parseIndexRecord(indexLine(record)))
         }
     }
 
     @Test
-    fun writerShapeIsWhatTheDocumentedExamplesSay() {
-        assertEquals("""{"byteOffset":0,"byteLength":28,"elapsedMs":115}""", indexRecordJson(CaptureLogIndexRecord(0, 28, 115, null)))
+    fun documentedExampleLinesParse() {
+        assertEquals(CaptureLogIndexRecord(0, 28, 115, null), parseIndexRecord("""{"byteOffset":0,"byteLength":28,"elapsedMs":115}"""))
         assertEquals(
-            """{"byteOffset":28,"byteLength":94,"elapsedMs":117,"rowOrdinal":1}""",
-            indexRecordJson(CaptureLogIndexRecord(28, 94, 117, 1)),
+            CaptureLogIndexRecord(28, 94, 117, 1),
+            parseIndexRecord("""{"byteOffset":28,"byteLength":94,"elapsedMs":117,"rowOrdinal":1}"""),
         )
     }
 
     @Test
     fun fastAndJsonPathsAgreeOnCanonicalLines() {
         for (record in randomRecords()) {
-            val line = indexRecordJson(record)
+            val line = indexLine(record)
             assertEquals(parseIndexRecordJson(line), parseIndexRecord(line), line)
         }
     }
@@ -144,7 +154,7 @@ class CaptureIndexRecordParseTest {
                 elapsedMs = random.nextLong(0, Int.MAX_VALUE.toLong()),
                 rowOrdinal = it,
             )
-            indexRecordJson(record)
+            indexLine(record)
         }
 
         fun allocated(parse: (String) -> CaptureLogIndexRecord): Long {

@@ -51,10 +51,6 @@ interface CodexAppServerProcess : Closeable {
     override fun close() = destroy()
 }
 
-fun interface CodexAppServerProcessFactory {
-    fun start(command: List<String>): CodexAppServerProcess
-}
-
 data class CodexClientInfo(
     val name: String,
     val title: String,
@@ -221,27 +217,6 @@ class CodexAppServerClient(
 
     suspend fun startThread(options: CodexThreadOptions = CodexThreadOptions()): CodexThread =
         parseThread(request("thread/start", options.toJson()), "thread/start")
-
-    suspend fun resumeThread(
-        threadId: String,
-        options: CodexThreadOptions = CodexThreadOptions(),
-    ): CodexThread {
-        require(threadId.isNotBlank()) { "threadId must not be blank" }
-        val params = buildJsonObject {
-            put("threadId", threadId)
-            options.putInto(this)
-        }
-        return parseThread(request("thread/resume", params), "thread/resume")
-    }
-
-    suspend fun startOrResumeThread(
-        threadId: String?,
-        options: CodexThreadOptions = CodexThreadOptions(),
-    ): CodexThread = if (threadId.isNullOrBlank()) {
-        startThread(options)
-    } else {
-        resumeThread(threadId, options)
-    }
 
     /**
      * Starts a turn on [threadId]. [localImagePaths] are image files the app-server reads and sends with the prompt: each becomes a

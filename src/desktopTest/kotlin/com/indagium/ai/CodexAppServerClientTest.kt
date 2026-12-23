@@ -88,7 +88,6 @@ class CodexAppServerClientTest {
                     process.respond("""{"id":${message["id"]},"result":{"thread":{"id":"thread-1","status":{"type":"idle"},"cwd":"/tmp/project"}}}""")
                     process.notify("""{"method":"thread/started","params":{"thread":{"id":"thread-1","status":{"type":"idle"},"cwd":"/tmp/project"}}}""")
                 }
-                "thread/resume" -> process.respond("""{"id":${message["id"]},"result":{"thread":{"id":"thread-1","status":{"type":"idle"}}}}""")
                 "turn/start" -> {
                     val input = message["params"]!!.jsonObject["input"]!!.jsonArray
                     assertEquals("text", input[0].jsonObject["type"]!!.jsonPrimitive.content)
@@ -115,13 +114,11 @@ class CodexAppServerClientTest {
         CodexAppServerClient(process).use { client ->
             val initialize = client.initialize(CodexClientInfo("test-client", "Test", "1"))
             val thread = client.startThread(CodexThreadOptions(cwd = "/tmp/project"))
-            val resumed = client.resumeThread(thread.id)
             val turn = client.startTurn(thread.id, "Explain this crash", effort = "high")
             client.interruptTurn(thread.id, turn.id)
 
             assertEquals("codex", initialize.serverInfo!!.string("name"))
             assertEquals("thread-1", thread.id)
-            assertEquals(thread.id, resumed.id)
             assertEquals("turn-1", turn.id)
 
             withTimeout(2_000) {
@@ -143,7 +140,7 @@ class CodexAppServerClientTest {
         }
 
         assertEquals(
-            listOf("initialize", "initialized", "thread/start", "thread/resume", "turn/start", "turn/interrupt"),
+            listOf("initialize", "initialized", "thread/start", "turn/start", "turn/interrupt"),
             process.sentMethods,
         )
     }

@@ -219,7 +219,6 @@ class OpenAiCompatibleProvider(
         // token count. Providers that don't recognise this option (or don't report usage at all)
         // simply never send that chunk - there is nothing else to opt out of here.
         put("stream_options", buildJsonObject { put("include_usage", true) })
-        temperature?.let { put("temperature", it) }
         maxTokens?.let { put("max_tokens", it) }
         // OpenAI's harmony reasoning_effort field (low/medium/high). Servers that don't recognize
         // it - including most non-reasoning local models served via LM Studio - simply ignore it.

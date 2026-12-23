@@ -210,15 +210,6 @@ class StreamRecordIndex internal constructor(
         return if (index + 1 < size) lines[index + 1] - 1 else maxOf(lines[index], lastLine)
     }
 
-    /** The last record received at or before [epochMs]; null when every record is later. */
-    fun lastRecordAtOrBefore(epochMs: Long): Int? {
-        if (ascending) {
-            val after = partitionPoint { it > epochMs }
-            return if (after == 0) null else after - 1
-        }
-        return (size - 1 downTo 0).firstOrNull { receivedAt(it) <= epochMs }
-    }
-
     private fun lastMinutes(window: StreamRangeWindow, minutes: Int): IntRange? =
         timeSpan(window.endEpochMs - minutes * MILLIS_PER_MINUTE, Long.MAX_VALUE)
 

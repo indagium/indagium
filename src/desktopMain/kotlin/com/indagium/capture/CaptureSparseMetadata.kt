@@ -279,11 +279,6 @@ data class CaptureBlockIndex(
         }
     }
 
-    fun candidateBlocksForElapsed(startInclusive: Long, endInclusive: Long): List<CaptureBlock> {
-        if (startInclusive < 0L || endInclusive < startInclusive) return emptyList()
-        return blocks.filter { it.overlapsElapsed(startInclusive, endInclusive) }
-    }
-
     /**
      * Every block that can hold a row whose RESOLVED time falls in [startInclusive]..[endInclusive]: the blocks whose
      * recorded envelope overlaps it, plus every block whose envelope cannot be trusted for [metadata]'s final anchors
@@ -500,12 +495,6 @@ class CaptureBlockWriter(
     }
 
     @Synchronized
-    fun sync() {
-        output.flush()
-        fileOutput.fd.sync()
-    }
-
-    @Synchronized
     override fun close() {
         if (closed) return
         closeCurrentBlock()
@@ -542,12 +531,11 @@ data class CaptureTimingPoint(
     val reliable: Boolean,
 )
 
-/** The shared resolver for v5 segments, legacy dense timelines, and v3's single-anchor mapping. */
+/** The shared resolver for v5 segments and legacy dense timelines. */
 class CaptureTimingResolver private constructor(
     private val entries: List<LogEntry>,
     private val timeline: CaptureTimeline?,
     private val sparse: CaptureSyncMetadata?,
-    private val singleAnchor: CaptureSyncAnchor?,
 ) {
     /**
      * One primitive column per field instead of a [CaptureTimingPoint] per row (an object plus a
@@ -555,7 +543,7 @@ class CaptureTimingResolver private constructor(
      * cost several hundred before. [pointForOrdinal] materializes a point on demand.
      *
      * [keys] is the playhead key for v5 clock segments (see [playheadKeyForOrdinal]) and the plain
-     * video position for the legacy and single-anchor mappings; [NO_PLAYHEAD_KEY] marks none. The
+     * video position for the legacy mapping; [NO_PLAYHEAD_KEY] marks none. The
      * row's [CaptureTimingPoint.videoMs] is that key when it is not negative: for a v5 row the only
      * difference between the two is that the key keeps the negative positions.
      */
@@ -630,7 +618,6 @@ class CaptureTimingResolver private constructor(
     private fun buildColumns(): TimingColumns {
         if (sparse != null) return sparseColumns(sparse)
         if (timeline != null) return legacyTimelineColumns(timeline)
-        if (singleAnchor != null) return singleAnchorColumns(singleAnchor)
         return TimingColumns(entries.size)
     }
 
@@ -653,19 +640,6 @@ class CaptureTimingResolver private constructor(
             // Legacy exported row positions already include the descriptor's manual offset.
             val video = row.videoMs?.takeIf { it >= 0L && (videoDuration == null || it <= videoDuration) }
             result.set(index, CaptureTimingPoint(row.ordinal, row.elapsedMs, video, null, reliable = true))
-            result.keys[index] = video ?: NO_PLAYHEAD_KEY
-        }
-        return result
-    }
-
-    private fun singleAnchorColumns(anchor: CaptureSyncAnchor): TimingColumns {
-        val result = TimingColumns(entries.size)
-        val anchorEntry = entries.getOrNull(anchor.row - 1) ?: return result
-        val anchorClock = captureClockReference(anchorEntry, LEGACY_ANCHOR_CONTEXT_EPOCH_MS) ?: return result
-        entries.forEachIndexed { index, entry ->
-            val delta = clockDeltaMs(anchorClock, entry) ?: return@forEachIndexed
-            val video = runCatching { Math.addExact(anchor.videoMs, delta) }.getOrNull()?.takeIf { it >= 0L }
-            result.set(index, CaptureTimingPoint(index + 1, delta, video, null, reliable = true))
             result.keys[index] = video ?: NO_PLAYHEAD_KEY
         }
         return result
@@ -695,14 +669,11 @@ class CaptureTimingResolver private constructor(
                     overrides[segment.id]?.let { segment.copy(manualAnchor = it) } ?: segment
                 },
             )
-            return CaptureTimingResolver(entries, timeline, withOverrides, null)
+            return CaptureTimingResolver(entries, timeline, withOverrides)
         }
 
         fun legacyRows(entries: List<LogEntry>, timeline: CaptureTimeline): CaptureTimingResolver =
-            CaptureTimingResolver(entries, timeline, null, null)
-
-        fun singleAnchor(entries: List<LogEntry>, anchor: CaptureSyncAnchor): CaptureTimingResolver =
-            CaptureTimingResolver(entries, null, null, anchor)
+            CaptureTimingResolver(entries, timeline, null)
 
         fun forTimeline(
             entries: List<LogEntry>,
@@ -821,7 +792,6 @@ class CaptureSyncRecorder(
     private var currentAnchor: Sample? = null
     private var currentReliability = CaptureSyncReliability.UNCERTAIN
     private var splitAtStableAnchor = false
-    private var lastPersistedElapsedMs = Long.MIN_VALUE
     private var lastObservedClockOffset: Long? = null
     private var clockJumpCandidateCount = 0
 
@@ -975,13 +945,6 @@ class CaptureSyncRecorder(
             segments = segments.toList(),
         )
     }
-
-    @Synchronized
-    fun needsPersist(elapsedMs: Long): Boolean =
-        lastPersistedElapsedMs == Long.MIN_VALUE || elapsedMs - lastPersistedElapsedMs >= SYNC_METADATA_PERSIST_INTERVAL_MS
-
-    @Synchronized
-    fun markPersisted(elapsedMs: Long) { lastPersistedElapsedMs = elapsedMs }
 
     private fun addStartupSample(row: Int, elapsed: Long, reference: CaptureClockReference) {
         if (startupSamples.size >= startupSampleLimit) return
@@ -1299,11 +1262,9 @@ private const val MIN_CAPTURE_CLOCK_YEAR = 1970
 private const val MAX_CAPTURE_CLOCK_YEAR = 9999
 private const val MAX_DAY_OF_YEAR = 365
 private const val YEAR_SEARCH_RADIUS = 1
-private const val LEGACY_ANCHOR_CONTEXT_EPOCH_MS = 0L
 private const val MAX_STARTUP_SAMPLES = 256
 private const val MAX_DISCONTINUITY_SAMPLE_CONTEXT = 2
 private const val CLOCK_JUMP_CONFIRMATION_OBSERVATIONS = 5
-private const val SYNC_METADATA_PERSIST_INTERVAL_MS = 2_000L
 private const val CLOCK_DISCONTINUITY_THRESHOLD_MS = 1_000L
 private const val CLOCK_DISCONTINUITY_SUSTAIN_MS = 1_000L
 private const val CLOCK_JUMP_CONSISTENCY_TOLERANCE_MS = 250L

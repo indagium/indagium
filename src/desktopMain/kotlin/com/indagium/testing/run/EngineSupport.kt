@@ -257,5 +257,3 @@ internal class CaseBudget(private val limit: Int) {
     @Synchronized
     fun exhausted(): Boolean = wasExceeded
 }
-
-internal fun TestRunStore.relativeToRun(runId: String, file: File): String = file.relativeTo(runDir(runId)).invariantSeparatorsPath

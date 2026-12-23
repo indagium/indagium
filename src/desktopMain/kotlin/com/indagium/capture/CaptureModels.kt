@@ -361,10 +361,6 @@ data class CaptureSession(
         get() = if (videoCheckpointMs >= 0) minOf(effectiveSnapshotCheckpointMs, videoCheckpointMs) else effectiveSnapshotCheckpointMs
 
     val hasSnapshotCheckpoint: Boolean get() = effectiveSnapshotCheckpointMs >= 0
-
-    /** Age of the last successful save at the current capture elapsed position. */
-    fun snapshotCheckpointAgeMs(atElapsedMs: Long): Long? =
-        effectiveSnapshotCheckpointMs.takeIf { it >= 0 }?.let { (atElapsedMs - it).coerceAtLeast(0L) }
 }
 
 /** Base of a Since-last-save timeline. Video's cursor may lag log coverage, but that older tail is

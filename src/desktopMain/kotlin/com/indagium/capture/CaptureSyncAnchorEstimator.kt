@@ -4,7 +4,7 @@ package com.indagium.capture
 // JSON line per log row, ~440KB for an 80s capture), the export computes ONE anchor point and lets
 // AppState re-derive every other row's video position from it exactly the way a manual link already
 // does — see Model.kt's VideoAnchor doc ("slope 1": videoMs = anchorVideoMs + (rowLogTimeMs -
-// anchorLogTimeMs)) and AppState.logIdToVideoMs/videoMsToNearestLogId, which fall back to that exact
+// anchorLogTimeMs)) and AppState.logIdToVideoMs/followTargetVisibleLogId, which fall back to that exact
 // arithmetic whenever a tab has no CaptureTimeline. This file's only job is picking that one anchor
 // point well.
 

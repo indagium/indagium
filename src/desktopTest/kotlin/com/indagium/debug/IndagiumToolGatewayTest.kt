@@ -1185,29 +1185,6 @@ class IndagiumToolGatewayTest {
         )
     }
 
-    @Test
-    fun sequenceDiagramSourceCacheHashesMessagesAndEvictsOldUniqueEntries() {
-        val sensitiveTag = "PrivateCustomerTag"
-        val sensitiveMessage = "account 123456789 unique diagnostic payload"
-        val key = diagramSourceCacheKey(sensitiveTag, sensitiveMessage)
-
-        assertEquals(key, diagramSourceCacheKey(sensitiveTag, sensitiveMessage))
-        assertNotEquals(key, diagramSourceCacheKey(sensitiveTag, "$sensitiveMessage changed"))
-        assertNotEquals(diagramSourceCacheKey("a", "b\u0000c"), diagramSourceCacheKey("a\u0000b", "c"))
-        assertTrue(!key.contains(sensitiveTag) && !key.contains(sensitiveMessage))
-        assertEquals(DIAGRAM_SOURCE_CACHE_KEY_CHARS, key.length, "SHA-256 base64url keys remain fixed-size")
-
-        val cache = DiagramSourceLruCache<Int>(MAX_MCP_DIAGRAM_SOURCE_CACHE_ENTRIES)
-        repeat(MAX_MCP_DIAGRAM_SOURCE_CACHE_ENTRIES * 3) { index -> cache["key-$index"] = index }
-
-        assertEquals(MAX_MCP_DIAGRAM_SOURCE_CACHE_ENTRIES, cache.size)
-        assertNull(cache["key-0"])
-        assertEquals(
-            MAX_MCP_DIAGRAM_SOURCE_CACHE_ENTRIES * 3 - 1,
-            cache["key-${MAX_MCP_DIAGRAM_SOURCE_CACHE_ENTRIES * 3 - 1}"],
-        )
-    }
-
     // Smallest thing ImageIO will both write and read back, so AnnotationManager's
     // downscaleAndEncodeJpeg accepts it rather than rejecting the block as undecodable.
     private fun pngBytes(): ByteArray = ByteArrayOutputStream().use { out ->

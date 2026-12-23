@@ -321,16 +321,15 @@ class AnthropicMessagesProviderTest {
         }) { expectSuccess = false }
 
         AnthropicMessagesProvider(baseUrl = "https://api.anthropic.com", apiKey = "k", httpClient = client).use { provider ->
-            provider.streamChat(request().copy(model = "claude-sonnet-4-5", reasoningEffort = "high", temperature = 0.2)).toList()
+            provider.streamChat(request().copy(model = "claude-sonnet-4-5", reasoningEffort = "high")).toList()
         }
 
         val payload = Json.parseToJsonElement((requireNotNull(capturedRequest).body as TextContent).text).jsonObject
         val thinking = payload["thinking"]!!.jsonObject
         assertEquals("enabled", thinking["type"]!!.jsonPrimitive.content)
         assertEquals(24576, thinking["budget_tokens"]!!.jsonPrimitive.int)
-        // max_tokens must exceed the thinking budget, and temperature is dropped for thinking.
+        // max_tokens must exceed the thinking budget.
         assertTrue(payload["max_tokens"]!!.jsonPrimitive.int > 24576)
-        assertEquals(null, payload["temperature"])
     }
 
     @Test
@@ -393,47 +392,45 @@ class AnthropicMessagesProviderTest {
         )
     }
 
-    /** What a model id gets: the thinking shape when a level is picked, and whether `temperature` may be sent when none is. */
-    private data class ModelCase(val model: String, val thinking: String?, val temperatureWithoutEffort: Boolean)
+    /** What a model id gets: the thinking shape when a level is picked. */
+    private data class ModelCase(val model: String, val thinking: String?)
 
     @Test
-    fun thinkingShapeTemperatureAndHeadroomFollowTheModelVersion() {
+    fun thinkingShapeAndHeadroomFollowTheModelVersion() {
         val cases = listOf(
-            ModelCase("claude-3-5-sonnet-latest", null, true),
-            ModelCase("claude-3-7-sonnet-20250219", "enabled", true),
-            ModelCase("claude-opus-4-20250514", "enabled", true),
-            ModelCase("claude-sonnet-4-5-20250929", "enabled", true),
-            ModelCase("claude-opus-4-5@20251101", "enabled", true),
-            ModelCase("claude-haiku-4-5", "enabled", true),
-            ModelCase("claude-opus-4-6", "adaptive", true),
-            ModelCase("claude-sonnet-4-6", "adaptive", true),
-            ModelCase("claude-opus-4-7", "adaptive", false),
-            ModelCase("claude-opus-4-8", "adaptive", false),
-            ModelCase("claude-sonnet-5", "adaptive", false),
-            ModelCase("claude-haiku-5-5", "adaptive", false),
-            ModelCase("claude-fable-5-2", "adaptive", false),
-            ModelCase("claude-mythos-5-2", "adaptive", false),
-            ModelCase("anthropic.claude-opus-5-5", "adaptive", false),
-            ModelCase("claude-newfamily-1", "adaptive", false),
-            ModelCase("claude-instant-1.2", null, true),
-            ModelCase("claude-2.1", null, true),
-            ModelCase("some-local-model", null, true),
+            ModelCase("claude-3-5-sonnet-latest", null),
+            ModelCase("claude-3-7-sonnet-20250219", "enabled"),
+            ModelCase("claude-opus-4-20250514", "enabled"),
+            ModelCase("claude-sonnet-4-5-20250929", "enabled"),
+            ModelCase("claude-opus-4-5@20251101", "enabled"),
+            ModelCase("claude-haiku-4-5", "enabled"),
+            ModelCase("claude-opus-4-6", "adaptive"),
+            ModelCase("claude-sonnet-4-6", "adaptive"),
+            ModelCase("claude-opus-4-7", "adaptive"),
+            ModelCase("claude-opus-4-8", "adaptive"),
+            ModelCase("claude-sonnet-5", "adaptive"),
+            ModelCase("claude-haiku-5-5", "adaptive"),
+            ModelCase("claude-fable-5-2", "adaptive"),
+            ModelCase("claude-mythos-5-2", "adaptive"),
+            ModelCase("anthropic.claude-opus-5-5", "adaptive"),
+            ModelCase("claude-newfamily-1", "adaptive"),
+            ModelCase("claude-instant-1.2", null),
+            ModelCase("claude-2.1", null),
+            ModelCase("some-local-model", null),
         )
         cases.forEach { case ->
-            val picked = payloadFor(request().copy(model = case.model, reasoningEffort = "high", temperature = 0.2, maxTokens = null))
+            val picked = payloadFor(request().copy(model = case.model, reasoningEffort = "high", maxTokens = null))
             val thinking = picked["thinking"]?.jsonObject
             assertEquals(case.thinking, thinking?.get("type")?.jsonPrimitive?.content, case.model)
             assertEquals(if (case.thinking == "enabled") 24576 else null, thinking?.get("budget_tokens")?.jsonPrimitive?.int, case.model)
             assertEquals(if (case.thinking == "adaptive") "summarized" else null, thinking?.get("display")?.jsonPrimitive?.content, case.model)
             val effort = picked["output_config"]?.jsonObject?.get("effort")?.jsonPrimitive?.content
             assertEquals(if (case.thinking == "adaptive") "high" else null, effort, case.model)
-            assertEquals(case.thinking == null && case.temperatureWithoutEffort, "temperature" in picked, case.model)
             assertEquals(if (case.thinking == null) 4096 else 24576 + 4096, picked["max_tokens"]!!.jsonPrimitive.int, case.model)
 
-            val unpicked = payloadFor(request().copy(model = case.model, temperature = 0.2, maxTokens = null))
+            val unpicked = payloadFor(request().copy(model = case.model, maxTokens = null))
             assertEquals(null, unpicked["thinking"], case.model)
             assertEquals(null, unpicked["output_config"], case.model)
-            assertEquals(case.temperatureWithoutEffort, "temperature" in unpicked, case.model)
             assertEquals(if (case.thinking == "adaptive") 12288 + 4096 else 4096, unpicked["max_tokens"]!!.jsonPrimitive.int, case.model)
         }
     }

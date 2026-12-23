@@ -107,31 +107,6 @@ class EmbeddedMirrorTest {
     }
 
     @Test
-    fun annexBFramerEmitsCompleteUnitsAndRetainsTrailingPartialUnit() {
-        val framer = H264AnnexBFramer()
-        val first = framer.append(byteArrayOf(0, 0, 0, 1, 0x65, 1, 2, 0, 0, 1, 0x41))
-        assertEquals(1, first.size)
-        assertContentEquals(byteArrayOf(0, 0, 0, 1, 0x65, 1, 2), first.single())
-        val finished = framer.finish()
-        assertEquals(1, finished.size)
-        assertContentEquals(byteArrayOf(0, 0, 1, 0x41), finished.single())
-    }
-
-    @Test
-    fun latestFrameBufferDropsOldestAndReturnsNewest() {
-        val buffer = LatestFrameBuffer(capacity = 2)
-        val one = frame(1)
-        val two = frame(2)
-        val three = frame(3)
-        assertTrue(buffer.offer(one))
-        assertTrue(buffer.offer(two))
-        assertTrue(buffer.offer(three))
-        assertEquals(1L, buffer.droppedFrames())
-        assertEquals(three, buffer.pollLatest())
-        assertEquals(null, buffer.pollLatest())
-    }
-
-    @Test
     fun javaCvDecoderStartsLiveRawH264BeforeInputReachesEof() {
         val bytes = requireNotNull(javaClass.classLoader.getResourceAsStream("video/raw-h264-no-timestamps.h264")) {
             "raw H.264 decoder fixture is missing"

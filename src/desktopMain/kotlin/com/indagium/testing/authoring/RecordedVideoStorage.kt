@@ -89,9 +89,6 @@ internal fun readStoredVideoSegments(directory: File): List<StoredVideoSegment> 
     }
 }
 
-/** The segment file name for a stored segment number. */
-internal fun storedSegmentFileName(number: Int): String = "$SEGMENT_FILE_PREFIX$number$SEGMENT_FILE_SUFFIX"
-
 /** True for a name a stored segment file may have (so a copy never takes an arbitrary file along). */
 internal fun isStoredSegmentFileName(name: String): Boolean =
     name.startsWith(SEGMENT_FILE_PREFIX) && name.endsWith(SEGMENT_FILE_SUFFIX) &&

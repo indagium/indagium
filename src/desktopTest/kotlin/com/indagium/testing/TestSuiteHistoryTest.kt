@@ -14,7 +14,6 @@ import com.indagium.testing.model.StepStatus
 import com.indagium.testing.model.TestRun
 import com.indagium.testing.model.TestSuite
 import com.indagium.testing.model.deriveTestSuiteHistory
-import com.indagium.testing.model.metrics
 import com.indagium.testing.run.mergeRunSnapshots
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -96,8 +95,6 @@ class TestSuiteHistoryTest {
         assertEquals(listOf("issue-a"), summary.issueIds)
         assertEquals(1, summary.lanes[0].unresolvedJudgeCount)
         assertFalse(summary.lanes[1].issueIds.isNotEmpty())
-        assertEquals(1, latest.metrics().disagreements)
-        assertEquals(1, latest.metrics().unresolvedJudging)
     }
 
     @Test
@@ -175,7 +172,6 @@ class TestSuiteHistoryTest {
         ))
 
         assertTrue(deriveTestSuiteHistory(suite, listOf(latest)).cases.getValue(case.id).disagreement)
-        assertEquals(2, latest.metrics().disagreements)
     }
 
     @Test

@@ -124,19 +124,6 @@ class CaptureTimingResolverColumnsTest {
     }
 
     @Test
-    fun singleAnchorMapsRowsByClockDelta() {
-        val resolver = CaptureTimingResolver.singleAnchor(entries.take(4), CaptureSyncAnchor(row = 2, videoMs = 150))
-
-        // Row 1 is 100 ms before the anchor row: 50 ms. Row 3 has no timestamp. Row 4 is 200 ms after.
-        assertEquals(CaptureTimingPoint(1, -100, 50, null, reliable = true), resolver.pointForOrdinal(1))
-        assertEquals(CaptureTimingPoint(2, 0, 150, null, reliable = true), resolver.pointForOrdinal(2))
-        assertNull(resolver.pointForOrdinal(3))
-        assertEquals(CaptureTimingPoint(4, 200, 350, null, reliable = true), resolver.pointForOrdinal(4))
-        assertEquals(350L, resolver.playheadKeyForOrdinal(4))
-        assertNull(resolver.playheadKeyForOrdinal(3))
-    }
-
-    @Test
     fun indexDropsHolesInsideAClockSegmentButKeepsEveryOrdinalAddressable() {
         val resolver = CaptureTimingResolver.forTimeline(entries, timeline)
         val index = CaptureTimelineIndex(timeline, entries.size, resolver)

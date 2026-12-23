@@ -33,7 +33,7 @@ class SparseCaptureVideoMappingTest {
         state.tabs = listOf(initial)
         assertEquals(100L, state.logIdToVideoMs(initial, 10))
         assertEquals(1_100L, state.logIdToVideoMs(initial, 20))
-        assertEquals(20, state.videoMsToNearestLogId(initial, 1_100))
+        assertEquals(20, state.followTargetVisibleLogId(initial.id, 1_100))
     }
 
     @Test
@@ -131,9 +131,9 @@ class SparseCaptureVideoMappingTest {
     fun inverseNavigationDoesNotBridgeClockSegmentsWhenEveryBoundaryRowHasATimestamp() = withState { state ->
         val initial = tab(uncertainSecondSegment = false)
         state.tabs = listOf(initial)
-        assertEquals(20, state.videoMsToNearestLogId(initial, 1_000))
-        assertNull(state.videoMsToNearestLogId(initial, 5_000))
-        assertEquals(30, state.videoMsToNearestLogId(initial, 10_000))
+        assertEquals(20, state.followTargetVisibleLogId(initial.id, 1_000))
+        assertNull(state.followTargetVisibleLogId(initial.id, 5_000))
+        assertEquals(30, state.followTargetVisibleLogId(initial.id, 10_000))
     }
 
     @Test

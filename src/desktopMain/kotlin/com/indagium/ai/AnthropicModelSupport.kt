@@ -6,7 +6,7 @@ package com.indagium.ai
  */
 internal enum class AnthropicThinking { NONE, BUDGET, ADAPTIVE }
 
-/** What the Messages API accepts for one model id. From 4.7 on `temperature` is rejected and the `xhigh` effort exists. */
+/** What the Messages API accepts for one model id. From 4.7 on the `xhigh` effort exists. */
 internal data class AnthropicModelSupport(val thinking: AnthropicThinking, val sinceVersion47: Boolean)
 
 private val NO_THINKING = AnthropicModelSupport(AnthropicThinking.NONE, sinceVersion47 = false)
@@ -45,12 +45,12 @@ private fun supportOf(major: Int, minor: Int): AnthropicModelSupport {
         version >= FIRST_THINKING_VERSION -> AnthropicThinking.BUDGET
         else -> AnthropicThinking.NONE
     }
-    return AnthropicModelSupport(thinking, sinceVersion47 = version >= NO_TEMPERATURE_VERSION)
+    return AnthropicModelSupport(thinking, sinceVersion47 = version >= XHIGH_VERSION)
 }
 
 // A version is major * VERSION_SCALE + minor.
 private const val VERSION_SCALE = 100
 private const val FIRST_THINKING_VERSION = 307
 private const val FIRST_ADAPTIVE_VERSION = 406
-private const val NO_TEMPERATURE_VERSION = 407
+private const val XHIGH_VERSION = 407
 private const val CURRENT_MAJOR = 5
