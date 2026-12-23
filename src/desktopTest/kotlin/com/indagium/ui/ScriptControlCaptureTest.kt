@@ -160,6 +160,9 @@ class ScriptControlCaptureTest {
                     assertEquals(1280 to 720, capabilities.screenWidth to capabilities.screenHeight)
                     assertEquals(listOf("HOME", "BACK", "ENTER"), capabilities.keys)
                     assertTrue(state.hasVideoTileContent(requireNotNull(state.tab(tabId))), "the Video tile has content for a control")
+                    // Before any action is sent: the success of one still running would clear the refusal's message.
+                    assertFalse(state.streamControlKey(tabId, "POWER"), "an undeclared key is refused")
+                    assertTrue(requireNotNull(state.liveStreamControl(tabId)?.lastError).contains("POWER"))
                     assertEquals(listOf("|--panel=left|--action=describe"), argvLog(directory))
 
                     rule.setContent {
@@ -176,8 +179,6 @@ class ScriptControlCaptureTest {
                     assertEquals("|--panel=left|--action=tap|--x=320|--y=180", argvLog(directory)[1])
 
                     assertTrue(state.streamControlKey(tabId, "HOME"))
-                    assertFalse(state.streamControlKey(tabId, "POWER"), "an undeclared key is refused")
-                    assertTrue(requireNotNull(state.liveStreamControl(tabId)?.lastError).contains("POWER"))
                     rule.waitUntil(5_000) { argvLog(directory).size == 3 }
                     assertEquals("|--panel=left|--action=key|--key=HOME", argvLog(directory)[2])
                     rule.waitUntil(5_000) { state.liveStreamControl(tabId)?.busy == false }
