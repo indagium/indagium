@@ -1,6 +1,3 @@
-// Dp sizes of the synthetic content areas under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium
 
 import androidx.compose.ui.graphics.drawscope.DrawScope

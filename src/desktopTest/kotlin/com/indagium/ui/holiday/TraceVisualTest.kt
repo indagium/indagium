@@ -1,9 +1,5 @@
-// Pixel sizes, times and counts of the renders under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import com.indagium.model.HolidayPack
@@ -31,46 +27,21 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** What the Grand Trace looks paint: pictures, companions, title bars, sprites, effects and the coast's slanted tab. */
+/** What the Grand Trace looks paint: sprites, effects and the coast's slanted tab. */
 class TraceVisualTest {
     private val packs = listOf(
         HolidayPack.GRAND_TRACE, HolidayPack.GRAND_TRACE_BAYSIDE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
     )
     private val themes get() = packs.map { HOLIDAY_THEMES.getValue(it) }
-    private val arts get() = GENERATED_ARTS.filter { it.folder.startsWith("trace/") }
 
     private val sprites: Map<String, TraceSprite> = mapOf(
         "helicopter" to TRACE_HELICOPTER, "car" to TRACE_CAR, "seaplane-bay" to TRACE_SEAPLANE_BAY, "seaplane-keys" to TRACE_SEAPLANE_KEYS,
         "boat-keys" to TRACE_BOAT_KEYS, "biplane" to TRACE_BIPLANE, "boat-dusk" to TRACE_BOAT_DUSK, "gator" to TRACE_GATOR,
     )
 
-    private fun picture(theme: HolidayTheme, t: Float, dark: Boolean): ImageBitmap {
-        val painter = checkNotNull(theme.picture)
-        return renderBitmap(painter.designWidthDp.toInt(), painter.designHeightDp.toInt()) { painter.draw(this, t, dark) }
-    }
-
-    private fun companion(theme: HolidayTheme, t: Float, dark: Boolean): ImageBitmap {
-        val painter = checkNotNull(theme.companion)
-        return renderBitmap(painter.designWidthDp.toInt(), painter.designHeightDp.toInt()) { painter.draw(this, t, dark) }
-    }
-
-    private fun scene(theme: HolidayTheme, dark: Boolean, t: Float = HOLIDAY_STILL_TIME, width: Int = 1600): ImageBitmap {
-        val painter = checkNotNull(theme.tabScene)
-        val layout = painter.layout(Rect(0f, 0f, width.toFloat(), 30f))
-        return renderBitmap(width, 30) { painter.drawFrame(this, layout, dark, t) }
-    }
-
-    @Test fun everyReferencedResourceExistsParsesAndEveryAnimationClassIsKnown() {
-        assertEquals(5, arts.size)
-        for (art in arts) {
-            val dir = File("src/desktopMain/resources/holiday/${art.folder}")
-            val names = dir.listFiles { f -> f.extension == "svg" }.orEmpty().map { it.nameWithoutExtension }.toSet()
-            val layers = art.allLayers()
-            val referenced = layers.filterIsInstance<HolidayArtLayer.Svg>().map { it.name }.toSet()
-            assertTrue(referenced.isNotEmpty() && names.containsAll(referenced), "${art.folder}: missing ${referenced - names}")
-            names.forEach { assertNotNull(cachedHolidaySvg(art.folder, it).root, "${art.folder}/$it parses") }
-            layers.flatMap { it.anims }.forEach { assertTrue(isHolidayAnimClass(it.cls), "${art.folder}: ${it.cls} has no keyframes") }
-        }
+    // The pictures, companions and title bars' own resources are checked with every generated art (HolidaySvgLayersTest).
+    @Test fun everySpriteResourceExistsParsesAndEveryAnimationClassIsKnown() {
+        assertEquals(5, GENERATED_ARTS.count { it.folder.startsWith("trace/") })
         val spriteNames = File("src/desktopMain/resources/holiday/$TRACE_SPRITE_FOLDER").listFiles { f -> f.extension == "svg" }.orEmpty()
             .map { it.nameWithoutExtension }.toSet()
         for ((name, sprite) in sprites) {
@@ -85,42 +56,6 @@ class TraceVisualTest {
         // Every file on disk is used by something.
         val used = sprites.values.flatMap { it.darkLayers + it.lightLayers }.filterIsInstance<HolidayArtLayer.Svg>().map { it.name }.toSet()
         assertEquals(spriteNames, used, "no sprite layer is left unused")
-    }
-
-    @Test fun everyPictureCompanionAndTitleBarHasInkInBothPalettesAtTheStillPose() {
-        for (theme in themes) {
-            for (dark in listOf(true, false)) {
-                assertTrue(paintedPixels(picture(theme, HOLIDAY_STILL_TIME, dark)) > 2000, "${theme.pack} picture, dark=$dark")
-                assertTrue(paintedPixels(companion(theme, HOLIDAY_STILL_TIME, dark)) > 1500, "${theme.pack} companion, dark=$dark")
-                assertTrue(paintedPixels(scene(theme, dark)) > 400, "${theme.pack} title bar, dark=$dark")
-            }
-            assertEquals(300f, checkNotNull(theme.picture).designWidthDp)
-            assertEquals(420f, checkNotNull(theme.picture).designHeightDp)
-            assertEquals(240f, checkNotNull(theme.companion).designHeightDp)
-        }
-    }
-
-    @Test fun theStillPoseIsStableAndAMovingFrameDiffersFromIt() {
-        for (theme in themes) {
-            assertNull(differingBounds(picture(theme, HOLIDAY_STILL_TIME, true), picture(theme, HOLIDAY_STILL_TIME, true)), "${theme.pack} still picture")
-            assertNull(differingBounds(companion(theme, HOLIDAY_STILL_TIME, true), companion(theme, HOLIDAY_STILL_TIME, true)), "${theme.pack} still companion")
-            assertNotNull(differingBounds(picture(theme, .3f, true), picture(theme, 1.9f, true)), "${theme.pack} picture moves")
-            assertNotNull(differingBounds(companion(theme, .3f, true), companion(theme, 1.9f, true)), "${theme.pack} companion moves")
-            // The bay's and the park's title bars are still lettering; the others have a lit or swaying part.
-            if (theme.pack in listOf(HolidayPack.GRAND_TRACE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_DUSK)) {
-                assertNotNull(differingBounds(scene(theme, true, .3f), scene(theme, true, 1.9f)), "${theme.pack} title bar moves")
-            }
-            assertNull(differingBounds(scene(theme, true), scene(theme, true)), "${theme.pack} still title bar")
-        }
-    }
-
-    @Test fun theTitleBarsStayInsideTheirBandAtNarrowWidths() {
-        for (theme in themes) {
-            for (width in listOf(300, 700, 1000)) {
-                val layout = checkNotNull(theme.tabScene).layout(Rect(0f, 0f, width.toFloat(), 30f))
-                assertTrue(layout.elementBounds.all { it.left >= 0f && it.right <= width }, "${theme.pack} at $width")
-            }
-        }
     }
 
     private fun sprite(sprite: TraceSprite, t: Float, dark: Boolean) =

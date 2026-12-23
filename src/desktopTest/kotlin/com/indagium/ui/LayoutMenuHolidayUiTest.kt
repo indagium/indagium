@@ -1,6 +1,3 @@
-// The popup's host size is literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.foundation.layout.Box

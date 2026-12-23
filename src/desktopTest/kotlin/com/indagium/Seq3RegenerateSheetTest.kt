@@ -36,12 +36,11 @@ import kotlin.test.assertTrue
 /** Regenerate is a reviewed proposal (design spec §08) — the pure diff/decision plumbing
  *  (`diagram3.Seq3Regeneration`) plus the sheet's own wording helper (`ui.seq3RegenRowDetail`) and
  *  the "apply is one undo step" contract through `Seq3Session`. Composition itself is untested here,
- *  matching [Seq3GuidedPassTest]'s own posture. */
+ *  matching [Seq3GuidedTest]'s own posture. */
 class Seq3RegenerateSheetTest {
     private companion object {
         const val SHARED_PID = 7
         const val SHARED_TID = 11
-        const val NANOS_PER_MILLI = 1_000_000L
     }
 
     // ── Fixtures (pure) ──────────────────────────────────────────────────────────────────────
@@ -289,23 +288,17 @@ class Seq3RegenerateSheetTest {
         }
     }
 
-    private fun await(timeoutMs: Long = 4_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${timeoutMs}ms")
-    }
-
     // ── Scope controls (item 4) ─────────────────────────────────────────────────────────────────
     //
     // Seq3RegenScopeControls' own composable isn't exercised here (this file follows
-    // Seq3GuidedPassTest's posture: no Compose testing harness in this codebase) — these assert the
+    // Seq3GuidedTest's posture: no Compose testing harness in this codebase) — these assert the
     // exact `Seq3Session` calls the sheet's new Time-range menu item / source-trace toggle make.
 
     @Test
     fun theRowsScopeItemCallsUpdateScopeAndNeverTriggersARegenerate() {
         val state = stateFor(mkTab("log", "sample.log", twoTagEntries()))
         val id = state.seq3Sessions.begin("log")!!
-        await { state.seq3Sessions.sessions.single().generating == false }
+        waitUntil { state.seq3Sessions.sessions.single().generating == false }
         val runsBefore = state.seq3Sessions.generateRunCount.get()
 
         // What Seq3RegenScopeControls' "Rows" dropdown item does on click, with the from/to fields
@@ -322,7 +315,7 @@ class Seq3RegenerateSheetTest {
     fun theTimeRangeScopeItemCallsUpdateScopeAndNeverTriggersARegenerate() {
         val state = stateFor(mkTab("log", "sample.log", twoTagEntries()))
         val id = state.seq3Sessions.begin("log")!!
-        await { state.seq3Sessions.sessions.single().generating == false }
+        waitUntil { state.seq3Sessions.sessions.single().generating == false }
         val runsBefore = state.seq3Sessions.generateRunCount.get()
 
         // What Seq3RegenScopeControls' "Time range" dropdown item does on click.
@@ -336,7 +329,7 @@ class Seq3RegenerateSheetTest {
     fun theSourceTraceToggleFlipsGenerateOptionsWithoutRegenerating() {
         val state = stateFor(mkTab("log", "sample.log", twoTagEntries()))
         val id = state.seq3Sessions.begin("log")!!
-        await { state.seq3Sessions.sessions.single().generating == false }
+        waitUntil { state.seq3Sessions.sessions.single().generating == false }
         assertTrue(state.seq3Sessions.sessions.single().generateOptions.sourceTraceEnabled, "default is on")
         val runsBefore = state.seq3Sessions.generateRunCount.get()
 
@@ -351,7 +344,7 @@ class Seq3RegenerateSheetTest {
     fun theCallbackInferenceToggleFlipsGenerateOptionsWithoutRegenerating() {
         val state = stateFor(mkTab("log", "sample.log", twoTagEntries()))
         val id = state.seq3Sessions.begin("log")!!
-        await { state.seq3Sessions.sessions.single().generating == false }
+        waitUntil { state.seq3Sessions.sessions.single().generating == false }
         assertTrue(state.seq3Sessions.sessions.single().generateOptions.callbackInferenceEnabled, "default is on")
         val runsBefore = state.seq3Sessions.generateRunCount.get()
 
@@ -366,7 +359,7 @@ class Seq3RegenerateSheetTest {
     fun applyRegenReviewIsOneUndoStepThatFullyRestoresThePriorDocument() {
         val state = stateFor(mkTab("log", "sample.log", twoTagEntries()))
         val id = state.seq3Sessions.begin("log")!!
-        await { state.seq3Sessions.sessions.single().generating == false }
+        waitUntil { state.seq3Sessions.sessions.single().generating == false }
         val before = state.seq3Sessions.sessions.single().document
         val producerBefore = before.messages.first { it.fromLifelineId == "Producer" }
         assertEquals("Consumer", producerBefore.toLifelineId, "thread-handoff inference should have resolved a target")
@@ -375,7 +368,7 @@ class Seq3RegenerateSheetTest {
         // resolve the same target, giving a genuine CHANGED row for the accept-all below to apply.
         val offOptions = Seq3GenerateOptions(threadHandoffEnabled = false, correlationTokenEnabled = false)
         state.seq3Sessions.requestRegenReview(id, Seq3Range.VisibleView, offOptions)
-        await { state.seq3Sessions.sessions.single().regenBuilding == false }
+        waitUntil { state.seq3Sessions.sessions.single().regenBuilding == false }
         val review = assertNotNull(state.seq3Sessions.sessions.single().pendingRegenReview)
         assertTrue(review.rows.any { it.kind == Seq3RegenChangeKind.CHANGED }, "turning off inference should change the producer's target")
         state.seq3Sessions.updateRegenReview(id, ::acceptAllSeq3Regen)

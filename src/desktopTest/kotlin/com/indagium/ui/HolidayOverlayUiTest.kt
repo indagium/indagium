@@ -1,6 +1,3 @@
-// The test window's size is literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.foundation.background

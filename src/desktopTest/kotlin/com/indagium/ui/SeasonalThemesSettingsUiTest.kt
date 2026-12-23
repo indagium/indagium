@@ -1,13 +1,9 @@
-// The panel's host size is literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -17,7 +13,6 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -26,7 +21,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
@@ -46,7 +40,6 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.time.LocalDate
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -352,9 +345,6 @@ class SeasonalThemesSettingsUiTest {
         openSeasonalTab()
         rule.onNode(hasText(HolidayCategory.GRAND_TRACE.label) and hasAnyAncestor(hasTestTag(SEASONAL_CATEGORY_TAG))).performClick()
         rule.waitForIdle()
-        System.getenv("INDAGIUM_CAPTURE_ARTS")?.let { dir ->
-            ImageIO.write(rule.onRoot().captureToImage().toAwtImage(), "png", File(dir, "free-cards.png"))
-        }
         rule.onAllNodesWithText(PACK_LOCKED_HINT, useUnmergedTree = true).assertCountEquals(lockedInFree.size)
         val before = state.settings.holiday
         for (pack in lockedInFree) rule.onNodeWithTag(seasonalPackTag(pack)).assertIsNotEnabled().performClick()

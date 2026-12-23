@@ -1,6 +1,3 @@
-// Window sizes of the layouts under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.foundation.layout.Box

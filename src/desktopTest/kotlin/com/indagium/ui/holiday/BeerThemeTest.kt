@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.foundation.Canvas
@@ -9,34 +7,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
 import com.indagium.model.HolidaySettings
 import com.indagium.ui.holiday.beer.*
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
-import java.io.File
 import java.time.LocalDateTime
-import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -52,18 +38,12 @@ class BeerThemeTest {
         val after = before.plusMinutes(1)
         for (pack in listOf(HolidayPack.BEER_TIME_YELLOW, HolidayPack.BEER_TIME_GREEN)) {
             val theme = assertNotNull(HOLIDAY_THEMES[pack])
-            assertEquals("Find", assertNotNull(theme.icons?.findIcon(Color.Black)).name)
             val settings = HolidaySettings(mode = HolidayMode.AUTOMATIC, pack = pack)
             assertNull(activeHolidayTheme(settings, before))
             assertEquals(theme, activeHolidayTheme(settings, after))
             assertNull(activeHolidayTheme(settings, after.plusDays(1)))
             assertEquals("Fridays from 17:00", holidayDatesLabel(theme))
             assertEquals(1, resolveHolidayEffects(settings, theme).activeEffects.size)
-            val bubbles = theme.effects.single()
-            val noBubbles = settings.copy(effectToggles = mapOf(bubbles.id to false))
-            assertTrue(resolveHolidayEffects(noBubbles, theme).activeEffects.isEmpty())
-            assertTrue(resolveHolidayEffects(settings.copy(intensity = HolidayIntensity.CALM), theme).countScale < 1f)
-            assertTrue(resolveHolidayEffects(settings.copy(intensity = HolidayIntensity.OFF), theme).activeEffects.isEmpty())
             assertEquals(theme, activeHolidayTheme(settings, LocalDateTime.of(2026, 10, 30, 17, 0)))
         }
         assertEquals(Color(0xFF160f09), BeerYellowTheme.palette(true).bg)
@@ -88,21 +68,9 @@ class BeerThemeTest {
         }
         val image = rule.onNodeWithTag("beer-art").captureToImage()
         val pixels = image.toPixelMap()
-        val captureDir = System.getenv("INDAGIUM_CAPTURE_BEER")
-        if (captureDir != null || java.lang.Boolean.getBoolean("indagium.captureBeer")) {
-            val result = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-            for (y in 0 until image.height) for (x in 0 until image.width) result.setRGB(x, y, pixels[x, y].toArgb())
-            ImageIO.write(result, "png", File(captureDir ?: System.getProperty("java.io.tmpdir"), "indagium-beer-art.png"))
-        }
         val density = rule.density.density
         assertTrue(pixels[(130 * density).toInt(), (260 * density).toInt()] != Color(0xFF160f09))
         assertTrue(pixels[(410 * density).toInt(), (140 * density).toInt()] != Color(0xFF160f09))
-    }
-
-    private fun render(width: Int, height: Int, block: DrawScope.() -> Unit): androidx.compose.ui.graphics.ImageBitmap {
-        val bitmap = ImageBitmap(width, height)
-        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), Size(width.toFloat(), height.toFloat()), block)
-        return bitmap
     }
 
     @Test fun theSignLetteringIsBuiltOnceAndReused() {
@@ -118,9 +86,9 @@ class BeerThemeTest {
         val band = Rect(0f, 0f, 1600f, 30f)
 
         fun frame(t: Float) {
-            render(300, 420) { picture.draw(this, t, true) }
-            render(240, 316) { companion.draw(this, t, true) }
-            render(1600, 30) { scene.drawFrame(this, scene.layout(band), true, t) }
+            renderBitmap(300, 420) { picture.draw(this, t, true) }
+            renderBitmap(240, 316) { companion.draw(this, t, true) }
+            renderBitmap(1600, 30) { scene.drawFrame(this, scene.layout(band), true, t) }
         }
         frame(0f)
         val afterFirst = BeerTextPaths.buildCount
@@ -146,7 +114,7 @@ class BeerThemeTest {
                 val pad = 40
                 val w = companion.designWidthDp.toInt()
                 val h = companion.designHeightDp.toInt()
-                val bitmap = render(w + 2 * pad, h + 2 * pad) { translate(pad.toFloat(), pad.toFloat()) { companion.draw(this, t, dark) } }
+                val bitmap = renderBitmap(w + 2 * pad, h + 2 * pad) { translate(pad.toFloat(), pad.toFloat()) { companion.draw(this, t, dark) } }
                 val pixels = bitmap.toPixelMap()
                 var inside = 0
                 for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
@@ -163,7 +131,7 @@ class BeerThemeTest {
     @Test fun theSignInTheCompanionTakesTheBandsNeonColour() {
         for (green in listOf(false, true)) for (dark in listOf(true, false)) {
             val neon = beerNeon(green, dark)
-            val bitmap = render(240, 316) { BeerCompanion(green).draw(this, HOLIDAY_STILL_TIME, dark) }
+            val bitmap = renderBitmap(240, 316) { BeerCompanion(green).draw(this, HOLIDAY_STILL_TIME, dark) }
             val pixels = bitmap.toPixelMap()
             var found = false
             for (y in 0 until SIGN_BAND_BOTTOM) for (x in 0 until 240) {

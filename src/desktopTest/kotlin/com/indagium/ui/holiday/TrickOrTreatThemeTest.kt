@@ -22,7 +22,6 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.indagium.model.AppSettings
-import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayLightness
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
@@ -31,10 +30,7 @@ import com.indagium.ui.holiday.candy.*
 import com.indagium.ui.holiday.pumpkin.PumpkinIcons
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
-import java.io.File
 import java.time.LocalDate
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -64,10 +60,8 @@ class TrickOrTreatThemeTest {
         assertEquals(listOf("candy.rain", "candy.landing"), fx.activeEffects.map { it.id })
         assertFalse(CandyLightning.defaultOn)
         assertTrue(CandyLanding is HolidayLandingEffect)
-        assertEquals(0, CandyRain.spawn(1, 1f, 0f).count)
         assertEquals(26, CandyRain.spawn(1, 1f, 1f).count)
         assertEquals(12, CandyLanding.spawn(1, 1f, 1f).count)
-        assertTrue(resolveHolidayEffects(settings.copy(intensity = HolidayIntensity.OFF), TrickOrTreatTheme).activeEffects.isEmpty())
         val areas = HolidayLandingAreas()
         val key = Any()
         areas.set(key, Rect(20f, 30f, 220f, 120f))
@@ -88,11 +82,6 @@ class TrickOrTreatThemeTest {
         }
         val image = rule.onNodeWithTag("candy-art").captureToImage()
         val pixels = image.toPixelMap()
-        if (java.lang.Boolean.getBoolean("indagium.captureCandy")) {
-            val result = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-            for (y in 0 until image.height) for (x in 0 until image.width) result.setRGB(x, y, pixels[x, y].toArgb())
-            ImageIO.write(result, "png", File(System.getProperty("java.io.tmpdir"), "trick-or-treat-art.png"))
-        }
         val density = rule.density.density
         assertEquals(Color(0xFF1a1230).toArgb(), pixels[(2f * density).toInt(), (331f * density).toInt()].toArgb())
         assertEquals(Color(0xFFfff7ec).toArgb(), pixels[(461f * density).toInt(), (331f * density).toInt()].toArgb())

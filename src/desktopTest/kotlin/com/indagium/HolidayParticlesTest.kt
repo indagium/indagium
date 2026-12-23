@@ -1,6 +1,3 @@
-// Window sizes and durations of the effects under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium
 
 import com.indagium.ui.holiday.HOLIDAY_FLASH_MAX_ALPHA

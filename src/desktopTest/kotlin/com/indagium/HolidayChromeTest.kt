@@ -1,6 +1,3 @@
-// Pixel sizes of the strips under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium
 
 import androidx.compose.foundation.layout.PaddingValues

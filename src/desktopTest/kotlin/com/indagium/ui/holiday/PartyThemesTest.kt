@@ -1,11 +1,7 @@
-// Dates, counts, colours and sizes under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
-import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
 import com.indagium.model.HolidaySettings
@@ -13,7 +9,6 @@ import org.junit.Test
 import java.time.LocalDate
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -45,7 +40,6 @@ class PartyThemesTest {
         assertEquals(HolidayCategory.HOLIDAY, devDay.category)
         assertEquals(HolidayCategory.FUN, retro.category)
         assertTrue(newYear.supportsAutomatic && devDay.supportsAutomatic)
-        assertFalse(retro.supportsAutomatic)
         assertTrue("fireworks" in newYear.keywords && "confetti" in newYear.keywords)
         assertTrue("terminal" in devDay.keywords && "binary" in devDay.keywords)
         assertTrue("neon" in retro.keywords && "vhs" in retro.keywords)
@@ -90,19 +84,6 @@ class PartyThemesTest {
         assertTrue(devDay.dates.contains(day(9, 12, 2028)))
     }
 
-    @Test fun retroIsNeverPickedByAutomaticAndNeedsAnExplicitChoice() {
-        var d = day(1, 1)
-        while (d.year == 2026) {
-            assertNotEquals(HolidayPack.RETRO, activeHolidayPack(auto(HolidayPack.RETRO), d), "$d")
-            d = d.plusDays(1)
-        }
-        assertFalse(retro.automaticAt(day(6, 1).atStartOfDay()))
-        assertEquals(HolidayPack.RETRO, activeHolidayPack(HolidaySettings(mode = HolidayMode.ALWAYS, pack = HolidayPack.RETRO), day(6, 1)))
-        // Turning it on from Automatic (or Off) switches to Always, since Automatic would never show it.
-        assertEquals(HolidayMode.ALWAYS, auto(HolidayPack.PUMPKIN_PATCH).withPackOn(HolidayPack.RETRO).mode)
-        assertEquals(HolidayMode.ALWAYS, HolidaySettings().withPackOn(HolidayPack.RETRO).mode)
-    }
-
     @Test fun usesTheDesignsPalettesAndChrome() {
         assertEquals(Color(0xFF09091a), newYear.palette(true).bg)
         assertEquals(Color(0xFFf0c75e), newYear.palette(true).ac)
@@ -131,10 +112,6 @@ class PartyThemesTest {
         for (theme in listOf(newYear, devDay, retro)) {
             assertEquals(HolidayTabTexture.PLAIN, theme.tabTexture)
             assertFalse(theme.tintTabsByGroup)
-            assertEquals("Find", assertNotNull(theme.icons?.findIcon(Color.Black)).name)
-            assertNotNull(theme.picture)
-            assertNotNull(theme.companion)
-            assertNotNull(theme.tabScene)
         }
         assertEquals(HolidayCorners(tabDp = 16f, toolbarDp = 16, tileDp = 10), newYear.corners)
         assertEquals(HolidayCorners(tabDp = 0f, toolbarDp = 0, tileDp = 0), devDay.corners)
@@ -158,9 +135,8 @@ class PartyThemesTest {
         assertTrue(devDay.effects[0].moves && retro.effects[0].moves && retro.effects[1].moves)
     }
 
-    @Test fun particleCountsAreTheDesignsAndStopAtSpeedZero() {
-        fun count(theme: HolidayTheme, index: Int, countScale: Float = 1f, speed: Float = 1f) =
-            (theme.effects[index] as HolidayParticleEffect).spawn(7, countScale, speed).count
+    @Test fun particleCountsAreTheDesigns() {
+        fun count(theme: HolidayTheme, index: Int, countScale: Float = 1f) = (theme.effects[index] as HolidayParticleEffect).spawn(7, countScale, 1f).count
         assertEquals(34, count(newYear, 0))
         assertEquals(18, count(newYear, 1))
         assertEquals(6, count(newYear, 2))
@@ -170,33 +146,13 @@ class PartyThemesTest {
         assertEquals(1, count(retro, 1))
         assertEquals(1, count(retro, 2))
         assertEquals(14, count(newYear, 0, countScale = .4f), "Calm thins the confetti")
-        for (theme in listOf(newYear, devDay, retro)) {
-            for (i in theme.effects.indices) {
-                val effect = theme.effects[i]
-                if (effect.moves || effect is HolidayLandingEffect) assertEquals(0, count(theme, i, speed = 0f), "${effect.id} at speed 0")
-            }
-        }
-    }
-
-    @Test fun switchesWorkAndOffIntensityKeepsNoMovingEffect() {
-        for (theme in listOf(newYear, devDay, retro)) {
-            val settings = HolidaySettings(mode = HolidayMode.ALWAYS, pack = theme.pack)
-            val full = resolveHolidayEffects(settings, theme)
-            assertEquals(theme.effects.size, full.activeEffects.size)
-            for (effect in full.activeEffects) {
-                assertFalse(resolveHolidayEffects(settings.copy(effectToggles = mapOf(effect.id to false)), theme).activeEffects.any { it.id == effect.id })
-            }
-            val off = resolveHolidayEffects(settings.copy(intensity = HolidayIntensity.OFF), theme)
-            assertTrue(off.activeEffects.none { it.moves || it is HolidayParticleEffect })
-        }
     }
 
     @Test fun eachPackHasItsOwnTileRule() {
         for (dark in listOf(true, false)) {
-            assertNull(newYear.tileDividerColors(dark))
-            assertNull(newYear.tileDividerGradient(dark))
-            assertNull(newYear.tileDividerDashes(dark))
-            assertNull(newYear.tileDividerBlocks(dark), "New Year's Eve keeps the plain divider, as the design does")
+            assertEquals(emptyList(), newYear.tileRuleKinds(dark), "New Year's Eve keeps the plain divider, as the design does")
+            assertEquals(listOf("dashes"), devDay.tileRuleKinds(dark))
+            assertEquals(listOf("gradient"), retro.tileRuleKinds(dark))
 
             val dashes = assertNotNull(devDay.tileDividerDashes(dark))
             assertEquals(devDay.palette(dark).ac, dashes.dash, "accent dashes")
@@ -204,16 +160,11 @@ class PartyThemesTest {
             assertEquals(1f, dashes.heightDp)
             assertEquals(3f, dashes.dashDp)
             assertEquals(3f, dashes.gapDp)
-            assertNull(devDay.tileDividerGradient(dark))
-            assertNull(devDay.tileDividerBlocks(dark))
 
             val gradient = assertNotNull(retro.tileDividerGradient(dark))
             assertEquals(2, gradient.size)
             assertEquals(if (dark) Color(0xFFff4fd8) else Color(0xFFc42aa8), gradient.first(), "neon first")
             assertEquals(if (dark) Color(0xFF00f0ff) else Color(0xFF0097b2), gradient.last(), "to cyan")
-            assertNull(retro.tileDividerColors(dark))
-            assertNull(retro.tileDividerDashes(dark))
-            assertNull(retro.tileDividerBlocks(dark))
         }
     }
 

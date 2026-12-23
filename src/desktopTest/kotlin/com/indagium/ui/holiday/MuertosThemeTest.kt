@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.foundation.layout.Box
@@ -13,7 +11,6 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
-import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
 import com.indagium.model.HolidaySettings
@@ -68,24 +65,15 @@ class MuertosThemeTest {
         assertEquals(Color(0xFFb4530a), theme.palette(false).seq2)
         assertEquals(Color(0xFF140a1d), theme.chrome(true).tabBar)
         assertEquals(Color(0xFFfbe0b8), theme.chrome(false).tabBar)
-        assertEquals("Find", assertNotNull(theme.icons?.findIcon(Color.Black)).name)
         assertEquals(HolidayTabTexture.PLAIN, theme.tabTexture)
         assertFalse(theme.tintTabsByGroup)
     }
 
-    @Test fun effectsAreLabelledRespectSwitchesAndStopMovingAtOff() {
+    @Test fun effectsAreLabelledAsDesignedAndOnAtFirst() {
         assertEquals(listOf("muertos.petals", "muertos.monarchs"), theme.effects.map { it.id })
         assertEquals(listOf("Marigold petals", "Monarch butterflies"), theme.effects.map { it.label })
         assertEquals(listOf("petals", "monarchs"), theme.effects.map { it.noun })
-        val settings = HolidaySettings(mode = HolidayMode.ALWAYS, pack = HolidayPack.DIA_DE_MUERTOS)
-        val full = resolveHolidayEffects(settings, theme)
-        assertEquals(2, full.activeEffects.size)
-        for (effect in full.activeEffects) {
-            val toggled = resolveHolidayEffects(settings.copy(effectToggles = mapOf(effect.id to false)), theme)
-            assertFalse(toggled.activeEffects.any { it.id == effect.id })
-        }
-        val off = resolveHolidayEffects(settings.copy(intensity = HolidayIntensity.OFF), theme)
-        assertTrue(off.activeEffects.none { it is HolidayParticleEffect || it.moves }, "Off has no moving effects")
+        assertTrue(theme.effects.all { it.defaultOn })
     }
 
     @Test fun particleFieldsHaveTheDesignCounts() {
@@ -93,7 +81,6 @@ class MuertosThemeTest {
         val monarchs = (theme.effects[1] as HolidayParticleEffect).spawn(7, 1f, 1f)
         assertEquals(26, petals.count)
         assertEquals(4, monarchs.count)
-        assertEquals(0, (theme.effects[0] as HolidayParticleEffect).spawn(7, 1f, 0f).count)
     }
 
     @Test fun paperPicadoDividerIsReturnedForBothPalettes() {
@@ -103,13 +90,8 @@ class MuertosThemeTest {
             assertEquals(expected, blocks.colors)
             assertEquals(34f, blocks.blockDp)
             assertEquals(3f, blocks.heightDp)
-            assertNull(theme.tileDividerColors(dark))
-            assertNull(theme.tileDividerGradient(dark))
-            assertNull(theme.tileDividerDashes(dark))
+            assertEquals(listOf("blocks"), theme.tileRuleKinds(dark))
         }
-        // Only the packs with a block rule have one: the papel picado stripe and the two Christmas rules.
-        val withBlocks = setOf(HolidayPack.DIA_DE_MUERTOS, HolidayPack.COZY_CHRISTMAS, HolidayPack.CLASSIC_CHRISTMAS)
-        assertTrue(HOLIDAY_THEMES.values.filter { it.pack !in withBlocks }.all { it.tileDividerBlocks(true) == null })
     }
 
     @Test fun blockDividerPaintsHardBlocksThatRepeat() {

@@ -1,9 +1,6 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.graphics.Color
-import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
 import com.indagium.model.HolidaySettings
@@ -11,7 +8,6 @@ import org.junit.Test
 import java.time.LocalDate
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -50,7 +46,6 @@ class ThanksThemeTest {
         assertEquals(Color(0xFF160f0b), theme.chrome(true).tabBar)
         assertEquals(Color(0xFFf0dfc0), theme.chrome(false).tabBar)
         assertEquals(Color(0xFFe8d2ac), theme.chrome(false).tabBg)
-        assertEquals("Find", assertNotNull(theme.icons?.findIcon(Color.Black)).name)
         assertEquals(HolidayTabTexture.PLAIN, theme.tabTexture)
         assertFalse(theme.tintTabsByGroup)
         assertEquals(10f, theme.corners.tabDp)
@@ -58,21 +53,12 @@ class ThanksThemeTest {
         assertEquals(3f, theme.activeTabUnderlineDp)
     }
 
-    @Test fun effectsAreLabelledRespectSwitchesAndStopMovingAtOff() {
+    @Test fun effectsAreLabelledAsDesignedAndOnAtFirst() {
         assertEquals(listOf("thanksgiving.leaves", "thanksgiving.geese"), theme.effects.map { it.id })
         assertEquals(listOf("Falling leaves", "Geese flying south"), theme.effects.map { it.label })
         assertEquals(listOf("leaves", "geese"), theme.effects.map { it.noun })
         assertTrue(theme.effects.all { it.defaultOn })
         assertTrue(theme.effects.none { it is HolidayLandingEffect })
-        val settings = HolidaySettings(mode = HolidayMode.ALWAYS, pack = HolidayPack.THANKSGIVING)
-        val full = resolveHolidayEffects(settings, theme)
-        assertEquals(2, full.activeEffects.size)
-        for (effect in full.activeEffects) {
-            val toggled = resolveHolidayEffects(settings.copy(effectToggles = mapOf(effect.id to false)), theme)
-            assertFalse(toggled.activeEffects.any { it.id == effect.id })
-        }
-        val off = resolveHolidayEffects(settings.copy(intensity = HolidayIntensity.OFF), theme)
-        assertTrue(off.activeEffects.none { it is HolidayParticleEffect || it.moves }, "Off has no moving effects")
     }
 
     @Test fun particleFieldsHaveTheDesignCounts() {
@@ -80,17 +66,13 @@ class ThanksThemeTest {
         val geese = theme.effects[1] as HolidayParticleEffect
         assertEquals(26, leaves.spawn(7, 1f, 1f).count)
         assertEquals(2, geese.spawn(7, 1f, 1f).count)
-        assertEquals(0, leaves.spawn(7, 1f, 0f).count)
-        assertEquals(0, geese.spawn(7, 1f, 0f).count)
     }
 
     @Test fun threeSegmentDividerIsReturnedForBothPalettes() {
         val expected = listOf(0xFFb5451b, 0xFFe8a33a, 0xFF7a8a3a).map { Color(it) }
         for (dark in listOf(true, false)) {
             assertEquals(expected, theme.tileDividerColors(dark))
-            assertNull(theme.tileDividerBlocks(dark))
-            assertNull(theme.tileDividerGradient(dark))
-            assertNull(theme.tileDividerDashes(dark))
+            assertEquals(listOf("colors"), theme.tileRuleKinds(dark))
         }
     }
 }

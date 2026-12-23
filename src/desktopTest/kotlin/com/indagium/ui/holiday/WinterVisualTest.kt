@@ -1,6 +1,3 @@
-// Pixel sizes, times and counts of the renders under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.geometry.Rect
@@ -27,19 +24,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** What the three winter packs paint: their pictures, companions and title bars, the string of lights, the effects and the tab ornaments. */
+/** What the three winter packs paint: their title bars, the string of lights, the effects and the tab ornaments. */
 class WinterVisualTest {
     private val themes get() = listOf(HolidayPack.FIRST_SNOW, HolidayPack.COZY_CHRISTMAS, HolidayPack.CLASSIC_CHRISTMAS).map { HOLIDAY_THEMES.getValue(it) }
-
-    private fun picture(theme: HolidayTheme, t: Float, dark: Boolean): ImageBitmap {
-        val painter = checkNotNull(theme.picture)
-        return renderBitmap(painter.designWidthDp.toInt(), painter.designHeightDp.toInt()) { painter.draw(this, t, dark) }
-    }
-
-    private fun companion(theme: HolidayTheme, t: Float, dark: Boolean): ImageBitmap {
-        val painter = checkNotNull(theme.companion)
-        return renderBitmap(painter.designWidthDp.toInt(), painter.designHeightDp.toInt()) { painter.draw(this, t, dark) }
-    }
 
     private fun scene(theme: HolidayTheme, time: Float, dark: Boolean, effects: Set<String>, width: Int = 1600): ImageBitmap {
         val painter = checkNotNull(theme.tabScene)
@@ -48,29 +35,6 @@ class WinterVisualTest {
     }
 
     private fun HolidayTheme.effectIds() = effects.map { it.id }.toSet()
-
-    @Test fun everyPictureAndCompanionHasInkInBothPalettesAtTheStillPose() {
-        for (theme in themes) {
-            for (dark in listOf(true, false)) {
-                assertTrue(paintedPixels(picture(theme, HOLIDAY_STILL_TIME, dark)) > 2000, "${theme.pack} picture, dark=$dark")
-                assertTrue(paintedPixels(companion(theme, HOLIDAY_STILL_TIME, dark)) > 2000, "${theme.pack} companion, dark=$dark")
-            }
-            val painter = checkNotNull(theme.picture)
-            assertEquals(300f, painter.designWidthDp)
-            assertEquals(420f, painter.designHeightDp)
-            assertEquals(240f, checkNotNull(theme.companion).designWidthDp)
-        }
-    }
-
-    @Test fun theStillPoseIsStableAndAMovingFrameDiffersFromIt() {
-        for (theme in themes) {
-            assertNull(differingBounds(picture(theme, HOLIDAY_STILL_TIME, true), picture(theme, HOLIDAY_STILL_TIME, true)), "${theme.pack} still picture")
-            assertNull(differingBounds(companion(theme, HOLIDAY_STILL_TIME, true), companion(theme, HOLIDAY_STILL_TIME, true)), "${theme.pack} still companion")
-            assertNotNull(differingBounds(picture(theme, .3f, true), picture(theme, 1.9f, true)), "${theme.pack} picture moves")
-            assertNotNull(differingBounds(companion(theme, .3f, true), companion(theme, 1.9f, true)), "${theme.pack} companion moves")
-            assertNotNull(differingBounds(picture(theme, 1.9f, true), picture(theme, HOLIDAY_STILL_TIME, true)), "${theme.pack} still is calm, not a frame")
-        }
-    }
 
     @Test fun firstSnowAndClassicChristmasPaintTheirTitleBarsAndCozyOnlyItsLights() {
         val snow = HOLIDAY_THEMES.getValue(HolidayPack.FIRST_SNOW)
@@ -139,28 +103,6 @@ class WinterVisualTest {
             val inkDark = drawField(snowfall, 1f, dark = true).toPixelMap()
             val inkLight = drawField(snowfall, 1f, dark = false).toPixelMap()
             assertTrue(brightest(inkDark) > brightest(inkLight), "${theme.pack}: white flakes on dark, tinted ones on light")
-        }
-    }
-
-    @Test fun settlingSnowLandsOnTheTopEdgesOfTheTabsAndTilesOnly() {
-        for (theme in listOf(HOLIDAY_THEMES.getValue(HolidayPack.FIRST_SNOW), HOLIDAY_THEMES.getValue(HolidayPack.CLASSIC_CHRISTMAS))) {
-            val landing = field(theme.effects[1]) as HolidayLandingField
-            val anchors = listOf(Rect(40f, 40f, 160f, 80f), Rect(200f, 120f, 380f, 280f))
-
-            fun frame(t: Float, areas: List<Rect>) = renderBitmap(400, 300) { landing.drawLanding(this, t, 400f, 300f, true, areas) }
-
-            val times = (0 until 40).map { it * .7f }
-            assertTrue(times.any { paintedPixels(frame(it, anchors)) > 0 }, "${theme.pack}: flakes settle on an anchor")
-            assertTrue(times.all { paintedPixels(frame(it, emptyList())) == 0 }, "no anchors, nothing to land on")
-            assertTrue(times.all { paintedPixels(frame(it, listOf(Rect(40f, 40f, 60f, 80f)))) == 0 }, "a sliver is too narrow to hold snow")
-            val resting = times.map { frame(it, anchors) }.first { paintedPixels(it) > 0 }
-            val bounds = resting.toPixelMap().let { p ->
-                val ys = (0 until 300).filter { y -> (0 until 400).any { x -> p[x, y].alpha > 0f } }
-                ys.min() to ys.max()
-            }
-            assertTrue(bounds.first >= 0 && bounds.second <= 280, "${theme.pack}: bounds $bounds")
-            // Plain draw is a no-op: a landing field only draws through drawLanding.
-            assertEquals(0, paintedPixels(drawField(landing, 1f)))
         }
     }
 

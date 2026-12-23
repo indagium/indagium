@@ -1,6 +1,3 @@
-// The viewport size and hex colours under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.runtime.CompositionLocalProvider

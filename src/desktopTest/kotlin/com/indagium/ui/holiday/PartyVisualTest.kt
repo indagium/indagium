@@ -1,11 +1,6 @@
-// Pixel sizes, times and counts of the renders under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toArgb
@@ -23,57 +18,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** What New Year's Eve, Programmers' Day and Retro paint: pictures, companions, title bars, effects and tab ornaments. */
+/** What the effects and tab ornaments of New Year's Eve, Programmers' Day and Retro paint. */
 class PartyVisualTest {
-    private val themes get() = listOf(HolidayPack.NEW_YEARS_EVE, HolidayPack.PROGRAMMERS_DAY, HolidayPack.RETRO).map { HOLIDAY_THEMES.getValue(it) }
-
-    private fun picture(theme: HolidayTheme, t: Float, dark: Boolean): ImageBitmap {
-        val painter = checkNotNull(theme.picture)
-        return renderBitmap(painter.designWidthDp.toInt(), painter.designHeightDp.toInt()) { painter.draw(this, t, dark) }
-    }
-
-    private fun companion(theme: HolidayTheme, t: Float, dark: Boolean): ImageBitmap {
-        val painter = checkNotNull(theme.companion)
-        return renderBitmap(painter.designWidthDp.toInt(), painter.designHeightDp.toInt()) { painter.draw(this, t, dark) }
-    }
-
-    private fun scene(theme: HolidayTheme, dark: Boolean, width: Int = 1600): ImageBitmap {
-        val painter = checkNotNull(theme.tabScene)
-        val layout = painter.layout(Rect(0f, 0f, width.toFloat(), 30f))
-        return renderBitmap(width, 30) { painter.drawFrame(this, layout, dark, HOLIDAY_STILL_TIME) }
-    }
-
-    @Test fun everyPictureCompanionAndTitleBarHasInkInBothPalettesAtTheStillPose() {
-        for (theme in themes) {
-            for (dark in listOf(true, false)) {
-                assertTrue(paintedPixels(picture(theme, HOLIDAY_STILL_TIME, dark)) > 2000, "${theme.pack} picture, dark=$dark")
-                assertTrue(paintedPixels(companion(theme, HOLIDAY_STILL_TIME, dark)) > 1500, "${theme.pack} companion, dark=$dark")
-                assertTrue(paintedPixels(scene(theme, dark)) > 400, "${theme.pack} title bar, dark=$dark")
-            }
-            assertEquals(300f, checkNotNull(theme.picture).designWidthDp)
-            assertEquals(420f, checkNotNull(theme.picture).designHeightDp)
-            assertEquals(240f, checkNotNull(theme.companion).designHeightDp)
-        }
-    }
-
-    @Test fun theStillPoseIsStableAndAMovingFrameDiffersFromIt() {
-        for (theme in themes) {
-            assertNull(differingBounds(picture(theme, HOLIDAY_STILL_TIME, true), picture(theme, HOLIDAY_STILL_TIME, true)), "${theme.pack} still picture")
-            assertNull(differingBounds(companion(theme, HOLIDAY_STILL_TIME, true), companion(theme, HOLIDAY_STILL_TIME, true)), "${theme.pack} still companion")
-            assertNotNull(differingBounds(picture(theme, .3f, true), picture(theme, 1.9f, true)), "${theme.pack} picture moves")
-            assertNotNull(differingBounds(companion(theme, .3f, true), companion(theme, 1.9f, true)), "${theme.pack} companion moves")
-        }
-    }
-
-    @Test fun theTitleBarsStayInsideTheirBandAtNarrowWidths() {
-        for (theme in themes) {
-            for (width in listOf(300, 700, 1000)) {
-                val layout = checkNotNull(theme.tabScene).layout(Rect(0f, 0f, width.toFloat(), 30f))
-                assertTrue(layout.elementBounds.all { it.left >= 0f && it.right <= width }, "${theme.pack} at $width")
-            }
-        }
-    }
-
     private fun field(effect: HolidayEffectSpec, seed: Int = 7) = (effect as HolidayParticleEffect).spawn(seed, 1f, 1f)
 
     private fun drawField(field: HolidayParticleField, t: Float, dark: Boolean = true, w: Int = 800, h: Int = 400) =
@@ -92,19 +38,6 @@ class PartyVisualTest {
         val pixels = a.toPixelMap()
         val argb = (0 until 400).flatMap { y -> (0 until 800).filter { x -> pixels[x, y].alpha > .99f }.map { x -> pixels[x, y].toArgb() } }.toSet()
         assertTrue(argb.size >= 3, "several colours: ${argb.size}")
-    }
-
-    @Test fun confettiSettlesOnTheTopEdgesOfTheTabsAndTilesOnly() {
-        val landing = field(HOLIDAY_THEMES.getValue(HolidayPack.NEW_YEARS_EVE).effect("newyear.landing")) as HolidayLandingField
-        val anchors = listOf(Rect(40f, 40f, 160f, 80f), Rect(200f, 120f, 380f, 280f))
-
-        fun frame(t: Float, areas: List<Rect>) = renderBitmap(400, 300) { landing.drawLanding(this, t, 400f, 300f, true, areas) }
-
-        val times = (0 until 40).map { it * .7f }
-        assertTrue(times.any { paintedPixels(frame(it, anchors)) > 0 }, "pieces settle on an anchor")
-        assertTrue(times.all { paintedPixels(frame(it, emptyList())) == 0 })
-        assertTrue(times.all { paintedPixels(frame(it, listOf(Rect(40f, 40f, 60f, 80f)))) == 0 }, "a sliver is too narrow")
-        assertEquals(0, paintedPixels(drawField(landing, 1f)), "a landing field only draws through drawLanding")
     }
 
     @Test fun theBurstFollowsHolBurstAndTheFireworksStayNearTheTopOfTheWindow() {

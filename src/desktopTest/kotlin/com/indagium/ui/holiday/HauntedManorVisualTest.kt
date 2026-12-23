@@ -22,9 +22,6 @@ import com.indagium.ui.holiday.manor.ManorPicture
 import com.indagium.ui.holiday.pumpkin.PumpkinIcons
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
-import java.io.File
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
 
@@ -49,11 +46,6 @@ class HauntedManorVisualTest {
         }
         val image = rule.onNodeWithTag("manor-art").captureToImage()
         val pixels = image.toPixelMap()
-        if (java.lang.Boolean.getBoolean("indagium.captureManor")) {
-            val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-            for (y in 0 until image.height) for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-            ImageIO.write(rendered, "png", File(System.getProperty("java.io.tmpdir"), "haunted-manor-art.png"))
-        }
         // Bottom-left of the picture is background: no opaque rectangular ground or fog.
         val density = rule.density.density
         assertEquals(Color(0xFF0d1311).toArgb(), pixels[(2f * density).toInt(), (331f * density).toInt()].toArgb())

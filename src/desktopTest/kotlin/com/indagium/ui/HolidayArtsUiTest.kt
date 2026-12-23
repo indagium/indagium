@@ -1,6 +1,3 @@
-// Window and content sizes of the screens under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.foundation.background
@@ -25,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -63,7 +59,6 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
-import javax.imageio.ImageIO
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -165,9 +160,6 @@ class HolidayArtsUiTest {
         val look = lookWith { it.copy(pack = HolidayPack.GRAND_TRACE_KEYS, lightness = lightness, animatePicture = false) }
         app(look, width = 1400, height = 860) { Box(Modifier.fillMaxSize()) }
         val image = rule.onRoot().captureToImage()
-        System.getenv("INDAGIUM_CAPTURE_ARTS")?.let { dir ->
-            ImageIO.write(image.toAwtImage(), "png", File(dir, "keys-${lightness.name.lowercase()}.png"))
-        }
         val pixels = image.toPixelMap()
         val density = rule.density.density
         val box = rule.onNodeWithTag(HOLIDAY_NOTES_COMPANION_TAG).getBoundsInRoot()

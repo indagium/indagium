@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.geometry.Rect
@@ -250,6 +248,7 @@ class HolidaySvgLayersTest {
                 assertTrue(size != null && size.first > 0f && size.second > 0f, "${art.folder}/$name has a size")
             }
             val referenced = art.allLayers().filterIsInstance<HolidayArtLayer.Svg>().map { it.name }.toSet()
+            assertTrue(referenced.isNotEmpty(), "${art.folder} draws from its resources")
             referenced.forEach { assertTrue(it in names, "${art.folder}/$it is referenced but missing") }
             // Every generated layer draws without error, in its own size.
             art.allLayers().filterIsInstance<HolidayArtLayer.Svg>().forEach { layer ->

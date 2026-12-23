@@ -77,7 +77,7 @@ internal fun startSeq3GuidedPass(document: Seq3Document): Seq3GuidedPassState? =
 
 /**
  * The lifeline a number key selects, or null when [oneBasedKey] is past the end of the list. Split
- * out (rather than inlined into the key handler) so [Seq3GuidedPassTest] can assert the mapping
+ * out (rather than inlined into the key handler) so [Seq3GuidedTest] can assert the mapping
  * without a composition — the same reason `Seq3Canvas`'s hit-testing is a plain function.
  */
 internal fun seq3GuidedLifelineForKey(document: Seq3Document, oneBasedKey: Int): Seq3Lifeline? =

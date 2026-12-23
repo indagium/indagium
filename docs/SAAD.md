@@ -6785,7 +6785,7 @@ when nothing is on, the app is capturing or playing video, or the window has no 
    and whichever optional parts it has (`tabShape`, `labelFontFamily`, `tabOrnament`, `icons`, `tabScene`, `picture`, `companion`, `effects`, `corners`, `keywords`).
 3. Put its art in the same package (the art kit in `HolidayArtKit.kt` has the path, gradient and ellipse helpers; `holidayIconMap` builds icons).
 4. Register it in `HOLIDAY_THEMES` (`HolidayRegistry.kt`).
-5. Nothing else: `HolidayThemeContractTest` iterates the registry and checks palette contrast in dark and light, a complete icon set, unique effect
+5. Nothing else: `HolidayThemeContractTest` and `HolidayThemeArtTest` iterate the registry and check palette contrast in dark and light, a complete icon set, unique effect
    ids, valid dates, a scene that stays inside its span at several sizes and positive design sizes. The Layout menu, Settings, search, codec,
    overlay, tab strip and toolbar need no edit.
 

@@ -1,6 +1,3 @@
-// Pixel sizes, dates and colours of the scene under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.foundation.layout.Box
@@ -33,13 +30,12 @@ import com.indagium.ui.holiday.*
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.time.LocalDate
-import javax.imageio.ImageIO
 import kotlin.io.path.createTempDirectory
 import kotlin.math.abs
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -88,15 +84,6 @@ class HolidayTabSceneUiTest {
     private fun stripBounds() = rule.onNodeWithTag("tab-strip").getUnclippedBoundsInRoot()
 
     private fun fit(it: AppState) = it.updateSettings { s -> s.copy(tabSizeMode = TabSizeMode.FIT) }
-
-    private fun dump(name: String) {
-        val dir = System.getenv("INDAGIUM_CAPTURE_BAND") ?: return
-        val image = rule.onNodeWithTag("band-root").captureToImage()
-        val pixels = image.toPixelMap()
-        val out = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) for (x in 0 until image.width) out.setRGB(x, y, pixels[x, y].toArgb())
-        ImageIO.write(out, "png", File(dir, "$name.png"))
-    }
 
     /** The pixel of the root image at ([xDp], [yDp]). */
     private fun pixelAt(xDp: Float, yDp: Float): androidx.compose.ui.graphics.Color {
@@ -172,11 +159,22 @@ class HolidayTabSceneUiTest {
     }
 
     @Test
-    fun everyPackWithASceneDrawsInTheBar() {
-        HolidayPack.entries.forEach { pack ->
-            if (::state.isInitialized) state.close()
-            setup(look(pack)) { fit(it) }
-            dump("scene-${pack.name.lowercase()}")
+    fun everyPacksChromeDrawsItsSceneBehindTheTabsInBothPalettes() {
+        for (pack in HolidayPack.entries) {
+            for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
+                fun barPixels(sceneOn: Boolean): IntArray {
+                    if (::state.isInitialized) state.close()
+                    setup(look(pack) { it.copy(lightness = lightness, tabScene = sceneOn, animatePicture = false) }) { fit(it) }
+                    rule.onNodeWithTag("tab-b").assertExists()
+                    val strip = stripBounds()
+                    val image = rule.onNodeWithTag("band-root").captureToImage()
+                    val density = rule.density.density
+                    val pixels = image.toPixelMap()
+                    val rows = (strip.top.value * density).toInt() until (strip.bottom.value * density).toInt()
+                    return rows.flatMap { y -> (0 until image.width).map { x -> pixels[x, y].toArgb() } }.toIntArray()
+                }
+                assertFalse(barPixels(sceneOn = true).contentEquals(barPixels(sceneOn = false)), "$pack $lightness draws its scene")
+            }
         }
     }
 
@@ -186,56 +184,6 @@ class HolidayTabSceneUiTest {
             if (::state.isInitialized) state.close()
             setup(look(HolidayPack.READY_PROMPT) { it.copy(lightness = lightness) }) { fit(it) }
             assertTrue(rule.onNodeWithTag("tab-cursor-b", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width > 0f)
-            dump("ready-${lightness.name.lowercase()}")
-        }
-    }
-
-    @Test
-    fun tulipsChromeRendersInBothPalettes() {
-        for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
-            if (::state.isInitialized) state.close()
-            setup(look(HolidayPack.TULIPS) { it.copy(lightness = lightness) }) { fit(it) }
-            rule.onNodeWithTag("tab-b").assertExists()
-            dump("tulips-${lightness.name.lowercase()}")
-        }
-    }
-
-    @Test
-    fun muertosChromeRendersInBothPalettes() {
-        for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
-            if (::state.isInitialized) state.close()
-            setup(look(HolidayPack.DIA_DE_MUERTOS) { it.copy(lightness = lightness) }) { fit(it) }
-            rule.onNodeWithTag("tab-b").assertExists()
-            dump("muertos-${lightness.name.lowercase()}")
-        }
-    }
-
-    @Test
-    fun thanksgivingChromeRendersInBothPalettes() {
-        for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
-            if (::state.isInitialized) state.close()
-            setup(look(HolidayPack.THANKSGIVING) { it.copy(lightness = lightness) }) { fit(it) }
-            rule.onNodeWithTag("tab-b").assertExists()
-            dump("thanksgiving-${lightness.name.lowercase()}")
-        }
-    }
-
-    @Test
-    fun coffeeBearChromeRendersInBothPalettes() {
-        for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
-            if (::state.isInitialized) state.close()
-            setup(look(HolidayPack.COFFEE_BEAR) { it.copy(lightness = lightness) }) { fit(it) }
-            rule.onNodeWithTag("tab-b").assertExists()
-            dump("bear-${lightness.name.lowercase()}")
-        }
-    }
-
-    @Test
-    fun beerLooksLikeTheDesign() {
-        listOf(HolidayPack.BEER_TIME_YELLOW to HolidayLightness.DARK, HolidayPack.BEER_TIME_GREEN to HolidayLightness.LIGHT).forEach { (pack, lightness) ->
-            if (::state.isInitialized) state.close()
-            setup(look(pack) { it.copy(lightness = lightness) }) { fit(it) }
-            dump("beer-${pack.name.lowercase()}-${lightness.name.lowercase()}")
         }
     }
 
@@ -317,14 +265,12 @@ class HolidayTabSceneUiTest {
     private fun stillLook(pack: HolidayPack) = look(pack) { it.copy(lightness = HolidayLightness.DARK, animatePicture = false) }
 
     @Test
-    fun theWinterPacksRenderTheirChromeInBothPalettes() {
+    fun theWinterPacksTabsHaveAStemInBothPalettes() {
         for (pack in listOf(HolidayPack.FIRST_SNOW, HolidayPack.COZY_CHRISTMAS, HolidayPack.CLASSIC_CHRISTMAS)) {
             for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
                 if (::state.isInitialized) state.close()
                 setup(winterLook(pack, lightness)) { fit(it) }
-                rule.onNodeWithTag("tab-b").assertExists()
                 rule.onNodeWithTag("tab-stem-b").assertExists()
-                dump("${pack.name.lowercase()}-${lightness.name.lowercase()}")
             }
         }
     }
@@ -379,19 +325,6 @@ class HolidayTabSceneUiTest {
         val density = rule.density.density
         val labelStartDp = label.left / density - tab.left.value
         assertTrue(labelStartDp >= 25.5f, "the label starts past the tag's hole, as the design's 26 dp: $labelStartDp dp")
-        dump("cozy-hole")
-    }
-
-    @Test
-    fun theThreePartyPacksRenderTheirChromeInBothPalettes() {
-        for (pack in listOf(HolidayPack.NEW_YEARS_EVE, HolidayPack.PROGRAMMERS_DAY, HolidayPack.RETRO)) {
-            for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
-                if (::state.isInitialized) state.close()
-                setup(winterLook(pack, lightness)) { fit(it) }
-                rule.onNodeWithTag("tab-b").assertExists()
-                dump("${pack.name.lowercase()}-${lightness.name.lowercase()}")
-            }
-        }
     }
 
     @Test
@@ -460,21 +393,6 @@ class HolidayTabSceneUiTest {
     // The Grand Trace looks on a plain bar (no scene behind the tabs), so what shows in a cut corner is the tab cell's own colour.
     private fun traceLook(pack: HolidayPack, lightness: HolidayLightness = HolidayLightness.DARK) =
         look(pack) { it.copy(lightness = lightness, tabScene = false, animatePicture = false) }
-
-    @Test
-    fun theGrandTraceLooksRenderTheirChromeInBothPalettes() {
-        val packs = listOf(
-            HolidayPack.GRAND_TRACE, HolidayPack.GRAND_TRACE_BAYSIDE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
-        )
-        for (pack in packs) {
-            for (lightness in listOf(HolidayLightness.DARK, HolidayLightness.LIGHT)) {
-                if (::state.isInitialized) state.close()
-                setup(winterLook(pack, lightness)) { fit(it) }
-                rule.onNodeWithTag("tab-b").assertExists()
-                dump("${pack.name.lowercase()}-${lightness.name.lowercase()}")
-            }
-        }
-    }
 
     @Test
     fun theCoastTabIsCutOnASlantAtItsLeadingEndAndItsActiveLineRunsFromSunriseToTeal() {

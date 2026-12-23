@@ -1,10 +1,6 @@
-// Dates, counts, colours and sizes under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.graphics.Color
-import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
 import com.indagium.model.HolidaySettings
@@ -130,10 +126,6 @@ class WinterThemesTest {
         for (theme in listOf(classic, cozy, snow)) {
             assertEquals(HolidayTabTexture.PLAIN, theme.tabTexture)
             assertFalse(theme.tintTabsByGroup)
-            assertEquals("Find", assertNotNull(theme.icons?.findIcon(Color.Black)).name)
-            assertNotNull(theme.picture)
-            assertNotNull(theme.companion)
-            assertNotNull(theme.tabScene)
         }
         assertEquals(HolidayCorners(tabDp = 8f, toolbarDp = 9, tileDp = 10), snow.corners)
         assertEquals(HolidayCorners(tabDp = 3f, toolbarDp = 4, tileDp = 6), cozy.corners)
@@ -158,8 +150,7 @@ class WinterThemesTest {
     }
 
     @Test fun particleCountsAreTheDesignsAndScaleWithTheIntensity() {
-        fun count(theme: HolidayTheme, index: Int, countScale: Float = 1f, speed: Float = 1f) =
-            (theme.effects[index] as HolidayParticleEffect).spawn(7, countScale, speed).count
+        fun count(theme: HolidayTheme, index: Int, countScale: Float = 1f) = (theme.effects[index] as HolidayParticleEffect).spawn(7, countScale, 1f).count
         assertEquals(56, count(snow, 0))
         assertEquals(22, count(snow, 1))
         assertEquals(28, count(cozy, 0))
@@ -167,28 +158,6 @@ class WinterThemesTest {
         assertEquals(16, count(classic, 1))
         assertEquals(1, count(classic, 2))
         assertEquals(22, count(snow, 0, countScale = .4f), "Calm thins the snow")
-        for (theme in listOf(snow, classic)) {
-            for (i in theme.effects.indices) {
-                val effect = theme.effects[i] as? HolidayParticleEffect ?: continue
-                assertEquals(0, effect.spawn(7, 1f, 0f).count, "${effect.id} stands still at speed 0")
-            }
-        }
-        assertEquals(0, count(cozy, 0, speed = 0f))
-    }
-
-    @Test fun offIntensityKeepsOnlyTheStringsOfLightsAndSwitchesWork() {
-        for (theme in listOf(snow, cozy, classic)) {
-            val settings = HolidaySettings(mode = HolidayMode.ALWAYS, pack = theme.pack)
-            val full = resolveHolidayEffects(settings, theme)
-            assertEquals(theme.effects.size, full.activeEffects.size)
-            for (effect in full.activeEffects) {
-                val toggled = resolveHolidayEffects(settings.copy(effectToggles = mapOf(effect.id to false)), theme)
-                assertFalse(toggled.activeEffects.any { it.id == effect.id })
-            }
-            val off = resolveHolidayEffects(settings.copy(intensity = HolidayIntensity.OFF), theme)
-            assertTrue(off.activeEffects.all { it is HolidaySceneEffect }, "${theme.pack}: only static decorations survive Off")
-            assertEquals(theme.effects.filterIsInstance<HolidaySceneEffect>().map { it.id }, off.activeEffects.map { it.id })
-        }
     }
 
     @Test fun classicHasTheUnevenRibbonAndCozyTheCandyCaneBlocks() {
@@ -206,12 +175,9 @@ class WinterThemesTest {
             assertEquals(3f, cane.heightDp)
             assertNull(cane.widthsDp)
 
-            assertNull(snow.tileDividerBlocks(dark), "First snow keeps the plain divider, as the design does")
-            for (theme in listOf(classic, cozy, snow)) {
-                assertNull(theme.tileDividerColors(dark))
-                assertNull(theme.tileDividerGradient(dark))
-                assertNull(theme.tileDividerDashes(dark))
-            }
+            assertEquals(listOf("blocks"), classic.tileRuleKinds(dark))
+            assertEquals(listOf("blocks"), cozy.tileRuleKinds(dark))
+            assertEquals(emptyList(), snow.tileRuleKinds(dark), "First snow keeps the plain divider, as the design does")
         }
         val withBlocks = setOf(HolidayPack.DIA_DE_MUERTOS, HolidayPack.CLASSIC_CHRISTMAS, HolidayPack.COZY_CHRISTMAS)
         assertTrue(HOLIDAY_THEMES.values.filter { it.pack !in withBlocks }.all { it.tileDividerBlocks(true) == null })

@@ -1,6 +1,3 @@
-// Times and amplitudes are the design canvas' animation values, literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium
 
 import com.indagium.ui.holiday.*

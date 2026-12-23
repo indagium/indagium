@@ -1,15 +1,10 @@
-// Dates, counts, colours and sizes under test are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.graphics.Color
 import com.indagium.edition.Edition
 import com.indagium.model.AppSettings
-import com.indagium.model.HolidayIntensity
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
-import com.indagium.model.HolidaySettings
 import com.indagium.ui.holiday.trace.CoastTabShape
 import com.indagium.ui.holiday.trace.TRACE_BAY_TITLE
 import com.indagium.ui.holiday.trace.TRACE_COAST_TITLE
@@ -30,7 +25,6 @@ import java.io.File
 import java.time.LocalDate
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -47,8 +41,6 @@ class TraceThemesTest {
     private val packs = listOf(
         HolidayPack.GRAND_TRACE, HolidayPack.GRAND_TRACE_BAYSIDE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
     )
-
-    private fun auto(pack: HolidayPack) = HolidaySettings(mode = HolidayMode.AUTOMATIC, pack = pack)
 
     private fun HolidayTheme.effect(id: String) = effects.first { it.id == id }
 
@@ -86,9 +78,6 @@ class TraceThemesTest {
             assertEquals(HolidayCategory.GRAND_TRACE, theme.category)
             assertEquals("Any time", theme.occasion)
             assertTrue("grand trace analyzer" in theme.keywords, "${theme.pack} is found by its family name")
-            assertNotNull(theme.picture)
-            assertNotNull(theme.tabScene)
-            assertEquals("Find", assertNotNull(theme.icons?.findIcon(Color.Black)).name)
             assertEquals(HolidayTabTexture.PLAIN, theme.tabTexture)
             assertFalse(theme.tintTabsByGroup)
         }
@@ -136,26 +125,6 @@ class TraceThemesTest {
             val text = file.readText().lowercase()
             for (word in words) assertFalse(Regex("\\b${Regex.escape(word)}\\b").containsMatchIn(text), "${file.name} names '$word'")
         }
-    }
-
-    @Test fun areNeverPickedByAutomaticAndNeedAnExplicitChoiceOnAnyDayOfTheYear() {
-        for (pack in packs) {
-            var d = LocalDate.of(2026, 1, 1)
-            while (d.year == 2026) {
-                assertNotEquals(pack, activeHolidayPack(auto(pack), d), "$pack on $d")
-                d = d.plusDays(1)
-            }
-            val theme = HOLIDAY_THEMES.getValue(pack)
-            assertFalse(theme.supportsAutomatic)
-            assertFalse(theme.automaticAt(LocalDate.of(2026, 6, 1).atStartOfDay()))
-            assertTrue(theme.dates.contains(LocalDate.of(2026, 1, 1)) && theme.dates.contains(LocalDate.of(2026, 12, 31)))
-            assertEquals(pack, activeHolidayPack(HolidaySettings(mode = HolidayMode.ALWAYS, pack = pack), LocalDate.of(2026, 6, 1)))
-            // Turning one on from Automatic (or Off) switches to Always, since Automatic would never show it.
-            assertEquals(HolidayMode.ALWAYS, auto(HolidayPack.PUMPKIN_PATCH).withPackOn(pack).mode)
-            assertEquals(HolidayMode.ALWAYS, HolidaySettings().withPackOn(pack).mode)
-        }
-        // And they displace nothing: a scheduled holiday still wins its own days.
-        assertEquals(HolidayPack.PUMPKIN_PATCH, activeHolidayPack(auto(HolidayPack.PUMPKIN_PATCH), LocalDate.of(2026, 10, 31)))
     }
 
     @Test fun usesTheDesignsPalettesAndChrome() {
@@ -264,25 +233,6 @@ class TraceThemesTest {
         assertEquals(0, count(coast, "trace.coast.cash", countScale = 0f))
     }
 
-    @Test fun everyEffectHasNothingToDrawAtSpeedZero() {
-        for (theme in all) for (effect in theme.effects) assertEquals(0, count(theme, effect.id, speed = 0f), "${effect.id} at speed 0")
-    }
-
-    @Test fun switchesWorkAndOffIntensityKeepsNoMovingEffect() {
-        for (theme in all) {
-            val settings = HolidaySettings(mode = HolidayMode.ALWAYS, pack = theme.pack)
-            val full = resolveHolidayEffects(settings, theme)
-            val onToBeginWith = theme.effects.filter { it.defaultOn }.map { it.id }
-            assertEquals(onToBeginWith, full.activeEffects.map { it.id }, "${theme.pack}: all but the siren are on to begin with")
-            for (effect in theme.effects) {
-                val toggled = resolveHolidayEffects(settings.copy(effectToggles = mapOf(effect.id to !effect.defaultOn)), theme)
-                assertEquals(!effect.defaultOn, toggled.activeEffects.any { it.id == effect.id }, "${effect.id} follows its switch")
-            }
-            val off = resolveHolidayEffects(settings.copy(intensity = HolidayIntensity.OFF, effectToggles = theme.effects.associate { it.id to true }), theme)
-            assertTrue(off.activeEffects.none { it.moves || it is HolidayParticleEffect })
-        }
-    }
-
     @Test fun eachPackHasItsOwnTileRule() {
         for (dark in listOf(true, false)) {
             val sunA = if (dark) Color(0xFFffd36b) else Color(0xFFffbf47)
@@ -308,13 +258,7 @@ class TraceThemesTest {
             assertEquals(listOf(park.palette(dark).ac, if (dark) Color(0xFF6f9a4a) else Color(0xFF3f6b35)), bands.colors, "accent over moss")
             assertEquals(4f, bands.heightDp)
             // Each look has exactly one kind of rule.
-            for (theme in all) {
-                val kinds = listOf(
-                    theme.tileDividerColors(dark) != null, theme.tileDividerGradient(dark) != null, theme.tileDividerDashes(dark) != null,
-                    theme.tileDividerBlocks(dark) != null, theme.tileDividerBands(dark) != null,
-                )
-                assertEquals(1, kinds.count { it }, "${theme.pack} has one rule: $kinds")
-            }
+            for (theme in all) assertEquals(1, theme.tileRuleKinds(dark).size, "${theme.pack} has one rule: ${theme.tileRuleKinds(dark)}")
         }
         val notThePark = HOLIDAY_THEMES.values.filter { it.pack != HolidayPack.GRAND_TRACE_PARK }
         assertTrue(notThePark.all { it.tileDividerBands(true) == null }, "only the park uses bands")

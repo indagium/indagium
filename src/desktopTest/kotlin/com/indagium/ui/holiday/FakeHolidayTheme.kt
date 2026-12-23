@@ -1,6 +1,3 @@
-// Dates and counts of the fake theme are literal on purpose.
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.graphics.drawscope.DrawScope

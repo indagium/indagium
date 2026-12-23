@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui.holiday
 
 import androidx.compose.ui.geometry.Rect
@@ -104,3 +102,40 @@ internal val GENERATED_ARTS: List<GeneratedArt> = listOf(
 
 /** Every layer of [this] art: picture, companion and both palettes of every title item. */
 internal fun GeneratedArt.allLayers(): List<HolidayArtLayer> = picture + companion + title.flatMap { listOf(it.dark, it.light) }
+
+/** [this] theme's filter picture at [t] seconds, in its design size. */
+internal fun HolidayTheme.pictureFrame(t: Float, dark: Boolean): ImageBitmap {
+    val painter = checkNotNull(picture) { "$pack has no picture" }
+    return renderBitmap(painter.designWidthDp.toInt(), painter.designHeightDp.toInt()) { painter.draw(this, t, dark) }
+}
+
+/** [this] theme's Notes-corner figure at [t] seconds, in its design size. */
+internal fun HolidayTheme.companionFrame(t: Float, dark: Boolean): ImageBitmap {
+    val painter = checkNotNull(companion) { "$pack has no companion" }
+    return renderBitmap(painter.designWidthDp.toInt(), painter.designHeightDp.toInt()) { painter.draw(this, t, dark) }
+}
+
+/** [this] theme's title-bar scene at [t] seconds on a transparent [width] x 30 band. */
+internal fun HolidayTheme.sceneFrame(t: Float, dark: Boolean, width: Int = 1600): ImageBitmap {
+    val painter = checkNotNull(tabScene) { "$pack has no title-bar scene" }
+    val layout = painter.layout(Rect(0f, 0f, width.toFloat(), 30f))
+    return renderBitmap(width, 30) { painter.drawFrame(this, layout, dark, t) }
+}
+
+/** Whether any pixel inside [region] differs between [a] and [b]. */
+internal fun differsIn(a: ImageBitmap, b: ImageBitmap, region: Rect): Boolean {
+    val pa = a.toPixelMap()
+    val pb = b.toPixelMap()
+    return (region.top.toInt() until region.bottom.toInt()).any { y ->
+        (region.left.toInt() until region.right.toInt()).any { x -> pa[x, y].toArgb() != pb[x, y].toArgb() }
+    }
+}
+
+/** The kinds of tile rule [this] theme provides in a palette; empty means the plain divider. */
+internal fun HolidayTheme.tileRuleKinds(dark: Boolean): List<String> = listOfNotNull(
+    "colors".takeIf { tileDividerColors(dark) != null },
+    "gradient".takeIf { tileDividerGradient(dark) != null },
+    "dashes".takeIf { tileDividerDashes(dark) != null },
+    "blocks".takeIf { tileDividerBlocks(dark) != null },
+    "bands".takeIf { tileDividerBands(dark) != null },
+)
