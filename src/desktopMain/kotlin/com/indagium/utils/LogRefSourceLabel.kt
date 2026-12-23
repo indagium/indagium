@@ -56,14 +56,14 @@ internal fun logRefSourceLines(
 /** One source of rows: [log] is its path when known (one file open in two tabs is one source), else its tab id. */
 private data class SourceKey(val label: String, val log: String?, val sectionId: String?)
 
-/** "folder/file" by source tab id, for the cited logs that share their file name with another cited log. */
+/** "folder/label" by source tab id, for the cited logs that share their label with another cited log. */
 private fun distinctSourceNames(blocks: List<AnnBlock>, sourcePaths: Map<String, String>): Map<String, String> {
     val names = HashMap<String, String>()
     val cited = blocks.filterIsInstance<AnnBlock.LogRef>().filter { it.sourceTabId != null && it.sourceFilename != null }
     for ((file, refs) in cited.groupBy { it.sourceFilename.orEmpty() }) {
         val ids = refs.mapNotNullTo(LinkedHashSet()) { it.sourceTabId }
         if (ids.distinctBy { sourcePaths[it] ?: it }.size < 2) continue
-        val folders = ids.mapNotNull { id -> sourcePaths[id]?.let { id to parentFolders(it) } }.toMap()
+        val folders = ids.mapNotNull { id -> sourcePaths[id]?.let { id to foldersAbove(it, file) } }.toMap()
         val distinct = folders.values.toSet()
         val depth = (1..(distinct.maxOfOrNull { it.size } ?: 0))
             .firstOrNull { depth -> distinct.distinctBy { it.takeLast(depth) }.size == distinct.size } ?: 1
@@ -72,5 +72,19 @@ private fun distinctSourceNames(blocks: List<AnnBlock>, sourcePaths: Map<String,
     return names
 }
 
-/** The folders of [path], outermost first. Both separators count: a note may come from another system. */
-private fun parentFolders(path: String): List<String> = path.split('/', '\\').filter { it.isNotEmpty() }.dropLast(1)
+/**
+ * The folders of [path] that [label] does not name yet, outermost first. A label can already hold some of them: a log from an archive
+ * is "bugreport.zip/logs/logcat.txt" (its path has "!" after the archive), one named like the note's own log is "logs/logcat.txt".
+ * Both separators count: a note may come from another system.
+ */
+private fun foldersAbove(path: String, label: String): List<String> {
+    val above = if (path.withPlainSeparators().endsWith("/" + label.withPlainSeparators())) {
+        path.dropLast(label.length + 1)
+    } else {
+        path.dropLastWhile { it != '/' && it != '\\' }
+    }
+    return above.split('/', '\\').filter { it.isNotEmpty() }
+}
+
+/** The same text with every separator a path or a label can have as "/", so the two compare; the length stays the same. */
+private fun String.withPlainSeparators(): String = replace('\\', '/').replace('!', '/')

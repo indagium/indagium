@@ -22,7 +22,9 @@ import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.model.LogTab
 import com.indagium.ui.AnnotationMarkdownEditorDialog
+import com.indagium.ui.AppState
 import com.indagium.ui.RenderedMarkdownPreview
+import com.indagium.ui.citedSourcePaths
 import com.indagium.ui.isMacOs
 import com.indagium.ui.mkTab
 import com.indagium.ui.settingsFromJson
@@ -119,6 +121,58 @@ class NoteSourceLinesTest {
         assertEquals(mapOf("1" to "a.zip!/logcat.txt", "2" to "b.zip!/logcat.txt"), lines("/x/a.zip!/logcat.txt", "/x/b.zip!/logcat.txt"))
         assertEquals(mapOf("1" to "a/logcat.txt", "2" to "b/logcat.txt"), lines("C:\\a\\logcat.txt", "C:\\b\\logcat.txt"))
         assertEquals(mapOf("1" to "logcat.txt"), lines("/x/logcat.txt", "/x/logcat.txt"), "one file open in two tabs is one source")
+    }
+
+    @Test
+    fun foldersTheLabelAlreadyNamesAreNotRepeated() {
+        fun lines(label: String, a: String, b: String, grouped: Boolean = true): Collection<String> {
+            val blocks = note(refTo("1", "a").copy(sourceFilename = label), refTo("2", "b").copy(sourceFilename = label)).annotations.blocks
+            return logRefSourceLines(blocks, emptyList(), grouped, mapOf("a" to a, "b" to b)).toSortedMap().values.toList()
+        }
+
+        val zip = "bugreport.zip/logs/logcat.txt"
+        for (grouped in listOf(true, false)) {
+            assertEquals(
+                listOf("device-A/$zip", "device-B/$zip"),
+                lines(zip, "/r/device-A/bugreport.zip!logs/logcat.txt", "/r/device-B/bugreport.zip!logs/logcat.txt", grouped),
+            )
+        }
+        assertEquals(
+            listOf("A/b.zip/in.tar!logs/logcat.txt", "B/b.zip/in.tar!logs/logcat.txt"),
+            lines("b.zip/in.tar!logs/logcat.txt", "/r/A/b.zip!in.tar!logs/logcat.txt", "/r/B/b.zip!in.tar!logs/logcat.txt"),
+        )
+        assertEquals(listOf("A/$zip", "B/$zip"), lines(zip, "C:\\A\\bugreport.zip!logs/logcat.txt", "C:\\B\\bugreport.zip!logs/logcat.txt"))
+        assertEquals(
+            listOf("mon/logs/logcat.txt", "tue/logs/logcat.txt"),
+            lines("logs/logcat.txt", "/r/mon/logs/logcat.txt", "/r/tue/logs/logcat.txt"),
+            "an ordinary file whose label has its folder",
+        )
+        assertEquals(listOf("a.zip/logcat.txt", "b.zip/logcat.txt"), lines("logcat.txt", "/r/a.zip!logcat.txt", "/r/b.zip!logcat.txt"))
+        assertEquals(listOf("mon/wow!.txt", "tue/wow!.txt"), lines("wow!.txt", "/r/mon/wow!.txt", "/r/tue/wow!.txt"))
+        assertEquals(listOf("mon/My log", "tue/My log"), lines("My log", "/r/mon/logcat.txt", "/r/tue/logcat.txt"), "a label that is not in the path")
+        assertEquals(listOf(zip), lines(zip, "/r/bugreport.zip!logs/logcat.txt", "/r/bugreport.zip!logs/logcat.txt"), "one archive open in two tabs")
+    }
+
+    /** The label and the path come from different places in the app, so this goes through both. */
+    @Test
+    fun rowsAddedFromTwoArchivesOfOneNameAreHeadedByTheirFolders() {
+        val state = AppState()
+        state.updateSettings { it.copy(autoExportNotes = false) }
+        state.tabs = listOf(mkTab("own", "own.log", listOf(row))) + listOf("A", "B").map {
+            mkTab(it, "logcat.txt", listOf(row)).copy(sourcePath = "/r/device-$it/bugreport.zip!logs/logcat.txt")
+        }
+        state.compareMode = true
+        state.activeTabId = "own"
+        for (id in listOf("A", "B")) {
+            state.requestAddAnn(id, listOf(1))
+            val request = assertNotNull(state.addAnnRequest)
+            state.confirmAddAnn(request, "caption", assertNotNull(request.capture).presentation.options)
+        }
+
+        val own = assertNotNull(state.tab("own"))
+        val md = buildMd(own, AppSettings(), sourcePaths = state.citedSourcePaths(own))
+        for (id in listOf("A", "B")) assertEquals(1, Regex("From device-$id/bugreport\\.zip/logs/logcat\\.txt").findAll(md).count(), md)
+        state.close()
     }
 
     @Test
