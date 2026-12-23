@@ -53,7 +53,7 @@ Source sets are `desktopMain` and `desktopTest` (Kotlin Multiplatform with a sin
 
 ### Watch long test runs for hangs
 
-The full `desktopTest` suite has about 8,000 tests. It takes about 10 minutes on a developer Mac, and
+The full `desktopTest` suite has about 10,750 tests. It takes about 10 minutes on a developer Mac, and
 CI's whole `verify` job (compile included, on a slow shared runner) takes about 35 minutes. A
 run can hang forever instead of failing: there is no per-test timeout, and a JVM deadlock never ends
 on its own. One full run once sat at 0% CPU for 2.5 hours before anyone noticed.
@@ -94,10 +94,10 @@ can still hang. A temporary Gradle init script that calls `filter.excludeTestsMa
 
 ## Architecture
 
-Indagium is a Compose Multiplatform Desktop log viewer for Android logcat files. All code lives under `src/desktopMain/kotlin/com/indagium/` — ~155k lines across 19 packages.
+Indagium is a Compose Multiplatform Desktop log viewer for Android logcat files. All code lives under `src/desktopMain/kotlin/com/indagium/` — ~305k lines across 19 packages.
 
 > **`docs/SAAD.md` is the authoritative architecture document.** It covers module boundaries, the
-> threading model, persistence formats, security posture, and known risks, with file:line citations.
+> threading model, persistence formats, security posture, and known risks, citing file + symbol (never line numbers: they drift).
 > This section is a short index; when the two disagree, SAAD is newer.
 
 ### Data flow
@@ -144,7 +144,9 @@ File → LogParser.parseLogcat()  ──→  List<LogEntry>          (sequential
 
 | File | Role |
 |------|------|
-| `ui/AppState.kt` | 6k lines. All mutable state + most behaviour. Mutate via `upTab`/`upFlt`/`upAnn` — see below |
+| `ui/AppState.kt` | ~18.5k lines. The tab list, most mutable state and most behaviour. Mutate via `upTab`/`upFlt`/`upAnn` — see below. Don't grow it: new state goes in a manager |
+| `ui/*Manager.kt` | State and behaviour that left `AppState`, reached as fields with no forwarders (`state.testLibraryManager.testLibrary`): `TestLibraryManager`, `TestRecordingManager`, `TestRunManager`, `SourceIndexManager`, `CaseLibraryManager`, `UpdateManager`, `SupportPromptManager`, `ReleaseAnnouncementManager`, `SetupAssistantManager`. Code that only reads and writes settings is `AppState` extensions instead (`WorkspaceProfileActions.kt`, `CaptureScriptSettings.kt`, `LogViewLayoutState.kt`) |
+| `build.gradle.kts` + `gradle/*.gradle.kts` | Versions, dependencies, the Compose packaging and `check` wiring in the main script; `licensing`, `native` and `linux-packages` are applied scripts that read their inputs with `by extra` |
 | `ui/App.kt` | Root composable: layout routing, dialog call sites, drag-and-drop, global keys, the 400 ms autosave debounce |
 | `ui/App{Note,Filter,SavedFilter,File,System}Dialogs.kt` + `ui/AppDialogParts.kt` | The dialogs `App.kt` shows, grouped by subject, and the building blocks they share |
 | `ui/LogViewer.kt` + `ui/LogHeaderRows.kt` | The row list; the only production caller that passes a `cancellationCheck`. `LogHeaderRows.kt` has the one group header row (sequence, manual collapse, stack trace) |
