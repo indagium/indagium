@@ -164,24 +164,29 @@ private fun splitLogcatTagAndMessage(line: String, match: MatchResult, tagGroup:
     return line.substring(tag.range.first, delimiter) to line.substring(delimiter + 1).trimStart()
 }
 
-// Vendor tags can contain bracketed fields such as [18:50:55.795484]. Only a colon
-// outside those fields separates the tag from the message. Keep the first-colon
-// split as a fallback for tags with an unmatched opening bracket.
+// Vendor tags can contain bracketed fields such as [18:50:55.795484], whose colons do not end the tag. Logcat writes
+// ": " after the tag, so a colon followed by a space ends it even inside brackets: the '[' of a cut-off tag is never
+// closed, and a ']' in the message must not count for it. Once a colon was skipped, the next one outside the brackets
+// must be such a ": " too. Otherwise the brackets were not a field of the tag, and the first colon ends it.
 private fun logcatTagDelimiter(line: String, tagStart: Int): Int {
+    // Runs for every row, and the first colon almost always decides, so the brackets are only looked at when it does not.
+    val firstColon = line.indexOf(':', tagStart)
+    if (firstColon == -1 || endsLogcatTag(line, firstColon)) return firstColon
     var bracketDepth = 0
-    var firstColon = -1
     for (index in tagStart until line.length) {
         when (line[index]) {
             '[' -> bracketDepth++
             ']' -> if (bracketDepth > 0) bracketDepth--
             ':' -> {
-                if (bracketDepth == 0) return index
-                if (firstColon == -1) firstColon = index
+                if (endsLogcatTag(line, index)) return index
+                if (bracketDepth == 0) return firstColon
             }
         }
     }
     return firstColon
 }
+
+private fun endsLogcatTag(line: String, colon: Int): Boolean = colon == line.lastIndex || line[colon + 1].isSeparator()
 
 private fun parseStructuredLogcatLine(
     line: String,

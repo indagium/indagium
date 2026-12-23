@@ -13,6 +13,7 @@ import com.indagium.utils.isLikelyTextStream
 import com.indagium.utils.isUtf16LogFile
 import com.indagium.utils.isUtf16LogFileCached
 import com.indagium.utils.parseLogcat
+import com.indagium.utils.parseLogcatLines
 import com.indagium.utils.parseMillisOfDay
 import com.indagium.utils.passesFilter
 import java.io.ByteArrayInputStream
@@ -442,5 +443,43 @@ class LogParserTest {
 
         assertEquals("12:34:56.789", entry.ts)
         assertEquals(45_296_789L, parseMillisOfDay(entry.ts))
+    }
+
+    // Every format that splits at a tag's colon: the fast path, the regex path, the offset form and the bare form.
+    private fun assertTagAndMessage(row: String, tag: String, message: String) {
+        val entries = parseLogcatLines(
+            sequenceOf(
+                "01-01 10:00:00.000  100  100 D $row",
+                "01-01 10:00:00.000  100  100 D\u000C$row",
+                "01-01 10:00:00.000 +0000 100 100 D $row",
+                "10:00:00.000 D/$row",
+            ),
+        )
+        assertEquals(List(4) { tag to message }, entries.map { it.tag to it.msg }, row)
+    }
+
+    @Test
+    fun endsATagWithAnUnclosedBracketAtItsOwnColon() {
+        assertTagAndMessage("[NET: request done] url=https://x/y", "[NET", "request done] url=https://x/y")
+        assertTagAndMessage("[NET: request [7] done] url=https://x/y", "[NET", "request [7] done] url=https://x/y")
+        assertTagAndMessage("[NET: request done] state: up", "[NET", "request done] state: up")
+        assertTagAndMessage("[NET: no more colons", "[NET", "no more colons")
+        assertTagAndMessage("[NET:request done] url=https://x/y", "[NET", "request done] url=https://x/y")
+        assertTagAndMessage("[18:50:55 qca: scan] state: up", "[18:50:55 qca", "scan] state: up")
+    }
+
+    @Test
+    fun keepsColonsInsideAClosedBracketInTheTag() {
+        assertTagAndMessage("[18:50:55.795484] qca: [7:SME] a: b", "[18:50:55.795484] qca", "[7:SME] a: b")
+        assertTagAndMessage("[18:50:55]:", "[18:50:55]", "")
+        assertTagAndMessage("wlan[7:SME]: a: b", "wlan[7:SME]", "a: b")
+        assertTagAndMessage("Net:no space: x", "Net", "no space: x")
+    }
+
+    @Test
+    fun endsATagAtItsFirstColonWhateverBracketsFollow() {
+        assertTagAndMessage("Net: [18:50:55] up: yes", "Net", "[18:50:55] up: yes")
+        assertTagAndMessage("Net:", "Net", "")
+        assertTagAndMessage("Net[1]:x [a: b", "Net[1]", "x [a: b")
     }
 }
