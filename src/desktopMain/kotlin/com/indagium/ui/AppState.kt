@@ -9022,11 +9022,13 @@ class AppState(
             }
             val job = ensureTabLoaded(tabId, retryFailed = current.contentState == TabContentState.FAILED)
             if (job == null) {
-                if (noteTab(tabId)?.contentState == TabContentState.LOADING) {
-                    yield()
-                    continue
+                // No job to join: the load is still being set up, or it finished since the state was read above.
+                when (noteTab(tabId)?.contentState) {
+                    TabContentState.LOADING -> yield()
+                    TabContentState.LOADED -> Unit
+                    else -> return null
                 }
-                return null
+                continue
             }
             job.join()
         }
