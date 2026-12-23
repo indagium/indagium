@@ -67,19 +67,12 @@ import kotlin.test.assertTrue
  *  `AppState`, `mkTab` fixtures) since it exercises the v3 equivalent of the same coordinator role. */
 class Seq3SessionTest {
     private companion object {
-        const val NANOS_PER_MILLI = 1_000_000L
         const val SHARED_PID = 7
         const val SHARED_TID = 11
         const val MILLIS_PER_SECOND = 1_000L
         const val MILLIS_PER_MINUTE = 60_000L
         const val MILLIS_PER_HOUR = 3_600_000L
         const val LONG_LINE_LENGTH = 600
-    }
-
-    private fun await(timeoutMs: Long = 4_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${timeoutMs}ms")
     }
 
     private fun gatedOrder(ids: List<String>, snapshotted: CountDownLatch, release: CountDownLatch): List<String> =
@@ -122,7 +115,7 @@ class Seq3SessionTest {
     private fun state(): AppState = stateFor(mkTab("log", "sample.log", twoTagEntries()))
 
     private fun awaitGenerated(state: AppState, id: String, timeoutMs: Long = 4_000) =
-        await(timeoutMs) { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false }
+        waitUntil(timeoutMs) { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false }
 
     // ── Lifecycle ────────────────────────────────────────────────────────────────────────────
 
@@ -189,7 +182,7 @@ class Seq3SessionTest {
 
             assertEquals(ActiveSurface.Diagram3(id), state.activeSurface)
             monotonicNow = TimeUnit.MINUTES.toNanos(31)
-            await {
+            waitUntil {
                 state.sweepInactiveTabs()
                 state.tab("source")?.contentState == TabContentState.UNLOADED
             }
@@ -1061,7 +1054,7 @@ class Seq3SessionTest {
         // already be non-zero here, since autoSaveDraftToLibrary ran synchronously inside markDirty.
         assertEquals(runsBeforeEdits, state.seq3Sessions.draftSaveRunCount.get(), "the draft save must not run synchronously with the edit")
 
-        await(timeoutMs = 4_000) { state.seq3Sessions.draftSaveRunCount.get() > runsBeforeEdits }
+        waitUntil(timeoutMs = 4_000) { state.seq3Sessions.draftSaveRunCount.get() > runsBeforeEdits }
         // Give a stray second dispatch (there should not be one) time to also land before asserting
         // the final count — a fixed sleep here, not a race, since we already know at least one run
         // happened and are only checking that a SECOND one doesn't sneak in afterward.
@@ -1107,7 +1100,7 @@ class Seq3SessionTest {
         var now = 5_000_000L
         val session = seq3SessionOnClock(state) { now }
         val id = session.begin("log", setOf(1, 2))!!
-        await { session.sessions.single().generating == false }
+        waitUntil { session.sessions.single().generating == false }
         val lifelineIds = session.sessions.single().document.lifelines.map { it.id }
 
         now = 5_400_000L
@@ -1728,7 +1721,7 @@ class Seq3SessionTest {
             assertEquals("log", session.sourceTabId)
             assertEquals(hostId, session.noteTargetTabId)
             coordinator.requestRegenReview(editing, session.range, session.generateOptions)
-            await { coordinator.sessions.single().pendingRegenReview != null }
+            waitUntil { coordinator.sessions.single().pendingRegenReview != null }
 
             coordinator.updateTitle(editing, "Edited shared diagram")
             assertEquals(blockId, coordinator.updateNote(editing))
@@ -2114,7 +2107,7 @@ class Seq3SessionTest {
 
         state.seq3Sessions.revertMessage(id, original.id)
 
-        await { state.seq3Sessions.sessions.single().document.messages.single { it.id == original.id }.labelTemplate != "hand-edited label" }
+        waitUntil { state.seq3Sessions.sessions.single().document.messages.single { it.id == original.id }.labelTemplate != "hand-edited label" }
         val reverted = state.seq3Sessions.sessions.single().document.messages.single { it.id == original.id }
         assertEquals(original.labelTemplate, reverted.labelTemplate)
         assertTrue(state.seq3Sessions.canUndo(id))
@@ -2240,7 +2233,7 @@ class Seq3SessionTest {
         assertTrue(state.seq3Sessions.applyCommand(id, Seq3Command.ReplaceDocument(hugeDocument)), "applying must not throw and must report success")
         // W3: markDirty's own library write is now debounced off the edit itself — the rejection
         // (and the popup it raises) lands ~DRAFT_SAVE_DEBOUNCE_MS later, not synchronously.
-        await { state.pendingDiagramNotice != null }
+        waitUntil { state.pendingDiagramNotice != null }
 
         val session = state.seq3Sessions.sessions.single { it.id == id }
         assertFalse(session.generating, "the canvas must never stay latched on \"Generating…\"")
@@ -2302,7 +2295,7 @@ class Seq3SessionTest {
         assertTrue(state.seq3Sessions.applyCommand(id, Seq3Command.ReplaceDocument(hugeDocument)))
         // W3: wait for the (now debounced) draft save to actually run rather than asserting
         // synchronously — see applyingADeliberatelyOverBudgetDocumentSetsTheNoticeClearsGeneratingAndNeverThrows.
-        await { state.pendingDiagramNotice != null }
+        waitUntil { state.pendingDiagramNotice != null }
         assertNotNull(state.pendingDiagramNotice, "the first rejection must surface the popup")
         val runsAfterFirstRejection = state.seq3Sessions.draftSaveRunCount.get()
         // Mirrors App.kt's OK button: dismissing only clears the field, never a permanent
@@ -2314,7 +2307,7 @@ class Seq3SessionTest {
         // debounced attempt to actually complete (not just "hasn't fired yet") before asserting the
         // dedupe held — draftSaveRunCount is exact instrumentation for this, unlike a fixed sleep.
         state.seq3Sessions.updateTitle(id, "Still huge")
-        await { state.seq3Sessions.draftSaveRunCount.get() > runsAfterFirstRejection }
+        waitUntil { state.seq3Sessions.draftSaveRunCount.get() > runsAfterFirstRejection }
 
         assertNull(state.pendingDiagramNotice, "the same rejection category must not re-nag on every subsequent edit")
         val session = state.seq3Sessions.sessions.single { it.id == id }

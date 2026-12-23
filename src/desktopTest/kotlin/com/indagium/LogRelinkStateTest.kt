@@ -11,7 +11,6 @@ import com.indagium.ui.mkTab
 import com.indagium.utils.computeLogFingerprint
 import com.indagium.utils.parseLogcat
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -45,15 +44,6 @@ class LogRelinkStateTest {
         val state = AppState(autosaveFile = File.createTempFile("openlog-relink-test", ".cache"), notesDir = notesDir)
         openState = state
         return state
-    }
-
-    private fun waitUntil(timeoutMs: Long = 5_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition())
     }
 
     private fun writeLogFile(dir: File, name: String, lines: List<String>): File =

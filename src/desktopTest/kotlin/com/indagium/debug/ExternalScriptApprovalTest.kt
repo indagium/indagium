@@ -99,15 +99,8 @@ class ExternalScriptApprovalTest {
         sessionId,
     )
 
-    private fun awaitApproval(): com.indagium.ui.ExternalDeviceAiApproval = runBlocking {
-        withTimeout(AWAIT_MS) {
-            while (state.externalDeviceAiApprovals.isEmpty()) delay(POLL_MS)
-            state.externalDeviceAiApprovals.first()
-        }
-    }
-
     private fun answer(accepted: Boolean) {
-        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, accepted)
+        state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, accepted)
     }
 
     @Test
@@ -120,7 +113,7 @@ class ExternalScriptApprovalTest {
         val sessionId = session()
         val response = callTry(sessionId, """{"scriptId":"${saved.id}","args":{"word":"hello there"}}""")
 
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         Thread.sleep(HOLD_MS)
         assertFalse(response.isDone, "the call must wait for the user")
         assertFalse(marker.exists(), "nothing runs before approval")
@@ -149,7 +142,7 @@ class ExternalScriptApprovalTest {
             listOf(ScriptParam("word", ScriptParamType.STRING, required = false, defaultValue = "captured default")),
         )
         val response = callTry(session(), """{"scriptId":"${saved.id}"}""")
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
 
         assertEquals("word = captured default", assertNotNull(approval.action).fields.toMap()["Arguments"])
         assertFalse(marker.exists())
@@ -181,7 +174,7 @@ class ExternalScriptApprovalTest {
         val editedMarker = File(dir, "edited-ran.txt")
         val saved = script("touch '${originalMarker.absolutePath}'")
         val response = callTry(session(), """{"scriptId":"${saved.id}"}""")
-        awaitApproval()
+        state.awaitExternalApproval()
 
         state.updateTestScript(saved.id) { it.copy(commandTemplate = "touch '${editedMarker.absolutePath}'") }
         answer(true)
@@ -197,7 +190,7 @@ class ExternalScriptApprovalTest {
         val marker = File(dir, "deleted-ran.txt")
         val saved = script("touch '${marker.absolutePath}'")
         val response = callTry(session(), """{"scriptId":"${saved.id}"}""")
-        awaitApproval()
+        state.awaitExternalApproval()
 
         state.deleteTestScript(saved.id)
         answer(true)
@@ -217,7 +210,7 @@ class ExternalScriptApprovalTest {
         answer(true)
         first.get()
         val second = callTry(sessionId, """{"scriptId":"${saved.id}"}""")
-        val again = awaitApproval()
+        val again = state.awaitExternalApproval()
         assertNotNull(again.action, "the second call asks again")
         Thread.sleep(HOLD_MS)
         assertFalse(second.isDone)
@@ -250,7 +243,7 @@ class ExternalScriptApprovalTest {
         val saved = script("touch '${marker.absolutePath}'")
         val sessionId = session()
         val response = callTry(sessionId, """{"scriptId":"${saved.id}"}""")
-        val pending = awaitApproval()
+        val pending = state.awaitExternalApproval()
 
         // The server closes a session by its own id (the one the approval is keyed by), as ControlServer does on disconnect.
         state.revokeExternalDeviceAiApproval(pending.sessionId)

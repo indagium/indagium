@@ -29,16 +29,8 @@ import kotlin.test.assertTrue
  */
 class Seq3SharedDiagramSourceTest {
     private companion object {
-        const val NANOS_PER_MILLI = 1_000_000L
-        const val WAIT_MS = 4_000L
         const val PID = 7
         const val TID = 11
-    }
-
-    private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + WAIT_MS * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${WAIT_MS}ms")
     }
 
     private fun rows(): List<LogEntry> = listOf(
@@ -64,7 +56,7 @@ class Seq3SharedDiagramSourceTest {
         try {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("log", setOf(1, 2)))
-            await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
+            waitUntil { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
             val blockId = assertNotNull(coordinator.attachSnapshot(original))
             val hostId = assertNotNull(state.shareTabNote("log", "Investigation", listOf("log")))
             coordinator.close(original)
@@ -98,7 +90,7 @@ class Seq3SharedDiagramSourceTest {
         try {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
-            await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
+            waitUntil { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
             val blockId = state.addPlainDiagramNote(original, "a")
             // The note also cites a's rows, which is how the note is "about" a once it sits in b's private note.
             state.upAnn("a") { it.copy(annotations = it.annotations.copy(blocks = it.annotations.blocks + AnnBlock.LogRef("r1", listOf(1), "rows"))) }
@@ -129,7 +121,7 @@ class Seq3SharedDiagramSourceTest {
             val coordinator = state.seq3Sessions
             state.activateTab("b")
             val original = assertNotNull(coordinator.begin("b", setOf(1, 2)))
-            await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
+            waitUntil { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
             val blockId = state.addPlainDiagramNote(original, "b")
             coordinator.close(original)
 
@@ -148,7 +140,7 @@ class Seq3SharedDiagramSourceTest {
         try {
             val coordinator = state.seq3Sessions
             val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
-            await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
+            waitUntil { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
             val blockId = state.addPlainDiagramNote(original, "a")
             coordinator.close(original)
             // The same log under another name: a capture tab titled by its device, a log relinked after the file was renamed.
@@ -166,7 +158,7 @@ class Seq3SharedDiagramSourceTest {
     private fun sharedDiagramFromA(state: AppState): Pair<String, String> {
         val coordinator = state.seq3Sessions
         val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
-        await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
+        waitUntil { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
         val blockId = state.addPlainDiagramNote(original, "a")
         coordinator.close(original)
         val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))
@@ -343,7 +335,7 @@ class Seq3SharedDiagramSourceTest {
             val coordinator = state.seq3Sessions
             state.activateTab("b")
             val original = assertNotNull(coordinator.begin("b", setOf(1, 2)))
-            await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
+            waitUntil { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
             val blockId = state.addPlainDiagramNote(original, "b")
             coordinator.close(original)
             val hostId = assertNotNull(state.shareTabNote("b", "Investigation", listOf("a", "b")))

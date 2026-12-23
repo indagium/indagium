@@ -1,5 +1,6 @@
 package com.indagium.capture
 
+import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -144,8 +145,7 @@ class ScriptLogCaptureTest {
         try {
             assertTrue(writing.await(LOG_WAIT_SECONDS, TimeUnit.SECONDS))
             File(directory, "next").createNewFile()
-            val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(LOG_WAIT_SECONDS)
-            while (capture.receivedBytes < expected.length && System.nanoTime() < until) Thread.sleep(10)
+            waitUntil { capture.receivedBytes >= expected.length }
             assertEquals(expected.length.toLong(), capture.receivedBytes)
             val barrier = CompletableFuture.supplyAsync { capture.flush() }
             assertFailsWith<TimeoutException> { barrier.get(100, TimeUnit.MILLISECONDS) }

@@ -1,11 +1,10 @@
-@file:Suppress("MagicNumber") // Fixture coordinates and timestamps, not tunable constants.
-
 package com.indagium.testing.authoring
 
 import com.indagium.capture.mirror.MirrorControlCommand
 import com.indagium.capture.mirror.MirrorKeyAction
 import com.indagium.capture.mirror.MirrorTouchAction
 import com.indagium.testing.device.UiNode
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import kotlin.concurrent.thread
 import kotlin.test.Test
@@ -35,14 +34,6 @@ private fun editField(text: String, password: Boolean = false) = UiNode(
     resourceId = "com.example:id/search_box", className = "EditText", clickable = true, enabled = true, scrollable = false,
     packageName = "com.example", password = password, focused = true,
 )
-
-private fun awaitTrue(timeoutMs: Long = 4_000, condition: () -> Boolean) {
-    val deadline = System.nanoTime() + timeoutMs * 1_000_000
-    while (!condition()) {
-        check(System.nanoTime() < deadline) { "Timed out waiting for the session" }
-        Thread.sleep(10)
-    }
-}
 
 class DeviceInputSessionTest {
     private fun touch(action: MirrorTouchAction, x: Int, y: Int) = touchCommand(action, x, y)
@@ -180,7 +171,7 @@ class DeviceInputSessionTest {
             },
             settleDelayMs = 60_000L,
         )
-        awaitTrue { session.screenState(1) != null }
+        waitUntil { session.screenState(1) != null }
         return session
     }
 

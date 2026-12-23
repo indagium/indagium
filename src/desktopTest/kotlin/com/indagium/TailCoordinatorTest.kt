@@ -22,14 +22,6 @@ private const val AWAIT_SECONDS = 10L
 class TailCoordinatorTest {
     private fun newState(dir: File) = AppState(autosaveFile = File(dir, "state.cache"))
 
-    private fun waitUntil(timeoutMs: Long = TimeUnit.SECONDS.toMillis(AWAIT_SECONDS), condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "condition not met within ${timeoutMs}ms" }
-            Thread.sleep(10)
-        }
-    }
-
     // TailCoordinator.kt:111 used to be `t.logData.maxOfOrNull { it.id }` — a full scan of the
     // whole (ever-growing) tab on every batch. Entry ids are strictly increasing by construction
     // (EntryIdMap.kt, Filter.kt:219), so the fix reads lastOrNull().id instead — behaviorally

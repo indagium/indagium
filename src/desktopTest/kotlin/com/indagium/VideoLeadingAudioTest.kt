@@ -24,7 +24,6 @@ import kotlin.test.assertTrue
  * 46 audio packets, then one picture for every one or two of audio). Two kinds look the same in the file: the video is stored
  * late but starts with the audio ([storedLate]), or it really starts a second later ([startsLate]).
  */
-@Suppress("MagicNumber")
 class VideoLeadingAudioTest {
     @Test
     fun theFixturesStoreASecondOfAudioBeforeTheFirstPicture() {
@@ -76,15 +75,15 @@ class VideoLeadingAudioTest {
         val controller = defaultVideoPlayerController(startsLate.absolutePath)
         try {
             controller.start()
-            await("the opening picture") { controller.currentFrame != null }
+            waitUntil("the opening picture") { controller.currentFrame != null }
             controller.seek(3_000L)
-            await("a later picture") { controller.positionMs >= 3_000L }
+            waitUntil("a later picture") { controller.positionMs >= 3_000L }
             controller.seek(0L)
-            await("the rewind") { controller.positionMs < 1_100L }
+            waitUntil("the rewind") { controller.positionMs < 1_100L }
             Thread.sleep(300L)
             val preview = controller.currentFrame
             controller.play()
-            await("a picture after the rewind") { controller.currentFrame !== preview }
+            waitUntil("a picture after the rewind") { controller.currentFrame !== preview }
         } finally {
             controller.close()
         }
@@ -110,21 +109,15 @@ class VideoLeadingAudioTest {
         try {
             controller.setMuted(true)
             controller.start()
-            await("the opening picture") { controller.currentFrame != null }
+            waitUntil("the opening picture") { controller.currentFrame != null }
             Thread.sleep(200L)
             val opening = controller.currentFrame
             controller.play()
-            await("a picture after Play", pollMs = 1L) { controller.currentFrame !== opening }
+            waitUntil("a picture after Play", pollMs = 1L) { controller.currentFrame !== opening }
             return controller.positionMs
         } finally {
             controller.close()
         }
-    }
-
-    private fun await(label: String, pollMs: Long = 20L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 15_000L
-        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(pollMs)
-        assertTrue(condition(), "timed out waiting for $label")
     }
 
     private companion object {

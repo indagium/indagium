@@ -3,6 +3,7 @@ package com.indagium.ui
 import androidx.compose.ui.graphics.toArgb
 import com.indagium.model.LogFormat
 import com.indagium.utils.ParsedLog
+import com.indagium.waitUntil
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.contentOrNull
@@ -44,12 +45,6 @@ class TabGroupsStateTest {
         sourceIndexFile = File(dir, "source-index"),
         diagramLibraryStore = DiagramLibraryStore(libraryFile),
     )
-
-    private fun await(timeoutMs: Long = 5_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${timeoutMs}ms")
-    }
 
     private fun workspace(id: String) = emptyWorkspaceTab().copy(id = id, filename = id)
 
@@ -255,13 +250,13 @@ class TabGroupsStateTest {
             assertTrue(entered.getValue("inherit.log").await(3, TimeUnit.SECONDS))
             state.activateTab("other")
             releases.getValue("inherit.log").countDown()
-            await { state.tab(inheritedId) != null }
+            waitUntil { state.tab(inheritedId) != null }
             assertEquals(groupId, state.tabGroupOf(TabRef.Log(inheritedId))?.id)
 
             state.activateTab("origin")
             val unrelatedFile = File(dir, "unrelated.log").apply { writeText("x") }
             val unrelatedId = state.openFile(unrelatedFile)!!
-            await { state.tab(unrelatedId) != null }
+            waitUntil { state.tab(unrelatedId) != null }
             assertNull(state.tabGroupOf(TabRef.Log(unrelatedId)))
 
             val deletedFile = File(dir, "deleted.log").apply { writeText("x") }
@@ -269,7 +264,7 @@ class TabGroupsStateTest {
             assertTrue(entered.getValue("deleted.log").await(3, TimeUnit.SECONDS))
             state.ungroupTabs(groupId)
             releases.getValue("deleted.log").countDown()
-            await { state.tab(deletedId) != null }
+            waitUntil { state.tab(deletedId) != null }
             assertTrue(state.tabGroups.isEmpty())
             assertNull(state.tabGroupOf(TabRef.Log(deletedId)))
         } finally {

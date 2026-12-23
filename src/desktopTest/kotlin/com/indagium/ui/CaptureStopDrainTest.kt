@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.capture.CaptureDevice
@@ -8,6 +6,7 @@ import com.indagium.capture.CaptureSettings
 import com.indagium.capture.CaptureTools
 import com.indagium.capture.FakeCaptureRunner
 import com.indagium.capture.StreamingFakeProcess
+import com.indagium.waitUntil
 import java.nio.file.Files
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
@@ -39,12 +38,12 @@ class CaptureStopDrainTest {
             ) {}
             // The recorder's log file is empty here, so the tab and its tailer both start at offset 0.
             val tabId = checkNotNull(app.openFile(session.logFile))
-            awaitCondition { !app.isLoading }
+            waitUntil { !app.isLoading }
             app.registerCaptureControllerForTest(tabId, controller)
             app.startTailing(tabId)
 
             app.stopCaptureTab(tabId)
-            awaitCondition { app.captureFinalizationStatus(tabId) != CAPTURE_FINALIZING_STATUS }
+            waitUntil { app.captureFinalizationStatus(tabId) != CAPTURE_FINALIZING_STATUS }
 
             val messages = app.tab(tabId)!!.logData.map { it.msg }
             assertEquals(2, messages.size, "both rows written during stop must be in the tab: $messages")
@@ -53,14 +52,6 @@ class CaptureStopDrainTest {
         } finally {
             controller.close()
             root.deleteRecursively()
-        }
-    }
-
-    private fun awaitCondition(timeoutMs: Long = 20_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "condition not met within ${timeoutMs}ms" }
-            Thread.sleep(10)
         }
     }
 }

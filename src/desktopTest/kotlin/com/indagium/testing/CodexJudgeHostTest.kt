@@ -24,6 +24,7 @@ import com.indagium.testing.run.StartRunResult
 import com.indagium.testing.store.TEST_RUN_JUDGE_FILE_NAME
 import com.indagium.testing.store.TranscriptWriter
 import com.indagium.ui.AppState
+import com.indagium.waitUntil
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -243,10 +244,6 @@ class CodexJudgeHostTest {
     private fun judge(service: JudgeService, action: String = "Open the app", lane: String = "lane-1") =
         runBlocking { withTimeout(AWAIT_MS) { service.judgeStep(lane, site, evidenceOf(action)) } }
 
-    private fun awaitUntil(condition: () -> Boolean) = runBlocking {
-        withTimeout(AWAIT_MS) { while (!condition()) delay(POLL_MS) }
-    }
-
     private fun finishedLines(file: File = File(dir, TEST_RUN_JUDGE_FILE_NAME)) = linesOf(file).filter { it.text("kind") == "judge_finished" }
 
     // ── One process, one thread per judge ───────────────────────────
@@ -289,7 +286,7 @@ class CodexJudgeHostTest {
 
         assertEquals(2, paths.size, paths.toString())
         assertTrue(paths[0].substringBeforeLast('/') != paths[1].substringBeforeLast('/'), "a directory per judge: $paths")
-        awaitUntil { paths.none { File(it).exists() } }
+        waitUntil { paths.none { File(it).exists() } }
     }
 
     // ── The gateway switches with the judge ─────────────────────────
@@ -488,7 +485,7 @@ class CodexJudgeHostTest {
         assertEquals(2, farm.processes.size, "the comparison started its own process")
         assertEquals(1, lane.threads.size, "and did not touch the lane's")
         assertTrue(lane.process.isAlive(), "the lane's process is still there for its next judge")
-        awaitUntil { !farm.processes[1].process.isAlive() }
+        waitUntil { !farm.processes[1].process.isAlive() }
     }
 
     @Test
@@ -553,6 +550,6 @@ class CodexJudgeHostTest {
         val finished = finishedLines(File(h.store.runDir(run.id), TEST_RUN_JUDGE_FILE_NAME))
         assertEquals(4, finished.size)
         assertEquals(2, finished.count { it.text("hostReused") == "true" }, finished.toString())
-        awaitUntil { farm.processes.none { it.process.isAlive() } }
+        waitUntil { farm.processes.none { it.process.isAlive() } }
     }
 }

@@ -98,13 +98,4 @@ class OpenButtonRoutingTest {
         assertNull(state.openError)
         assertEquals(listOf("first.log", "second.log"), state.pendingFolderPicker?.candidates?.map { it.entryPath })
     }
-
-    private fun waitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition(), "condition not met within ${timeoutMs}ms")
-    }
 }

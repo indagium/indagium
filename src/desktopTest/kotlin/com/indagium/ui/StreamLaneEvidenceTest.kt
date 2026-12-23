@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.capture.CaptureArchiveReader
@@ -21,6 +19,7 @@ import com.indagium.testing.run.LaneStepBrief
 import com.indagium.testing.run.LaneToolContext
 import com.indagium.testing.run.buildLaneTools
 import com.indagium.testing.script.ScriptRunContext
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
@@ -107,14 +106,6 @@ class StreamLaneEvidenceTest {
 
     private fun laneDir(directory: File) = File(directory, "lanes/${LANE_REF.laneId}")
 
-    private fun waitFor(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + WAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
-
     // ── Markers ─────────────────────────────────────────────────────
 
     @Test
@@ -126,7 +117,7 @@ class StreamLaneEvidenceTest {
             configure(state, directory)
             val session = open(state, directory)
             val tabId = assertNotNull(session.capture.tabId)
-            waitFor("some rows") { (state.tab(tabId)?.logData?.size ?: 0) >= 6 }
+            waitUntil("some rows") { (state.tab(tabId)?.logData?.size ?: 0) >= 6 }
 
             val outcome = runBlocking {
                 session.capture.addMarker(LaneMarkerRequest("Case 1 · step 2 failed", "The settings title was missing.", pngBytes()))
@@ -168,13 +159,13 @@ class StreamLaneEvidenceTest {
         try {
             configure(state, directory, control = false)
             val session = open(state, directory, target(control = false))
-            waitFor("some rows") { (state.tab(assertNotNull(session.capture.tabId))?.logData?.size ?: 0) >= 3 }
+            waitUntil("some rows") { (state.tab(assertNotNull(session.capture.tabId))?.logData?.size ?: 0) >= 3 }
             runBlocking { session.close() }
             assertNull(readLaneNotesFile(laneDir(directory)), "no markers, no notes file")
-            waitFor("the first lane to end") { !state.streamLaneHoldsCapture && state.manualCaptureTabId == null }
+            waitUntil("the first lane to end") { !state.streamLaneHoldsCapture && state.manualCaptureTabId == null }
 
             val second = open(state, directory, target(control = false))
-            waitFor("some rows") { (state.tab(assertNotNull(second.capture.tabId))?.logData?.size ?: 0) >= 3 }
+            waitUntil("some rows") { (state.tab(assertNotNull(second.capture.tabId))?.logData?.size ?: 0) >= 3 }
             val outcome = runBlocking { second.capture.addMarker(LaneMarkerRequest("Step failed", "Why.", null)) }
             assertFalse(assertIs<LaneMarkerOutcome.Added>(outcome).screenshotAttached)
             runBlocking { second.capture.awaitMarkers(15_000L) }
@@ -194,7 +185,7 @@ class StreamLaneEvidenceTest {
             configure(state, directory)
             val session = open(state, directory)
             val tabId = assertNotNull(session.capture.tabId)
-            waitFor("some rows") { (state.tab(tabId)?.logData?.size ?: 0) >= 3 }
+            waitUntil("some rows") { (state.tab(tabId)?.logData?.size ?: 0) >= 3 }
             val added = assertIs<LaneMarkerOutcome.Added>(
                 runBlocking { session.capture.addMarker(LaneMarkerRequest("Step failed", "Kept after close.", pngBytes())) },
             )
@@ -221,7 +212,7 @@ class StreamLaneEvidenceTest {
         try {
             configure(state, directory, control = false)
             val session = open(state, directory, target(control = false))
-            waitFor("a row") { session.logFile.length() > 0L }
+            waitUntil("a row") { session.logFile.length() > 0L }
             runBlocking { session.close() }
 
             val outcome = runBlocking { session.capture.addMarker(LaneMarkerRequest("Late", "x", pngBytes())) }
@@ -243,7 +234,7 @@ class StreamLaneEvidenceTest {
             configure(state, directory, control = false)
             val session = open(state, directory, target(control = false))
             val tabId = assertNotNull(session.capture.tabId)
-            waitFor("some rows") { (state.tab(tabId)?.logData?.size ?: 0) >= 6 }
+            waitUntil("some rows") { (state.tab(tabId)?.logData?.size ?: 0) >= 6 }
             assertIs<LaneMarkerOutcome.Added>(runBlocking { session.capture.addMarker(LaneMarkerRequest("Step failed", "Why.", pngBytes())) })
             runBlocking { session.capture.awaitMarkers(15_000L) }
 
@@ -280,7 +271,7 @@ class StreamLaneEvidenceTest {
             assertTrue(plain.missingReason(LaneCapability.RESET_TARGET).contains("no reset script"))
             assertFalse("reset_target" in toolNames(plain))
             runBlocking { plain.close() }
-            waitFor("the first lane to end") { !state.streamLaneHoldsCapture && state.manualCaptureTabId == null }
+            waitUntil("the first lane to end") { !state.streamLaneHoldsCapture && state.manualCaptureTabId == null }
 
             configure(state, directory, reset = true)
             val session = open(state, directory)
@@ -317,7 +308,7 @@ class StreamLaneEvidenceTest {
                 assertTrue(session.capture.isRecording, "the capture keeps recording through a reset")
                 assertFalse(session.capture.lost.isCompleted)
                 assertTrue(state.streamLaneHoldsCapture)
-                waitFor("rows after the reset") { session.logFile.length() > before + 40 }
+                waitUntil("rows after the reset") { session.logFile.length() > before + 40 }
                 assertFalse(state.captureResetRunning, "the reset slot is free again")
                 assertFalse(state.streamTabControl.hasShown(assertNotNull(session.capture.tabId)), "the next tap needs a new screenshot")
                 session.close()
@@ -338,10 +329,10 @@ class StreamLaneEvidenceTest {
             val action = assertNotNull(state.activeCaptureResetAction(assertNotNull(session.capture.tabId)))
             val slow = File(directory, "slow.sh").apply { writeText("sleep 2\n") }
             state.resetCaptureTarget(action.copy(script = CaptureScript(slow.path)))
-            waitFor("the manual reset to start") { state.captureResetRunning }
+            waitUntil("the manual reset to start") { state.captureResetRunning }
             val failure = assertFailsWith<IllegalStateException> { runBlocking { session.resetTarget() } }
             assertTrue(failure.message.orEmpty().contains("already running"), failure.message)
-            waitFor("the manual reset to end") { !state.captureResetRunning }
+            waitUntil("the manual reset to end") { !state.captureResetRunning }
             runBlocking { session.close() }
         } finally {
             state.close()

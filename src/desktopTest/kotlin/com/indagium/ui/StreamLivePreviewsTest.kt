@@ -1,6 +1,7 @@
 package com.indagium.ui
 
 import com.indagium.capture.LiveRecordingPreview
+import com.indagium.waitUntil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,14 +39,6 @@ class StreamLivePreviewsTest {
 
     private fun file(name: String = "never-written.mkv") = File(files.root, name)
 
-    private fun waitFor(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + STOP_WAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
-
     @Test
     fun holdersShareOnePreviewAndTheLastReleaseStopsIt() {
         val hub = hub()
@@ -76,7 +69,7 @@ class StreamLivePreviewsTest {
         assertFalse(created.single().awaitStopped(200), "the AI still holds it")
         assertTrue(hub.aiHolds("t"))
 
-        waitFor("the AI hold to expire") { !hub.aiHolds("t") }
+        waitUntil("the AI hold to expire") { !hub.aiHolds("t") }
         assertTrue(created.single().awaitStopped(STOP_WAIT_MS), "no holder is left, so the decoder stops")
     }
 
@@ -85,7 +78,7 @@ class StreamLivePreviewsTest {
         val hub = hub(aiHoldMs = 100)
         val read = hub.holdForAi("t", file()).state
         assertNull(hub.screenProblem("t", read))
-        waitFor("the AI hold to expire") { !hub.aiHolds("t") && hub.current("t") == null }
+        waitUntil("the AI hold to expire") { !hub.aiHolds("t") && hub.current("t") == null }
         assertTrue(created.single().awaitStopped(STOP_WAIT_MS))
         assertNull(hub.screenProblem("t", read), "nobody looked for a while; the recording goes on")
         assertNull(hub.screenProblem("t"))
@@ -115,7 +108,7 @@ class StreamLivePreviewsTest {
         val lease = hub.acquire("t", broken)
         val source = lease.preview.state
         lease.preview.finish()
-        waitFor("the decoder to give up") { source.value.screenProblem() != null }
+        waitUntil("the decoder to give up") { source.value.screenProblem() != null }
         val problem = hub.screenProblem("t", source)
         lease.release()
         assertEquals(problem, hub.screenProblem("t", source))
@@ -134,7 +127,7 @@ class StreamLivePreviewsTest {
         first.release()
         val current = hub.acquire("t", recording)
         current.preview.finish()
-        waitFor("the decoder to give up") { current.preview.state.value.screenProblem() != null }
+        waitUntil("the decoder to give up") { current.preview.state.value.screenProblem() != null }
         assertEquals(current.preview.state.value.screenProblem(), hub.screenProblem("t", source))
         current.release()
     }
@@ -148,7 +141,7 @@ class StreamLivePreviewsTest {
         Thread.sleep(400)
         assertTrue(hub.aiHolds("t"), "the second read renewed the 600 ms hold")
         assertEquals(1, created.size)
-        waitFor("the renewed hold to expire") { !hub.aiHolds("t") }
+        waitUntil("the renewed hold to expire") { !hub.aiHolds("t") }
         assertTrue(first.awaitStopped(STOP_WAIT_MS))
     }
 

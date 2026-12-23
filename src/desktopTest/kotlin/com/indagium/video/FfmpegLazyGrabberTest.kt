@@ -1,5 +1,6 @@
 package com.indagium.video
 
+import com.indagium.waitUntil
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -76,8 +77,7 @@ class FfmpegLazyGrabberTest {
         }
         try {
             controller.start()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-            while (controller.error == null && System.nanoTime() < deadline) Thread.sleep(POLL_MS)
+            waitUntil { controller.error != null }
             val error = controller.error ?: fail("the load failure should become the controller's error state")
             assertTrue("simulated FFmpeg native load failure" in error, "unexpected error: $error")
             // The decode thread ends after the failed open; releasing never created a grabber to release.
@@ -105,8 +105,7 @@ class FfmpegLazyGrabberTest {
             keptFlag.set(Thread.currentThread().isInterrupted)
         }
         waiter.start()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-        while (loadThread.get() == null && System.nanoTime() < deadline) Thread.sleep(POLL_MS)
+        waitUntil { loadThread.get() != null }
 
         waiter.interrupt()
         Thread.sleep(SETTLE_MS)
@@ -151,7 +150,6 @@ class FfmpegLazyGrabberTest {
 
     private companion object {
         const val WAIT_SECONDS = 10L
-        const val POLL_MS = 10L
         const val SETTLE_MS = 200L
     }
 }

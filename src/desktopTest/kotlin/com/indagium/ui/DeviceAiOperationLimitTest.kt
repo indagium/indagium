@@ -1,7 +1,6 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
+import com.indagium.waitUntil
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -11,7 +10,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class DeviceAiOperationLimitTest {
     private lateinit var state: AppState
@@ -44,21 +42,13 @@ class DeviceAiOperationLimitTest {
 
             release.countDown()
             val ids = running.map { it["operationId"] as String }
-            awaitUntil { ids.all { state.deviceAiOperationStatus(it)["status"] == "completed" } }
+            waitUntil { ids.all { state.deviceAiOperationStatus(it)["status"] == "completed" } }
 
             val accepted = state.launchDeviceAiOperation("after the others finished", action = { "ok" })
             assertNotNull(accepted["operationId"])
             assertNull(accepted["error"])
         } finally {
             release.countDown()
-        }
-    }
-
-    private fun awaitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        while (!condition()) {
-            assertTrue(System.nanoTime() < deadline, "condition not met within ${timeoutMs}ms")
-            Thread.sleep(10)
         }
     }
 }

@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber", "TooGenericExceptionCaught")
+@file:Suppress("TooGenericExceptionCaught")
 
 package com.indagium.testing.authoring
 
@@ -7,12 +7,14 @@ import com.indagium.capture.mirror.MirrorTouchAction
 import com.indagium.capture.mirror.MirrorVideoPacket
 import com.indagium.debug.AppLogger
 import com.indagium.debug.toCallToolResult
+import com.indagium.savePng
 import com.indagium.testing.SHOP_CASE_ID
 import com.indagium.testing.SHOP_SUITE_ID
 import com.indagium.testing.shopLibrary
 import com.indagium.testing.shopNode
 import com.indagium.testing.shopState
 import com.indagium.testing.store.StoreResult
+import com.indagium.waitUntil
 import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.runBlocking
@@ -127,12 +129,10 @@ class RecordedVideoTimelineTest {
             assertEquals(listOf("The YouTube app is showing", "The player shows its paused state"), rows.map { it.expected })
             assertTrue(rows.all { it.reviewReason == null }, rows.map { it.reviewReason }.toString())
 
-            // Keep one full-size contact sheet for manual layout inspection. This path is ignored by git.
-            val artifactDirectory = File("temp_visuals_not_for_git").apply { mkdirs() }
-            val artifact = File(artifactDirectory, "recorded-storyboard-static-launcher.png")
+            // Keep one full-size contact sheet for manual layout inspection.
             val bytes = Base64.getDecoder().decode(range["imageBase64"] as String)
-            assertTrue(ImageIO.write(ImageIO.read(ByteArrayInputStream(bytes)), "png", artifact))
-            assertTrue(artifact.length() > 10_000L)
+            assertTrue(bytes.size > 10_000, "the contact sheet has content")
+            savePng("build/verification/recorded-storyboard", "static-launcher.png", ImageIO.read(ByteArrayInputStream(bytes)))
         } finally {
             timeline.close()
         }
@@ -411,8 +411,7 @@ class RecordedVideoTimelineTest {
 
         assertTrue(elapsedMs < CLOSE_NONBLOCKING_LIMIT_MS, "close must only signal the writer and defer cleanup")
         assertTrue(timeline.awaitFinished(5_000))
-        val deadline = System.nanoTime() + CLEANUP_WAIT_NS
-        while (directory.exists() && System.nanoTime() < deadline) Thread.yield()
+        waitUntil { !directory.exists() }
         assertFalse(directory.exists(), "temporary video directory should be deleted by the cleanup worker")
     }
 
@@ -572,7 +571,6 @@ class RecordedVideoTimelineTest {
         const val BASE_NANOS = 100_000_000_000L
         const val NANOS_PER_MS = 1_000_000L
         const val CLOSE_NONBLOCKING_LIMIT_MS = 250L
-        const val CLEANUP_WAIT_NS = 3_000_000_000L
 
         val syntheticScenes: EncodedScenes by lazy(::encodeScenes)
 

@@ -1,11 +1,10 @@
-@file:Suppress("MagicNumber") // Fixture timestamps and counts, not tunable constants.
-
 package com.indagium.testing.authoring
 
 import com.indagium.capture.CaptureCommandResult
 import com.indagium.testing.device.DeviceStateSource
 import com.indagium.testing.device.KNOWN_DEVICE_STATE_KEYS
 import com.indagium.testing.deviceStateFixture
+import com.indagium.waitUntil
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -292,8 +291,7 @@ class RecordingEnvironmentWatcherTest {
         val watcher = RecordingEnvironmentWatcher(adb, sink, pollMs = 5)
 
         watcher.start()
-        val deadline = System.nanoTime() + 5_000_000_000L
-        while (adb.calls.size < 3 && System.nanoTime() < deadline) Thread.sleep(5)
+        waitUntil { adb.calls.size >= 3 }
         watcher.close()
         Thread.sleep(50)
         val stoppedAt = adb.calls.size

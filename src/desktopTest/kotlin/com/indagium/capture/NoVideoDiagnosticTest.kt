@@ -1,9 +1,8 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.capture
 
 import com.indagium.capture.mirror.MirrorPathStats
 import com.indagium.capture.mirror.StreamPathCounters
+import com.indagium.waitUntil
 import java.lang.management.ManagementFactory
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -77,8 +76,7 @@ class NoVideoDiagnosticTest {
             owner.start()
             assertTrue(ownerHolding.await(5, TimeUnit.SECONDS))
             blocked.start()
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (blocked.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.sleep(5)
+            waitUntil { blocked.state == Thread.State.BLOCKED }
             assertEquals(Thread.State.BLOCKED, blocked.state)
 
             val entries = ThreadDumpReport.capture()

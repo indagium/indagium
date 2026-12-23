@@ -55,14 +55,6 @@ class ConcurrentStateMutationTest {
         threads.forEach { it.join(TimeUnit.SECONDS.toMillis(AWAIT_SECONDS)) }
     }
 
-    private fun waitUntil(timeoutMs: Long = TimeUnit.SECONDS.toMillis(AWAIT_SECONDS), condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "condition not met within ${timeoutMs}ms" }
-            Thread.sleep(10)
-        }
-    }
-
     @Test
     fun concurrentOpenFileCallsFromMultipleThreadsNeverProduceDuplicateTabIds() {
         val dir = createTempDirectory("openlog-concurrent-open").toFile()

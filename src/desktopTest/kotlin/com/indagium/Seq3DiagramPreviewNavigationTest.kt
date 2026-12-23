@@ -26,16 +26,8 @@ import kotlin.test.assertTrue
 /** A click on a diagram preview's occurrence selects the row in the diagram's own log, not in the tab the note is viewed from. */
 class Seq3DiagramPreviewNavigationTest {
     private companion object {
-        const val NANOS_PER_MILLI = 1_000_000L
-        const val WAIT_MS = 4_000L
         const val PID = 7
         const val TID = 11
-    }
-
-    private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + WAIT_MS * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${WAIT_MS}ms")
     }
 
     /** The click handler launches this on the app's scope; a test waits for it. */
@@ -64,7 +56,7 @@ class Seq3DiagramPreviewNavigationTest {
     private fun diagramNote(state: AppState, tabId: String): String {
         val coordinator = state.seq3Sessions
         val id = assertNotNull(coordinator.begin(tabId, setOf(1, 2)))
-        await { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
+        waitUntil { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
         val blockId = state.addPlainDiagramNote(id, tabId)
         coordinator.close(id)
         return blockId
@@ -255,7 +247,7 @@ class Seq3DiagramPreviewNavigationTest {
             state.activateTab("b")
             state.sweepInactiveTabs()
             now = TimeUnit.MINUTES.toNanos(31)
-            await {
+            waitUntil {
                 state.sweepInactiveTabs()
                 state.tab("a")?.contentState == TabContentState.UNLOADED
             }

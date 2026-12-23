@@ -13,8 +13,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -34,13 +32,13 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
+import com.indagium.savePng
+import com.indagium.waitUntil
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
-import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
-import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -49,10 +47,6 @@ import kotlin.test.assertTrue
 
 /** Captures real generated content in the wide tiled workspace and narrow preview-first stack. */
 class DiagramWorkspaceTilingUiTest {
-    private companion object {
-        const val GENERATION_TIMEOUT_NANOS = 4_000_000_000L
-    }
-
     @get:Rule
     val rule = createComposeRule()
 
@@ -285,22 +279,10 @@ class DiagramWorkspaceTilingUiTest {
     }
 
     private fun awaitGenerated(state: AppState, id: String) {
-        val deadline = System.nanoTime() + GENERATION_TIMEOUT_NANOS
-        while (state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating != false && System.nanoTime() < deadline) {
-            Thread.sleep(10)
-        }
-        check(state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false) {
-            "diagram generation did not finish before visual QA"
-        }
+        waitUntil("the diagram to be generated") { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false }
     }
 
     private fun saveEvidenceScreenshot(name: String, image: ImageBitmap) {
-        val directory = File("build/diagram-tiles-qa").apply { mkdirs() }
-        val pixels = image.toPixelMap()
-        val rendered = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
-        for (y in 0 until image.height) {
-            for (x in 0 until image.width) rendered.setRGB(x, y, pixels[x, y].toArgb())
-        }
-        check(ImageIO.write(rendered, "png", File(directory, name)))
+        savePng("build/diagram-tiles-qa", name, image)
     }
 }

@@ -32,17 +32,9 @@ import kotlin.test.assertTrue
  */
 class Seq3NoteSurroundingsTest {
     private companion object {
-        const val NANOS_PER_MILLI = 1_000_000L
-        const val WAIT_MS = 4_000L
         const val PID = 7
         const val TID = 11
         const val PROSE = "Some prose after.\n"
-    }
-
-    private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + WAIT_MS * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${WAIT_MS}ms")
     }
 
     private fun noteWithProse(leading: String = ""): String =
@@ -129,7 +121,7 @@ class Seq3NoteSurroundingsTest {
     private fun diagramWithProse(state: AppState): Pair<String, String> {
         val coordinator = state.seq3Sessions
         val session = assertNotNull(coordinator.begin("a", setOf(1, 2)))
-        await { coordinator.sessions.firstOrNull { it.id == session }?.generating == false }
+        waitUntil { coordinator.sessions.firstOrNull { it.id == session }?.generating == false }
         val blockId = state.addPlainDiagramNote(session, "a")
         state.updateBlock("a", blockId, noteText(state, "a", blockId) + PROSE)
         coordinator.close(session)
@@ -211,7 +203,7 @@ class Seq3NoteSurroundingsTest {
         try {
             val coordinator = state.seq3Sessions
             val session = assertNotNull(coordinator.begin("a", setOf(1, 2)))
-            await { coordinator.sessions.firstOrNull { it.id == session }?.generating == false }
+            waitUntil { coordinator.sessions.firstOrNull { it.id == session }?.generating == false }
             val blockId = assertNotNull(coordinator.attachLiveLink(session))
             state.updateBlock("a", blockId, noteText(state, "a", blockId) + PROSE)
 

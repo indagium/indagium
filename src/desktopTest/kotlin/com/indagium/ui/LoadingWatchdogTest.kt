@@ -5,6 +5,7 @@ import com.indagium.model.LogEntry
 import com.indagium.model.LogFormat
 import com.indagium.model.LogLevel
 import com.indagium.utils.ParsedLog
+import com.indagium.waitUntil
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -171,9 +172,9 @@ class LoadingWatchdogTest {
             state.openFile(slow)
             assertTrue(started.await(5, TimeUnit.SECONDS))
             assertTrue(state.isLoading)
-            waitFor { logFile.exists() && logFile.readText().contains("Global loading still active") }
+            waitUntil { logFile.exists() && logFile.readText().contains("Global loading still active") }
             release.countDown()
-            waitFor { !state.isLoading && logFile.readText().contains("Global loading finished after") }
+            waitUntil { !state.isLoading && logFile.readText().contains("Global loading finished after") }
 
             val text = logFile.readText()
             assertEquals(1, Regex("Global loading still active").findAll(text).count())
@@ -192,14 +193,5 @@ class LoadingWatchdogTest {
             release.countDown()
             state.close()
         }
-    }
-
-    private fun waitFor(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition())
     }
 }

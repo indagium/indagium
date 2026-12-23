@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.capture.CaptureDevice
@@ -22,6 +20,7 @@ import com.indagium.capture.mirror.MirrorFrame
 import com.indagium.capture.mirror.MirrorFrameInfo
 import com.indagium.capture.mirror.MirrorStreamOptions
 import com.indagium.capture.mirror.ScrcpyCodecIds
+import com.indagium.waitUntil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -182,7 +181,7 @@ class EmbeddedMirrorLifecycleTest {
 
         fun connectAndWaitUntilAttached() {
             app.ensureEmbeddedMirror(tabId, autoStart = true)
-            awaitCondition(5_000) { backend.attached }
+            waitUntil(5_000) { backend.attached }
         }
 
         override fun close() {
@@ -212,7 +211,7 @@ class EmbeddedMirrorLifecycleTest {
             val pingMs = h.onUiThread { }
             assertTrue(pingMs < 500, "UI thread blocked for $pingMs ms during a Disconnect")
 
-            awaitCondition(10_000) { h.backend.attached }
+            waitUntil(10_000) { h.backend.attached }
             assertEquals(1, h.backend.stops.get(), "exactly the one Disconnect ran")
             assertEquals(2, h.backend.starts.get(), "initial Connect plus the re-Connect")
             assertEquals(1, h.backend.maxAttachedDecoders.get(), "two decoders must never be attached")
@@ -232,7 +231,7 @@ class EmbeddedMirrorLifecycleTest {
             assertTrue(ms < 500, "three clicks on the UI thread took $ms ms")
 
             val handle = requireNotNull(h.app.embeddedMirrorFor(h.tabId))
-            awaitCondition(5_000) { handle.snapshot.value.state == EmbeddedMirrorState.DISCONNECTED }
+            waitUntil(5_000) { handle.snapshot.value.state == EmbeddedMirrorState.DISCONNECTED }
             Thread.sleep(500) // a wrongly-run Connect would show up as LIVE again
             assertFalse(h.backend.attached, "the LAST click (Disconnect) must win")
             assertEquals(1, h.backend.maxAttachedDecoders.get())
@@ -313,7 +312,7 @@ class EmbeddedMirrorLifecycleTest {
             assertEquals(null, h.app.embeddedMirrorFor(h.tabId), "the handle is unregistered immediately")
 
             // The close itself still happens, ordered after the in-flight stop.
-            awaitCondition(10_000) { h.backend.closes.get() == 1 }
+            waitUntil(10_000) { h.backend.closes.get() == 1 }
             assertEquals(1, h.backend.stops.get())
         }
     }
@@ -439,13 +438,13 @@ class EmbeddedMirrorLifecycleTest {
         }
         try {
             session.start("serial", MirrorStreamOptions())
-            awaitCondition(5_000) { session.connectionSnapshot().state == EmbeddedMirrorState.LIVE }
+            waitUntil(5_000) { session.connectionSnapshot().state == EmbeddedMirrorState.LIVE }
             val backend = MirrorBackend.SharedRecordingSession(session = session, decoder = decoder, onSnapshotChanged = {})
             val handle = EmbeddedMirrorHandle.forBackend(backend)
             try {
                 handle.start("ignored", MirrorStreamOptions())
-                awaitCondition(5_000) { backend.snapshot().state == EmbeddedMirrorState.LIVE }
-                awaitCondition(5_000) { decodeStarts.get() == 1 }
+                waitUntil(5_000) { backend.snapshot().state == EmbeddedMirrorState.LIVE }
+                waitUntil(5_000) { decodeStarts.get() == 1 }
 
                 val disconnect = handle.requestStop()
                 assertTrue(closeEntered.await(5, TimeUnit.SECONDS), "the Disconnect must be inside the slow detach")
@@ -455,7 +454,7 @@ class EmbeddedMirrorLifecycleTest {
 
                 disconnect.get(10, TimeUnit.SECONDS)
                 connect.get(10, TimeUnit.SECONDS)
-                awaitCondition(5_000) { backend.snapshot().state == EmbeddedMirrorState.LIVE }
+                waitUntil(5_000) { backend.snapshot().state == EmbeddedMirrorState.LIVE }
                 assertEquals(2, decodeStarts.get())
                 assertEquals(1, maxActiveDecodes.get(), "two decoders must never be attached at once")
 
@@ -495,7 +494,7 @@ class EmbeddedMirrorLifecycleTest {
             val ms = onRealEdt { handle.close() }
             assertTrue(ms < 500, "close() on the EDT took $ms ms; it must not wait for the lane")
             assertTrue(backend.surfaceClosed, "the surface must already be closed when close() returns on the EDT")
-            awaitCondition(10_000) { backend.closeFinished }
+            waitUntil(10_000) { backend.closeFinished }
             assertEquals(0, backend.surfaceCloseTimeouts.get(), "no surface close may time out waiting for the EDT")
             assertEquals(1, backend.closes.get())
         } finally {
@@ -547,7 +546,7 @@ class EmbeddedMirrorLifecycleTest {
             } finally {
                 closeGate.countDown()
             }
-            awaitCondition(5_000) { h.backend.closeFinished }
+            waitUntil(5_000) { h.backend.closeFinished }
         }
     }
 
@@ -782,7 +781,7 @@ class EmbeddedMirrorLifecycleTest {
             assertTrue(ms < 400, "closing the tab blocked the UI thread for $ms ms")
             assertTrue(h.recorderProcess.isAlive, "the recorder must keep running while the mirror close is in flight")
 
-            awaitCondition(10_000) { !h.recorderProcess.isAlive }
+            waitUntil(10_000) { !h.recorderProcess.isAlive }
             assertTrue(h.backend.closeFinished)
             assertTrue(
                 recorderAliveWhenMirrorCloseFinished.get(),
@@ -799,7 +798,7 @@ class EmbeddedMirrorLifecycleTest {
             val ms = onRealEdt { h.app.closeTab(h.tabId) }
             assertTrue(ms < 500, "closing the tab on the EDT took $ms ms")
             assertTrue(h.backend.surfaceClosed, "the surface must be torn down before the tab's SwingPanel is disposed")
-            awaitCondition(10_000) { !h.recorderProcess.isAlive }
+            waitUntil(10_000) { !h.recorderProcess.isAlive }
             assertEquals(0, h.backend.surfaceCloseTimeouts.get())
         }
     }
@@ -828,7 +827,7 @@ class EmbeddedMirrorLifecycleTest {
         assertFalse(lateRan.get())
 
         releaseEdt.countDown()
-        awaitCondition(5_000) { lateRan.get() } // the work was still queued, not dropped
+        waitUntil(5_000) { lateRan.get() } // the work was still queued, not dropped
     }
 
     // ---- surface publication: the decoder's surface must be the one Compose hosts -------------------
@@ -934,7 +933,7 @@ class EmbeddedMirrorLifecycleTest {
             val surface = published
             assertFalse(surface.isClosed, "$context: the published surface is closed")
             assertSame(surface, bound.last(), "$context: the decoder is bound to a different surface than the published one")
-            awaitCondition(5_000) { compose.mounted === surface }
+            waitUntil(5_000) { compose.mounted === surface }
             assertTrue(surface.isPresentationAttached, "$context: the published surface is not hosted")
         }
 
@@ -1077,7 +1076,7 @@ class EmbeddedMirrorLifecycleTest {
             f.compose.close()
             f.handle.requestStop().get(5, TimeUnit.SECONDS)
             f.handle.requestStart("s", MirrorStreamOptions()).get(5, TimeUnit.SECONDS)
-            awaitCondition(5_000) { f.diagnostics.any { "not attached" in it } }
+            waitUntil(5_000) { f.diagnostics.any { "not attached" in it } }
         }
     }
 
@@ -1149,17 +1148,7 @@ class EmbeddedMirrorLifecycleTest {
             f.handle.close()
             assertNull(f.handle.nativeSurface.value)
             assertTrue(surface.isClosed)
-            awaitCondition(5_000) { f.compose.mounted == null }
-        }
-    }
-
-    companion object {
-        private fun awaitCondition(timeoutMs: Long, condition: () -> Boolean) {
-            val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-            while (!condition()) {
-                check(System.nanoTime() < deadline) { "Timed out waiting for condition" }
-                Thread.sleep(10)
-            }
+            waitUntil(5_000) { f.compose.mounted == null }
         }
     }
 }

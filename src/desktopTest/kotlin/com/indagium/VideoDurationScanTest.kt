@@ -96,10 +96,7 @@ class VideoDurationScanTest {
         val controller = defaultVideoPlayerController(fixture("normal-duration.mkv"))
         try {
             controller.start()
-            val deadline = System.currentTimeMillis() + 15_000
-            while (controller.durationMs <= 0L && controller.error == null && System.currentTimeMillis() < deadline) {
-                Thread.sleep(50)
-            }
+            waitUntil { controller.durationMs > 0L || controller.error != null }
             assertEquals(null, controller.error, "the fixture must open cleanly")
             assertTrue(
                 controller.durationMs in 4_900..5_100,
@@ -130,10 +127,7 @@ class VideoDurationScanTest {
         val controller = defaultVideoPlayerController(fixture("live-noduration.mkv"))
         try {
             controller.start()
-            val deadline = System.currentTimeMillis() + 15_000
-            while (controller.durationMs <= 0L && controller.error == null && System.currentTimeMillis() < deadline) {
-                Thread.sleep(50)
-            }
+            waitUntil { controller.durationMs > 0L || controller.error != null }
             assertEquals(null, controller.error, "the fixture must open cleanly; only its length is unknown")
             assertTrue(
                 controller.durationMs in 4_900..5_100,
@@ -199,10 +193,7 @@ class VideoDurationScanTest {
         val controller = defaultVideoPlayerController(fixture("raw-h264-no-timestamps.h264"))
         try {
             controller.start()
-            val deadline = System.currentTimeMillis() + 15_000
-            while (controller.durationMs <= 0L && controller.error == null && System.currentTimeMillis() < deadline) {
-                Thread.sleep(50)
-            }
+            waitUntil { controller.durationMs > 0L || controller.error != null }
             assertEquals(null, controller.error, "the fixture must open cleanly; only its length is unknown")
             assertTrue(
                 controller.durationMs > 0L,

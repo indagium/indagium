@@ -2,6 +2,7 @@ package com.indagium.capture
 
 import com.indagium.capture.mirror.LIVE_AUDIO_CHANNELS
 import com.indagium.capture.mirror.LIVE_AUDIO_SAMPLE_RATE_HZ
+import com.indagium.waitUntil
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -48,14 +49,6 @@ class LiveRecordingPreviewTest {
         it.start(fixture.width, fixture.height, fixture.extradata)
     }
 
-    private fun waitFor(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + WAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
-
     @Test
     fun followsAGrowingRecordingLiveAndEndsWithTheLastFrameKept() {
         val file = File(files.root, "growing.mkv")
@@ -71,13 +64,13 @@ class LiveRecordingPreviewTest {
                 }
             }
             val feeder = writeInBackground(writer, 0, fixture.samples.size, failed)
-            waitFor("the preview to go live") { preview.state.value == LiveRecordingPreviewState.Live }
+            waitUntil("the preview to go live") { preview.state.value == LiveRecordingPreviewState.Live }
             val liveAtUs = synchronized(seen) { seen.lastOrNull() } ?: 0L
-            waitFor("frames written after it went live") { synchronized(seen) { (seen.lastOrNull() ?: 0L) > liveAtUs + 400_000L } }
+            waitUntil("frames written after it went live") { synchronized(seen) { (seen.lastOrNull() ?: 0L) > liveAtUs + 400_000L } }
             feeder.join(WAIT_MS)
             writer.finish()
             preview.finish()
-            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
             sampler.join(WAIT_MS)
             assertTrue(!failed.get(), "the writer failed")
             assertNotNull(preview.frame.value, "the last frame stays")
@@ -107,17 +100,17 @@ class LiveRecordingPreviewTest {
         val split = 50
         try {
             writeInBackground(writer, 0, split, failed).join(WAIT_MS)
-            waitFor("a throttled conversion while hidden") {
+            waitUntil("a throttled conversion while hidden") {
                 synchronized(conversions) { conversions.any { it.second == null } && conversions.count { it.second != null } >= 2 }
             }
             preview.setDisplayed(true)
             writeInBackground(writer, split, fixture.samples.size, failed).join(WAIT_MS)
-            waitFor("frames converted once displayed") {
+            waitUntil("frames converted once displayed") {
                 synchronized(conversions) { conversions.count { it.first } >= FRAMES_PER_BATCH }
             }
             writer.finish()
             preview.finish()
-            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
             assertTrue(!failed.get(), "the writer failed")
             val observed = synchronized(conversions) { conversions.toList() }
             val hiddenTimes = observed.filterNot { it.first }.mapNotNull { it.second }
@@ -159,7 +152,7 @@ class LiveRecordingPreviewTest {
             feeder.join(WAIT_MS)
             writer.finish()
             preview.finish()
-            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
             assertTrue(!failed.get(), "the writer failed")
         } finally {
             preview.close()
@@ -180,7 +173,7 @@ class LiveRecordingPreviewTest {
         // Opened after the script exited (a Video tile shown again): it reads what the file holds, ends, and keeps its last picture.
         val preview = LiveRecordingPreview(file, "live-preview-test-ended").apply { finish() }
         try {
-            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
             val last = assertNotNull(preview.frame.value, "the last frame is shown, not a blank picture")
             assertEquals(fixture.samples.maxOf { it.ptsUs }, last.presentationTimeUs)
             assertTrue(preview.awaitStopped(WAIT_MS))
@@ -210,7 +203,7 @@ class LiveRecordingPreviewTest {
             val failed = AtomicBoolean()
             // A few keyframes and then nothing: the decoder is parked at the end of the file.
             writeInBackground(writer, 0, 30, failed).join(WAIT_MS)
-            waitFor("the preview to show a picture") { preview.frame.value != null }
+            waitUntil("the preview to show a picture") { preview.frame.value != null }
             Thread.sleep(200)
             preview.close()
             assertTrue(preview.awaitStopped(WAIT_MS), "the decode thread ends after close() mid-wait")
@@ -225,7 +218,7 @@ class LiveRecordingPreviewTest {
         val file = File(files.root, "garbage.mkv").apply { writeBytes(ByteArray(256 * 1024) { 0x55 }) }
         val preview = LiveRecordingPreview(file, "live-preview-test-garbage")
         try {
-            waitFor("the preview to fail") { preview.state.value is LiveRecordingPreviewState.Failed }
+            waitUntil("the preview to fail") { preview.state.value is LiveRecordingPreviewState.Failed }
             assertTrue(preview.awaitStopped(WAIT_MS))
         } finally {
             preview.close()
@@ -267,7 +260,7 @@ class LiveRecordingPreviewTest {
             preview.finish()
         }
         try {
-            waitFor("the picture") { preview.frame.value != null && preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the picture") { preview.frame.value != null && preview.state.value == LiveRecordingPreviewState.Ended }
         } finally {
             preview.close()
         }
@@ -302,7 +295,7 @@ class LiveRecordingPreviewTest {
             assertEquals(streamsBefore, javaCvOpenStreams(), "a failed open leaves no stream behind")
             file.appendBytes(bytes.copyOfRange(24, bytes.size))
             preview.finish()
-            waitFor("the picture") { preview.frame.value != null && preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the picture") { preview.frame.value != null && preview.state.value == LiveRecordingPreviewState.Ended }
         } finally {
             preview.close()
         }
@@ -318,9 +311,9 @@ class LiveRecordingPreviewTest {
         preview.afterStartGaveUp = { if (written.compareAndSet(false, true)) file.appendBytes(bytes.copyOfRange(24, bytes.size)) }
         try {
             // Started again on those bytes while the recording is quiet, not only once it grows further or finishes.
-            waitFor("a start on what arrived as the first one gave up") { preview.startAttempts.get() >= 2 }
+            waitUntil("a start on what arrived as the first one gave up") { preview.startAttempts.get() >= 2 }
             preview.finish()
-            waitFor("the picture") { preview.frame.value != null }
+            waitUntil("the picture") { preview.frame.value != null }
             assertEquals(2, preview.startAttempts.get())
         } finally {
             preview.close()
@@ -393,7 +386,7 @@ class LiveRecordingPreviewTest {
         // Followed while it may still be written: it opens and reads on (it shows the frames that come next), never fails.
         val live = LiveRecordingPreview(file, "live-preview-test-refused-audio-live")
         try {
-            waitFor("the live preview to read the file") { live.state.value != LiveRecordingPreviewState.Waiting }
+            waitUntil("the live preview to read the file") { live.state.value != LiveRecordingPreviewState.Waiting }
             Thread.sleep(1_000)
             assertTrue(live.state.value !is LiveRecordingPreviewState.Failed, "${live.state.value}")
             assertFalse(live.hasAudio.value)
@@ -403,7 +396,7 @@ class LiveRecordingPreviewTest {
         // Opened once it ended: its last picture is shown.
         val preview = LiveRecordingPreview(file, "live-preview-test-refused-audio").apply { finish() }
         try {
-            waitFor("the preview to end") {
+            waitUntil("the preview to end") {
                 preview.state.value.let { it == LiveRecordingPreviewState.Ended || it is LiveRecordingPreviewState.Failed }
             }
             assertEquals(LiveRecordingPreviewState.Ended, preview.state.value, "the sound it cannot play never fails the picture")
@@ -442,11 +435,11 @@ class LiveRecordingPreviewTest {
         val failed = AtomicBoolean()
         try {
             val feeder = feedRecording(writer, fixture, audioFixture, 0, fixture.samples.size, failed)
-            waitFor("the audio track to be seen") { preview.hasAudio.value }
+            waitUntil("the audio track to be seen") { preview.hasAudio.value }
             feeder.join(WAIT_MS)
             writer.finish()
             preview.finish()
-            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
             assertTrue(!failed.get(), "the writer failed")
             assertEquals(0, lines.opened, "no output line is opened while sound is off")
             assertEquals(0L, lines.bytesWritten)
@@ -468,8 +461,8 @@ class LiveRecordingPreviewTest {
             val seenAt = sortedMapOf<Long, Long>()
             val sampler = watchPictures(preview, failed, seenAt)
             val feeder = feedRecording(writer, fixture, audioFixture, 0, fixture.samples.size, failed)
-            waitFor("the audio track to be seen") { preview.hasAudio.value }
-            waitFor("the tone to reach the line") { lines.firstSoundAtMs > 0 }
+            waitUntil("the audio track to be seen") { preview.hasAudio.value }
+            waitUntil("the tone to reach the line") { lines.firstSoundAtMs > 0 }
             // The picture's own timeline: wall-clock time of a frame minus its stamp is constant while frames are shown on time.
             val offsets = synchronized(seenAt) { seenAt.entries.map { it.value - it.key } }.sorted()
             assertTrue(offsets.size >= 5, "several pictures were shown: $offsets")
@@ -483,8 +476,8 @@ class LiveRecordingPreviewTest {
             feeder.join(WAIT_MS)
             writer.finish()
             preview.finish()
-            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
-            waitFor("the line to be closed") { lines.opened > 0 && lines.closed == lines.opened }
+            waitUntil("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the line to be closed") { lines.opened > 0 && lines.closed == lines.opened }
             sampler.join(WAIT_MS)
             assertTrue(!failed.get(), "the writer failed")
             assertTrue(preview.awaitStopped(WAIT_MS), "both threads end after finish()")
@@ -504,9 +497,9 @@ class LiveRecordingPreviewTest {
         try {
             preview.setAudioEnabled(true)
             val feeder = feedRecording(writer, fixture, audioFixture, 0, fixture.samples.size, failed)
-            waitFor("sound to reach a line") { lines.bytesWritten > 0 }
+            waitUntil("sound to reach a line") { lines.bytesWritten > 0 }
             preview.setAudioEnabled(false)
-            waitFor("the line to be closed") { lines.closed == lines.opened }
+            waitUntil("the line to be closed") { lines.closed == lines.opened }
             val opened = lines.opened
             val written = lines.bytesWritten
             Thread.sleep(300)
@@ -515,7 +508,7 @@ class LiveRecordingPreviewTest {
             feeder.join(WAIT_MS)
             writer.finish()
             preview.finish()
-            waitFor("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the preview to end") { preview.state.value == LiveRecordingPreviewState.Ended }
         } finally {
             preview.close()
             writer.close()

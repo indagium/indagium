@@ -27,9 +27,6 @@ import kotlin.test.assertTrue
 /** The thread id of the test log entries. */
 private const val TEST_TID = 11
 
-/** Nanoseconds in a millisecond. */
-private const val NANOS_PER_MS = 1_000_000L
-
 /** Diagrams that have no log (no "ticket"): created standalone, edited, saved, reopened, restored, and
  *  kept apart from the log tabs that come and go around them. */
 class LogFreeDiagramSessionTest {
@@ -53,12 +50,6 @@ class LogFreeDiagramSessionTest {
         val logFile = File(root, "app.log").apply { writeText("fixture") }
         it.tabs = listOf(mkTab("log", "app.log", entries()).copy(sourcePath = logFile.absolutePath))
         it.activateTab("log")
-    }
-
-    private fun await(timeoutMs: Long = 4_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MS
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${timeoutMs}ms")
     }
 
     @Test
@@ -165,7 +156,7 @@ class LogFreeDiagramSessionTest {
     fun closingAnUnrelatedLogTabLeavesTheLogFreeDiagramAlone() {
         val state = newState().withLog()
         val ticketId = state.seq3Sessions.begin("log", setOf(1, 2))!!
-        await { state.seq3Sessions.sessions.first { it.id == ticketId }.generating == false }
+        waitUntil { state.seq3Sessions.sessions.first { it.id == ticketId }.generating == false }
         val freeId = state.seq3Sessions.beginStandalone()!!
         state.seq3Sessions.applyCommand(freeId, Seq3Command.AddLifeline(Seq3Lifeline("a", "Client", emptySet(), 0)))
         val before = state.seq3Sessions.sessions.single { it.id == freeId }
@@ -187,7 +178,7 @@ class LogFreeDiagramSessionTest {
         val state = newState().withLog()
         val seq3 = state.seq3Sessions
         val sessionId = seq3.begin("log", setOf(1, 2))!!
-        await { seq3.sessions.first { it.id == sessionId }.generating == false }
+        waitUntil { seq3.sessions.first { it.id == sessionId }.generating == false }
         val itemId = seq3.sessions.single().libraryItemId!!
         val ticketSource = DiagramLibraryStore(libraryFile).get(itemId)!!.source
         assertFalse(ticketSource.isNone)
@@ -248,7 +239,7 @@ class LogFreeDiagramSessionTest {
     fun aLogFreeAndATicketDiagramBothRestoreAlongsideALogTab() {
         val state = newState().withLog()
         val ticketId = state.seq3Sessions.begin("log", setOf(1, 2))!!
-        await { state.seq3Sessions.sessions.first { it.id == ticketId }.generating == false }
+        waitUntil { state.seq3Sessions.sessions.first { it.id == ticketId }.generating == false }
         val freeId = state.seq3Sessions.beginStandalone()!!
         state.seq3Sessions.flush(freeId)
         state.autosaveNow()

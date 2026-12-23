@@ -1,6 +1,7 @@
 package com.indagium.capture
 
 import com.indagium.utils.parseLogcat
+import com.indagium.waitUntil
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -22,7 +23,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber") // Fixture timings, counts and sizes, not tunable constants.
 class CaptureRecorderTest {
     @Test
     fun publishesStorageBeforeLaunchingAdb() {
@@ -124,7 +124,7 @@ class CaptureRecorderTest {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             val raw = "--------- beginning of main\n\n01-02 03:04:05.006  100  101 I Tag: first\nsecond\n"
             logcat.emit(raw)
-            awaitCapture { recorder.snapshot.value.indexedRows == 2 }
+            waitUntil { recorder.snapshot.value.indexedRows == 2 }
 
             val boundary = recorder.snapshotForExport(session.id)
             assertEquals(raw.toByteArray().size.toLong(), boundary.logLength)
@@ -162,10 +162,10 @@ class CaptureRecorderTest {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             // 300 quick rows: the 256-sample startup limit establishes the anchor part-way through the first block.
             logcat.emit((0 until 300).joinToString("") { "01-02 03:04:05.%03d  100  101 I Tag: early $it\n".format(it) })
-            awaitCapture { recorder.snapshot.value.indexedRows == 300 }
+            waitUntil { recorder.snapshot.value.indexedRows == 300 }
             Thread.sleep(1_100) // the next row opens a new block (a block spans at most one second of arrival time)
             logcat.emit("01-02 03:04:06.200  100  101 I Tag: late\n")
-            awaitCapture { recorder.snapshot.value.indexedRows == 301 }
+            waitUntil { recorder.snapshot.value.indexedRows == 301 }
 
             val boundary = recorder.snapshotForExport(session.id)
             val blocks = CaptureBlockIndex.read(
@@ -201,11 +201,11 @@ class CaptureRecorderTest {
             val boundary = "01-02 03:04:05.006  100  101 I Tag: first overlap\n" +
                 "01-02 03:04:06.007  100  101 I Tag: second overlap\n"
             disconnected.emit(boundary)
-            awaitCapture { recorder.snapshot.value.indexedRows == 2 }
+            waitUntil { recorder.snapshot.value.indexedRows == 2 }
             disconnected.finish()
-            awaitCapture { runner.specs.size >= 2 }
+            waitUntil { runner.specs.size >= 2 }
             reconnected.emit(boundary + "01-02 03:04:07.008  100  101 I Tag: after reconnect\n")
-            awaitCapture { session.logFile.readText().contains("after reconnect") }
+            waitUntil { session.logFile.readText().contains("after reconnect") }
 
             assertEquals(RecorderState.RECORDING, recorder.snapshot.value.state)
             assertEquals(1, session.logFile.readText().windowed("first overlap".length).count { it == "first overlap" })
@@ -235,12 +235,12 @@ class CaptureRecorderTest {
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             disconnected.emit(december + januaryBoundary)
-            awaitCapture { recorder.snapshot.value.indexedRows == 2 }
+            waitUntil { recorder.snapshot.value.indexedRows == 2 }
             disconnected.finish()
-            awaitCapture { runner.specs.size >= 2 }
+            waitUntil { runner.specs.size >= 2 }
             reconnected.emit(december + januaryBoundary +
                 "01-01 00:00:00.051  100  101 I Tag: after year wrap\n")
-            awaitCapture { session.logFile.readText().contains("after year wrap") }
+            waitUntil { session.logFile.readText().contains("after year wrap") }
 
             val text = session.logFile.readText()
             assertEquals(1, text.windowed("previous year row".length).count { it == "previous year row" })
@@ -269,16 +269,16 @@ class CaptureRecorderTest {
                 testDeviceLoggingConfiguration(),
             )
             initial.emit("01-02 03:04:05.006  100  101 I Tag: before reboot\n")
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             runner.adbState = "offline"
             initial.finish()
-            awaitCapture { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
+            waitUntil { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
             runner.bootId = "replacement-boot-id"
             runner.adbState = "device"
-            awaitCapture { runner.specs.size >= 2 }
+            waitUntil { runner.specs.size >= 2 }
             returned.emit("01-02 03:04:05.006  100  101 I Tag: before reboot\n" +
                 "01-02 03:04:06.007  100  101 I Tag: early boot buffered\n")
-            awaitCapture { session.logFile.readText().contains("early boot buffered") }
+            waitUntil { session.logFile.readText().contains("early boot buffered") }
 
             val interval = recorder.snapshot.value.session!!.availabilityIntervals.single()
             assertNotNull(interval.endElapsedMs)
@@ -287,7 +287,7 @@ class CaptureRecorderTest {
             assertTrue(session.logFile.readText().contains("early boot buffered"))
             val resumedCommand = runner.specs[1].command
             assertFalse(resumedCommand.contains("-T"), "a new boot must retain its logcat ring buffer")
-            awaitCapture { runner.runSpecs.count(::isDeviceLoggingRestoreCommand) >= 4 }
+            waitUntil { runner.runSpecs.count(::isDeviceLoggingRestoreCommand) >= 4 }
             assertEquals(2, runner.runSpecs.count { "-G" in it.command }, "each captured buffer size is restored")
             assertTrue(runner.runSpecs.any { it.command.any { argument -> "setprop 'log.tag' ''" in argument } })
             assertTrue(runner.runSpecs.any { it.command.any { argument -> "setprop 'log.tag.FOO' 'D'" in argument } })
@@ -364,19 +364,19 @@ class CaptureRecorderTest {
             )
             runner.adbState = "offline"
             initial.finish()
-            awaitCapture { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
+            waitUntil { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
             runner.bootId = "emulator-bootstrap-boot"
             runner.setFakeBufferSizes(defaultSizedBuffers)
             runner.adbState = "device"
-            awaitCapture { runner.specs.size >= 2 }
+            waitUntil { runner.specs.size >= 2 }
 
             returned.emit(liveRow)
-            awaitCapture { session.logFile.readText().contains("log while boot waits") }
+            waitUntil { session.logFile.readText().contains("log while boot waits") }
             Thread.sleep(80)
             assertFalse(runner.runSpecs.any { "-G" in it.command }, "buffer restoration must wait for Android boot completion")
 
             runner.bootCompletedValue = "1"
-            awaitCapture {
+            waitUntil {
                 recorder.snapshot.value.diagnostics.any { it == "Device logging settings were restored and verified after restart." }
             }
 
@@ -423,18 +423,18 @@ class CaptureRecorderTest {
             )
             runner.adbState = "offline"
             initial.finish()
-            awaitCapture { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
+            waitUntil { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
             runner.bootId = "latest-config-recovery-boot"
             runner.adbState = "device"
-            awaitCapture { runner.specs.size >= 2 }
-            awaitCapture { runner.runSpecs.any { it.command.takeLast(3) == listOf("shell", "getprop", "sys.boot_completed") } }
+            waitUntil { runner.specs.size >= 2 }
+            waitUntil { runner.runSpecs.any { it.command.takeLast(3) == listOf("shell", "getprop", "sys.boot_completed") } }
 
             recorder.updateDeviceLoggingConfiguration(
                 DEVICE.serial,
                 DeviceLoggingConfiguration(latestSizes, "D", mapOf("FOO" to "I")),
             )
             runner.bootCompletedValue = "1"
-            awaitCapture { recorder.snapshot.value.diagnostics.any { it == "Device logging settings were restored and verified after restart." } }
+            waitUntil { recorder.snapshot.value.diagnostics.any { it == "Device logging settings were restored and verified after restart." } }
 
             assertTrue(runner.runSpecs.any { it.command.takeLast(2) == listOf("-G", TWO_MIB.toString()) })
             assertFalse(
@@ -477,11 +477,11 @@ class CaptureRecorderTest {
             )
             runner.adbState = "offline"
             initial.finish()
-            awaitCapture { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
+            waitUntil { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
             runner.bootId = "stop-during-boot-wait"
             runner.adbState = "device"
-            awaitCapture { runner.specs.size >= 2 }
-            awaitCapture { runner.runSpecs.any { it.command.takeLast(3) == listOf("shell", "getprop", "sys.boot_completed") } }
+            waitUntil { runner.specs.size >= 2 }
+            waitUntil { runner.runSpecs.any { it.command.takeLast(3) == listOf("shell", "getprop", "sys.boot_completed") } }
 
             val stopped = requireNotNull(recorder.stop())
             assertEquals(CaptureStatus.STOPPED, stopped.status)
@@ -510,11 +510,11 @@ class CaptureRecorderTest {
                 testDeviceLoggingConfiguration(),
             )
             initial.emit(repeated.repeat(300))
-            awaitCapture { recorder.snapshot.value.indexedRows == 300 }
+            waitUntil { recorder.snapshot.value.indexedRows == 300 }
             runner.bufferedLogcatOutput = repeated.repeat(344)
             runner.bootUptimeMs = 1_000L // Same boot id, but corroborated QuickBoot uptime rewind.
             initial.finish()
-            awaitCapture {
+            waitUntil {
                 runner.specs.size >= 2 &&
                     session.logFile.readText().windowed("same timestamp repeated".length)
                         .count { it == "same timestamp repeated" } == 344
@@ -523,11 +523,11 @@ class CaptureRecorderTest {
             // identical event. Ring-sequence filtering must preserve that one.
             Thread.sleep(40)
             returned.emit(repeated.repeat(345))
-            awaitCapture {
+            waitUntil {
                 session.logFile.readText().windowed("same timestamp repeated".length)
                     .count { it == "same timestamp repeated" } == 345
             }
-            awaitCapture { runner.runSpecs.count(::isDeviceLoggingRestoreCommand) >= 4 }
+            waitUntil { runner.runSpecs.count(::isDeviceLoggingRestoreCommand) >= 4 }
 
             val interval = recorder.snapshot.value.session!!.availabilityIntervals.single()
             assertEquals(false, interval.rebootConfirmed, "same boot id is not reported as confirmed reboot")
@@ -578,16 +578,16 @@ class CaptureRecorderTest {
                 CaptureTools(ADB, null, runner),
             )
             initial.emit(startup)
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             runner.bufferedLogcatOutput = startup + early
             monotonicMs += 10_000L
             deviceWallClock = "01-02T03:00:00" // Same boot id and advancing uptime, restored clock is older.
             initial.finish()
-            awaitCapture { runner.specs.size >= 2 && session.logFile.readText().contains("early boot buffered") }
+            waitUntil { runner.specs.size >= 2 && session.logFile.readText().contains("early boot buffered") }
 
             assertFalse(runner.specs[1].command.contains("-T"), "a wall-clock rollback must avoid the stale cursor")
             returned.emit(startup + early + live)
-            awaitCapture { session.logFile.readText().contains("after QuickBoot") }
+            waitUntil { session.logFile.readText().contains("after QuickBoot") }
             val text = session.logFile.readText()
             assertEquals(1, text.windowed("firing up".length).count { it == "firing up" })
             assertEquals(1, text.windowed("early boot buffered".length).count { it == "early boot buffered" })
@@ -645,11 +645,11 @@ class CaptureRecorderTest {
             )
             initial.emit(liveSnapshot)
             assertFalse(runner.specs.single().command.contains("-T"), "Include earlier logs starts with the saved buffer")
-            awaitCapture { recorder.snapshot.value.indexedRows == 1_200 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1_200 }
             runner.bufferedLogcatOutput = bufferedSnapshot
             runner.bootUptimeMs = 1_000L
             initial.finish()
-            awaitCapture {
+            waitUntil {
                 runner.specs.size >= 2 &&
                     session.logFile.readText().windowed("same timestamp repeated".length)
                         .count { it == "same timestamp repeated" } == 344
@@ -670,7 +670,7 @@ class CaptureRecorderTest {
                 append("01-02 03:04:11.002  130  132 I Main: live after QuickBoot\n")
             }
             returned.emit(interleavedReplay)
-            awaitCapture { session.logFile.readText().contains("live after QuickBoot") }
+            waitUntil { session.logFile.readText().contains("live after QuickBoot") }
 
             val text = session.logFile.readText()
             assertEquals(1, text.windowed("captured row 0".length).count { it == "captured row 0" })
@@ -741,17 +741,17 @@ class CaptureRecorderTest {
                 testDeviceLoggingConfiguration(),
             )
             initial.emit(priorInterleaved)
-            awaitCapture { recorder.snapshot.value.indexedRows == quietRows.size + busyRows.size + 2 }
+            waitUntil { recorder.snapshot.value.indexedRows == quietRows.size + busyRows.size + 2 }
             runner.bufferedLogcatOutput = groupedDrain
             runner.bootUptimeMs = 1_000L
             initial.finish()
-            awaitCapture {
+            waitUntil {
                 runner.specs.size >= 2 &&
                     session.logFile.readText().contains("buffered after QuickBoot")
             }
 
             returned.emit(groupedStreamReplay)
-            awaitCapture { session.logFile.readText().contains("live after QuickBoot") }
+            waitUntil { session.logFile.readText().contains("live after QuickBoot") }
             val text = session.logFile.readText()
             assertEquals(1, text.windowed("quiet startup row 0".length).count { it == "quiet startup row 0" })
             assertEquals(1, text.windowed("quiet startup row 4".length).count { it == "quiet startup row 4" })
@@ -785,11 +785,11 @@ class CaptureRecorderTest {
             runner.failRestoreCommands = true
             runner.adbState = "offline"
             initial.finish()
-            awaitCapture { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
+            waitUntil { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
             runner.bootId = "replacement-boot-id"
             runner.adbState = "device"
-            awaitCapture { runner.specs.size >= 2 }
-            awaitCapture {
+            waitUntil { runner.specs.size >= 2 }
+            waitUntil {
                 recorder.snapshot.value.diagnostics.any { "Android denied permission" in it }
             }
 
@@ -826,11 +826,11 @@ class CaptureRecorderTest {
             }
             runner.adbState = "offline"
             initial.finish()
-            awaitCapture { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
+            waitUntil { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
             runner.bootId = "replacement-boot-id"
             runner.adbState = "device"
-            awaitCapture { runner.specs.size >= 2 }
-            awaitCapture {
+            waitUntil { runner.specs.size >= 2 }
+            waitUntil {
                 recorder.snapshot.value.diagnostics.any { "Could not read current per-tag overrides" in it }
             }
 
@@ -875,7 +875,7 @@ class CaptureRecorderTest {
             }
             runner.adbState = "offline"
             initial.finish()
-            awaitCapture { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
+            waitUntil { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
             runner.bootId = "replacement-boot-id"
             runner.adbState = "device"
             assertTrue(restoreEntered.await(5, TimeUnit.SECONDS), "the restore worker did not reach its bounded adb call")
@@ -913,12 +913,12 @@ class CaptureRecorderTest {
                 DeviceLoggingConfiguration(bufferSizesBytes = mapOf("main" to 262_144L)),
             )
             initial.emit(before)
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             val prefix = before + early + partial
             runner.bufferedLogcatOutput = prefix + "x".repeat(32 * 1024 * 1024 - prefix.length)
             runner.bootUptimeMs = 1_000L
             initial.finish()
-            awaitCapture {
+            waitUntil {
                 runner.specs.size >= 2 && session.logFile.readText().contains("complete buffered row")
             }
 
@@ -953,7 +953,7 @@ class CaptureRecorderTest {
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             initial.emit(oldRow)
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             runner.bootUptimeMs = 1_000L
             runner.bufferedLogcatOutput = earlyRow
             runner.runHandler = { spec ->
@@ -965,11 +965,11 @@ class CaptureRecorderTest {
             }
             initial.finish()
 
-            awaitCapture {
+            waitUntil {
                 drainAttempts.get() >= 2 && runner.specs.size >= 2 && session.logFile.readText().contains("early after reset")
             }
             returned.emit(earlyRow + "01-02 03:04:03.003  100  101 I Tag: after reset\n")
-            awaitCapture { session.logFile.readText().contains("after reset") }
+            waitUntil { session.logFile.readText().contains("after reset") }
 
             assertFalse(runner.specs[1].command.contains("-T"), "the old future cursor must not be used after a same-ID rewind")
             assertEquals(1, session.logFile.readText().windowed("early after reset".length).count { it == "early after reset" })
@@ -994,13 +994,13 @@ class CaptureRecorderTest {
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             initial.emit(oldRow)
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             runner.bootUptimeMs = 1_000L
             runner.bufferedLogcatOutput = ""
             initial.finish()
-            awaitCapture { runner.specs.size >= 2 }
+            waitUntil { runner.specs.size >= 2 }
             returned.emit(newRow)
-            awaitCapture { session.logFile.readText().contains("first row in empty ring") }
+            waitUntil { session.logFile.readText().contains("first row in empty ring") }
 
             assertFalse(runner.specs[1].command.contains("-T"), "an inspected empty ring must clear the stale cursor")
             assertEquals(RecorderState.RECORDING, recorder.snapshot.value.state)
@@ -1024,13 +1024,13 @@ class CaptureRecorderTest {
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             initial.emit(replay)
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             runner.bootUptimeMs = 1_000L
             runner.bufferedLogcatOutput = replay
             initial.finish()
-            awaitCapture { runner.specs.size >= 2 }
+            waitUntil { runner.specs.size >= 2 }
             returned.emit(replay + newRow)
-            awaitCapture { session.logFile.readText().contains("lower timestamp after reset") }
+            waitUntil { session.logFile.readText().contains("lower timestamp after reset") }
 
             val text = session.logFile.readText()
             assertEquals(1, text.windowed("captured before reset".length).count { it == "captured before reset" })
@@ -1057,13 +1057,13 @@ class CaptureRecorderTest {
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             initial.emit(before)
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             runner.bootUptimeMs = 1_000L
             runner.bufferedLogcatOutput = inspected
             initial.finish()
-            awaitCapture { runner.specs.size >= 2 && session.logFile.readText().contains("inspected ring row") }
+            waitUntil { runner.specs.size >= 2 && session.logFile.readText().contains("inspected ring row") }
             returned.emit(newFirst + inspected)
-            awaitCapture { session.logFile.readText().contains("changed ring first row") }
+            waitUntil { session.logFile.readText().contains("changed ring first row") }
 
             assertTrue(session.logFile.readText().contains("changed ring first row"), "a replay mismatch must immediately stop suppression")
             assertFalse(runner.specs[1].command.contains("-T"))
@@ -1090,13 +1090,13 @@ class CaptureRecorderTest {
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             initial.emit(before)
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             runner.bootUptimeMs = 1_000L
             runner.bufferedLogcatOutput = first + second + third
             initial.finish()
-            awaitCapture { runner.specs.size >= 2 && session.logFile.readText().contains("inspected third row") }
+            waitUntil { runner.specs.size >= 2 && session.logFile.readText().contains("inspected third row") }
             returned.emit(second + third + after)
-            awaitCapture { session.logFile.readText().contains("after evicted prefix") }
+            waitUntil { session.logFile.readText().contains("after evicted prefix") }
 
             val text = session.logFile.readText()
             assertEquals(1, text.windowed("inspected first row".length).count { it == "inspected first row" })
@@ -1117,7 +1117,7 @@ class CaptureRecorderTest {
         val recorder = CaptureRecorder(root, runner)
         try {
             val started = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
-            awaitCapture { recorder.snapshot.value.state == RecorderState.INTERRUPTED }
+            waitUntil { recorder.snapshot.value.state == RecorderState.INTERRUPTED }
             val stopped = recorder.snapshot.value.session
             assertEquals(started.id, stopped?.id)
             assertTrue(stopped?.availabilityIntervals.orEmpty().isEmpty())
@@ -1206,7 +1206,7 @@ class CaptureRecorderTest {
             val started = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             runner.adbState = "offline"
             logcat.finish()
-            awaitCapture { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
+            waitUntil { recorder.snapshot.value.session?.availabilityIntervals?.isNotEmpty() == true }
             assertEquals(RecorderState.RECORDING, recorder.snapshot.value.state)
             assertEquals(CaptureStatus.RECORDING, recorder.snapshot.value.session?.status)
             assertEquals(started.id, recorder.snapshot.value.session?.id)
@@ -1260,9 +1260,9 @@ class CaptureRecorderTest {
         )
         try {
             recorder.start(DEVICE, testSettings(recordVideo = true), tools)
-            awaitCapture { recorder.snapshot.value.diagnostics.any { it.contains("Embedded recording", ignoreCase = true) } }
+            waitUntil { recorder.snapshot.value.diagnostics.any { it.contains("Embedded recording", ignoreCase = true) } }
             logcat.emit("still logging\n")
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
 
             assertEquals(RecorderState.RECORDING, recorder.snapshot.value.state)
             assertFalse(recorder.snapshot.value.videoRecording)
@@ -1306,8 +1306,8 @@ class CaptureRecorderTest {
         val recorder = CaptureRecorder(root, runner, embeddedTransportFactory = { transport })
         try {
             val started = recorder.start(DEVICE, testSettings(recordVideo = true), CaptureTools(ADB, null, runner))
-            awaitCapture { recorder.snapshot.value.videoRecording }
-            awaitCapture { (recorder.selectedSession.value?.videoStartElapsedMs ?: -1L) >= 0L }
+            waitUntil { recorder.snapshot.value.videoRecording }
+            waitUntil { (recorder.selectedSession.value?.videoStartElapsedMs ?: -1L) >= 0L }
 
             assertTrue(started.videoFile.isFile)
             assertTrue(started.videoFile.length() > 0L, "the embedded muxer must have written real bytes to session.videoFile")
@@ -1403,7 +1403,7 @@ class CaptureRecorderTest {
         )
         try {
             val started = recorder.start(DEVICE, testSettings(recordVideo = true), CaptureTools(ADB, null, runner))
-            awaitCapture { recorder.snapshot.value.videoRecording }
+            waitUntil { recorder.snapshot.value.videoRecording }
             // Let the watchdog and the video-writing thread race against each other for a while —
             // long enough that the original bug reliably deadlocked within this window.
             Thread.sleep(500)
@@ -1621,7 +1621,7 @@ class CaptureRecorderTest {
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             logcat.emit("01-02 03:04:05.006  100  101 I Tag: original\n")
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             recorder.stop()
             val indexedBytes = session.logFile.length()
             val tail = "01-02 03:04:06.006  100  101 I Tag: recovered\npartial"
@@ -1663,7 +1663,7 @@ class CaptureRecorderTest {
                 CaptureTools(ADB, null, runner),
             )
             logcat.emit("too large\n")
-            awaitCapture { recorder.snapshot.value.state == RecorderState.INTERRUPTED }
+            waitUntil { recorder.snapshot.value.state == RecorderState.INTERRUPTED }
 
             assertEquals(0L, session.logFile.length())
             assertTrue(recorder.snapshot.value.diagnostics.any { it.contains("size limit") })
@@ -1706,7 +1706,7 @@ class CaptureRecorderTest {
         )
         try {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
-            awaitCapture { Json.parseToJsonElement(session.directory.resolve("session.json").readText())
+            waitUntil { Json.parseToJsonElement(session.directory.resolve("session.json").readText())
                 .jsonObject.getValue("elapsedMs").jsonPrimitive.long > 0 }
         } finally {
             recorder.close()
@@ -1733,7 +1733,7 @@ class CaptureRecorderTest {
                 testSettings().copy(freeSpaceReserveBytes = 1),
                 CaptureTools(ADB, null, runner),
             )
-            awaitCapture { recorder.snapshot.value.state == RecorderState.INTERRUPTED }
+            waitUntil { recorder.snapshot.value.state == RecorderState.INTERRUPTED }
             assertTrue(recorder.snapshot.value.diagnostics.any { it.contains("free-space reserve") })
         } finally {
             recorder.close()
@@ -1757,7 +1757,7 @@ class CaptureRecorderTest {
             val session = recorder.start(DEVICE, testSettings(), CaptureTools(ADB, null, runner))
             monotonicMs = 1_510L
             logcat.emit("line\n")
-            awaitCapture { recorder.snapshot.value.indexedRows == 1 }
+            waitUntil { recorder.snapshot.value.indexedRows == 1 }
             recorder.stop()
 
             val metadata = session.directory.resolve("session.json")
@@ -1847,7 +1847,7 @@ class CaptureRecorderTest {
 
             // The mirror's stdout pipe is drained so scrcpy can never block on a full pipe.
             mirror.emit("scrcpy chatter\n")
-            awaitCapture { mirror.inputStream.available() == 0 }
+            waitUntil { mirror.inputStream.available() == 0 }
         } finally {
             releaseScrcpy.countDown()
             recorder.close()
@@ -1894,10 +1894,10 @@ class CaptureRecorderTest {
             recorder.start(DEVICE, testSettings().copy(audio = true), CaptureTools(ADB, CaptureExecutable("scrcpy"), runner))
             assertTrue(recorder.openMirror())
 
-            awaitCapture { scrcpyCommands.size == 2 }
+            waitUntil { scrcpyCommands.size == 2 }
             assertFalse(scrcpyCommands[0].contains("--no-audio"), "the first window keeps its audio")
             assertTrue(scrcpyCommands[1].contains("--no-audio"), "the retry must be silent")
-            awaitCapture { recorder.snapshot.value.diagnostics.any { it.startsWith(MIRROR_AUDIO_FALLBACK_DIAGNOSTIC) } }
+            waitUntil { recorder.snapshot.value.diagnostics.any { it.startsWith(MIRROR_AUDIO_FALLBACK_DIAGNOSTIC) } }
             // The audio line itself stays in the diagnostics, in the same form as before.
             assertTrue(recorder.snapshot.value.diagnostics.any { it == "scrcpy mirror: ERROR: Could not open audio device" })
             // The session's own settings are untouched by the forced no-audio copy.
@@ -1929,7 +1929,7 @@ class CaptureRecorderTest {
         try {
             recorder.start(DEVICE, testSettings().copy(audio = true), CaptureTools(ADB, CaptureExecutable("scrcpy"), runner))
             assertTrue(recorder.openMirror())
-            awaitCapture { scrcpyStarts.get() >= 2 }
+            waitUntil { scrcpyStarts.get() >= 2 }
             // Give a (buggy) third launch time to show up.
             Thread.sleep(500)
             assertEquals(2, scrcpyStarts.get())
@@ -1956,7 +1956,7 @@ class CaptureRecorderTest {
         try {
             recorder.start(DEVICE, testSettings().copy(audio = false), CaptureTools(ADB, CaptureExecutable("scrcpy"), runner))
             assertTrue(recorder.openMirror())
-            awaitCapture { recorder.snapshot.value.diagnostics.any { it.startsWith("scrcpy mirror exited with status 1") } }
+            waitUntil { recorder.snapshot.value.diagnostics.any { it.startsWith("scrcpy mirror exited with status 1") } }
             Thread.sleep(300)
             assertEquals(1, scrcpyStarts.get())
         } finally {
@@ -2011,7 +2011,7 @@ private object CaptureRecorderTestH264Fixture {
 
     fun encode(): Fixture = fixture
 
-    @Suppress("MagicNumber", "CyclomaticComplexMethod")
+    @Suppress("CyclomaticComplexMethod")
     private fun encodeInternal(): Fixture {
         val width = 32
         val height = 32

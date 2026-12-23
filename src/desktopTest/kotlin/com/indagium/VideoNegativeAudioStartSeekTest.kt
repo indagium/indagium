@@ -32,7 +32,6 @@ import kotlin.test.assertTrue
  * lets that packet pull the container's `start_time` below 0, so with it the seeks cannot miss any more; the tests stay as
  * the guard for both behaviours.
  */
-@Suppress("MagicNumber")
 class VideoNegativeAudioStartSeekTest {
     @Test
     fun theFixtureReallyStartsItsAudioBeforeItsVideo() {
@@ -79,13 +78,13 @@ class VideoNegativeAudioStartSeekTest {
         val controller = defaultVideoPlayerController(fixture.absolutePath)
         try {
             controller.start()
-            await("initial frame") { controller.grabCurrentFrame() != null }
+            waitUntil("initial frame") { controller.grabCurrentFrame() != null }
 
             controller.seek(3_000L)
-            await("mid-file picture") { isBlue(controller.grabCurrentFrame()) }
+            waitUntil("mid-file picture") { isBlue(controller.grabCurrentFrame()) }
 
             controller.seek(0L)
-            await("first frame after seek(0)") { isRed(controller.grabCurrentFrame()) }
+            waitUntil("first frame after seek(0)") { isRed(controller.grabCurrentFrame()) }
             assertEquals(0L, controller.positionMs)
 
             // A target inside the first frame interval previews the next frame, exactly like a target
@@ -93,9 +92,9 @@ class VideoNegativeAudioStartSeekTest {
             for (targetMs in listOf(3_000L, 1L, 3_000L, 5L)) {
                 controller.seek(targetMs)
                 if (targetMs > 100L) {
-                    await("mid-file picture again") { isBlue(controller.grabCurrentFrame()) }
+                    waitUntil("mid-file picture again") { isBlue(controller.grabCurrentFrame()) }
                 } else {
-                    await("opening picture after seek($targetMs)") {
+                    waitUntil("opening picture after seek($targetMs)") {
                         isRed(controller.grabCurrentFrame()) && controller.positionMs == FRAME_INTERVAL_MS
                     }
                 }
@@ -116,11 +115,11 @@ class VideoNegativeAudioStartSeekTest {
             assertTrue(isBlue(controller.grabFrameAt(3_000L)))
 
             controller.start()
-            await("initial frame") { controller.grabCurrentFrame() != null }
+            waitUntil("initial frame") { controller.grabCurrentFrame() != null }
             controller.seek(1_960L)
-            await("last red frame") { isRed(controller.grabCurrentFrame()) && controller.positionMs in 1_960L..2_000L }
+            waitUntil("last red frame") { isRed(controller.grabCurrentFrame()) && controller.positionMs in 1_960L..2_000L }
             controller.seek(1_990L)
-            await("first blue frame") { isBlue(controller.grabCurrentFrame()) && controller.positionMs == 2_000L }
+            waitUntil("first blue frame") { isBlue(controller.grabCurrentFrame()) && controller.positionMs == 2_000L }
         } finally {
             controller.close()
         }
@@ -154,12 +153,6 @@ class VideoNegativeAudioStartSeekTest {
     private fun red(rgb: Int) = (rgb ushr 16) and 0xFF
 
     private fun blue(rgb: Int) = rgb and 0xFF
-
-    private fun await(label: String, timeoutMs: Long = 15_000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(20L)
-        assertTrue(condition(), "timed out waiting for $label")
-    }
 
     private companion object {
         const val WIDTH = 64

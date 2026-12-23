@@ -4,6 +4,7 @@ import com.indagium.capture.FakeCaptureRunner
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.model.LogTab
+import com.indagium.waitUntil
 import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -34,9 +35,7 @@ class HeapTrimGatingTest {
     }
 
     private fun waitUntilReleased(tab: LogTab) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while ((tab.logData.isNotEmpty() || tab.rmap.isNotEmpty()) && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(tab.logData.isEmpty() && tab.rmap.isEmpty(), "closed rows and index must be released")
+        waitUntil("the closed rows and index to be released") { tab.logData.isEmpty() && tab.rmap.isEmpty() }
     }
 
     @Test
@@ -80,8 +79,7 @@ class HeapTrimGatingTest {
             app.closeTab(pinned.id)
             val released = (1..3).map { app.openAndClose("rapid-$it", 20_000) }
             released.forEach(::waitUntilReleased)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (reasons.size < 1 && System.nanoTime() < deadline) Thread.sleep(10)
+            waitUntil { reasons.size >= 1 }
             assertEquals(1, reasons.size, "60,000 released rows should trigger one trim")
             assertEquals(40_000, pinned.logData.size, "the pinned store remains readable")
             pin.close()
@@ -89,8 +87,7 @@ class HeapTrimGatingTest {
             assertEquals(1, reasons.size, "pinned rows start a new tally only when released")
             val crossing = app.openAndClose("crossing", 20_000)
             waitUntilReleased(crossing)
-            val nextDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (reasons.size < 2 && System.nanoTime() < nextDeadline) Thread.sleep(10)
+            waitUntil { reasons.size >= 2 }
             assertEquals(2, reasons.size, "later released rows must not be erased by an earlier trim")
         } finally {
             app.close()

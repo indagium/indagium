@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.foundation.layout.Box
@@ -25,6 +23,7 @@ import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.capture.ScriptVideoConfiguration
 import com.indagium.dltTestFrame
+import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -337,9 +336,7 @@ class ScriptControlCaptureTest {
     }
 
     private fun assertDeadSoon(pid: Long, message: String) {
-        val deadline = System.nanoTime() + 10_000_000_000L
-        while (ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) && System.nanoTime() < deadline) Thread.sleep(50)
-        assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), message)
+        waitUntil(message) { !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) }
     }
 
     @Test

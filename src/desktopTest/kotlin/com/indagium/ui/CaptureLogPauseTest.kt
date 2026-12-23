@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.capture.CaptureDevice
@@ -18,6 +16,7 @@ import com.indagium.utils.HeapPressure
 import com.indagium.utils.HeapSnapshot
 import com.indagium.utils.MemoryShortfall
 import com.indagium.utils.computeItems
+import com.indagium.waitUntil
 import java.io.File
 import java.nio.file.Files
 import kotlin.io.path.createTempDirectory
@@ -56,14 +55,6 @@ class CaptureLogPauseTest {
     private fun logLine(n: Int) = "01-02 03:04:05.%03d  100  101 I Tag: msg$n".format(n)
 
     private fun File.appendLines(range: IntRange) = appendText(range.joinToString("") { logLine(it) + "\n" })
-
-    private fun waitUntil(timeoutMs: Long = 15_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "condition not met within ${timeoutMs}ms" }
-            Thread.sleep(10)
-        }
-    }
 
     /** A capture-style tab: empty file at offset 0, marked live by a captureSessionId, tailing. */
     private fun AppState.openLiveCaptureTab(file: File): String {

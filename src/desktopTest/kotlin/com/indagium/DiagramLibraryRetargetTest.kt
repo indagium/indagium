@@ -42,8 +42,7 @@ class DiagramLibraryRetargetTest {
             val draft = store.tryUpdate(item.id) { previous ->
                 mover.start()
                 // Let the move either finish or reach the lock protecting this draft edit.
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (!move.isDone && mover.state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.sleep(1)
+                waitUntil { move.isDone || mover.state == Thread.State.BLOCKED }
                 assertTrue(move.isDone || mover.state == Thread.State.BLOCKED)
                 previous.copy(title = "edited draft", snapshot = edited)
             }

@@ -2,10 +2,7 @@ package com.indagium.debug
 
 import com.indagium.dltTestFrame
 import com.indagium.ui.AppState
-import com.indagium.ui.ExternalDeviceAiApproval
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import com.indagium.waitUntil
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -26,8 +23,6 @@ import kotlin.test.assertTrue
 private const val INITIALIZE_REQUEST =
     """{"jsonrpc":"2.0","id":1,"method":"initialize","params":""" +
         """{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Rogue Client","version":"1"}}}"""
-private const val AWAIT_MS = 20_000L
-private const val POLL_MS = 10L
 private const val HOLD_MS = 400L
 private const val ACCEPT_WAIT_MS = 5_000
 private val HTTP_OK_RANGE = 200..299
@@ -81,7 +76,7 @@ class ExternalStreamCaptureApprovalTest {
         val sessionId = session()
         val response = callExport(sessionId)
 
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         Thread.sleep(HOLD_MS)
         assertFalse(response.isDone, "the call must wait for the user")
         assertTrue(zips().isEmpty(), "nothing is saved before approval")
@@ -104,7 +99,7 @@ class ExternalStreamCaptureApprovalTest {
 
         // A different session is asked on its own.
         val other = callExport(session())
-        val second = awaitApproval()
+        val second = state.awaitExternalApproval()
         assertFalse(other.isDone)
         assertTrue(second.sessionId != approval.sessionId, "the approval belongs to the other session")
         state.resolveExternalDeviceAiApproval(second.requestId, false)
@@ -119,13 +114,13 @@ class ExternalStreamCaptureApprovalTest {
         val sessionId = session()
 
         val first = callExport(sessionId)
-        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, true)
+        state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, true)
         assertEquals("completed", awaitOperation(operationIdOf(first.get().body())))
         assertEquals(1, zips().size)
 
         // The other recording has the same title and host but is not the one the session approved: it asks again, and a denial saves nothing.
         val second = callExport(sessionId, otherTab)
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         assertFalse(second.isDone, "the other recording must wait for the user")
         state.resolveExternalDeviceAiApproval(approval.requestId, false)
         assertTrue(second.get().body().contains("Device access was not approved for this MCP session."))
@@ -133,7 +128,7 @@ class ExternalStreamCaptureApprovalTest {
 
         // The first recording was the one approved before the denial; a denial forgets the session's approval, so it is asked again too.
         val again = callExport(sessionId)
-        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, true)
+        state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, true)
         assertEquals("completed", awaitOperation(operationIdOf(again.get().body())))
     }
 
@@ -141,7 +136,7 @@ class ExternalStreamCaptureApprovalTest {
     fun aDeniedExportSavesNothing() {
         val response = callExport(session())
 
-        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, false)
+        state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, false)
 
         val body = response.get().body()
         assertTrue(body.contains("Device access was not approved for this MCP session."), body)
@@ -158,9 +153,9 @@ class ExternalStreamCaptureApprovalTest {
             listener.accept().use { peer ->
                 messages.forEach { peer.getOutputStream().write(dltTestFrame(it)) }
                 peer.getOutputStream().flush()
-                waitFor { state.tab(id)?.logData?.size == messages.size }
+                waitUntil { state.tab(id)?.logData?.size == messages.size }
                 state.stopStreamCaptureTab(id)
-                waitFor { state.manualCaptureTabId == null }
+                waitUntil { state.manualCaptureTabId == null }
             }
             check(state.isStreamCaptureTab(id)) { "the stopped recording keeps its manifest" }
             return id
@@ -196,28 +191,13 @@ class ExternalStreamCaptureApprovalTest {
     private fun operationIdOf(body: String): String =
         OPERATION_ID.find(body)?.groupValues?.get(1) ?: throw AssertionError("no operation id in:\n$body")
 
-    private fun awaitApproval(): ExternalDeviceAiApproval = runBlocking {
-        withTimeout(AWAIT_MS) {
-            while (state.externalDeviceAiApprovals.isEmpty()) delay(POLL_MS)
-            state.externalDeviceAiApprovals.first()
-        }
-    }
-
     /** Polls the device operation [id] until it is no longer running and returns its final status. */
     private fun awaitOperation(id: String): String {
         var status: String? = null
-        waitFor {
+        waitUntil {
             status = state.deviceAiOperationStatus(id)["status"] as? String
             status != "running"
         }
         return status.orEmpty()
-    }
-
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + AWAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for a condition" }
-            Thread.sleep(POLL_MS)
-        }
     }
 }

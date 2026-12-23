@@ -1,5 +1,6 @@
 package com.indagium.capture
 
+import com.indagium.waitUntil
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -104,8 +105,7 @@ class GrowingFileInputStreamTest {
             assertEquals(20, stream.read(buffer, 0, buffer.size))
             assertFalse(stream.reachedEndOnce, "the last read returned data, it did not wait")
             val reader = Reader(stream, 8)
-            val deadline = System.currentTimeMillis() + JOIN_MS
-            while (!stream.reachedEndOnce && System.currentTimeMillis() < deadline) Thread.sleep(10)
+            waitUntil { stream.reachedEndOnce }
             assertTrue(stream.reachedEndOnce)
             file.appendBytes(byteArrayOf(9))
             reader.thread.join(JOIN_MS)

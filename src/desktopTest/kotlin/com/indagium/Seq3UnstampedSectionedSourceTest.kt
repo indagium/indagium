@@ -15,7 +15,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /**
  * A shared diagram written before Share stamped its log (no source path, no library record) finds its log by file name. A log
@@ -24,16 +23,8 @@ import kotlin.test.assertTrue
  */
 class Seq3UnstampedSectionedSourceTest {
     private companion object {
-        const val NANOS_PER_MILLI = 1_000_000L
-        const val WAIT_MS = 4_000L
         const val PID = 7
         const val TID = 11
-    }
-
-    private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + WAIT_MS * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${WAIT_MS}ms")
     }
 
     private fun rows(): List<LogEntry> = listOf(
@@ -62,7 +53,7 @@ class Seq3UnstampedSectionedSourceTest {
     private fun unstampedSharedDiagram(state: AppState): Pair<String, String> {
         val coordinator = state.seq3Sessions
         val original = assertNotNull(coordinator.begin("a", setOf(1, 2)))
-        await { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
+        waitUntil { coordinator.sessions.firstOrNull { it.id == original }?.generating == false }
         val blockId = state.addPlainDiagramNote(original, "a")
         coordinator.close(original)
         val hostId = assertNotNull(state.shareTabNote("a", "Investigation", listOf("a", "b")))

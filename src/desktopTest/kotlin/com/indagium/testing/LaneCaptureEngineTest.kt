@@ -20,6 +20,7 @@ import com.indagium.testing.run.LaneOpenRequest
 import com.indagium.testing.run.StartRunResult
 import com.indagium.testing.run.laneMarkerLabel
 import com.indagium.testing.run.laneMarkerNote
+import com.indagium.waitUntil
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.runBlocking
@@ -131,7 +132,7 @@ class LaneCaptureEngineTest {
 
         assertEquals(RunStatus.FAILED, run.status)
         val spy = spies.single()
-        awaitTrue("the marker") { spy.markers.size == 1 }
+        waitUntil("the marker") { spy.markers.size == 1 }
         val marker = spy.markers.single()
         assertEquals("AI · Sign in · step 2 failed", marker.label)
         assertContains(marker.noteText, "**Action:** Tap sign in")
@@ -174,7 +175,7 @@ class LaneCaptureEngineTest {
         val (h, suite) = setup(listOf("Open the app"), TurnProvider(listOf(hangingTurn)))
         val running = runBlocking {
             val started = assertIs<StartRunResult.Started>(h.coordinator.start(h.config(suite).copy(capture = CaptureSettings(recordVideo = false))))
-            awaitTrue("lane opened") { spies.isNotEmpty() }
+            waitUntil("lane opened") { spies.isNotEmpty() }
             spies.single().lostSignal.complete("The lane's capture ended (its tab was closed).")
             withTimeout(AWAIT_MS) { assertNotNull(h.coordinator.awaitFinished(started.runId)) }
         }

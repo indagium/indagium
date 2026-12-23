@@ -1,5 +1,6 @@
 package com.indagium.capture
 
+import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -12,9 +13,6 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
-private const val WAIT_MS = 10_000L
-private const val POLL_MS = 20L
 
 /** The start time of a script video while it is recording: the launch time until the script reports its first frame, then that time. */
 class ScriptVideoCaptureTest {
@@ -42,10 +40,10 @@ class ScriptVideoCaptureTest {
 
             // The script reports its first frame a second after it was launched.
             val reported = File(recorder.file.path + ".start-time")
-            waitFor { runCatching { reported.readText().trim().toLong() }.isSuccess }
+            waitUntil { runCatching { reported.readText().trim().toLong() }.isSuccess }
             val value = reported.readText().trim().toLong()
 
-            waitFor { recorder.currentStartEpochMs() != recorder.launchedAtEpochMs }
+            waitUntil { recorder.currentStartEpochMs() != recorder.launchedAtEpochMs }
             assertEquals(value, recorder.currentStartEpochMs())
             assertNotEquals(recorder.launchedAtEpochMs, value)
             assertTrue(recorder.firstFrameReported)
@@ -99,7 +97,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.file.length() == 10L }
+            waitUntil { recorder.file.length() == 10L }
             val limits = CaptureSettings(sessionLimitBytes = 20L, freeSpaceReserveBytes = 0L)
             assertEquals(null, recorder.storageLimitMessage(otherBytes = 4L, limits = limits), "16 of 20 bytes")
             // Writing 4 more bytes before the next look would reach the limit: stop now, not one look late.
@@ -127,7 +125,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.file.length() > 0L }
+            waitUntil { recorder.file.length() > 0L }
             val started = System.nanoTime()
             val result = recorder.finish { recorder.file.length() >= 200L }
             val elapsedMs = (System.nanoTime() - started) / 1_000_000
@@ -174,7 +172,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.file.length() > 0L }
+            waitUntil { recorder.file.length() > 0L }
             val free = directory.usableSpace
             val limits = CaptureSettings(sessionLimitBytes = 0L, freeSpaceReserveBytes = free / 2)
             assertEquals(null, recorder.storageLimitMessage(0L, limits))
@@ -202,7 +200,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.file.length() > 2L }
+            waitUntil { recorder.file.length() > 2L }
             Thread.sleep(400) // the descendants are sampled while the script runs
             val cpu = ManagementFactory.getThreadMXBean()
             val cpuBefore = cpu.currentThreadCpuTime
@@ -238,7 +236,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.file.length() > 4L }
+            waitUntil { recorder.file.length() > 4L }
             val result = recorder.finish()
             val size = recorder.file.length()
             Thread.sleep(300)
@@ -270,7 +268,7 @@ class ScriptVideoCaptureTest {
         val headrooms = mutableListOf<Long>()
         val observedSizes = mutableListOf<Long>()
         try {
-            waitFor { recorder.file.length() > 0L }
+            waitUntil { recorder.file.length() > 0L }
             val result = recorder.finish { headroom ->
                 headrooms += headroom
                 observedSizes += recorder.file.length()
@@ -301,7 +299,7 @@ class ScriptVideoCaptureTest {
         // Someone follows the growing video (a player, tail -f): started after the launch, by this user, naming the file.
         var reader: Process? = null
         try {
-            waitFor { recorder.file.length() > 0L }
+            waitUntil { recorder.file.length() > 0L }
             reader = ProcessBuilder("/usr/bin/tail", "-f", recorder.file.path).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
             Thread.sleep(200)
             val started = System.nanoTime()
@@ -329,7 +327,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.file.length() == 500L }
+            waitUntil { recorder.file.length() == 500L }
             assertEquals(500L, recorder.pendingGrowth(0L, recorder.file.length(), false), "while it runs, what it wrote last may come again")
             recorder.finish()
             assertNotNull(recorder.exitCodeIfExited())
@@ -359,7 +357,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             val before = recorder.file.length()
             Thread.sleep(300)
             val after = recorder.file.length()
@@ -388,7 +386,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.file.length() > 4L }
+            waitUntil { recorder.file.length() > 4L }
             // The limit is reached at the first look, while the wrapper still runs.
             val result = recorder.finish { true }
             assertEquals(STORAGE_LIMIT_VIDEO_MESSAGE, result.message)
@@ -420,7 +418,7 @@ class ScriptVideoCaptureTest {
         val real = recorder.writerLookup
         recorder.writerLookup = { file, candidates -> if (looks++ == 0) real(file, candidates) else emptyList() }
         try {
-            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
+            waitUntil { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
             recorder.finish()
             val size = recorder.file.length()
             Thread.sleep(400)
@@ -460,7 +458,7 @@ class ScriptVideoCaptureTest {
         val real = recorder.writerLookup
         recorder.writerLookup = { file, candidates -> if (looks++ < 2) null else real(file, candidates) }
         try {
-            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
+            waitUntil { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
             // Not known yet who writes it: it may still be written, and its growth is foreseen.
             recorder.lookForWritersAfterExit()
             assertTrue(recorder.stillWriting(), "no answer is not \"nothing writes it\"")
@@ -487,7 +485,7 @@ class ScriptVideoCaptureTest {
         recorder.writersFindable = true
         recorder.writerLookup = { _, _ -> null }
         try {
-            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
+            waitUntil { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
             val result = recorder.finish()
             assertTrue("did not finish after Stop" in result.message, "a video still growing is not saved as finished: ${result.message}")
         } finally {
@@ -509,7 +507,7 @@ class ScriptVideoCaptureTest {
         recorder.writersFindable = true
         recorder.writerLookup = { _, _ -> null }
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             val result = recorder.finish()
             assertNull(result.video, "never added while a writer may still run")
             assertTrue("could not be checked" in result.message, "never \"Video saved\" while a writer may still run: ${result.message}")
@@ -567,9 +565,9 @@ class ScriptVideoCaptureTest {
         }
         var encoder: Process? = null
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             encoder = unseenEncoder(recorder.file)
-            waitFor { recorder.file.length() > 4L }
+            waitUntil { recorder.file.length() > 4L }
             val result = recorder.finish()
             assertNull(result.video, "a video still growing is never added: ${result.message}")
             assertTrue("did not finish after Stop" in result.message, result.message)
@@ -598,7 +596,7 @@ class ScriptVideoCaptureTest {
         }
         val encoder = unseenEncoder(recorder.file)
         try {
-            waitFor { recorder.file.length() > 4L }
+            waitUntil { recorder.file.length() > 4L }
             val result = recorder.finish { true }
             assertNull(result.video, "never added while a writer may still run: ${result.message}")
             assertTrue("could not be checked" in result.message, result.message)
@@ -606,7 +604,7 @@ class ScriptVideoCaptureTest {
             answers.set(true)
             assertTrue(checked.await(5, java.util.concurrent.TimeUnit.SECONDS))
             val size = recorder.file.length()
-            waitFor { recorder.file.length() > size }
+            waitUntil { recorder.file.length() > size }
             assertTrue(encoder.isAlive)
         } finally {
             encoder.destroyForcibly()
@@ -633,9 +631,9 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             File(directory, "start-writer").createNewFile()
-            waitFor { recorder.file.length() > 4L && File(directory, "encoder.pid").length() > 0L }
+            waitUntil { recorder.file.length() > 4L && File(directory, "encoder.pid").length() > 0L }
             val writer = ProcessHandle.of(File(directory, "encoder.pid").readText().trim().toLong()).orElseThrow()
             // The writer's parent died with the script's subshell, so its process group is the only thing that names its leader.
             val groupId = ProcessBuilder("ps", "-o", "pgid=", "-p", writer.pid().toString()).start().inputStream.readBytes().decodeToString().trim()
@@ -643,7 +641,7 @@ class ScriptVideoCaptureTest {
             // The capture knows its leader once a look at the group answers (here one that finds no writer, as if it ran too early).
             val lookup = recorder.writerLookup
             recorder.writerLookup = { _, _ -> emptyList() }
-            waitFor { recorder.lookForWritersAfterExit(); !recorder.stillWriting() }
+            waitUntil { recorder.lookForWritersAfterExit(); !recorder.stillWriting() }
             recorder.writerLookup = lookup
             leader.destroyForcibly()
             leader.onExit().get(5, java.util.concurrent.TimeUnit.SECONDS)
@@ -678,7 +676,7 @@ class ScriptVideoCaptureTest {
         recorder.writersFindable = true
         recorder.writerLookup = { _, _ -> null }
         try {
-            waitFor { recorder.file.length() > 4L && File(directory, "encoder.pid").length() > 0L }
+            waitUntil { recorder.file.length() > 4L && File(directory, "encoder.pid").length() > 0L }
             val encoder = ProcessHandle.of(File(directory, "encoder.pid").readText().trim().toLong()).orElseThrow()
             val result = recorder.finish { true }
             assertNull(result.video, result.message)
@@ -716,11 +714,11 @@ class ScriptVideoCaptureTest {
             answered.countDown()
         }
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             recorder.file.writeText("finished video")
             recorder.finish()
             answered.await()
-            waitFor { !writer.isAlive }
+            waitUntil { !writer.isAlive }
         } finally {
             writer.destroyForcibly()
         }
@@ -741,13 +739,13 @@ class ScriptVideoCaptureTest {
         recorder.writersFindable = true
         recorder.writerLookup = { file, _ -> if (answers.get() && file.isFile) listOf(writer.toHandle()) else null }
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             recorder.file.writeText("")
             val result = recorder.finish()
             assertNull(result.video, result.message)
             assertTrue(recorder.file.isFile, "kept while its writer is still looked for")
             answers.set(true)
-            waitFor { !writer.isAlive }
+            waitUntil { !writer.isAlive }
             assertTrue(recorder.file.isFile, "deferred cleanup leaves the path available for repair")
         } finally {
             writer.destroyForcibly()
@@ -771,7 +769,7 @@ class ScriptVideoCaptureTest {
             assertNull(result.video)
             assertFalse(recorder.file.exists())
             recorder.file.writeText("late output")
-            waitFor { !writer.isAlive }
+            waitUntil { !writer.isAlive }
         } finally {
             writer.destroyForcibly()
         }
@@ -790,7 +788,7 @@ class ScriptVideoCaptureTest {
         recorder.writerLookup = { _, _ -> emptyList() }
         val writer = unseenEncoder(recorder.file)
         try {
-            waitFor { recorder.file.length() > 4L }
+            waitUntil { recorder.file.length() > 4L }
             val result = recorder.finish()
             assertNull(result.video, result.message)
             assertTrue("did not finish after Stop" in result.message, result.message)
@@ -835,7 +833,7 @@ class ScriptVideoCaptureTest {
         )
         recorder.writersFindable = false
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             val child = ProcessHandle.of(pidFile.readText().trim().toLong()).orElseThrow()
             val result = recorder.finish()
             assertNull(result.video, result.message)
@@ -861,7 +859,7 @@ class ScriptVideoCaptureTest {
             Thread.sleep(3_500)
             emptyList()
         }
-        waitFor { recorder.exitCodeIfExited() != null }
+        waitUntil { recorder.exitCodeIfExited() != null }
         recorder.file.writeText("finished video")
         // The monitor's look starts before Stop: it does not count for Stop, which looks itself at once.
         recorder.requestWriterLookupAfterExit()
@@ -890,10 +888,10 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             // The capture's monitor looked before the file existed: nobody wrote it then.
             recorder.lookForWritersAfterExit()
-            waitFor { recorder.file.length() > 4L }
+            waitUntil { recorder.file.length() > 4L }
             val result = recorder.finish()
             val size = recorder.file.length()
             Thread.sleep(400)
@@ -920,13 +918,13 @@ class ScriptVideoCaptureTest {
             emptyList()
         }
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             val started = System.nanoTime()
             repeat(3) { recorder.requestWriterLookupAfterExit() }
             val tookMs = (System.nanoTime() - started) / 1_000_000
             assertTrue(tookMs < 500, "the monitor's look goes on at once: $tookMs ms")
             assertTrue(recorder.stillWriting(), "until the lookup answers, the video may still be written")
-            waitFor { !recorder.stillWriting() }
+            waitUntil { !recorder.stillWriting() }
         } finally {
             recorder.finish()
         }
@@ -947,7 +945,7 @@ class ScriptVideoCaptureTest {
         recorder.writersFindable = true
         recorder.writerLookup = { _, _ -> emptyList() }
         try {
-            waitFor { recorder.exitCodeIfExited() != null }
+            waitUntil { recorder.exitCodeIfExited() != null }
             // The capture's monitor looks every half second: who writes the video, and whether it still grows.
             repeat(3) {
                 recorder.lookForWritersAfterExit()
@@ -973,7 +971,7 @@ class ScriptVideoCaptureTest {
             File(directory, "log.txt"),
         )
         try {
-            waitFor { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
+            waitUntil { recorder.exitCodeIfExited() != null && recorder.file.length() > 4L }
             // The monitor's first look after the exit: who writes the video is asked before its growth is judged.
             recorder.lookForWritersAfterExit()
             val before = recorder.file.length()
@@ -1010,7 +1008,7 @@ class ScriptVideoCaptureTest {
         // 551 bytes in the end: within the limit, though 551 plus the 450 a look allows for is not.
         val limits = CaptureSettings(sessionLimitBytes = 1_000L)
         try {
-            waitFor { recorder.file.length() > 0L }
+            waitUntil { recorder.file.length() > 0L }
             val result = recorder.finish { headroom -> recorder.storageLimitMessage(0L, limits, headroomBytes = headroom) != null }
             assertEquals(551L, recorder.file.length())
             assertEquals("Video saved", result.message)
@@ -1038,21 +1036,13 @@ class ScriptVideoCaptureTest {
         )
         val limits = CaptureSettings(sessionLimitBytes = 1_000L)
         try {
-            waitFor { recorder.file.length() > 0L }
+            waitUntil { recorder.file.length() > 0L }
             val result = recorder.finish { headroom -> recorder.storageLimitMessage(0L, limits, headroomBytes = headroom) != null }
             assertTrue(recorder.file.length() > limits.sessionLimitBytes)
             assertEquals(STORAGE_LIMIT_PASSED_VIDEO_MESSAGE, result.message)
             assertEquals(recorder.file, result.video)
         } finally {
             recorder.finish()
-        }
-    }
-
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + WAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for a condition" }
-            Thread.sleep(POLL_MS)
         }
     }
 }

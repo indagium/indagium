@@ -3,6 +3,7 @@ package com.indagium.testing
 import com.indagium.testing.script.BACKGROUND_PROCESS_WARNING
 import com.indagium.testing.script.HostCommandSpec
 import com.indagium.testing.script.ProcessBuilderHostCommandRunner
+import com.indagium.waitUntil
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -65,9 +66,7 @@ class HostCommandRunnerTest {
     }
 
     private fun awaitDead(pid: Long) {
-        val deadline = System.nanoTime() + WAIT_LIMIT_MS * NANOS_PER_MS
-        while (isAlive(pid) && System.nanoTime() < deadline) Thread.sleep(POLL_MS)
-        assertFalse(isAlive(pid), "process $pid is still running")
+        waitUntil("process $pid to end") { !isAlive(pid) }
     }
 
     @Test

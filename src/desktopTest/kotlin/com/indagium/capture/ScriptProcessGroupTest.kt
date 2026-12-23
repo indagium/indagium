@@ -1,5 +1,6 @@
 package com.indagium.capture
 
+import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -12,7 +13,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val OWNER_EXIT_TIMEOUT_SECONDS = 10L
-private const val OWNER_EXIT_POLL_MS = 25L
 
 /** A separate JVM can be killed while the wrapper, script and its child are still running. */
 internal object UnixCaptureOwnerProbe {
@@ -106,7 +106,7 @@ class ScriptProcessGroupTest {
 
             owner.destroyForcibly()
             assertTrue(owner.waitFor(OWNER_EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS))
-            waitFor { !wrapper.isAlive && !anchor.isAlive && !script.isAlive && !encoder.isAlive }
+            waitUntil { !wrapper.isAlive && !anchor.isAlive && !script.isAlive && !encoder.isAlive }
             assertTrue(File(directory, "capture.group.ended").isFile, "the leader stopped the group")
         } finally {
             if (owner.isAlive) owner.destroyForcibly()
@@ -143,16 +143,8 @@ class ScriptProcessGroupTest {
     }
 
     private fun awaitProcess(pidFile: File): ProcessHandle {
-        waitFor { pidFile.isFile && pidFile.length() > 0L }
+        waitUntil { pidFile.isFile && pidFile.length() > 0L }
         return ProcessHandle.of(pidFile.readText().trim().toLong()).orElseThrow()
-    }
-
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(OWNER_EXIT_TIMEOUT_SECONDS)
-        while (!condition()) {
-            check(System.nanoTime() - deadline < 0L) { "Timed out waiting for the Unix capture process" }
-            Thread.sleep(OWNER_EXIT_POLL_MS)
-        }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.indagium.ui
 
+import com.indagium.awaitUntil
 import com.indagium.capture.CaptureDevice
 import com.indagium.capture.CaptureExecutable
 import com.indagium.capture.CaptureSettings
@@ -319,12 +320,6 @@ class AuthoringCapturePreparationTest {
         } finally {
             app.close()
             root.deleteRecursively()
-        }
-    }
-
-    private suspend fun awaitUntil(timeoutMs: Long = 5_000, condition: () -> Boolean) {
-        withTimeout(timeoutMs) {
-            while (!condition()) kotlinx.coroutines.delay(20)
         }
     }
 

@@ -29,15 +29,8 @@ import kotlin.test.assertTrue
  */
 class DiagramTabAutosaveTest {
     private companion object {
-        const val NANOS_PER_MILLI = 1_000_000L
         const val SHARED_PID = 7
         const val SHARED_TID = 11
-    }
-
-    private fun await(timeoutMs: Long = 4_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${timeoutMs}ms")
     }
 
     // Same fixture shape as Seq3SessionTest's own twoTagEntries(): same-thread, two-tag, close
@@ -48,7 +41,7 @@ class DiagramTabAutosaveTest {
     )
 
     private fun awaitGenerated(state: AppState, id: String) =
-        await { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false }
+        waitUntil { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false }
 
     @Test
     fun autosaveReopensAPreviouslyOpenDiagramTabAsTheActiveSurface() {

@@ -51,14 +51,6 @@ class TailRootArrayScanCancellationTest {
         ).also { state = it }
     }
 
-    private fun waitUntil(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "$what not reached within ${WAIT_SECONDS}s" }
-            Thread.sleep(5)
-        }
-    }
-
     /** Opens [lines] as a JSON-lines tab and starts its tail with the root-array scan blocked mid-way. Returns the tab id and file. */
     private fun tailWithBlockedScan(app: AppState, lines: List<String>): Pair<String, File> {
         val file = File(requireNotNull(dir), "open-array.json").apply { writeText(lines.joinToString("\n", postfix = "\n")) }

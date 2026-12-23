@@ -23,15 +23,6 @@ import kotlin.test.assertTrue
 // FolderScanTest.kt for the scan itself in isolation and OpenButtonRoutingTest.kt for the Open
 // button's routing (including the folder branch of openPathOrShowError).
 class FolderOpenBehaviorTest {
-    private fun waitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition(), "condition not met within ${timeoutMs}ms")
-    }
-
     private val sampleLog = "06-26 10:00:00.000  100  200 I App: hello\n06-26 10:00:00.500  100  200 E App: boom\n"
 
     // openFolder scans on ioScope (deliberately, unlike openZipFile's synchronous scan — see its

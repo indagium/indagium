@@ -19,15 +19,6 @@ import kotlin.test.assertTrue
 // AppState-level behavior for a bare compressed log (foo.log.gz) — CompressedLogFileTest covers
 // the same feature at the utils level (parseLogFileResultWithProfiles in isolation).
 class CompressedLogOpenBehaviorTest {
-    private fun waitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition(), "condition not met within ${timeoutMs}ms")
-    }
-
     private fun buildGzipLog(dir: File, name: String, text: String): File {
         val file = File(dir, name)
         GzipCompressorOutputStream(file.outputStream()).use { it.write(text.toByteArray()) }

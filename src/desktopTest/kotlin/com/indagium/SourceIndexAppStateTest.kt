@@ -17,7 +17,6 @@ import com.indagium.ui.resolveInstalledEditors
 import com.indagium.ui.splitEditorCommand
 import com.indagium.ui.windowsEditorTemplates
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -258,15 +257,6 @@ class SourceIndexAppStateTest {
         assertTrue(persisted.sites.all { it.filePath.startsWith(second.canonicalPath) })
         assertTrue(persisted.fileMeta.keys.all { it.startsWith(second.canonicalPath) })
         assertEquals(listOf(second.canonicalPath), persisted.roots)
-    }
-
-    private fun waitUntil(timeoutMs: Long = 5_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition())
     }
 
     private fun newState(dir: File, sourceIndexFile: File = File(dir, "source-index")) =

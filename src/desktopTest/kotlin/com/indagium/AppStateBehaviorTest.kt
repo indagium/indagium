@@ -10150,20 +10150,6 @@ class AppStateBehaviorTest {
     private fun String.withMalformedAnnotationField(index: Int): String =
         split("|").toMutableList().also { fields -> fields[index] = "%%%" }.joinToString("|")
 
-    // 10s, not the 2s this used to default to. The timeout is a failure ceiling, never a delay a
-    // passing test pays — every call returns the moment its condition holds — so a generous bound
-    // costs nothing on green runs and buys immunity to a loaded CI runner. Two tests here started
-    // failing on GitHub's macOS runner (which took 5m13s for a suite that runs in ~1m45s locally)
-    // purely because 2s of wall clock isn't a safe assumption on a shared machine.
-    private fun waitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition())
-    }
-
     private fun buildZipFixture(dir: File, name: String, entries: Map<String, String>): File {
         val file = File(dir, name)
         java.util.zip.ZipOutputStream(file.outputStream()).use { zos ->

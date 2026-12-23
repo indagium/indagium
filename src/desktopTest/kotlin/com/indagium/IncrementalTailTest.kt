@@ -9,14 +9,11 @@ import com.indagium.model.ProfileTimestampKind
 import com.indagium.model.TabContentState
 import com.indagium.ui.AppState
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-
-private const val WAIT_SECONDS = 15L
 
 // End to end: a real growing file, AppState.startTailing, and profiles whose records span lines.
 class IncrementalTailTest {
@@ -43,14 +40,6 @@ class IncrementalTailTest {
             sourceIndexFile = File(directory, "source-index"),
             testingDir = File(directory, "testing"),
         ).also { state = it }
-    }
-
-    private fun waitUntil(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "condition not met within ${WAIT_SECONDS}s" }
-            Thread.sleep(10)
-        }
     }
 
     private fun openWith(app: AppState, profile: LogFormatProfile, file: File): String {

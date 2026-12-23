@@ -1,13 +1,13 @@
-@file:Suppress("MagicNumber", "SpreadOperator") // Synthetic event streams and fixture sizes, not tunable constants.
+@file:Suppress("SpreadOperator")
 
 package com.indagium.testing.authoring
 
 import com.indagium.capture.CaptureCommandResult
 import com.indagium.capture.StreamingFakeProcess
-import com.indagium.capture.awaitCapture
 import com.indagium.capture.mirror.MirrorControlCommand
 import com.indagium.capture.mirror.MirrorKeyAction
 import com.indagium.capture.mirror.MirrorTouchAction
+import com.indagium.waitUntil
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,7 +53,7 @@ class DeviceInputRecorderTest {
             line(1_350_000, KEYS_PATH, "EV_KEY", "KEY_VOLUMEUP", "UP"),
             "this is not an event line",
         )
-        awaitCapture { sink.delivered.size >= 3 }
+        waitUntil { sink.delivered.size >= 3 }
 
         val commands = sink.delivered.map { (it as CollectingSink.Delivered.Input).command }
         assertEquals(3, commands.size, "the UHID keyboard and the noise lines produced nothing")
@@ -71,7 +71,7 @@ class DeviceInputRecorderTest {
         recorder.start()
         recorder.updateRotation(1)
         process.emitLines(*touchStream(2_000_000))
-        awaitCapture { sink.touches.size >= 2 }
+        waitUntil { sink.touches.size >= 2 }
         assertEquals(2400, sink.touches.first().screenWidth)
         assertEquals(1080, sink.touches.first().screenHeight)
         recorder.close()
@@ -88,11 +88,11 @@ class DeviceInputRecorderTest {
         // /dev/input/event1 is the emulator dump's virtio_input_keyboard; its keys type text. Give the reader time to take them in.
         Thread.sleep(300)
         recorder.finish()
-        awaitCapture { sink.finished == 1 }
+        waitUntil { sink.finished == 1 }
 
         val inputs = sink.delivered.map { (it as CollectingSink.Delivered.Input).command }
         assertEquals(listOf(MirrorControlCommand.Text("a")), inputs)
-        awaitCapture { !process.isAlive }
+        waitUntil { !process.isAlive }
         assertEquals(1, sink.finished)
     }
 
@@ -101,7 +101,7 @@ class DeviceInputRecorderTest {
         val recorder = recorder()
         recorder.start()
         recorder.close()
-        awaitCapture { !process.isAlive }
+        waitUntil { !process.isAlive }
         assertEquals(0, sink.finished)
         recorder.finish() // after close, finishing is not an error and reports nothing pending
         assertEquals(1, sink.finished)
@@ -121,7 +121,7 @@ class DeviceInputRecorderTest {
         val recorder = recorder()
         recorder.start()
         process.finish()
-        awaitCapture { sink.warnings.any { "getevent ended" in it } }
+        waitUntil { sink.warnings.any { "getevent ended" in it } }
         assertEquals(1, sink.warnings.count { "getevent ended" in it })
         recorder.close()
     }

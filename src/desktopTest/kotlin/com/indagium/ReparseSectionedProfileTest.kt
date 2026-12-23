@@ -3,9 +3,7 @@ package com.indagium
 import com.indagium.model.AnnBlock
 import com.indagium.model.TabContentState
 import com.indagium.ui.AppState
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
@@ -26,11 +24,6 @@ class ReparseSectionedProfileTest {
         """{"$root":{"HCI":[${packet("HCI.A", "hci one", HCI_ONE)},${packet("HCI.B", "hci two", HCI_TWO)}],""" +
             """"L2CAP":[${packet("L2.A", "l2cap one", L2CAP_ONE)},${packet("L2.B", "l2cap two", L2CAP_TWO)}]}}"""
 
-    private suspend fun waitUntil(message: String, predicate: () -> Boolean) {
-        withTimeout(TIMEOUT_MS) { while (!predicate()) delay(POLL_MS) }
-        assertTrue(predicate(), message)
-    }
-
     @Test
     fun aReparsedSectionedTabKeepsItsSectionsAndCitesTheSectionANoteComesFrom() = runBlocking {
         val directory = createTempDirectory("reparse-sectioned").toFile()
@@ -38,7 +31,7 @@ class ReparseSectionedProfileTest {
         try {
             val file = File(directory, "capture.json").apply { writeText(document()) }
             val plainId = assertNotNull(app.openFileWithLogFormatProfile(file, "plain-text"))
-            waitUntil("the plain-text tab loads") { app.tab(plainId)?.contentState == TabContentState.LOADED }
+            awaitUntil("the plain-text tab loads") { app.tab(plainId)?.contentState == TabContentState.LOADED }
             assertTrue(app.tab(plainId)!!.logSections.isEmpty(), "plain text has no sections")
 
             val reparsedId = assertNotNull(app.reparseTabWithLogFormatProfileAwait(plainId, "metadata-json"))
@@ -47,7 +40,7 @@ class ReparseSectionedProfileTest {
             assertEquals(hci, reparsed.selectedLogSectionId)
 
             app.selectLogSection(reparsedId, l2cap)
-            waitUntil("the second section loads") {
+            awaitUntil("the second section loads") {
                 val tab = app.tab(reparsedId)
                 tab?.contentState == TabContentState.LOADED && tab.selectedLogSectionId == l2cap && reparsedId !in app.pendingLogSection
             }
@@ -72,7 +65,5 @@ class ReparseSectionedProfileTest {
         const val L2CAP_ONE = 20L
         const val HCI_TWO = 50L
         const val L2CAP_TWO = 60L
-        const val TIMEOUT_MS = 20_000L
-        const val POLL_MS = 25L
     }
 }

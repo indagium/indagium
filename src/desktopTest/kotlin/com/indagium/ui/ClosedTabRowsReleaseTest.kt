@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.model.LogAnalysis
@@ -9,6 +7,7 @@ import com.indagium.model.LogTab
 import com.indagium.utils.AppendOnlyLogList
 import com.indagium.utils.appendLogEntries
 import com.indagium.utils.listArchiveLogCandidates
+import com.indagium.waitUntil
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -31,12 +30,6 @@ class ClosedTabRowsReleaseTest {
         val app = AppState(autosaveFile = Files.createTempFile("closed-rows-release-autosave", "").toFile(), autoExportNotes = false)
         app.closedTabRowsReleaseDelayMs = 150
         return app
-    }
-
-    private fun waitUntil(message: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), message)
     }
 
     // captureSessionId marks the tab as a capture so closing it asks for a trim whatever its size.
@@ -112,9 +105,7 @@ class ClosedTabRowsReleaseTest {
 
         app.closeTab("t1")
 
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!rows.isReleased && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(rows.isReleased)
+        waitUntil("the rows to be released") { rows.isReleased }
         assertTrue(synchronized(trimReasons) { trimReasons.isEmpty() }, "close semantics for small tabs stay trim-free")
     }
 

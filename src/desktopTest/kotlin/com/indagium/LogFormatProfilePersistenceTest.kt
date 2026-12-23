@@ -81,11 +81,6 @@ class LogFormatProfilePersistenceTest {
             ?: error("Tab $tabId failed to load: ${state.tab(tabId)?.contentLoadError ?: "it was not published or loading completed without a tab"}")
     }
 
-    private suspend fun waitUntil(message: String, predicate: () -> Boolean) = withTimeout(TIMEOUT_MS) {
-        while (!predicate()) delay(POLL_MS)
-        assertTrue(predicate(), message)
-    }
-
     @Test
     fun distinctProfilesOfOneLogKeepTheirOwnNotesAcrossCloseAndReopen() = runBlocking {
         val directory = createTempDirectory("profile-note-owner").toFile()
@@ -101,7 +96,7 @@ class LogFormatProfilePersistenceTest {
             assertNotNull(app.addNoteBlock(first, "plain note"))
             val firstName = assertNotNull(app.tab(first)?.noteTargetName)
             val firstFile = File(directory, "notes/$firstName")
-            waitUntil("first note exported") { firstFile.isFile && firstFile.readText().contains("plain note") }
+            awaitUntil("first note exported") { firstFile.isFile && firstFile.readText().contains("plain note") }
 
             val second = assertNotNull(app.openFileWithLogFormatProfile(source, "json-lines"))
             awaitLoaded(app, second)
@@ -111,7 +106,7 @@ class LogFormatProfilePersistenceTest {
             val secondName = assertNotNull(app.tab(second)?.noteTargetName)
             assertTrue(firstName != secondName)
             val secondFile = File(directory, "notes/$secondName")
-            waitUntil("second note exported") { secondFile.isFile && secondFile.readText().contains("json note") }
+            awaitUntil("second note exported") { secondFile.isFile && secondFile.readText().contains("json note") }
 
             app.closeTab(first)
             app.closeTab(second)
@@ -119,7 +114,7 @@ class LogFormatProfilePersistenceTest {
             val reopenedSecond = assertNotNull(app.openFileWithLogFormatProfile(source, "json-lines"))
             awaitLoaded(app, reopenedFirst)
             awaitLoaded(app, reopenedSecond)
-            waitUntil("both notes autoload") {
+            awaitUntil("both notes autoload") {
                 app.tab(reopenedFirst)?.annotations?.blocks?.isNotEmpty() == true &&
                     app.tab(reopenedSecond)?.annotations?.blocks?.isNotEmpty() == true
             }
@@ -149,7 +144,7 @@ class LogFormatProfilePersistenceTest {
             val plainName = assertNotNull(app.tab(plain)?.noteTargetName)
             val plainNote = File(notes, plainName)
             val plainSidecar = File(notes, "${plainNote.nameWithoutExtension}.ann")
-            waitUntil("plain text note exported") { plainSidecar.isFile && plainSidecar.readText().annotationsFromToken() != null }
+            awaitUntil("plain text note exported") { plainSidecar.isFile && plainSidecar.readText().annotationsFromToken() != null }
             app.closeTab(plain)
 
             val json = assertNotNull(app.openArchiveEntryWithLogFormatProfile(archive, candidate, "json-lines"))
@@ -160,12 +155,12 @@ class LogFormatProfilePersistenceTest {
             assertTrue(plainName != jsonName)
             val jsonNote = File(notes, jsonName)
             val jsonSidecar = File(notes, "${jsonNote.nameWithoutExtension}.ann")
-            waitUntil("JSON Lines note exported") { jsonSidecar.isFile && jsonSidecar.readText().annotationsFromToken() != null }
+            awaitUntil("JSON Lines note exported") { jsonSidecar.isFile && jsonSidecar.readText().annotationsFromToken() != null }
             app.closeTab(json)
 
             val reopened = assertNotNull(app.openArchiveEntryWithLogFormatProfile(archive, candidate, "plain-text"))
             awaitLoaded(app, reopened)
-            waitUntil("plain text note autoloaded") { app.tab(reopened)?.annotations?.blocks?.isNotEmpty() == true }
+            awaitUntil("plain text note autoloaded") { app.tab(reopened)?.annotations?.blocks?.isNotEmpty() == true }
             val citation = app.tab(reopened)!!.annotations.blocks.single() as AnnBlock.LogRef
             assertEquals("Plain text evidence", citation.caption)
             assertNull(citation.sourceTabId)
@@ -204,7 +199,7 @@ class LogFormatProfilePersistenceTest {
             app.settings = app.settings.copy(inactiveTabUnloadMinutes = 1)
             now = TimeUnit.MINUTES.toNanos(2)
             app.sweepInactiveTabs()
-            waitUntil("the inactive profile tab should release its rows") {
+            awaitUntil("the inactive profile tab should release its rows") {
                 app.sweepInactiveTabs()
                 app.tab(tabId)?.contentState == TabContentState.UNLOADED
             }
@@ -271,7 +266,7 @@ class LogFormatProfilePersistenceTest {
             awaitLoaded(app, secondId)
 
             app.mergeTabs(listOf(firstId, secondId), "Merged JSON")
-            waitUntil("the merged tab should be published") { app.tabs.size == 3 && !app.isLoading }
+            awaitUntil("the merged tab should be published") { app.tabs.size == 3 && !app.isLoading }
             val merged = app.tabs.last()
             assertEquals(4, merged.logData.size)
             assertEquals(profile.id, merged.logFormatProfileId)
@@ -297,13 +292,13 @@ class LogFormatProfilePersistenceTest {
             awaitLoaded(app, firstId)
             awaitLoaded(app, secondId)
             app.mergeTabs(listOf(firstId, secondId), "Mixed profile merge")
-            waitUntil("the mixed-profile merge should be published") { app.tabs.any { it.filename == "Mixed profile merge" } }
+            awaitUntil("the mixed-profile merge should be published") { app.tabs.any { it.filename == "Mixed profile merge" } }
             val merged = app.tabs.single { it.filename == "Mixed profile merge" }
             assertNull(merged.logFormatProfileSnapshot)
             assertEquals("absolute", merged.profileClockSignature)
 
             app.mergeTabs(listOf(merged.id, firstId), "Compatible remerge")
-            waitUntil("the compatible remerge should be published") { app.tabs.any { it.filename == "Compatible remerge" } }
+            awaitUntil("the compatible remerge should be published") { app.tabs.any { it.filename == "Compatible remerge" } }
             assertEquals("absolute", app.tabs.single { it.filename == "Compatible remerge" }.profileClockSignature)
 
             val legacy = mkTab("legacy", "plain.log", listOf(LogEntry(1, "10:15:00.000", LogLevel.I, "Tag", "legacy")))

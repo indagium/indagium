@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.debug
 
 import com.indagium.capture.CaptureScript
@@ -7,10 +5,7 @@ import com.indagium.capture.ScriptCaptureConfiguration
 import com.indagium.capture.ScriptControlConfiguration
 import com.indagium.model.AnnBlock
 import com.indagium.ui.AppState
-import com.indagium.ui.ExternalDeviceAiApproval
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import java.awt.image.BufferedImage
 import java.io.File
@@ -31,8 +26,6 @@ import kotlin.test.assertTrue
 private const val INITIALIZE_REQUEST =
     """{"jsonrpc":"2.0","id":1,"method":"initialize","params":""" +
         """{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Rogue Client","version":"1"}}}"""
-private const val AWAIT_MS = 20_000L
-private const val POLL_MS = 10L
 private const val HOLD_MS = 400L
 private val HTTP_OK_RANGE = 200..299
 private val OPERATION_ID = Regex("""operationId\\?"\s*:\s*\\?"([^"\\]+)""")
@@ -91,7 +84,7 @@ class ExternalStreamControlMcpTest {
         state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
         state.saveScriptControlConfiguration(ScriptControlConfiguration("hmi", "HMI", CaptureScript(control.path)))
         tabId = requireNotNull(state.startScriptCaptureTab("logs"))
-        waitFor { state.liveStreamControl(tabId)?.capabilities != null }
+        waitUntil { state.liveStreamControl(tabId)?.capabilities != null }
         server = ControlServer(state, 0)
         server.start()
     }
@@ -113,7 +106,7 @@ class ExternalStreamControlMcpTest {
         val sessionId = session()
         // The first call of the session waits for the user, under the capture's name.
         val first = call(sessionId, "device_tap", """"x":100,"y":50""")
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         Thread.sleep(HOLD_MS)
         assertFalse(first.isDone, "the call waits for the user")
         assertEquals("Rogue Client", approval.clientName)
@@ -151,13 +144,13 @@ class ExternalStreamControlMcpTest {
         assertTrue(state.externalDeviceAiApprovals.isEmpty(), "the status call needs no approval")
 
         val saved = call(sessionId, "capture_device_screenshot").get().body()
-        waitFor { state.deviceAiOperationStatus(operationIdOf(saved))["status"] != "running" }
+        waitUntil { state.deviceAiOperationStatus(operationIdOf(saved))["status"] != "running" }
         assertEquals("completed", state.deviceAiOperationStatus(operationIdOf(saved))["status"])
         assertEquals(1, requireNotNull(state.tab(tabId)).annotations.blocks.filterIsInstance<AnnBlock.Image>().size)
 
         // A different session is asked on its own.
         val other = call(session(), "get_device_screen")
-        val second = awaitApproval()
+        val second = state.awaitExternalApproval()
         assertFalse(other.isDone)
         assertTrue(second.sessionId != approval.sessionId, "the approval belongs to the other session")
         state.resolveExternalDeviceAiApproval(second.requestId, false)
@@ -205,19 +198,4 @@ class ExternalStreamControlMcpTest {
 
     private fun operationIdOf(body: String): String =
         OPERATION_ID.find(body)?.groupValues?.get(1) ?: throw AssertionError("no operation id in:\n$body")
-
-    private fun awaitApproval(): ExternalDeviceAiApproval = runBlocking {
-        withTimeout(AWAIT_MS) {
-            while (state.externalDeviceAiApprovals.isEmpty()) delay(POLL_MS)
-            state.externalDeviceAiApprovals.first()
-        }
-    }
-
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + AWAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for a condition" }
-            Thread.sleep(POLL_MS)
-        }
-    }
 }

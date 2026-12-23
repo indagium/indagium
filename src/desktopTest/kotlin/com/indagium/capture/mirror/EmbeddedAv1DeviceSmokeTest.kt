@@ -1,4 +1,4 @@
-@file:Suppress("MagicNumber", "LongMethod") // Device scenarios keep recording cleanup and evidence in one scope.
+@file:Suppress("LongMethod") // Device scenarios keep recording cleanup and evidence in one scope.
 
 package com.indagium.capture.mirror
 
@@ -15,6 +15,7 @@ import com.indagium.capture.CaptureTools
 import com.indagium.capture.CaptureVideoCodec
 import com.indagium.capture.ProcessBuilderCaptureRunner
 import com.indagium.capture.StreamingMkvWriter
+import com.indagium.waitUntil
 import org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_AV1
 import org.bytedeco.javacv.FFmpegFrameGrabber
 import org.junit.Assume.assumeTrue
@@ -154,17 +155,11 @@ class EmbeddedAv1DeviceSmokeTest {
         )
     }
 
-    private fun waitUntil(timeoutMs: Long, predicate: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!predicate() && System.currentTimeMillis() < deadline) Thread.sleep(POLL_INTERVAL_MS)
-    }
-
     private companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000L
         const val STARTUP_TIMEOUT_MS = 30_000L
         const val RECORDING_SAMPLE_MS = 5_000L
         const val SEEK_TIMESTAMP_US = 1_000_000L
         const val MIN_DECODED_FRAMES = 3
-        const val POLL_INTERVAL_MS = 20L
     }
 }

@@ -132,13 +132,6 @@ class ExternalRunApprovalTest {
         sessionId,
     )
 
-    private fun awaitApproval(): com.indagium.ui.ExternalDeviceAiApproval = runBlocking {
-        withTimeout(AWAIT_MS) {
-            while (state.externalDeviceAiApprovals.isEmpty()) delay(POLL_MS)
-            state.externalDeviceAiApprovals.first()
-        }
-    }
-
     private val lanes get() = """[{"profileId":"external","deviceSerial":"$FIXTURE_SERIAL"}]"""
 
     @Test
@@ -146,7 +139,7 @@ class ExternalRunApprovalTest {
         val sessionId = session()
         val response = callTool(sessionId, "run_test_suite", """{"suiteId":"$suiteId","lanes":$lanes}""")
 
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         Thread.sleep(HOLD_MS)
         assertFalse(response.isDone, "the call waits for the user")
         assertTrue(state.testRuns.isEmpty(), "nothing started before approval")
@@ -169,7 +162,7 @@ class ExternalRunApprovalTest {
     @Test
     fun stoppingWithAPendingApprovalClosesTheRequestAndRemovesThePrompt() {
         val response = callTool(session(), "run_test_suite", """{"suiteId":"$suiteId","lanes":$lanes}""")
-        awaitApproval()
+        state.awaitExternalApproval()
 
         CompletableFuture.runAsync(server::stop).get(AWAIT_MS, TimeUnit.MILLISECONDS)
 
@@ -182,7 +175,7 @@ class ExternalRunApprovalTest {
     @Test
     fun aDeniedRunNeverStarts() {
         val response = callTool(session(), "run_test_suite", """{"suiteId":"$suiteId","lanes":$lanes}""")
-        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, false)
+        state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, false)
 
         val body = response.get().body()
         assertTrue(body.contains("declined"), body)
@@ -202,7 +195,7 @@ class ExternalRunApprovalTest {
     fun aScriptToolOfAnExternalLaneNeedsApprovalButBuiltInLaneToolsDoNot() {
         val sessionId = session()
         val started = callTool(sessionId, "run_test_suite", """{"suiteId":"$suiteId","lanes":$lanes}""")
-        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, true)
+        state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, true)
         val body = started.get().body()
         val runId = Regex("""runId\\?":\\?"(run-[^"\\]+)""").find(body)?.groupValues?.get(1) ?: error("no run id in $body")
         val laneId = Regex("""lane-[A-Za-z0-9-]+""").find(body)?.value ?: error("no lane id in $body")
@@ -217,7 +210,7 @@ class ExternalRunApprovalTest {
         assertTrue(state.externalDeviceAiApprovals.isEmpty(), "a built-in lane tool needs no approval")
 
         val scriptCall = callTool(sessionId, "test_lane_tool_call", """{"runId":"$runId","laneId":"$laneId","tool":"mark_it"}""")
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         Thread.sleep(HOLD_MS)
         assertFalse(scriptCall.isDone)
         assertFalse(File(dir, "ran.txt").exists(), "nothing runs before approval")
@@ -237,7 +230,7 @@ class ExternalRunApprovalTest {
         state.updateSettings { it.copy(scriptCaptureConfigurations = listOf(bench)) }
         val lane = """[{"profileId":"external","target":{"kind":"script","configurationId":"script-1"}}]"""
         val response = callTool(session(), "run_test_suite", """{"suiteId":"$suiteId","lanes":$lane}""")
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         assertTrue(assertNotNull(approval.action).fields.toMap().getValue("Scripts that may run").contains("Bench rig"))
 
         // The card still shows the approved script; the launcher now holds another command under the same name.
@@ -260,7 +253,7 @@ class ExternalRunApprovalTest {
         ) as StoreResult.Ok)
         val sessionId = session()
         val started = callTool(sessionId, "run_test_suite", """{"suiteId":"$suiteId","lanes":$lanes}""")
-        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, true)
+        state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, true)
         val body = started.get().body()
         val runId = Regex("""runId\\?":\\?"(run-[^"\\]+)""").find(body)?.groupValues?.get(1) ?: error("no run id in $body")
         val laneId = Regex("""lane-[A-Za-z0-9-]+""").find(body)?.value ?: error("no lane id in $body")
@@ -271,7 +264,7 @@ class ExternalRunApprovalTest {
         }
 
         val call = callTool(sessionId, "test_lane_tool_call", """{"runId":"$runId","laneId":"$laneId","tool":"reset_target"}""")
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         assertEquals("Run a script in a test run?", assertNotNull(approval.action).title)
         assertTrue(approval.action!!.fields.toMap().getValue("Command").contains("printf reset"))
         state.resolveExternalDeviceAiApproval(approval.requestId, true)

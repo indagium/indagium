@@ -23,7 +23,6 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /** Regression coverage for held images and the transport clock across sparse video PTS intervals. */
-@Suppress("MagicNumber")
 class VideoSparseSeekTest {
     @Test
     fun seekQueuedBeforeStartOwnsTheFirstPreview() {
@@ -31,7 +30,7 @@ class VideoSparseSeekTest {
         try {
             controller.seek(800L)
             controller.start()
-            await("first held seek preview") { isGreen(controller.grabCurrentFrame()) }
+            waitUntil("first held seek preview") { isGreen(controller.grabCurrentFrame()) }
             assertEquals(800L, controller.positionMs)
         } finally {
             controller.close()
@@ -44,12 +43,12 @@ class VideoSparseSeekTest {
         val controller = defaultVideoPlayerController(source.absolutePath)
         try {
             controller.start()
-            await("initial video frame") { controller.grabCurrentFrame() != null }
+            waitUntil("initial video frame") { controller.grabCurrentFrame() != null }
 
             // The next packet is at 1.5s, but a seek to 0.8s is inside the long held interval
             // following the 0.1s frame. The preview must keep the held image and requested time.
             controller.seek(800L)
-            await("held seek preview") { isGreen(controller.grabCurrentFrame()) }
+            waitUntil("held seek preview") { isGreen(controller.grabCurrentFrame()) }
             assertEquals(800L, controller.positionMs, "a future preview frame must not move the playhead")
 
             // Headless notes/MCP grabs should resolve the same requested moment, not snap to 1.5s.
@@ -67,11 +66,11 @@ class VideoSparseSeekTest {
             assertTrue(dominantChannel(resumed, 2) || isCyan(resumed), "resumed into %06x, not the 1.5 s or 1.6 s frame".format(resumed and 0xFFFFFF))
             // The decoder publishes the picture before the playhead, so seeing the new bitmap
             // does not guarantee the separate position update has landed yet.
-            await("playhead reaches the first resumed frame") { controller.positionMs >= 1_500L }
+            waitUntil("playhead reaches the first resumed frame") { controller.positionMs >= 1_500L }
 
             controller.pause()
             controller.seek(2_000L)
-            await("second held seek preview") { isCyan(controller.grabCurrentFrame()) }
+            waitUntil("second held seek preview") { isCyan(controller.grabCurrentFrame()) }
             assertEquals(2_000L, controller.positionMs, "a second sparse interval must keep its requested time")
 
             controller.play()
@@ -79,7 +78,7 @@ class VideoSparseSeekTest {
             assertTrue(controller.positionMs in 2_000L..2_500L)
             assertTrue(isCyan(controller.grabCurrentFrame()), "the 3.0s frame must not display early")
             awaitPicture("second resumed frame", controller, 30_000L, ::isMagenta)
-            await("playhead reaches the second resumed frame") { controller.positionMs >= 3_000L }
+            waitUntil("playhead reaches the second resumed frame") { controller.positionMs >= 3_000L }
         } finally {
             controller.close()
         }
@@ -109,9 +108,9 @@ class VideoSparseSeekTest {
         val controller = videoPlayerControllerWithGrabHook(longGopVideo().absolutePath, ::slowGrab)
         try {
             controller.start()
-            await("initial frame") { controller.grabCurrentFrame() != null }
+            waitUntil("initial frame") { controller.grabCurrentFrame() != null }
             controller.seek(LONG_GOP_SEEK_MS)
-            await("paused seek preview") { isRed(controller.grabCurrentFrame()) }
+            waitUntil("paused seek preview") { isRed(controller.grabCurrentFrame()) }
             assertEquals(LONG_GOP_SEEK_MS, controller.positionMs)
 
             controller.play()
@@ -126,9 +125,9 @@ class VideoSparseSeekTest {
         val controller = videoPlayerControllerWithGrabHook(longGopVideo().absolutePath, ::slowGrab)
         try {
             controller.start()
-            await("initial frame") { controller.grabCurrentFrame() != null }
+            waitUntil("initial frame") { controller.grabCurrentFrame() != null }
             controller.play()
-            await("playback running") { controller.positionMs >= 200L }
+            waitUntil("playback running") { controller.positionMs >= 200L }
 
             controller.seek(LONG_GOP_SEEK_MS)
             assertNewPictureShownOncePositionPassesTheChange(controller)
@@ -138,11 +137,11 @@ class VideoSparseSeekTest {
     }
 
     private fun assertNewPictureShownOncePositionPassesTheChange(controller: com.indagium.video.VideoPlayerController) {
-        await("position past the colour change", timeoutMs = 30_000L) {
+        waitUntil("position past the colour change", timeoutMs = 30_000L) {
             controller.positionMs >= LONG_GOP_CHANGE_MS + LONG_GOP_TOLERANCE_MS
         }
         // The slider has passed the change by the tolerance, so the picture must have followed.
-        await("new picture", timeoutMs = 500L) { isBlue(controller.grabCurrentFrame()) }
+        waitUntil("new picture", timeoutMs = 500L) { isBlue(controller.grabCurrentFrame()) }
     }
 
     private fun slowGrab() {
@@ -290,12 +289,6 @@ class VideoSparseSeekTest {
     private fun green(rgb: Int) = (rgb ushr 8) and 0xFF
 
     private fun blue(rgb: Int) = rgb and 0xFF
-
-    private fun await(label: String, timeoutMs: Long = 15_000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(20L)
-        assertTrue(condition(), "timed out waiting for $label")
-    }
 
     /**
      * Waits for a picture whose centre pixel satisfies [matches], looking at every picture the

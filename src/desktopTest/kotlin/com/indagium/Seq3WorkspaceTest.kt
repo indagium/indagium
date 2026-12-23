@@ -50,10 +50,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-// Default poll timeout for the [await] helper below.
-private const val DEFAULT_AWAIT_TIMEOUT_MS = 4_000L
-private const val NANOS_PER_MILLI = 1_000_000L
-
 /** WP-panel-toggle: covers the four `Seq3Workspace.kt`/`Seq3QueuePanel.kt` fixes —
  *  toggle-to-deselect for the panel's fragment/note/lifeline rows, Escape clearing them, the
  *  simplified `artifactsVisible` condition, and the header "+ note" button's free-floating
@@ -84,14 +80,8 @@ class Seq3WorkspaceTest {
 
     private fun state(): AppState = stateFor(mkTab("log", "sample.log", twoTagEntries()))
 
-    private fun await(timeoutMs: Long = DEFAULT_AWAIT_TIMEOUT_MS, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${timeoutMs}ms")
-    }
-
     private fun awaitGenerated(state: AppState, id: String) =
-        await { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false }
+        waitUntil { state.seq3Sessions.sessions.firstOrNull { it.id == id }?.generating == false }
 
     // ── seq3Toggle*Selection: click-again-to-deselect ────────────────────────────────────────
 

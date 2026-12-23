@@ -49,7 +49,6 @@ private const val UI_TIMEOUT_MS = 15_000L
 
 /** The "Extract from this archive" group of the snapshot popover: when it exists, what it disables, what it skips. */
 @OptIn(ExperimentalTestApi::class)
-@Suppress("MagicNumber")
 class CaptureExtractPopoverTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -386,10 +385,7 @@ class CaptureExtractPopoverTest {
             platformDefaultSaveRootDir = File(root, "save-root"),
         )
         val tabId = state.openCaptureFile(archive)
-        val deadline = System.nanoTime() + UI_TIMEOUT_MS * 1_000_000
-        while ((state.isLoadInFlight(tabId) || state.captureSnapshotSessionFor(tabId) == null) && System.nanoTime() < deadline) {
-            Thread.sleep(20)
-        }
+        waitUntil { !state.isLoadInFlight(tabId) && state.captureSnapshotSessionFor(tabId) != null }
         assertNotNull(state.tab(tabId), state.openError?.message)
         return state to tabId
     }

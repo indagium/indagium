@@ -14,9 +14,8 @@ import com.indagium.testing.store.TestLibraryStore
 import com.indagium.ui.AppState
 import com.indagium.ui.SaveFolderKind
 import com.indagium.ui.TestRunOverrides
-import kotlinx.coroutines.delay
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
@@ -28,9 +27,6 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
-private const val AWAIT_MS = 15_000L
-private const val POLL_MS = 15L
 
 /** The three AI test folders follow the settings at runtime: re-root, refusal while a run is active, and the startup migration. */
 class TestStorageFoldersTest {
@@ -201,10 +197,6 @@ class TestStorageFoldersTest {
         return assertIs<StartRunResult.Started>(started).runId
     }
 
-    private fun awaitUntil(condition: () -> Boolean) = runBlocking {
-        withTimeout(AWAIT_MS) { while (!condition()) delay(POLL_MS) }
-    }
-
     @Test
     fun theTestFoldersCannotChangeWhileARunIsActive() {
         val state = appState()
@@ -223,8 +215,8 @@ class TestStorageFoldersTest {
         assertNotNull(state.testStorageStatus)
         assertTrue(state.setSaveFolder(SaveFolderKind.ANALYSIS, other.absolutePath), "folders that do not touch the test data stay editable")
         state.testRunCoordinator.cancel(runId)
-        awaitUntil { !state.isTestRunActive() }
-        awaitUntil { state.testStorageStatus == null }
+        waitUntil { !state.isTestRunActive() }
+        waitUntil { state.testStorageStatus == null }
         assertTrue(state.setSaveFolder(SaveFolderKind.TEST_RUNS, other.absolutePath))
         assertEquals(other, state.activeTestFolders().second)
     }
@@ -241,7 +233,7 @@ class TestStorageFoldersTest {
         assertEquals(oldRuns, state.activeTestFolders().second, "the run keeps writing where it started")
         assertNotNull(state.testStorageStatus)
         state.testRunCoordinator.cancel(runId)
-        awaitUntil { state.activeTestFolders().second == other }
+        waitUntil { state.activeTestFolders().second == other }
         assertNull(state.testStorageStatus)
         assertTrue(state.testRuns.isEmpty(), "the finished run belongs to the old folder")
     }

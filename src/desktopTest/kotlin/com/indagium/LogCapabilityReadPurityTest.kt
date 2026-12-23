@@ -67,10 +67,9 @@ class LogCapabilityReadPurityTest {
         try {
             state.updateSettings { it.copy(sourceFolders = listOf(sourceRoot.canonicalPath)) }
             state.reindexSources(sourceRoot.canonicalPath)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
 
             fun sourceIndexIsReady() = synchronized(state.stateLock) { state.sourceIndex != null }
-            while (!sourceIndexIsReady() && System.nanoTime() < deadline) Thread.sleep(10)
+            waitUntil { sourceIndexIsReady() }
             assertTrue(sourceIndexIsReady(), "the source index and resolver should publish before checking the overlay")
 
             val profile = LogFormatProfile(

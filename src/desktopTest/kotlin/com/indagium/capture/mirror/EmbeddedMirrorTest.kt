@@ -7,6 +7,7 @@ import com.indagium.capture.CaptureProcessSpec
 import com.indagium.capture.CaptureTools
 import com.indagium.capture.RunningCaptureProcess
 import com.indagium.utils.sha256Hex
+import com.indagium.waitUntil
 import org.bytedeco.javacv.Frame
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -225,7 +226,7 @@ class EmbeddedMirrorTest {
         )
         try {
             runtime.start("emulator-5554")
-            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+            waitUntil { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
             assertTrue(states.contains(EmbeddedMirrorState.CONNECTING))
             assertTrue(states.contains(EmbeddedMirrorState.LIVE))
             assertEquals(EmbeddedMirrorState.FAILED, runtime.snapshot().state)
@@ -273,7 +274,7 @@ class EmbeddedMirrorTest {
             assertTrue(retiredStream.waitingForPayload.await(2, TimeUnit.SECONDS), "old pump did not reach its packet boundary")
 
             runtime.start("new-device")
-            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+            waitUntil { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
             val subscription = runtime.addVideoPacketListener(observed::add)
             assertEquals(listOf(900L, 901L), observed.map { it.sourcePtsUs })
 
@@ -333,7 +334,7 @@ class EmbeddedMirrorTest {
         var reconnectSubscription: java.io.Closeable? = null
         try {
             runtime.start("reconnect-test")
-            await {
+            waitUntil {
                 runtime.snapshot().state == EmbeddedMirrorState.LIVE &&
                     runtime.snapshot().reconnectAttempt == 1 &&
                     reconnectedStream.waitingForPayload.count == 0L
@@ -345,7 +346,7 @@ class EmbeddedMirrorTest {
             assertTrue(reconnectPackets.isEmpty(), "a new subscriber during reconnect must not replay the prior connection's GOP")
 
             reconnectedStream.releasePayload.countDown()
-            await { reconnectPackets.any { it.keyFrame && it.sourcePtsUs == 901L } }
+            waitUntil { reconnectPackets.any { it.keyFrame && it.sourcePtsUs == 901L } }
             assertTrue(allPackets.any { it.keyFrame && it.sourcePtsUs == 901L }, "the existing recorder observer keeps receiving new epochs")
         } finally {
             reconnectedStream.releasePayload.countDown()
@@ -395,7 +396,7 @@ class EmbeddedMirrorTest {
         val subscription = runtime.addVideoPacketListener { observed += it }
         try {
             runtime.start("observer-test")
-            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+            waitUntil { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
 
             assertEquals(listOf(true, false), observed.map { it.config })
             assertTrue(observed[1].keyFrame)
@@ -480,7 +481,7 @@ class EmbeddedMirrorTest {
         val runtime = EmbeddedMirrorRuntime(transport, decoder, maxReconnectAttempts = 0)
         try {
             runtime.start("serial")
-            await { runtime.snapshot().state == EmbeddedMirrorState.LIVE }
+            waitUntil { runtime.snapshot().state == EmbeddedMirrorState.LIVE }
 
             val stopper = thread(name = "mirror-stop-test") { runtime.stop() }
             assertTrue(closeStarted.await(2, TimeUnit.SECONDS), "stop() must reach connection.close()")
@@ -529,7 +530,7 @@ class EmbeddedMirrorTest {
         )
         try {
             runtime.start("serial")
-            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+            waitUntil { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
             assertEquals(2, opens)
             assertTrue(states.contains(EmbeddedMirrorState.RECONNECTING))
         } finally {
@@ -560,7 +561,7 @@ class EmbeddedMirrorTest {
         val runtime = EmbeddedMirrorRuntime(finiteTransport(stream), decoder, maxReconnectAttempts = 0)
         try {
             runtime.start("serial")
-            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+            waitUntil { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
 
             assertEquals(4, runtime.snapshot().frame?.pixelsArgb?.single())
             assertEquals(2L, runtime.snapshot().droppedFrames)
@@ -587,7 +588,7 @@ class EmbeddedMirrorTest {
         )
         try {
             runtime.start("serial")
-            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+            waitUntil { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
 
             assertEquals(4, runtime.snapshot().frame?.pixelsArgb?.single())
             assertEquals(0L, runtime.snapshot().droppedFrames)
@@ -733,7 +734,7 @@ class EmbeddedMirrorTest {
             releaseKeyFrames[0].countDown()
             assertTrue(composeStartedTwice.await(2, TimeUnit.SECONDS), "reconnect also enters Compose directly")
             releaseKeyFrames[1].countDown()
-            await { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
+            waitUntil { runtime.snapshot().state == EmbeddedMirrorState.FAILED }
 
             assertEquals(2, opens.get(), "the stream reconnects once")
             assertEquals(1, nativeCalls.get(), "the hidden native surface is not retried after fallback")
@@ -924,14 +925,6 @@ class EmbeddedMirrorTest {
     }
 
     private fun frame(value: Int) = MirrorFrame(1, 1, intArrayOf(value))
-
-    private fun await(condition: () -> Boolean) {
-        repeat(100) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition(), "condition was not met before timeout")
-    }
 
     private class DelayedPacketInputStream(prefix: ByteArray, payload: ByteArray) : InputStream() {
         private val prefixInput = ByteArrayInputStream(prefix)

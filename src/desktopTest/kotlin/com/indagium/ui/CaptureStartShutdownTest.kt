@@ -8,6 +8,7 @@ import com.indagium.capture.CaptureProcessSpec
 import com.indagium.capture.CaptureTools
 import com.indagium.capture.NativeMediaSupport
 import com.indagium.capture.RunningCaptureProcess
+import com.indagium.waitUntil
 import java.io.File
 import java.io.IOException
 import java.time.Duration
@@ -51,7 +52,7 @@ class CaptureStartShutdownTest {
 
             app.close()
             runner.releaseConfigurationProbe.countDown()
-            awaitUntil { !app.captureStartInProgress }
+            waitUntil { !app.captureStartInProgress }
 
             assertTrue(runner.startSpecs.isEmpty(), "shutdown must prevent logcat and media process launch")
             assertTrue(app.tabs.none { it.id == tabId }, "a capture tab must not publish after shutdown")
@@ -85,14 +86,6 @@ class CaptureStartShutdownTest {
         override fun start(spec: CaptureProcessSpec): RunningCaptureProcess {
             startSpecs += spec
             throw IOException("Unexpected process launch during the shutdown test")
-        }
-    }
-
-    private fun awaitUntil(timeoutMs: Long = 5_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "condition was not met within ${timeoutMs}ms" }
-            Thread.sleep(10)
         }
     }
 }

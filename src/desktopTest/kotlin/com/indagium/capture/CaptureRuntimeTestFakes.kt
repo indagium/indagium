@@ -205,13 +205,3 @@ internal class CompletedFakeProcess(
 
     override fun close() = Unit
 }
-
-internal fun awaitCapture(timeoutMs: Long = 4_000, condition: () -> Boolean) {
-    val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MILLISECOND
-    while (!condition()) {
-        check(System.nanoTime() < deadline) { "Timed out waiting for capture state" }
-        Thread.sleep(10)
-    }
-}
-
-private const val NANOS_PER_MILLISECOND = 1_000_000L

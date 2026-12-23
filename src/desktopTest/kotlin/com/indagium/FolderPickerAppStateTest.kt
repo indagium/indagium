@@ -238,10 +238,4 @@ class FolderPickerAppStateTest {
             return selection
         }
     }
-
-    private fun waitUntil(timeoutMs: Long = 2_000, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "Condition was not met within ${timeoutMs}ms")
-    }
 }

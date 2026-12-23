@@ -1,10 +1,9 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.capture.mirror
 
 import com.indagium.capture.CaptureVideoCodec
 import com.indagium.capture.MkvStructure
 import com.indagium.capture.StreamingMkvWriter
+import com.indagium.waitUntil
 import org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_H264
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGR24
 import org.bytedeco.javacv.FFmpegFrameRecorder
@@ -62,7 +61,7 @@ class EmbeddedDeviceSessionTest {
         try {
             assertEquals(null, session.gestureControl())
             session.start("gesture-device", MirrorStreamOptions())
-            awaitTrue { session.gestureControl() != null }
+            waitUntil { session.gestureControl() != null }
             val control = requireNotNull(session.gestureControl())
             assertEquals(64, control.width)
             assertEquals(96, control.height)
@@ -103,7 +102,7 @@ class EmbeddedDeviceSessionTest {
         val subscription = session.addVideoPacketListener { observed += it }
         try {
             session.start("serial", MirrorStreamOptions())
-            awaitTrue { observed.size >= 3 }
+            waitUntil { observed.size >= 3 }
             assertTrue(observed.first().config)
             assertTrue(observed.any { it.keyFrame })
             assertTrue(observed.any { !it.config && !it.keyFrame })
@@ -156,7 +155,7 @@ class EmbeddedDeviceSessionTest {
         try {
             session.start("serial", MirrorStreamOptions(videoCodec = CaptureVideoCodec.AV1, videoEncoder = "test.av1"))
             session.attachDecoder(decoder) { }
-            awaitTrue {
+            waitUntil {
                 session.hasReceivedFirstVideoPacket() && requestedOptions.size >= 2 && decoderCodecs.isNotEmpty()
             }
             assertEquals(listOf(CaptureVideoCodec.AV1, CaptureVideoCodec.H264), requestedOptions.map { it.videoCodec })
@@ -199,14 +198,14 @@ class EmbeddedDeviceSessionTest {
         val subscriptions = mutableListOf<java.io.Closeable>()
         try {
             session.start("first-device", MirrorStreamOptions())
-            awaitTrue { session.hasReceivedFirstVideoPacket() && session.connectionSnapshot().state == EmbeddedMirrorState.FAILED }
+            waitUntil { session.hasReceivedFirstVideoPacket() && session.connectionSnapshot().state == EmbeddedMirrorState.FAILED }
             session.stop()
 
             subscriptions += session.addVideoPacketListener(observed::add)
             assertTrue(observed.isEmpty(), "a new recording must not replay the previous device's config or GOP")
 
             session.start("second-device", MirrorStreamOptions())
-            awaitTrue { observed.any { it.sourcePtsUs == 900L && it.keyFrame } }
+            waitUntil { observed.any { it.sourcePtsUs == 900L && it.keyFrame } }
             assertTrue(observed.none { it.sourcePtsUs == 111L }, "only the current recording's packets may reach its listener")
         } finally {
             subscriptions.forEach { it.close() }
@@ -250,7 +249,7 @@ class EmbeddedDeviceSessionTest {
         var reconnectSubscription: java.io.Closeable? = null
         try {
             session.start("reconnect-device", MirrorStreamOptions())
-            awaitTrue {
+            waitUntil {
                 session.connectionSnapshot().state == EmbeddedMirrorState.LIVE &&
                     session.connectionSnapshot().reconnectAttempt == 1 &&
                     reconnectInput.waitingForPayload.count == 0L
@@ -262,7 +261,7 @@ class EmbeddedDeviceSessionTest {
             assertTrue(reconnectPackets.isEmpty(), "the new connection must not replay the prior GOP")
 
             reconnectInput.releasePayload.countDown()
-            awaitTrue { reconnectPackets.any { it.keyFrame && it.sourcePtsUs == 900L } }
+            waitUntil { reconnectPackets.any { it.keyFrame && it.sourcePtsUs == 900L } }
             assertTrue(allPackets.any { it.keyFrame && it.sourcePtsUs == 900L })
         } finally {
             reconnectInput.releasePayload.countDown()
@@ -291,7 +290,7 @@ class EmbeddedDeviceSessionTest {
         )
         try {
             session.start("serial", MirrorStreamOptions())
-            awaitTrue { writtenPts.size >= 2 }
+            waitUntil { writtenPts.size >= 2 }
             assertEquals(0L, writtenPts[0].first, "first video packet must anchor the output timeline at 0")
             assertTrue(writtenPts[0].second, "first written packet must be the key frame")
             assertEquals(33_000L, writtenPts[1].first)
@@ -319,7 +318,7 @@ class EmbeddedDeviceSessionTest {
         try {
             assertFalse(session.hasReceivedFirstVideoPacket())
             session.start("serial", MirrorStreamOptions())
-            awaitTrue { muxed.size >= 2 }
+            waitUntil { muxed.size >= 2 }
             val video = session.pathStats.video
             assertTrue(session.hasReceivedFirstVideoPacket())
             assertEquals(ScrcpyCodecIds.H264.toLong(), video.codecId.get())
@@ -367,7 +366,7 @@ class EmbeddedDeviceSessionTest {
         )
         try {
             session.start("serial", MirrorStreamOptions())
-            awaitTrue { writtenPts.size >= 2 }
+            waitUntil { writtenPts.size >= 2 }
             assertEquals(
                 5_000_000L,
                 writtenPts[1] - writtenPts[0],
@@ -456,7 +455,7 @@ class EmbeddedDeviceSessionTest {
         )
         try {
             session.start("serial", MirrorStreamOptions(audio = true))
-            awaitTrue(timeoutMs = 5_000) { writtenAudio.isNotEmpty() }
+            waitUntil(timeoutMs = 5_000) { writtenAudio.isNotEmpty() }
             assertEquals(
                 listOf(5_010_000L),
                 writtenAudio.toList(),
@@ -488,7 +487,7 @@ class EmbeddedDeviceSessionTest {
         session.addConnectionListener { snapshot, _ -> snapshots += snapshot }
         try {
             session.start("serial", MirrorStreamOptions())
-            awaitTrue { snapshots.any { it.state == EmbeddedMirrorState.FAILED } }
+            waitUntil { snapshots.any { it.state == EmbeddedMirrorState.FAILED } }
 
             assertEquals(1, attempts.get(), "a cached native-library initialization failure must not retry")
             assertTrue(diagnostics.any { it.contains("GLIBC_2.35") })
@@ -530,7 +529,7 @@ class EmbeddedDeviceSessionTest {
         try {
             session.attachDecoder(decoder) { }
             session.start("serial", MirrorStreamOptions())
-            awaitTrue(timeoutMs = 5_000) { session.hasStartedVideo() }
+            waitUntil(timeoutMs = 5_000) { session.hasStartedVideo() }
             assertTrue(fedBeforeWrite.get(), "the mirror decoder must see the key frame before the muxer writes it")
         } finally {
             session.close()
@@ -585,7 +584,7 @@ class EmbeddedDeviceSessionTest {
             }
             session.attachDecoder(stalledDecoder) {}
             session.start("serial", MirrorStreamOptions())
-            awaitTrue(timeoutMs = 5_000) { writtenPts.size >= packets.size }
+            waitUntil(timeoutMs = 5_000) { writtenPts.size >= packets.size }
         } finally {
             session.close()
         }
@@ -615,8 +614,8 @@ class EmbeddedDeviceSessionTest {
         try {
             session.attachDirectDecoder(directDecoder, onFrame = { })
             session.start("serial", MirrorStreamOptions())
-            awaitTrue(timeoutMs = 5_000) { writtenPts.size >= packets.size }
-            awaitTrue(timeoutMs = 5_000) { received.any { !it.config && it.keyFrame } }
+            waitUntil(timeoutMs = 5_000) { writtenPts.size >= packets.size }
+            waitUntil(timeoutMs = 5_000) { received.any { !it.config && it.keyFrame } }
 
             val keyPacket = requireNotNull(received.firstOrNull { !it.config && it.keyFrame })
             assertEquals(packets.first().ptsUs, keyPacket.ptsUs, "direct decoder must receive source PTS unchanged")
@@ -685,8 +684,8 @@ class EmbeddedDeviceSessionTest {
         )
         try {
             session.start("serial", MirrorStreamOptions(audio = true))
-            awaitTrue { writtenPts.isNotEmpty() }
-            awaitTrue { diagnostics.any { it.contains("audio", ignoreCase = true) } }
+            waitUntil { writtenPts.isNotEmpty() }
+            waitUntil { diagnostics.any { it.contains("audio", ignoreCase = true) } }
             assertTrue(
                 diagnostics.none { it.contains("fail", ignoreCase = true) },
                 "an unavailable audio stream must never be reported as a failure: $diagnostics",
@@ -755,7 +754,7 @@ class EmbeddedDeviceSessionTest {
             session.start("serial", MirrorStreamOptions(audio = true))
             // The video stream is still blocked (releaseVideo not counted down yet) — if audio were
             // only pumped after pumpVideo() returns, this would time out.
-            awaitTrue(timeoutMs = 2_000) { audioPts.isNotEmpty() }
+            waitUntil(timeoutMs = 2_000) { audioPts.isNotEmpty() }
         } finally {
             releaseVideo.countDown()
             session.close()
@@ -950,7 +949,7 @@ class EmbeddedDeviceSessionTest {
         try {
             producer.start()
             session.start("serial", MirrorStreamOptions())
-            awaitTrue(timeoutMs = 10_000) { written.get() >= 15 }
+            waitUntil(timeoutMs = 10_000) { written.get() >= 15 }
             assertFalse(MkvStructure.read(file).isFinalized, "still recording: no trailer yet")
 
             val started = System.nanoTime()
@@ -1150,15 +1149,6 @@ class EmbeddedDeviceSessionTest {
 
     private fun tempFile() = Files.createTempFile("embedded-device-session-", ".mkv").toFile().apply { deleteOnExit() }
 
-    private fun awaitTrue(timeoutMs: Long = 3_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition(), "condition was not met before timeout")
-    }
-
     private class DelayedPacketInputStream(prefix: ByteArray, payload: ByteArray) : InputStream() {
         private val prefixInput = ByteArrayInputStream(prefix)
         private val payloadInput = ByteArrayInputStream(payload)
@@ -1199,7 +1189,6 @@ private data class H264Fixture(val config: ByteArray, val key: ByteArray, val de
  * [com.indagium.capture.FfmpegCaptureVideoExporter] uses) and splits the Annex-B output into NAL
  * units, exactly like [com.indagium.capture.StreamingMkvWriterTest] does — reused here so
  * [EmbeddedDeviceSessionTest]'s synthetic packets carry structurally valid H.264 bytes. */
-@Suppress("MagicNumber")
 private fun encodeH264Fixture(): H264Fixture {
     val width = 32
     val height = 32

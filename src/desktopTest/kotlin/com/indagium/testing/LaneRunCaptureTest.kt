@@ -20,6 +20,7 @@ import com.indagium.ui.TestRunOverrides
 import com.indagium.ui.attachIssueCaptureArchive
 import com.indagium.ui.buildIssueSeed
 import com.indagium.ui.saveIssue
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -209,7 +210,7 @@ class LaneRunCaptureTest {
         val hanging = TurnProvider(listOf(hangingTurn))
         useAgents(LANE_A_PROFILE_ID to hanging, LANE_B_PROFILE_ID to hanging)
         val started = start(createSuite("Open the app"), lane(LANE_A_PROFILE_ID, SERIAL_A), lane(LANE_B_PROFILE_ID, SERIAL_B))
-        awaitTrue("both lane tabs recording") { h.state.tabs.count { it.testLane != null && it.captureSessionId != null } == 2 }
+        waitUntil("both lane tabs recording") { h.state.tabs.count { it.testLane != null && it.captureSessionId != null } == 2 }
         assertNull(h.state.liveCaptureTabId, "two lane captures at once and still no manual live capture")
 
         assertTrue(h.state.testRunCoordinator.cancel(started.runId))
@@ -229,7 +230,7 @@ class LaneRunCaptureTest {
         val hanging = TurnProvider(listOf(hangingTurn))
         useAgents(LANE_A_PROFILE_ID to hanging)
         start(createSuite("Open the app"), lane(LANE_A_PROFILE_ID, SERIAL_A))
-        awaitTrue("lane tab recording") { h.state.tabs.any { it.testLane != null && it.captureSessionId != null } }
+        waitUntil("lane tab recording") { h.state.tabs.any { it.testLane != null && it.captureSessionId != null } }
         val tabId = h.state.tabs.single { it.testLane != null }.id
 
         val startedNanos = System.nanoTime()
@@ -247,7 +248,7 @@ class LaneRunCaptureTest {
         val quick = AutoAgentProvider(listOf("pass" to "ok"))
         useAgents(LANE_A_PROFILE_ID to hanging, LANE_B_PROFILE_ID to quick)
         val started = start(createSuite("Open the app"), lane(LANE_A_PROFILE_ID, SERIAL_A), lane(LANE_B_PROFILE_ID, SERIAL_B))
-        awaitTrue("both lane tabs recording") { h.state.tabs.count { it.testLane != null && it.captureSessionId != null } == 2 }
+        waitUntil("both lane tabs recording") { h.state.tabs.count { it.testLane != null && it.captureSessionId != null } == 2 }
         val laneA = started.laneIds[0]
         val tabA = h.state.tabs.single { it.testLane?.laneId == laneA }
 

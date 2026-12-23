@@ -11,6 +11,7 @@ import com.indagium.model.LogTab
 import com.indagium.model.VideoAttachment
 import com.indagium.model.VideoSource
 import com.indagium.utils.computeItems
+import com.indagium.waitUntil
 import java.awt.EventQueue
 import java.io.File
 import java.time.Instant
@@ -29,7 +30,6 @@ import kotlin.test.assertTrue
  * stateLock only ever read a finished one. The build is held open here with
  * [AppState.captureIndexBuildGate] so the pending state is deterministic.
  */
-@Suppress("MagicNumber")
 class CaptureIndexPendingTest {
     @Test
     fun followIsUnavailableOnTheUiThreadUntilTheBackgroundBuildPublishes() = withPendingBuild { state, tab, gate ->
@@ -48,12 +48,10 @@ class CaptureIndexPendingTest {
         val registration = Snapshot.registerApplyObserver { changed, _ -> if (changed.any { it in reads }) invalidated.countDown() }
         gate.release.countDown()
         try {
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (invalidated.count > 0 && System.nanoTime() < deadline) {
+            waitUntil("publishing the index invalidates pending readers") {
                 Snapshot.sendApplyNotifications()
-                Thread.sleep(10)
+                invalidated.count == 0L
             }
-            assertEquals(0L, invalidated.count, "publishing the index must invalidate pending readers")
         } finally {
             registration.dispose()
         }
@@ -108,10 +106,7 @@ class CaptureIndexPendingTest {
         assertTrue(before.captureSegmentAnchors.isEmpty(), "nothing is applied before the index exists")
 
         gate.release.countDown()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (System.nanoTime() < deadline && assertNotNull(state.tab(tab.id)?.attachedVideo).captureSegmentAnchors.isEmpty()) {
-            Thread.sleep(10)
-        }
+        waitUntil { assertNotNull(state.tab(tab.id)?.attachedVideo).captureSegmentAnchors.isNotEmpty() }
         val after = assertNotNull(state.tab(tab.id)?.attachedVideo)
         assertEquals(1, after.captureSegmentAnchors.size, "the deferred link lands once the index is ready")
         assertNull(after.anchor)
@@ -161,10 +156,7 @@ class CaptureIndexPendingTest {
         onUiThread { state.setVideoAnchor(tab.id, 300, tab.logData[2].id) }
         onUiThread { state.setVideoAnchor(tab.id, 400, tab.logData[8].id) }
         gate.release.countDown()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (System.nanoTime() < deadline && assertNotNull(state.tab(tab.id)?.attachedVideo).captureSegmentAnchors.isEmpty()) {
-            Thread.sleep(10)
-        }
+        waitUntil { assertNotNull(state.tab(tab.id)?.attachedVideo).captureSegmentAnchors.isNotEmpty() }
         settleBackgroundWork()
 
         val anchors = assertNotNull(state.tab(tab.id)?.attachedVideo).captureSegmentAnchors

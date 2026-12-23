@@ -17,6 +17,7 @@ import com.indagium.testing.device.LaneMarkerRequest
 import com.indagium.testing.store.StoreResult
 import com.indagium.ui.ActiveSurface
 import com.indagium.ui.AppLaneCapture
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -92,7 +93,7 @@ class LaneCaptureAppStateTest {
         assertFailsWith<IllegalStateException> { h.startLane("lane-b") }
         val capture = AppLaneCapture(h.state, handle, h.laneDir("lane-a"))
         h.emit(FIXTURE_SERIAL, "borrowed row")
-        awaitTrue("borrowed log copy") { handle.laneSession.logFile.readText().contains("borrowed row") }
+        waitUntil("borrowed log copy") { handle.laneSession.logFile.readText().contains("borrowed row") }
         val sourceCheckpoint = manual.controller.snapshotForExport().session.effectiveSnapshotCheckpointMs
         val archiveWhileLive = File(h.dir, "borrowed-live.zip")
         assertTrue(capture.exportArchive(archiveWhileLive).file.isFile)
@@ -107,7 +108,7 @@ class LaneCaptureAppStateTest {
         assertTrue(manual.controller.snapshot.value.state == com.indagium.capture.RecorderState.RECORDING, "ending the lane keeps the manual capture recording")
         assertNull(h.state.laneCaptureOnDevice(FIXTURE_SERIAL), "the lane releases its device claim")
         h.emit(FIXTURE_SERIAL, "after lane stop")
-        awaitTrue("source continues after lane stop") { manual.session.logFile.readText().contains("after lane stop") }
+        waitUntil("source continues after lane stop") { manual.session.logFile.readText().contains("after lane stop") }
         val frozenLocalLength = handle.laneSession.logFile.length()
         val frozenLocalText = handle.laneSession.logFile.readText()
         assertFalse(frozenLocalText.contains("after lane stop"), "the lane copy ends at its stop boundary")
@@ -144,7 +145,7 @@ class LaneCaptureAppStateTest {
         val handle = h.startLane("lane-a")
         val capture = AppLaneCapture(h.state, handle, h.laneDir("lane-a"))
         h.emit(FIXTURE_SERIAL, "before disconnect")
-        awaitTrue("initial borrowed evidence") { handle.laneSession.logFile.readText().contains("before disconnect") }
+        waitUntil("initial borrowed evidence") { handle.laneSession.logFile.readText().contains("before disconnect") }
 
         manual.controller.stop()
 
@@ -236,7 +237,7 @@ class LaneCaptureAppStateTest {
         h.emit("SER-A", "only on A")
         h.emit("SER-B", "only on B")
 
-        awaitTrue("both logs") { a.session.logFile.readText().contains("only on A") && b.session.logFile.readText().contains("only on B") }
+        waitUntil("both logs") { a.session.logFile.readText().contains("only on A") && b.session.logFile.readText().contains("only on B") }
         assertFalse(a.session.logFile.readText().contains("only on B"))
         assertNotNull(a.tabId)
         assertNotNull(b.tabId)
@@ -252,7 +253,7 @@ class LaneCaptureAppStateTest {
         val handle = h.startLane("lane-a")
         val tabId = assertNotNull(handle.tabId)
         h.emit(FIXTURE_SERIAL, "before the end")
-        awaitTrue("row recorded") { handle.session.logFile.readText().contains("before the end") }
+        waitUntil("row recorded") { handle.session.logFile.readText().contains("before the end") }
 
         h.state.finishLaneCapture(handle, STOP_WAIT_MS)
 
@@ -293,7 +294,7 @@ class LaneCaptureAppStateTest {
     private fun recordedLane(h: LaneCaptureHarness, openTab: Boolean): Pair<AppLaneCapture, com.indagium.ui.LaneCaptureHandle> {
         val handle = h.startLane("lane-a", openTab = openTab)
         repeat(6) { index -> h.emit(FIXTURE_SERIAL, "row $index") }
-        awaitTrue("rows recorded") { handle.session.logFile.readText().contains("row 5") }
+        waitUntil("rows recorded") { handle.session.logFile.readText().contains("row 5") }
         return AppLaneCapture(h.state, handle, h.laneDir("lane-a")) to handle
     }
 
@@ -335,12 +336,12 @@ class LaneCaptureAppStateTest {
         val tabId = assertNotNull(handle.tabId)
 
         h.state.markIssue(tabId)
-        awaitTrue("the button marker's log window") {
+        waitUntil("the button marker's log window") {
             h.state.tab(tabId)!!.annotations.blocks.count { it is AnnBlock.LogRef } == 1
         }
         // The rows around the failure: the button's window above has long passed, so the failing step's rows are new.
         repeat(3) { index -> h.emit(FIXTURE_SERIAL, "failing step row $index", seconds = 9) }
-        awaitTrue("failing rows recorded") { handle.session.logFile.readText().contains("failing step row 2") }
+        waitUntil("failing rows recorded") { handle.session.logFile.readText().contains("failing step row 2") }
         runBlocking { capture.addMarker(LaneMarkerRequest("AI · Case · step 2 failed", "- Action: x", fixturePng(40, 80))) }
         runBlocking { capture.awaitMarkers(10_000L) }
 
@@ -382,7 +383,7 @@ private object TabCaptureControllerFixture {
             fixtureTools(h.farm.adb(FIXTURE_SERIAL)),
         ) {}
         val tabId = checkNotNull(h.state.openFile(session.logFile))
-        awaitTrue("tab loaded") { !h.state.isLoading }
+        waitUntil("tab loaded") { !h.state.isLoading }
         h.state.registerCaptureControllerForTest(tabId, controller)
         h.state.upTab(tabId) { it.copy(captureSessionId = session.id) }
         return Manual(tabId, controller, session)

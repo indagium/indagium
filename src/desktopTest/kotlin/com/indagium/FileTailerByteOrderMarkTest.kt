@@ -14,14 +14,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private const val BOM_WAIT_SECONDS = 15L
 private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
 
 /**
@@ -39,14 +37,6 @@ class FileTailerByteOrderMarkTest {
     }
 
     private fun tempDir(): File = createTempDirectory("tail-bom").toFile().also { dir = it }
-
-    private fun waitUntil(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(BOM_WAIT_SECONDS)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "condition not met within ${BOM_WAIT_SECONDS}s" }
-            Thread.sleep(10)
-        }
-    }
 
     private fun File.writeBom(text: String) = writeBytes(UTF8_BOM + text.toByteArray(Charsets.UTF_8))
 

@@ -45,6 +45,7 @@ import com.indagium.testing.run.ManualResolveResult
 import com.indagium.testing.run.ProviderLaneAgent
 import com.indagium.testing.run.StartRunResult
 import com.indagium.testing.run.validateRun
+import com.indagium.waitUntil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -64,7 +65,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val AWAIT_MS = 15_000L
-private const val POLL_MS = 10L
 private const val SECOND_SERIAL = "SER-2"
 
 /** A model that answers by what it is asked, not by how many requests came before: a handed-over step restarts the agent at a new place. */
@@ -150,12 +150,7 @@ class ManualScriptStepsTest {
     private fun RunHarness.finished(started: StartRunResult.Started): TestRun =
         runBlocking { withTimeout(AWAIT_MS) { assertNotNull(coordinator.awaitFinished(started.runId)) } }
 
-    private fun awaitTrue(what: String, condition: () -> Boolean) {
-        runBlocking { withTimeout(AWAIT_MS) { while (!condition()) delay(POLL_MS) } }
-        check(condition()) { what }
-    }
-
-    private fun RunHarness.awaitWaiting(count: Int = 1) = awaitTrue("$count lane(s) waiting for a tester") { coordinator.waitingSteps().size >= count }
+    private fun RunHarness.awaitWaiting(count: Int = 1) = waitUntil("$count lane(s) waiting for a tester") { coordinator.waitingSteps().size >= count }
 
     /** Lanes whose device answers device-state checks with [reader]. */
     private fun deviceWith(reader: DeviceStateReader) = LaneDeviceOpener { _, laneDir, _ ->
@@ -236,7 +231,7 @@ class ManualScriptStepsTest {
         val suite = suiteOf(caseOf("Denied", scriptStep(script)), caseOf("Allowed", scriptStep(script)))
         val (h, started) = start(suite, script)
 
-        awaitTrue("a confirmation card") { h.coordinator.pendingConfirmations().isNotEmpty() }
+        waitUntil("a confirmation card") { h.coordinator.pendingConfirmations().isNotEmpty() }
         val card = h.coordinator.pendingConfirmations().single()
         assertEquals("ask_hub", card.toolName)
         assertTrue(card.description.contains("Run script 'ask_hub'"), card.description)
@@ -244,7 +239,7 @@ class ManualScriptStepsTest {
         assertTrue(h.coordinator.resolveConfirmation(started.runId, deniedConfirmationId, false))
         assertFalse(marker.exists(), "a denied script is never run")
 
-        awaitTrue("a new confirmation card") {
+        waitUntil("a new confirmation card") {
             h.coordinator.pendingConfirmations().any { it.confirmationId != deniedConfirmationId }
         }
         val allowedCard = h.coordinator.pendingConfirmations().single { it.confirmationId != deniedConfirmationId }
@@ -266,7 +261,7 @@ class ManualScriptStepsTest {
         val suite = suiteOf(caseOf("Declined", scriptStep(script)))
         val (h, started) = start(suite, script) { it.copy(caseRetries = 1) }
 
-        awaitTrue("the permission card") { h.coordinator.pendingConfirmations().isNotEmpty() }
+        waitUntil("the permission card") { h.coordinator.pendingConfirmations().isNotEmpty() }
         val card = h.coordinator.pendingConfirmations().single()
         assertTrue(h.coordinator.resolveConfirmation(started.runId, card.confirmationId, false))
         val run = h.finished(started)
@@ -383,7 +378,7 @@ class ManualScriptStepsTest {
 
         h.awaitWaiting()
         h.coordinator.resolveManualStep(started.runId, h.coordinator.waitingSteps().single().laneId, ManualDecision.DONE)
-        awaitTrue("the second step waits") { h.coordinator.waitingSteps().singleOrNull()?.wait?.instructions == "Tester only" }
+        waitUntil("the second step waits") { h.coordinator.waitingSteps().singleOrNull()?.wait?.instructions == "Tester only" }
         h.coordinator.resolveManualStep(started.runId, h.coordinator.waitingSteps().single().laneId, ManualDecision.DONE)
         val run = h.finished(started)
 
@@ -417,9 +412,9 @@ class ManualScriptStepsTest {
 
         h.awaitWaiting()
         h.coordinator.resolveManualStep(started.runId, h.coordinator.waitingSteps().single().laneId, ManualDecision.SKIP)
-        awaitTrue("the next manual step") { h.coordinator.waitingSteps().singleOrNull()?.wait?.instructions == "Second one" }
+        waitUntil("the next manual step") { h.coordinator.waitingSteps().singleOrNull()?.wait?.instructions == "Second one" }
         h.coordinator.resolveManualStep(started.runId, h.coordinator.waitingSteps().single().laneId, ManualDecision.DONE)
-        awaitTrue("the next case") { h.coordinator.waitingSteps().singleOrNull()?.wait?.instructions == "Fails" }
+        waitUntil("the next case") { h.coordinator.waitingSteps().singleOrNull()?.wait?.instructions == "Fails" }
         h.coordinator.resolveManualStep(started.runId, h.coordinator.waitingSteps().single().laneId, ManualDecision.FAILED)
         val run = h.finished(started)
 
@@ -499,7 +494,7 @@ class ManualScriptStepsTest {
         val first = waits.first { it.wait.deviceSerial == FIXTURE_SERIAL }
 
         h.coordinator.resolveManualStep(started.runId, first.laneId, ManualDecision.DONE)
-        awaitTrue("only the second lane still waits") { h.coordinator.waitingSteps().map { it.wait.deviceSerial } == listOf(SECOND_SERIAL) }
+        waitUntil("only the second lane still waits") { h.coordinator.waitingSteps().map { it.wait.deviceSerial } == listOf(SECOND_SERIAL) }
         assertEquals(RunStatus.RUNNING, h.coordinator.run(started.runId)?.status)
         h.coordinator.resolveManualStep(started.runId, h.coordinator.waitingSteps().single().laneId, ManualDecision.DONE)
         val run = h.finished(started)
@@ -525,7 +520,7 @@ class ManualScriptStepsTest {
         val suite = suiteOf(caseOf("Mixed", step("Open the app"), manualStep("Plug in the stick"), step("Look at the files")))
         val (h, started) = start(suite, provider = provider)
 
-        awaitTrue("the handover to the tester") { h.coordinator.waitingSteps().isNotEmpty() }
+        waitUntil("the handover to the tester") { h.coordinator.waitingSteps().isNotEmpty() }
         assertEquals("Plug in the stick", h.coordinator.waitingSteps().single().wait.instructions)
         // The "handoff" answer itself is asserted in StepSequenceProtocolIdentityTest: the run closes the agent run as soon as it takes
         // the step over, so whether the closing run still reads that answer is a race, not behaviour.

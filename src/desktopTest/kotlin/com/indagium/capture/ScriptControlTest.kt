@@ -1,6 +1,7 @@
 package com.indagium.capture
 
 import com.indagium.ui.hostControlCommandRunner
+import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -115,9 +116,7 @@ class ScriptControlTest {
         assertEquals("The control script timed out after 1 s.", result.error)
         assertTrue(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started) < 10, "the 60 s sleep must not be waited for")
         val pid = File(script.parentFile, "child.pid").readText().trim().toLong()
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) && System.nanoTime() < deadline) Thread.sleep(50)
-        assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "the child was left running")
+        waitUntil("the child to end") { !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) }
     }
 
     @Test
@@ -128,17 +127,14 @@ class ScriptControlTest {
             val running = control.tap(1, 0)
             val queued = control.tap(2, 0)
             val pidFile = File(script.parentFile, "child.pid")
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-            while (!pidFile.isFile && System.nanoTime() < deadline) Thread.sleep(20)
+            waitUntil { pidFile.isFile }
             val pid = pidFile.readText().trim().toLong()
 
             // What a caller that stops waiting (a timeout, an interrupted step) does to its action.
             assertTrue(queued.cancel(true))
             assertTrue(running.cancel(true))
 
-            val gone = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS)
-            while (ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) && System.nanoTime() < gone) Thread.sleep(50)
-            assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "the running action's child was killed")
+            waitUntil("the running action's child to be killed") { !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false) }
             // The lane goes on: a later action runs, and the withdrawn one never did.
             assertTrue(control.tap(3, 0).await().ok)
             assertEquals(0, control.pendingCount)

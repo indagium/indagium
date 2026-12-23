@@ -1,6 +1,7 @@
 package com.indagium.capture
 
 import com.indagium.ui.hostControlCommandRunner
+import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -13,7 +14,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val WINDOWS_TEST_WAIT_SECONDS = 15L
-private const val WINDOWS_TEST_POLL_MS = 50L
 
 /** Texts an AI or a person may type on a target. */
 private val QUOTED_TEXTS = listOf("a\" --output=\"C:\\x", "\"whole\"", "say \"hi\"", "plain\"", "back\\\"slash", "\"", "two words")
@@ -129,7 +129,7 @@ class WindowsCaptureJobTest {
             assertEquals("Capture script exited with code 7. collector failed", result.get(WINDOWS_TEST_WAIT_SECONDS, TimeUnit.SECONDS))
             assertEquals("first row last row", requireNotNull(log).readText())
             val pid = File(directory, "helper.pid").readText().trim().toLong()
-            waitFor { !ProcessHandle.of(pid).map { it.isAlive }.orElse(false) }
+            waitUntil { !ProcessHandle.of(pid).map { it.isAlive }.orElse(false) }
         } finally {
             capture.close()
         }
@@ -201,13 +201,13 @@ class WindowsCaptureJobTest {
         )
         var encoder: ProcessHandle? = null
         try {
-            waitFor { parentPid.length() > 0L && encoderPid.length() > 0L && recorder.file.length() > 0L }
+            waitUntil { parentPid.length() > 0L && encoderPid.length() > 0L && recorder.file.length() > 0L }
             encoder = ProcessHandle.of(encoderPid.readText().trim().toLong()).orElseThrow()
             val parent = parentPid.readText().trim().toLong()
-            waitFor { !ProcessHandle.of(parent).map { it.isAlive }.orElse(false) }
+            waitUntil { !ProcessHandle.of(parent).map { it.isAlive }.orElse(false) }
             assertTrue(encoder.isAlive)
             assertNull(recorder.exitCodeIfExited(), "the launcher owns the job after the script exits")
-            waitFor { recorder.writingNow() }
+            waitUntil { recorder.writingNow() }
             assertNull(recorder.scriptEndedCode(), "an encoder the script left still writes the video")
             Thread.sleep(VIDEO_ENDED_QUIET_MS / 2)
             assertNull(recorder.scriptEndedCode(), "an encoder that keeps writing keeps the video live")
@@ -215,7 +215,7 @@ class WindowsCaptureJobTest {
             val result = recorder.finish { true }
 
             assertNull(result.video, result.message)
-            waitFor { !encoder.isAlive }
+            waitUntil { !encoder.isAlive }
             val stoppedLength = recorder.file.length()
             Thread.sleep(300L)
             assertEquals(stoppedLength, recorder.file.length())
@@ -231,13 +231,13 @@ class WindowsCaptureJobTest {
         // What a script that starts the adb server leaves behind.
         val (recorder, left) = scriptThatLeaves("Start-Sleep -Seconds 60")
         try {
-            waitFor { !recorder.writingNow() }
+            waitUntil { !recorder.writingNow() }
             assertTrue(recorder.stillWriting(), "the job is still live for Stop")
             assertTrue(left.isAlive)
             assertNull(recorder.exitCodeIfExited())
             // The Video tile learns the script ended (and with what) once the video is quiet a while, although the helper keeps the
             // launcher running.
-            waitFor { recorder.scriptEndedCode() != null }
+            waitUntil { recorder.scriptEndedCode() != null }
             assertEquals(0, recorder.scriptEndedCode())
 
             val result = recorder.finish()
@@ -245,7 +245,7 @@ class WindowsCaptureJobTest {
             assertNull(result.video, result.message)
             assertTrue(result.message.contains("did not finish after Stop"), result.message)
             assertEquals("finished video", recorder.file.readText())
-            waitFor { !left.isAlive }
+            waitUntil { !left.isAlive }
         } finally {
             left.takeIf { it.isAlive }?.destroyForcibly()
             recorder.finish()
@@ -297,7 +297,7 @@ class WindowsCaptureJobTest {
             val result = recorder.finish()
 
             assertNull(result.video, result.message)
-            waitFor { !left.isAlive }
+            waitUntil { !left.isAlive }
         } finally {
             left.takeIf { it.isAlive }?.destroyForcibly()
             recorder.finish()
@@ -333,7 +333,7 @@ class WindowsCaptureJobTest {
             val runningEncoder = awaitProcess(directory, "left.pid").also { encoder = it }
             val scriptPid = File(directory, "script.pid")
             val draining = File(directory, "job-draining")
-            waitFor { scriptPid.length() > 0L && (keepScriptAlive || draining.isFile) }
+            waitUntil { scriptPid.length() > 0L && (keepScriptAlive || draining.isFile) }
             val scriptProcess = ProcessHandle.of(scriptPid.readText().trim().toLong()).orElse(null)
             assertEquals(keepScriptAlive, scriptProcess?.isAlive == true)
             assertTrue(runningLauncher.isAlive)
@@ -342,20 +342,20 @@ class WindowsCaptureJobTest {
             owner.destroyForcibly()
             assertTrue(owner.waitFor(WINDOWS_TEST_WAIT_SECONDS, TimeUnit.SECONDS))
 
-            waitFor { !runningLauncher.isAlive && !runningEncoder.isAlive && scriptProcess?.isAlive != true }
+            waitUntil { !runningLauncher.isAlive && !runningEncoder.isAlive && scriptProcess?.isAlive != true }
         } finally {
             val ownedLauncher = launcher ?: owner.children().use { it.findFirst().orElse(null) }
             if (owner.isAlive) owner.destroyForcibly()
             ownedLauncher?.takeIf { it.isAlive }?.destroyForcibly()
             encoder?.takeIf { it.isAlive }?.destroyForcibly()
             // Windows keeps the extracted executable locked until the launcher exits.
-            waitFor { !owner.isAlive && ownedLauncher?.isAlive != true && encoder?.isAlive != true }
+            waitUntil { !owner.isAlive && ownedLauncher?.isAlive != true && encoder?.isAlive != true }
         }
     }
 
     private fun awaitProcess(directory: File, pidFile: String): ProcessHandle {
         val file = File(directory, pidFile)
-        waitFor { file.length() > 0L }
+        waitUntil { file.length() > 0L }
         return ProcessHandle.of(file.readText().trim().toLong()).orElseThrow()
     }
 
@@ -369,10 +369,10 @@ class WindowsCaptureJobTest {
             ScriptVideoConfiguration("camera", "Camera", CaptureScript(script.path)),
             File(directory, "capture log.txt"),
         )
-        waitFor { parentPid.length() > 0L && leftPid.length() > 0L && (!waitForReady || File(directory, "left.ready").exists()) }
+        waitUntil { parentPid.length() > 0L && leftPid.length() > 0L && (!waitForReady || File(directory, "left.ready").exists()) }
         val left = ProcessHandle.of(leftPid.readText().trim().toLong()).orElseThrow()
         val parent = parentPid.readText().trim().toLong()
-        waitFor { !ProcessHandle.of(parent).map { it.isAlive }.orElse(false) }
+        waitUntil { !ProcessHandle.of(parent).map { it.isAlive }.orElse(false) }
         return recorder to left
     }
 
@@ -395,14 +395,6 @@ class WindowsCaptureJobTest {
                 ${if (keepScriptAlive) "Start-Sleep -Seconds 60" else ""}
                 """.trimIndent(),
             )
-        }
-    }
-
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WINDOWS_TEST_WAIT_SECONDS)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "Timed out waiting for the Windows capture process" }
-            Thread.sleep(WINDOWS_TEST_POLL_MS)
         }
     }
 }

@@ -17,9 +17,9 @@ import com.indagium.ui.goToLogRefRows
 import com.indagium.ui.mkTab
 import com.indagium.ui.sharedNoteHostTab
 import com.indagium.utils.parseLogcat
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import java.io.File
-import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -33,7 +33,6 @@ import kotlin.test.assertTrue
 
 /** Spacing between the fixture's synthetic rows on the capture clock — one row per second. */
 private const val FIXTURE_ROW_INTERVAL_MS = 1_000
-private const val CAPTURE_NOTES_WAIT_SECONDS = 15L
 
 /**
  * Phase 4 (snapshot archive and import): CaptureArchiveExporter.export's `notes` parameter and the
@@ -77,12 +76,6 @@ class CaptureArchiveNotesTest {
             AnnBlock.Note("nPlain", "Manual analysis note, no log reference"),
         ),
     )
-
-    private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(CAPTURE_NOTES_WAIT_SECONDS)
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition())
-    }
 
     private fun exportWithNotes(
         root: File,
@@ -201,11 +194,11 @@ class CaptureArchiveNotesTest {
         try {
             app.tabs = listOf(mkTab(otherId, "Merged", rows))
             val tabId = app.openCaptureFile(zip)
-            await { app.tab(tabId)?.annotations?.blocks?.isNotEmpty() == true }
+            waitUntil { app.tab(tabId)?.annotations?.blocks?.isNotEmpty() == true }
             assertCaptureCitations(app, tabId, external)
 
             assertEquals(tabId, app.openCaptureFile(zip))
-            await { app.pendingCaptureNotesImport != null }
+            waitUntil { app.pendingCaptureNotesImport != null }
             app.resolveCaptureNotesImport(CaptureNotesImportAction.REPLACE)
             assertCaptureCitations(app, tabId, external)
 

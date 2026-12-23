@@ -55,12 +55,6 @@ class SharedNoteGoToRowsTest {
     private fun entry(id: Int, msg: String = "line $id", tag: String = "App", ts: String = "10:00:%02d.000".format(id)) =
         LogEntry(id, ts, LogLevel.I, tag, msg)
 
-    private fun waitUntil(message: String, timeoutMs: Long = 20_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), message)
-    }
-
     private fun <T> go(block: suspend () -> T): T = runBlocking { withTimeout(GO_TO_TIMEOUT_MS) { block() } }
 
     private fun ref(

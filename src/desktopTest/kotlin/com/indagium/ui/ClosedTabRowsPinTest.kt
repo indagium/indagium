@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.model.AnnBlock
@@ -8,8 +6,8 @@ import com.indagium.model.LogLevel
 import com.indagium.utils.AppendOnlyLogList
 import com.indagium.utils.ReleasedLogListException
 import com.indagium.utils.appendLogEntries
+import com.indagium.waitUntil
 import java.nio.file.Files
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -50,12 +48,6 @@ class ClosedTabRowsPinTest {
         fun record(reason: String, rows: AppendOnlyLogList) = synchronized(events) { events += reason to rows.isReleased }
 
         fun snapshot() = synchronized(events) { events.toList() }
-    }
-
-    private fun waitUntil(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), what)
     }
 
     private fun readAll(rows: List<LogEntry>) = rows.map { it.id }

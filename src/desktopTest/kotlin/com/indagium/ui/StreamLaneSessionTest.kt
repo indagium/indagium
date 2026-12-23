@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.capture.CaptureScript
@@ -19,6 +17,7 @@ import com.indagium.testing.device.StreamLaneLogKind
 import com.indagium.testing.model.LaneTarget
 import com.indagium.testing.model.StreamTargetKind
 import com.indagium.testing.run.streamScriptFingerprints
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
@@ -106,14 +105,6 @@ class StreamLaneSessionTest {
         return runBlocking { withTimeout(WAIT_MS) { openStreamLane(state, start, laneDir, TEST_WAITS) } }
     }
 
-    private fun waitFor(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + WAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
-
     // ── Opening ─────────────────────────────────────────────────────
 
     @Test
@@ -191,7 +182,7 @@ class StreamLaneSessionTest {
             )
             assertEquals(listOf("HOME", "BACK"), full.supportedKeys)
             runBlocking { full.close() }
-            waitFor("the first lane to end") { !state.streamLaneHoldsCapture && state.manualCaptureTabId == null }
+            waitUntil("the first lane to end") { !state.streamLaneHoldsCapture && state.manualCaptureTabId == null }
 
             state.saveScriptControlConfiguration(
                 ScriptControlConfiguration("hmi", "HMI", CaptureScript(controlScript(File(directory, "tap").also { it.mkdirs() }, describeTapOnly).path)),
@@ -245,7 +236,7 @@ class StreamLaneSessionTest {
 
             File(directory, "end-video").writeText("")
             val tabId = assertNotNull(session.capture.tabId)
-            waitFor("the video script to end") { state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED }
+            waitUntil("the video script to end") { state.liveStreamVideo(tabId)?.problemKind == LiveVideoProblemKind.EXITED }
 
             // Its last frame is the screen as it was then: the lane no longer offers a screen, and says why.
             assertFalse(LaneCapability.SCREEN in session.capabilities)
@@ -365,7 +356,7 @@ class StreamLaneSessionTest {
             val session = open(state, directory, scriptTarget(control = false))
             runBlocking {
                 val first = session.logMarker()
-                waitFor("more log") { session.logFile.length() > first + 40 }
+                waitUntil("more log") { session.logFile.length() > first + 40 }
                 val second = session.logMarker()
                 assertTrue(second > first, "the marker follows the recording: $first -> $second")
                 val found = session.waitForLog("^row [0-9]+$", null, second, 5_000L)
@@ -388,7 +379,7 @@ class StreamLaneSessionTest {
             configure(state, directory, describe = null)
             val session = open(state, directory, scriptTarget(control = false))
             val tabId = assertNotNull(session.capture.tabId)
-            waitFor("the first row") { session.logFile.length() > 0L }
+            waitUntil("the first row") { session.logFile.length() > 0L }
             runBlocking { session.close() }
 
             assertFalse(state.streamLaneHoldsCapture)
@@ -434,14 +425,14 @@ class StreamLaneSessionTest {
             val blocked = captureStartBlockedHint(null, session.capture.tabId, startInProgress = false, laneHoldsCapture = state.streamLaneHoldsCapture)
             assertTrue(blocked.orEmpty().contains("AI test lane"), blocked.toString())
             runBlocking { session.close() }
-            waitFor("the lane to end") { state.manualCaptureTabId == null }
+            waitUntil("the lane to end") { state.manualCaptureTabId == null }
 
             val manual = assertNotNull(state.startScriptCaptureTab("logs"))
-            waitFor("the manual capture to start") { !state.captureStartInProgress }
+            waitUntil("the manual capture to start") { !state.captureStartInProgress }
             val failure = assertFailsWith<IllegalStateException> { open(state, directory, scriptTarget(control = false), TestLaneTabRef("run-2", "lane-9")) }
             assertTrue(failure.message.orEmpty().contains("already recording"), failure.message)
             state.stopStreamCaptureTab(manual)
-            waitFor("the manual capture to stop") { state.manualCaptureTabId == null }
+            waitUntil("the manual capture to stop") { state.manualCaptureTabId == null }
         } finally {
             state.close()
         }

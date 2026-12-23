@@ -28,15 +28,6 @@ import kotlin.test.assertTrue
  * expanded rather than on every load.
  */
 class MessageCompositionTest {
-    private fun waitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition())
-    }
-
     // ── The four states are distinct, at the type level, independent of any timing ─────────────
 
     @Test

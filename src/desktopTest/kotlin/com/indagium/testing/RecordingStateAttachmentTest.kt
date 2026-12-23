@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture coordinates, timestamps and sizes, not tunable constants.
-
 package com.indagium.testing
 
 import com.indagium.capture.mirror.MirrorControlCommand
@@ -9,6 +7,7 @@ import com.indagium.testing.authoring.RecordingScreenState
 import com.indagium.testing.authoring.TestStepRecordingSession
 import com.indagium.testing.authoring.contextHint
 import com.indagium.testing.device.UiNode
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -142,9 +141,7 @@ class RecordingStateAttachmentTest {
     }
 
     private fun awaitState(session: TestStepRecordingSession, seq: Int) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (session.screenState(seq) == null && System.nanoTime() < deadline) Thread.sleep(5)
-        assertNotNull(session.screenState(seq), "probe state $seq never arrived")
+        waitUntil("probe state $seq") { session.screenState(seq) != null }
     }
 
     private fun session(probe: ScriptedProbe, settleMs: Long = 60_000L, drainMs: Long = 5_000L) =
@@ -279,8 +276,7 @@ class RecordingStateAttachmentTest {
     fun aFailingProbeWarnsOnceAndKeepsRecording() = runBlocking {
         val probe = ScriptedProbe(listOf(null))
         val session = session(probe)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (probe.calls.get() == 0 && System.nanoTime() < deadline) Thread.sleep(5)
+        waitUntil { probe.calls.get() != 0 }
         session.accept(MirrorControlCommand.Text("still recorded"), nowMs = 1_000)
         val snapshot = session.stopAndDrain()
         assertEquals(1, snapshot.steps.size)
@@ -308,8 +304,7 @@ class RecordingStateAttachmentTest {
         val gate = CountDownLatch(1)
         val probe = ScriptedProbe(listOf(shopState(0, 50)), gate)
         val session = session(probe, settleMs = 0L, drainMs = 50L)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (probe.calls.get() == 0 && System.nanoTime() < deadline) Thread.sleep(5)
+        waitUntil { probe.calls.get() != 0 }
         val snapshot = session.stopAndDrain()
         assertEquals(0, snapshot.pendingSnapshots)
         assertTrue(snapshot.warnings.any { "could not be read before recording stopped" in it })

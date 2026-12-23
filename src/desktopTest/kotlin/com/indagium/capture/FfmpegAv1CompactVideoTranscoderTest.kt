@@ -4,6 +4,7 @@ import com.indagium.capture.mirror.MirrorVideoPacket
 import com.indagium.capture.mirror.ScrcpyCodecIds
 import com.indagium.testing.authoring.RecordedVideoTimeline
 import com.indagium.video.defaultVideoPlayerController
+import com.indagium.waitUntil
 import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avutil.AVDictionary
 import org.bytedeco.ffmpeg.avutil.AVDictionaryEntry
@@ -32,7 +33,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Suppress("MagicNumber") // Synthetic pixel, audio and timestamp fixture values.
 class FfmpegAv1CompactVideoTranscoderTest {
     @Test
     fun encodesSeekableAv1AndPreservesRotationAndAudioPackets() {
@@ -114,14 +114,14 @@ class FfmpegAv1CompactVideoTranscoderTest {
         val controller = defaultVideoPlayerController(compact.absolutePath)
         try {
             controller.start()
-            await("AV1 player initial decode") {
+            waitUntil("AV1 player initial decode") {
                 controller.grabCurrentFrame() != null || controller.error != null
             }
             assertNull(controller.error, "The application playback controller should open AV1 output")
             assertNotNull(controller.grabCurrentFrame(), "The application playback controller should publish a decoded frame")
 
             controller.seek(2_500L)
-            await("AV1 player seek") { controller.positionMs >= 2_500L || controller.error != null }
+            waitUntil("AV1 player seek") { controller.positionMs >= 2_500L || controller.error != null }
             assertNull(controller.error, "Seeking in AV1 output should not fail")
             assertNotNull(controller.grabFrameAt(2_500L), "The application's headless frame seek should decode AV1")
         } finally {
@@ -361,12 +361,6 @@ class FfmpegAv1CompactVideoTranscoderTest {
         } finally {
             timeline.close()
         }
-    }
-
-    private fun await(label: String, timeoutMs: Long = 15_000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(20L)
-        assertTrue(condition(), "timed out waiting for $label")
     }
 
     private fun createSource(file: File, withAudio: Boolean = true) {

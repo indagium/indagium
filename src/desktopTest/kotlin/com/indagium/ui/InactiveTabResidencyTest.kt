@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
@@ -19,6 +17,7 @@ import com.indagium.utils.ParsedLog
 import com.indagium.utils.computeItems
 import com.indagium.utils.parseLogFileResultWithProfiles
 import com.indagium.video.VideoPlayerController
+import com.indagium.waitUntil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -51,12 +50,6 @@ class InactiveTabResidencyTest {
             reads++
             return rows[index]
         }
-    }
-
-    private fun waitUntil(message: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), message)
     }
 
     private fun parsedRows(count: Int) = (1..count).map { id ->

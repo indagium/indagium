@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.model.TabContentState
+import com.indagium.waitUntil
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -124,11 +125,5 @@ class InactiveTabScrollResidencyUiTest {
             app.close()
             dir.deleteRecursively()
         }
-    }
-
-    private fun waitUntil(message: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), message)
     }
 }

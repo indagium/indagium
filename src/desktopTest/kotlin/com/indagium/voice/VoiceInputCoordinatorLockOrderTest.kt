@@ -1,5 +1,6 @@
 package com.indagium.voice
 
+import com.indagium.waitUntil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,8 +54,7 @@ class VoiceInputCoordinatorLockOrderTest {
             val caller = Thread({ action(fixture, registration) }, "coordinator-caller").apply { isDaemon = true; start() }
             // The caller is now blocked on the controller's lock, either with or without the
             // coordinator's lock held. Only the former can deadlock once the worker resumes.
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (caller.state != Thread.State.BLOCKED && caller.isAlive && System.nanoTime() < deadline) Thread.sleep(1)
+            waitUntil { caller.state == Thread.State.BLOCKED || !caller.isAlive }
             fixture.releaseWorker.countDown()
 
             caller.join(TimeUnit.SECONDS.toMillis(5))

@@ -23,9 +23,6 @@ import com.indagium.testing.store.StoreResult
 import com.indagium.testing.store.encodeRunFile
 import com.indagium.ui.AppState
 import com.indagium.ui.TestRunOverrides
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeFalse
 import java.io.File
 import java.net.URI
@@ -45,8 +42,6 @@ import kotlin.test.assertTrue
 private const val INITIALIZE_REQUEST =
     """{"jsonrpc":"2.0","id":1,"method":"initialize","params":""" +
         """{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Developer Claude","version":"1"}}}"""
-private const val AWAIT_MS = 15_000L
-private const val POLL_MS = 10L
 private const val HOLD_MS = 400L
 private val HTTP_OK_RANGE = 200..299
 
@@ -132,18 +127,11 @@ class ExternalRerunApprovalTest {
         sessionId,
     )
 
-    private fun awaitApproval(): com.indagium.ui.ExternalDeviceAiApproval = runBlocking {
-        withTimeout(AWAIT_MS) {
-            while (state.externalDeviceAiApprovals.isEmpty()) delay(POLL_MS)
-            state.externalDeviceAiApprovals.first()
-        }
-    }
-
     @Test
     fun rerunWaitsForTheUserAndShowsTheCaseTheStepTheDeviceAndTheScripts() {
         val response = callTool(session(), "rerun_test_step", arguments)
 
-        val approval = awaitApproval()
+        val approval = state.awaitExternalApproval()
         Thread.sleep(HOLD_MS)
         assertFalse(response.isDone, "the call waits for the user")
         assertTrue(state.testRuns.isEmpty(), "nothing started before approval")
@@ -169,7 +157,7 @@ class ExternalRerunApprovalTest {
     fun aDeniedRerunNeverStartsAndACallThatWouldBeRefusedAnywayDoesNotPrompt() {
         val sessionId = session()
         val response = callTool(sessionId, "rerun_test_step", arguments)
-        state.resolveExternalDeviceAiApproval(awaitApproval().requestId, false)
+        state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, false)
         assertTrue(response.get().body().contains("declined"))
         assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty())
 

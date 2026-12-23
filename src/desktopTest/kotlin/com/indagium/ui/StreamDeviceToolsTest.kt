@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.ai.StreamControlGuidance
@@ -13,6 +11,7 @@ import com.indagium.capture.StreamingMkvWriter
 import com.indagium.capture.SyntheticH264Fixture
 import com.indagium.capture.feedRecording
 import com.indagium.model.AnnBlock
+import com.indagium.waitUntil
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -69,14 +68,6 @@ class StreamDeviceToolsTest {
         updateSettings { it.copy(captureSessionsDir = directory.absolutePath, captureSettings = it.captureSettings.copy(freeSpaceReserveBytes = 0)) }
     }
 
-    private fun waitFor(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + WAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for $what" }
-            Thread.sleep(10)
-        }
-    }
-
     private fun startCapture(state: AppState, directory: File, control: File?, video: File? = null): String {
         val logs = File(directory, "logs.sh").apply { writeText("printf 'live row\\n'\nexec sleep 30\n") }
         state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("logs", "Live logs", CaptureScript(logs.path), "plain-text"))
@@ -87,13 +78,13 @@ class StreamDeviceToolsTest {
         }
         if (video != null) state.saveScriptVideoConfiguration(ScriptVideoConfiguration("camera", "Camera", CaptureScript(video.path)))
         val tabId = requireNotNull(state.startScriptCaptureTab("logs"))
-        if (control != null) waitFor("describe") { state.liveStreamControl(tabId)?.describing == false }
+        if (control != null) waitUntil("describe") { state.liveStreamControl(tabId)?.describing == false }
         return tabId
     }
 
     private fun stop(state: AppState, tabId: String) {
         state.stopStreamCaptureTab(tabId)
-        waitFor("the capture to stop") { state.manualCaptureTabId == null }
+        waitUntil("the capture to stop") { state.manualCaptureTabId == null }
     }
 
     @Test
@@ -254,7 +245,7 @@ class StreamDeviceToolsTest {
         val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\nexit 0\n") }
         try {
             val tabId = startCapture(state, directory, controlScript(directory, describe = describeNoScreenshot), video)
-            waitFor("the live video entry") { state.liveStreamVideo(tabId) != null }
+            waitUntil("the live video entry") { state.liveStreamVideo(tabId) != null }
             val live = requireNotNull(state.liveStreamVideo(tabId))
             val writer = StreamingMkvWriter(live.file, clusterTimeLimitMs = 100, clusterSizeLimitBytes = 2_048)
                 .also { it.start(fixture.width, fixture.height, fixture.extradata) }
@@ -284,7 +275,7 @@ class StreamDeviceToolsTest {
             assertFalse(failed.get())
             val preview = requireNotNull(state.streamLivePreviews.current(tabId))
             preview.finish()
-            waitFor("the decoder to end") { preview.state.value == LiveRecordingPreviewState.Ended }
+            waitUntil("the decoder to end") { preview.state.value == LiveRecordingPreviewState.Ended }
             assertNotNull(preview.frame.value)
             assertTrue(live.stillRecording)
             assertNull(state.streamDeviceTools.controlStatus(tabId)["screenSource"])
@@ -310,7 +301,7 @@ class StreamDeviceToolsTest {
         val fixture = SyntheticH264Fixture(frameCount = 100, gop = 10)
         try {
             val tabId = startCapture(state, directory, control, video)
-            waitFor("the live video entry") { state.liveStreamVideo(tabId) != null }
+            waitUntil("the live video entry") { state.liveStreamVideo(tabId) != null }
             val live = requireNotNull(state.liveStreamVideo(tabId))
             val tools = state.streamDeviceTools
             val tile = requireNotNull(state.acquireLivePreview(tabId))
@@ -326,13 +317,13 @@ class StreamDeviceToolsTest {
                     }
                     assertFalse(failed.get())
                     assertTrue(state.streamControlKey(tabId, "HOME"))
-                    waitFor("the key action") { argvLog(directory).any { "--action=key" in it } }
+                    waitUntil("the key action") { argvLog(directory).any { "--action=key" in it } }
                     assertTrue(state.streamControlTap(tabId, 10, 10))
                     val swipe = CompletableFuture.supplyAsync { tools.swipe(tabId, 1, 1, 30, 30) }
-                    waitFor("both queued gestures") { state.streamControls.runner(tabId)?.pendingCount == 3 }
+                    waitUntil("both queued gestures") { state.streamControls.runner(tabId)?.pendingCount == 3 }
                     tile.preview.observeLiveVideoConversion = { _, _ -> error("decoder test failure") }
                     fixture.samples.drop(75).forEach { writer.writeVideoPacket(it.ptsUs, it.keyFrame, it.data) }
-                    waitFor("a decoder failure") { tile.preview.state.value is LiveRecordingPreviewState.Failed }
+                    waitUntil("a decoder failure") { tile.preview.state.value is LiveRecordingPreviewState.Failed }
                     assertNotNull(tile.preview.frame.value)
                     assertTrue(live.stillRecording)
                     assertFalse(requireNotNull(tools.guidance(tabId)).hasScreen)
@@ -366,11 +357,11 @@ class StreamDeviceToolsTest {
         val video = File(directory, "video.sh").apply { writeText("IFS= read -r stop\nexit 0\n") }
         try {
             val tabId = startCapture(state, directory, controlScript(directory), video)
-            waitFor("the video script") { state.liveStreamVideo(tabId) != null }
+            waitUntil("the video script") { state.liveStreamVideo(tabId) != null }
             val tile = requireNotNull(state.acquireLivePreview(tabId))
             try {
                 tile.preview.finish()
-                waitFor("the preview to end") { tile.preview.state.value == LiveRecordingPreviewState.Ended }
+                waitUntil("the preview to end") { tile.preview.state.value == LiveRecordingPreviewState.Ended }
                 assertFalse(state.streamControlTap(tabId, 1, 1))
                 assertEquals("screenshot", state.streamDeviceTools.screen(tabId)["frameSource"])
                 assertEquals("tap", state.streamDeviceTools.tap(tabId, 5, 5)["action"])

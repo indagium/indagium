@@ -27,29 +27,29 @@ class VideoVirtualDurationTest {
         try {
             controller.setVirtualDurationMs(3_000L)
             controller.start()
-            await("virtual duration publication") { controller.durationMs >= 3_000L }
-            await("initial image decode or error") { controller.grabCurrentFrame() != null || controller.error != null }
+            waitUntil("virtual duration publication") { controller.durationMs >= 3_000L }
+            waitUntil("initial image decode or error") { controller.grabCurrentFrame() != null || controller.error != null }
             assertNotNull(controller.grabCurrentFrame(), "initial image decode failed: ${controller.error}")
             assertEquals(null, controller.error)
 
             // Seeking into the virtual offline tail must leave the playhead usable even though the
             // one-second decoder cannot produce frames there.
             controller.seek(2_000L)
-            await("seek into virtual tail") { controller.positionMs >= 2_000L }
+            waitUntil("seek into virtual tail") { controller.positionMs >= 2_000L }
             assertEquals(null, controller.error)
             controller.play()
-            await("playback after seeking beyond raw EOF") { controller.positionMs >= 2_250L }
+            waitUntil("playback after seeking beyond raw EOF") { controller.positionMs >= 2_250L }
             assertTrue(controller.isPlaying, "a seek beyond physical EOF must not stop virtual-tail playback")
             controller.pause()
 
             // Then seek back into real media and verify playback continues across the physical EOF
             // through the unavailable tail instead of reporting stopped at one second.
             controller.seek(800L)
-            await("seek back into source media") { controller.positionMs >= 800L }
+            waitUntil("seek back into source media") { controller.positionMs >= 800L }
             controller.play()
-            await("playback through the physical media EOF") { controller.positionMs >= 2_500L }
+            waitUntil("playback through the physical media EOF") { controller.positionMs >= 2_500L }
             assertTrue(controller.isPlaying, "playback must still be active before virtual EOF")
-            await("playback through virtual EOF") { !controller.isPlaying }
+            waitUntil("playback through virtual EOF") { !controller.isPlaying }
 
             assertEquals(null, controller.error)
             assertFalse(controller.isPlaying)
@@ -89,11 +89,5 @@ class VideoVirtualDurationTest {
             runCatching { recorder.release() }
         }
         return output.absolutePath
-    }
-
-    private fun await(label: String, timeoutMs: Long = 15_000L, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(20L)
-        assertTrue(condition(), "timed out waiting for $label")
     }
 }

@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber") // Fixture coordinates, timestamps and sizes, not tunable constants.
-
 package com.indagium.testing
 
 import com.indagium.capture.mirror.MirrorControlCommand
@@ -12,10 +10,10 @@ import com.indagium.testing.device.UiNode
 import com.indagium.testing.model.TestCase
 import com.indagium.testing.model.TestLibrary
 import com.indagium.testing.model.TestSuite
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 import kotlin.test.assertNotNull
@@ -78,8 +76,7 @@ private fun touch(action: MirrorTouchAction, x: Int, y: Int) =
     MirrorControlCommand.Touch(action = action, pointerId = 1, x = x, y = y, screenWidth = 100, screenHeight = 200)
 
 private fun awaitState(session: TestStepRecordingSession, seq: Int) {
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-    while (session.screenState(seq) == null && System.nanoTime() < deadline) Thread.sleep(5)
+    waitUntil { session.screenState(seq) != null }
     assertNotNull(session.screenState(seq), "probe state $seq never arrived")
 }
 

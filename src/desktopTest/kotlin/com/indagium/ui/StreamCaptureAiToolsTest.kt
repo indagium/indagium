@@ -12,6 +12,7 @@ import com.indagium.model.AnnBlock
 import com.indagium.model.LogTab
 import com.indagium.model.TabContentState
 import com.indagium.utils.canonicalDltParsedTime
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -130,9 +131,9 @@ class StreamCaptureAiToolsTest {
             val result = tools.export(tabId, "open" to true)
 
             assertEquals(true, result["opened"])
-            waitFor { state.tabs.any { it.id !in before } }
+            waitUntil { state.tabs.any { it.id !in before } }
             val opened = state.tabs.first { it.id !in before }
-            waitFor { state.tab(opened.id)?.let { it.contentState == TabContentState.LOADED && it.logData.isNotEmpty() } == true }
+            waitUntil { state.tab(opened.id)?.let { it.contentState == TabContentState.LOADED && it.logData.isNotEmpty() } == true }
             assertEquals(listOf("one", "two"), requireNotNull(state.tab(opened.id)).logData.map { it.msg })
         }
     }
@@ -149,19 +150,19 @@ class StreamCaptureAiToolsTest {
                 server.accept().use { peer ->
                     val tools = Tools(IndagiumToolOperations(state).toolGateway)
                     send(peer, "early one", "early two")
-                    waitFor { state.tab(tabId)?.logData?.size == 2 }
+                    waitUntil { state.tab(tabId)?.logData?.size == 2 }
 
                     val first = tools.export(tabId, "range" to "since_last_save")
                     assertEquals(tabId, state.manualCaptureTabId, "the capture keeps running")
                     Thread.sleep(LATER_FRAME_GAP_MS)
                     send(peer, "late")
-                    waitFor { state.tab(tabId)?.logData?.size == 3 }
+                    waitUntil { state.tab(tabId)?.logData?.size == 3 }
                     val second = tools.export(tabId, "range" to "since_last_save")
 
                     assertEquals(listOf("early one", "early two"), rowsOf(state, first))
                     assertEquals(listOf("late"), rowsOf(state, second))
                     state.stopStreamCaptureTab(tabId)
-                    waitFor { state.manualCaptureTabId == null }
+                    waitUntil { state.manualCaptureTabId == null }
                 }
             }
         } finally {
@@ -181,11 +182,11 @@ class StreamCaptureAiToolsTest {
                 server.accept().use { peer ->
                     val tools = Tools(IndagiumToolOperations(state).toolGateway)
                     send(peer, "before one", "before two")
-                    waitFor { state.tab(tabId)?.logData?.size == 2 }
+                    waitUntil { state.tab(tabId)?.logData?.size == 2 }
 
                     val mark = tools.start("mark_device_issue", mapOf("tabId" to tabId, "label" to "Crash seen", "note" to "Check the second frame"))
                     send(peer, "inside")
-                    waitFor { state.tab(tabId)?.logData?.size == 3 }
+                    waitUntil { state.tab(tabId)?.logData?.size == 3 }
                     val export = tools.start("export_capture_snapshot", mapOf("tabId" to tabId, "range" to "all"))
 
                     val exported = tools.await(export)
@@ -209,7 +210,7 @@ class StreamCaptureAiToolsTest {
                     val byId = opened.logData.associateBy { it.id }
                     assertEquals(listOf("before one", "before two", "inside"), logRef.logIds.map { requireNotNull(byId[it]).msg })
                     state.stopStreamCaptureTab(tabId)
-                    waitFor { state.manualCaptureTabId == null }
+                    waitUntil { state.manualCaptureTabId == null }
                 }
             }
         } finally {
@@ -241,7 +242,7 @@ class StreamCaptureAiToolsTest {
         try {
             state.saveScriptCaptureConfiguration(ScriptCaptureConfiguration("plain", "Plain logs", CaptureScript(script.path), "plain-text"))
             val tabId = requireNotNull(state.startScriptCaptureTab("plain"))
-            waitFor { state.tab(tabId)?.logData?.size == 2 }
+            waitUntil { state.tab(tabId)?.logData?.size == 2 }
             val recording = File(requireNotNull(state.tab(tabId)?.sourcePath))
             assertEquals(StreamCaptureState.RECORDING, StreamCaptureManifest.read(StreamCaptureManifest.fileFor(recording))?.state)
             val tools = Tools(IndagiumToolOperations(state).toolGateway)
@@ -290,10 +291,10 @@ class StreamCaptureAiToolsTest {
                         if (index > 0) Thread.sleep(gapMs)
                         send(peer, group)
                         sent += group.size
-                        waitFor { state.tab(tabId)?.logData?.size == sent }
+                        waitUntil { state.tab(tabId)?.logData?.size == sent }
                     }
                     state.stopStreamCaptureTab(tabId)
-                    waitFor { state.manualCaptureTabId == null }
+                    waitUntil { state.manualCaptureTabId == null }
                 }
                 block(Tools(IndagiumToolOperations(state).toolGateway), state, tabId)
             }
@@ -309,7 +310,7 @@ class StreamCaptureAiToolsTest {
     private fun openAndWait(state: AppState, archive: File): LogTab {
         assertTrue(archive.isFile, "the archive exists: $archive")
         val openedId = state.openCaptureFile(archive)
-        waitFor { state.tab(openedId)?.let { it.contentState == TabContentState.LOADED && it.logData.isNotEmpty() } == true }
+        waitUntil { state.tab(openedId)?.let { it.contentState == TabContentState.LOADED && it.logData.isNotEmpty() } == true }
         return requireNotNull(state.tab(openedId))
     }
 
@@ -319,14 +320,6 @@ class StreamCaptureAiToolsTest {
     }
 
     private fun send(peer: Socket, vararg messages: String) = send(peer, messages.toList())
-
-    private fun waitFor(condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + WAIT_MS
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { "Timed out waiting for a condition" }
-            Thread.sleep(POLL_MS)
-        }
-    }
 
     private fun appFor(directory: File) = AppState(
         autosaveFile = File(directory, "workspace.cache"), autoExportNotes = false,

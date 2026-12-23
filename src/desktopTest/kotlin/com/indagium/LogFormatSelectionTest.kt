@@ -23,9 +23,6 @@ import com.indagium.utils.logFormatProfileJson
 import com.indagium.utils.logFormatProfilesJson
 import com.indagium.utils.parseLogContent
 import com.indagium.utils.validateLogFormatProfile
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Rule
 import java.io.ByteArrayInputStream
@@ -39,7 +36,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val LOAD_TIMEOUT_MS = 10_000L
-private const val POLL_INTERVAL_MS = 25L
 
 @OptIn(ExperimentalTestApi::class)
 class LogFormatSelectionTest {
@@ -163,11 +159,6 @@ class LogFormatSelectionTest {
         val tabId = assertNotNull(state.openFile(source))
         rule.waitUntil(LOAD_TIMEOUT_MS) { state.tab(tabId)?.contentState == TabContentState.LOADED }
         return tabId
-    }
-
-    private fun waitUntil(message: String, predicate: () -> Boolean) = runBlocking {
-        withTimeout(LOAD_TIMEOUT_MS) { while (!predicate()) delay(POLL_INTERVAL_MS) }
-        assertTrue(predicate(), message)
     }
 
     @Test

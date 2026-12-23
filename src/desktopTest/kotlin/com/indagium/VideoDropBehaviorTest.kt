@@ -320,10 +320,4 @@ class VideoDropBehaviorTest {
             }
         }
     }
-
-    private fun waitUntil(timeoutMs: Long = 2_000, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition was not met within ${timeoutMs}ms")
-    }
 }

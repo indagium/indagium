@@ -31,7 +31,6 @@ private class SerialRoutingRunner(private val farm: DeviceFarm, private val defa
 internal const val HARNESS_RUN_ID = "run-harness"
 private const val HARNESS_MARKER_PRE_MS = 5_000L
 private const val HARNESS_MARKER_POST_MS = 300L
-private const val NANOS_PER_MILLISECOND = 1_000_000L
 
 internal class LaneCaptureHarness(vararg serials: String) {
     val dir: File = createTempDirectory("indagium-lane-capture").toFile()
@@ -89,14 +88,5 @@ internal class LaneCaptureHarness(vararg serials: String) {
     fun close() {
         state.close()
         dir.deleteRecursively()
-    }
-}
-
-/** Polls [condition] until it holds; fails the test with [what] when it does not within [timeoutMs]. */
-internal fun awaitTrue(what: String, timeoutMs: Long = 20_000L, condition: () -> Boolean) {
-    val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MILLISECOND
-    while (!condition()) {
-        check(System.nanoTime() < deadline) { "Timed out waiting for: $what" }
-        Thread.sleep(20)
     }
 }

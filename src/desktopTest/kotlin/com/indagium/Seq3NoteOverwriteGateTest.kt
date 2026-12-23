@@ -10,7 +10,6 @@ import com.indagium.ui.DiagramLibraryStore
 import com.indagium.ui.annotationsToken
 import com.indagium.ui.mkTab
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -268,15 +267,6 @@ class Seq3NoteOverwriteGateTest {
             (state.tab("log")!!.annotations.blocks.single { it.id == blockId } as AnnBlock.Note).text,
             "cancel writes nothing — the drifted text must stay exactly as it was",
         )
-    }
-
-    private fun waitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition())
     }
 
     /** IMAGE is the default export mode: the Markdown points at a durable PNG, rather than

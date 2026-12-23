@@ -31,7 +31,6 @@ import com.indagium.ui.mkTab
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.Base64
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -308,15 +307,6 @@ class Seq3LibraryStoreTest {
         } finally {
             state.close()
         }
-    }
-
-    private fun waitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition(), "condition did not become true within ${timeoutMs}ms")
     }
 
     private fun token(value: String): String =

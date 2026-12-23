@@ -36,17 +36,9 @@ import kotlin.test.assertTrue
  */
 class Seq3MergedLogDiagramSourceTest {
     private companion object {
-        const val NANOS_PER_MILLI = 1_000_000L
-        const val WAIT_MS = 4_000L
         const val PID = 7
         const val TID = 11
         const val MERGED = "Merged"
-    }
-
-    private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + WAIT_MS * NANOS_PER_MILLI
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition did not become true within ${WAIT_MS}ms")
     }
 
     private fun state(root: File, library: DiagramLibraryStore = DiagramLibraryStore(File(root, "library.cache"))): AppState = AppState(
@@ -71,7 +63,7 @@ class Seq3MergedLogDiagramSourceTest {
     private fun diagramNote(state: AppState, tabId: String): String {
         val coordinator = state.seq3Sessions
         val id = assertNotNull(coordinator.begin(tabId, setOf(1, 2)))
-        await { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
+        waitUntil { coordinator.sessions.firstOrNull { it.id == id }?.generating == false }
         val blockId = state.addPlainDiagramNote(id, tabId)
         coordinator.close(id)
         return blockId
@@ -264,9 +256,9 @@ class Seq3MergedLogDiagramSourceTest {
                     }
                     assertNotNull(original.openFile(file))
                 }
-                await { sourceTabs.all { original.tab(it)?.logData?.isNotEmpty() == true } }
+                waitUntil { sourceTabs.all { original.tab(it)?.logData?.isNotEmpty() == true } }
                 original.mergeTabs(sourceTabs.take(2), "Original merge")
-                await { original.tabs.any { it.filename == "Original merge" } }
+                waitUntil { original.tabs.any { it.filename == "Original merge" } }
                 val merged = original.tabs.single { it.filename == "Original merge" }
                 val recipient = original.tab(sourceTabs[1])!!
 
@@ -294,7 +286,7 @@ class Seq3MergedLogDiagramSourceTest {
                 val owner = assertNotNull(restored.tab(fixtures.recipient.id))
                 assertEquals(fixtures.recipient.sourceInstanceId, owner.sourceInstanceId)
                 restored.mergeTabs(listOf(fixtures.sourceTabs[0], fixtures.sourceTabs[2]), "Replacement merge")
-                await { restored.tabs.any { it.filename == "Replacement merge" } }
+                waitUntil { restored.tabs.any { it.filename == "Replacement merge" } }
                 val replacement = restored.tabs.single { it.filename == "Replacement merge" }
                 assertEquals(fixtures.merged.id, replacement.id, "the numeric ID is reused in this fixture")
                 assertNotEquals(fixtures.merged.diagramSourceKey, replacement.diagramSourceKey)

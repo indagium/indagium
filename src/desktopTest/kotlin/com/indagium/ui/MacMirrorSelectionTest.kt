@@ -13,6 +13,7 @@ import com.indagium.capture.mirror.EmbeddedMirrorTransport
 import com.indagium.capture.mirror.H264Decoder
 import com.indagium.capture.mirror.MirrorFrame
 import com.indagium.capture.mirror.MirrorStreamOptions
+import com.indagium.waitUntil
 import org.jetbrains.skiko.GraphicsApi
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -51,7 +52,7 @@ class MacMirrorSelectionTest {
         val backend = MirrorBackend.StandaloneRuntime(first)
         try {
             backend.start("serial", com.indagium.capture.mirror.MirrorStreamOptions())
-            await { first.snapshot().state == EmbeddedMirrorState.LIVE }
+            waitUntil { first.snapshot().state == EmbeddedMirrorState.LIVE }
 
             backend.hideMacSurface()
             assertTrue(backend.snapshot().state == EmbeddedMirrorState.LIVE)
@@ -102,7 +103,7 @@ class MacMirrorSelectionTest {
         }
         try {
             session.start("serial", MirrorStreamOptions())
-            await { session.connectionSnapshot().state == EmbeddedMirrorState.LIVE }
+            waitUntil { session.connectionSnapshot().state == EmbeddedMirrorState.LIVE }
 
             val backend = MirrorBackend.SharedRecordingSession(
                 session = session,
@@ -111,7 +112,7 @@ class MacMirrorSelectionTest {
             )
             try {
                 backend.start("ignored", MirrorStreamOptions())
-                await { backend.snapshot().state == EmbeddedMirrorState.LIVE }
+                waitUntil { backend.snapshot().state == EmbeddedMirrorState.LIVE }
 
                 backend.stop()
                 assertEquals(
@@ -126,7 +127,7 @@ class MacMirrorSelectionTest {
                 )
 
                 backend.start("ignored", MirrorStreamOptions())
-                await { backend.snapshot().state == EmbeddedMirrorState.LIVE }
+                waitUntil { backend.snapshot().state == EmbeddedMirrorState.LIVE }
             } finally {
                 backend.close()
             }
@@ -303,12 +304,4 @@ class MacMirrorSelectionTest {
             }
         },
     )
-
-    private fun await(condition: () -> Boolean) {
-        repeat(100) {
-            if (condition()) return
-            Thread.sleep(20)
-        }
-        assertTrue(condition(), "condition did not become true")
-    }
 }

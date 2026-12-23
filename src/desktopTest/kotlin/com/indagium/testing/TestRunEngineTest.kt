@@ -22,6 +22,7 @@ import com.indagium.testing.model.newHookId
 import com.indagium.testing.model.newSharedStepId
 import com.indagium.testing.run.PauseDecision
 import com.indagium.testing.run.StartRunResult
+import com.indagium.waitUntil
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -64,11 +65,6 @@ class TestRunEngineTest {
         val ok = assertIs<StartRunResult.Started>(started, started.toString())
         withTimeout(AWAIT_MS) { assertNotNull(coordinator.awaitFinished(ok.runId)) }
     }
-
-    private fun awaitTrue(what: String, condition: () -> Boolean) = runBlocking {
-        withTimeout(AWAIT_MS) { while (!condition()) delay(POLL_MS) }
-        Unit
-    }.also { check(condition()) { what } }
 
     // ── Pass path ───────────────────────────────────────────────────
 
@@ -263,7 +259,7 @@ class TestRunEngineTest {
         val h = RunHarness(TestLibrary(suites = listOf(suite))).also { harness = it }
         val started = assertIs<StartRunResult.Started>(runBlocking { h.coordinator.start(h.config(suite, externalLane())) })
         val laneId = h.coordinator.run(started.runId)!!.lanes.single().laneId
-        awaitTrue("external lane step becomes active") { h.coordinator.run(started.runId)?.lanes?.single()?.currentStepAction != null }
+        waitUntil("external lane step becomes active") { h.coordinator.run(started.runId)?.lanes?.single()?.currentStepAction != null }
 
         fun wait() = runBlocking {
             h.coordinator.laneToolCall(
@@ -545,7 +541,7 @@ class TestRunEngineTest {
         val h = harness(suite, listOf(finishTurn("fail", "needs a look"), finishTurn("pass"), textTurn))
         val run = runBlocking {
             val started = assertIs<StartRunResult.Started>(h.coordinator.start(h.config(suite)))
-            awaitTrue("lane paused") { h.coordinator.pausedSteps().isNotEmpty() }
+            waitUntil("lane paused") { h.coordinator.pausedSteps().isNotEmpty() }
             val paused = h.coordinator.pausedSteps().single()
             assertEquals(1, paused.step.stepNumber)
             assertEquals("needs a look", paused.step.observation)
@@ -563,10 +559,10 @@ class TestRunEngineTest {
         val h = harness(suite, listOf(finishTurn("fail", "first"), finishTurn("fail", "second"), textTurn))
         val run = runBlocking {
             val started = assertIs<StartRunResult.Started>(h.coordinator.start(h.config(suite)))
-            awaitTrue("first pause") { h.coordinator.pausedSteps().isNotEmpty() }
+            waitUntil("first pause") { h.coordinator.pausedSteps().isNotEmpty() }
             h.coordinator.resumePausedStep(started.runId, started.laneIds.single(), PauseDecision.RETRY)
-            awaitTrue("pause resolved") { h.coordinator.pausedSteps().isEmpty() }
-            awaitTrue("second pause") { h.coordinator.pausedSteps().isNotEmpty() }
+            waitUntil("pause resolved") { h.coordinator.pausedSteps().isEmpty() }
+            waitUntil("second pause") { h.coordinator.pausedSteps().isNotEmpty() }
             assertEquals("second", h.coordinator.pausedSteps().single().step.observation)
             h.coordinator.resumePausedStep(started.runId, started.laneIds.single(), PauseDecision.STOP)
             withTimeout(AWAIT_MS) { assertNotNull(h.coordinator.awaitFinished(started.runId)) }
@@ -636,7 +632,7 @@ class TestRunEngineTest {
         val h = harness(suite, listOf(hangingTurn), scripts = listOf(teardown))
         val run = runBlocking {
             val started = assertIs<StartRunResult.Started>(h.coordinator.start(h.config(suite)))
-            awaitTrue("step started") { h.coordinator.run(started.runId)?.lanes?.single()?.currentStepNumber == 1 }
+            waitUntil("step started") { h.coordinator.run(started.runId)?.lanes?.single()?.currentStepNumber == 1 }
             assertTrue(h.coordinator.cancel(started.runId))
             withTimeout(AWAIT_MS) { assertNotNull(h.coordinator.awaitFinished(started.runId)) }
         }
@@ -998,7 +994,7 @@ class TestRunEngineTest {
         val h = RunHarness(TestLibrary(suites = listOf(suite))).also { harness = it }
         val started = assertIs<StartRunResult.Started>(runBlocking { h.coordinator.start(h.config(suite, externalLane(), toolLimit = 2)) })
         val laneId = h.coordinator.run(started.runId)!!.lanes.single().laneId
-        awaitTrue("external lane step becomes active") { h.coordinator.run(started.runId)?.lanes?.single()?.currentStepAction != null }
+        waitUntil("external lane step becomes active") { h.coordinator.run(started.runId)?.lanes?.single()?.currentStepAction != null }
 
         val sequence = runBlocking {
             h.coordinator.laneToolCall(

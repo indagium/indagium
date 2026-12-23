@@ -1,10 +1,9 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.utils.MemoryShortfall
 import com.indagium.utils.SPLIT_PROMPT_BYTES
 import com.indagium.utils.ZipLogCandidateKind
+import com.indagium.waitUntil
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
@@ -122,8 +121,7 @@ class MemoryPromptTest {
             app.openFile(file)
 
             assertNull(app.pendingSplitPrompt)
-            val deadline = System.currentTimeMillis() + 10_000
-            while ((app.tabs.isEmpty() || app.isLoading) && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            waitUntil { app.tabs.isNotEmpty() && !app.isLoading }
             assertEquals(1, app.tabs.size)
         } finally {
             app.close()
@@ -190,12 +188,6 @@ class MemoryPromptTest {
 
     private fun logLines(count: Int): String =
         (1..count).joinToString("") { "01-02 03:04:05.%03d  100  101 I Tag: message number %d\n".format(it % 1000, it) }
-
-    private fun waitUntil(timeoutMs: Long = 15_000, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "condition was not met within ${timeoutMs}ms")
-    }
 
     private fun zip(dir: File, name: String, entries: Map<String, String>): File = File(dir, name).also { archive ->
         ZipOutputStream(archive.outputStream()).use { output ->

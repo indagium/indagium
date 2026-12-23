@@ -15,8 +15,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private const val NANOS_PER_MILLI = 1_000_000L
-
 class SingleInstanceTest {
     @Test
     fun forwardRoundTripOpensAndRaisesThenSecondProcessExits() {
@@ -117,14 +115,5 @@ class SingleInstanceTest {
         } finally {
             primary.close()
         }
-    }
-
-    private fun waitUntil(timeoutMs: Long = 2_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MILLI
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition())
     }
 }

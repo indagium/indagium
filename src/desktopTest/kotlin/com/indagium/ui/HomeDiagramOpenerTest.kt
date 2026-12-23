@@ -1,5 +1,6 @@
 package com.indagium.ui
 
+import com.indagium.waitUntil
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -12,9 +13,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
-/** Nanoseconds in a millisecond. */
-private const val NANOS_PER_MS = 1_000_000L
 
 /** How long opening a ticket may take. */
 private const val OPEN_TIMEOUT_MS = 30_000L
@@ -44,15 +42,9 @@ class HomeDiagramOpenerTest {
         writeText((1..lines).joinToString("") { "06-26 10:00:0$it.000  123  456 I App: step $it\n" })
     }
 
-    private fun await(timeoutMs: Long = 15_000, what: String = "condition", condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MS
-        while (!condition() && System.nanoTime() < deadline) Thread.sleep(10)
-        assertTrue(condition(), "$what did not become true within ${timeoutMs}ms")
-    }
-
     private fun AppState.openAndAwait(file: File): String {
         val tabId = assertNotNull(openPath(file))
-        await(what = "the log tab") { tab(tabId) != null && !isLoadInFlight(tabId) }
+        waitUntil(what = "the log tab") { tab(tabId) != null && !isLoadInFlight(tabId) }
         return tabId
     }
 
@@ -144,7 +136,7 @@ class HomeDiagramOpenerTest {
         }
         // A single-log archive opens straight away, without the picker.
         state.openPath(zip)
-        await(what = "the archive entry's tab") { state.tabs.any { it.sourcePath?.startsWith(zip.absolutePath + "!") == true } && !state.isLoading }
+        waitUntil(what = "the archive entry's tab") { state.tabs.any { it.sourcePath?.startsWith(zip.absolutePath + "!") == true } && !state.isLoading }
         val tabId = state.tabs.single().id
         assertEquals("${zip.absolutePath}!FS/logs/logcat.log", state.tab(tabId)?.sourcePath)
         val summary = state.ticketDiagramThenCloseLog(tabId)

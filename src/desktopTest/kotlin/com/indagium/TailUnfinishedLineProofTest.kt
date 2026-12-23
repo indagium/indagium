@@ -4,7 +4,6 @@ import com.indagium.model.LogEntry
 import com.indagium.model.TabContentState
 import com.indagium.ui.AppState
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -12,8 +11,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
-private const val PROOF_WAIT_SECONDS = 15L
 
 /**
  * Tailing a profile file whose last line is unfinished: the tailer re-reads that line whole and replaces the row, but only when the
@@ -44,14 +41,6 @@ class TailUnfinishedLineProofTest {
             sourceIndexFile = File(directory, "source-index"),
             testingDir = File(directory, "testing"),
         ).also { state = it }
-    }
-
-    private fun waitUntil(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PROOF_WAIT_SECONDS)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "$what not reached within ${PROOF_WAIT_SECONDS}s" }
-            Thread.sleep(5)
-        }
     }
 
     private fun AppState.openPlain(file: File): String {

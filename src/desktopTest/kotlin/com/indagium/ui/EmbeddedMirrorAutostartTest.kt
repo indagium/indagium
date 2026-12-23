@@ -1,5 +1,3 @@
-@file:Suppress("MagicNumber")
-
 package com.indagium.ui
 
 import com.indagium.capture.CaptureDevice
@@ -17,6 +15,7 @@ import com.indagium.capture.mirror.H264Decoder
 import com.indagium.capture.mirror.LiveAudioSink
 import com.indagium.capture.mirror.MirrorFrame
 import com.indagium.capture.mirror.ScrcpyCodecIds
+import com.indagium.waitUntil
 import org.bytedeco.ffmpeg.global.avcodec.AV_CODEC_ID_H264
 import org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_BGR24
 import org.bytedeco.javacv.FFmpegFrameRecorder
@@ -65,7 +64,7 @@ class EmbeddedMirrorAutostartTest {
                 CaptureSettings(audio = true, freeSpaceReserveBytes = 0),
                 CaptureTools(CaptureExecutable("adb"), null, runner),
             ) {}
-            awaitCondition(5_000) { controller.activeEmbeddedSession()?.hasStartedVideo() == true }
+            waitUntil(5_000) { controller.activeEmbeddedSession()?.hasStartedVideo() == true }
 
             app.embeddedMirrorHandleFactory = { _, _, sharedSession, _ ->
                 EmbeddedMirrorHandle.createShared(
@@ -91,7 +90,7 @@ class EmbeddedMirrorAutostartTest {
             }
 
             app.ensureEmbeddedMirror(tabId, autoStart = true)
-            awaitCondition(5_000) { sinkCreations.get() == 1 }
+            waitUntil(5_000) { sinkCreations.get() == 1 }
             assertEquals(1, sinkCreations.get(), "persisted speaker preference should attach exactly one player")
         } finally {
             app.close()
@@ -150,7 +149,7 @@ class EmbeddedMirrorAutostartTest {
 
             // First Connect creates the handle and its start throws.
             app.ensureEmbeddedMirror(tabId, autoStart = true)
-            awaitCondition(5_000) { app.embeddedMirrorSetupError(tabId) != null }
+            waitUntil(5_000) { app.embeddedMirrorSetupError(tabId) != null }
             val handle = requireNotNull(app.embeddedMirrorFor(tabId)) { "the handle exists, so this is not a pre-handle setup failure" }
             val shown = embeddedMirrorDisplayedError(handle.snapshot.value.error, app.embeddedMirrorSetupError(tabId))
             assertTrue(shown?.contains("scrcpy server refused the connection") == true, "the panel must render the start failure: $shown")
@@ -158,16 +157,16 @@ class EmbeddedMirrorAutostartTest {
             // A Retry that succeeds clears it.
             backend.failStarts = false
             app.ensureEmbeddedMirror(tabId, autoStart = true)
-            awaitCondition(5_000) { handle.snapshot.value.state == EmbeddedMirrorState.LIVE }
-            awaitCondition(5_000) { app.embeddedMirrorSetupError(tabId) == null }
+            waitUntil(5_000) { handle.snapshot.value.state == EmbeddedMirrorState.LIVE }
+            waitUntil(5_000) { app.embeddedMirrorSetupError(tabId) == null }
             assertNull(embeddedMirrorDisplayedError(handle.snapshot.value.error, app.embeddedMirrorSetupError(tabId)))
 
             // A failure followed by Disconnect also clears it.
             backend.failStarts = true
             app.stopEmbeddedMirror(tabId)
-            awaitCondition(5_000) { handle.snapshot.value.state == EmbeddedMirrorState.DISCONNECTED }
+            waitUntil(5_000) { handle.snapshot.value.state == EmbeddedMirrorState.DISCONNECTED }
             app.ensureEmbeddedMirror(tabId, autoStart = true)
-            awaitCondition(5_000) { app.embeddedMirrorSetupError(tabId) != null }
+            waitUntil(5_000) { app.embeddedMirrorSetupError(tabId) != null }
             app.stopEmbeddedMirror(tabId)
             assertNull(app.embeddedMirrorSetupError(tabId), "Disconnect ends the failed attempt the panel was showing")
         } finally {
@@ -243,10 +242,10 @@ class EmbeddedMirrorAutostartTest {
 
             releaseCreate.countDown()
 
-            awaitCondition(timeoutMs = 3_000) { app.embeddedMirrorFor(tabId) != null }
+            waitUntil(timeoutMs = 3_000) { app.embeddedMirrorFor(tabId) != null }
             val handle = app.embeddedMirrorFor(tabId)
             assertTrue(handle != null, "the handle must be published once the create job finishes")
-            awaitCondition(timeoutMs = 3_000) { handle.snapshot.value.state == EmbeddedMirrorState.LIVE }
+            waitUntil(timeoutMs = 3_000) { handle.snapshot.value.state == EmbeddedMirrorState.LIVE }
 
             assertEquals(1, createCalls, "only one create job should ever run for the same tab")
             assertEquals(
@@ -284,7 +283,7 @@ class EmbeddedMirrorAutostartTest {
                 CaptureSettings(recordVideo = true, freeSpaceReserveBytes = 0),
                 CaptureTools(CaptureExecutable("adb"), null, runner),
             ) {}
-            awaitCondition(3_000) { controller.activeEmbeddedSession()?.hasStartedVideo() == true }
+            waitUntil(3_000) { controller.activeEmbeddedSession()?.hasStartedVideo() == true }
             assertEquals(1, transportOpenCalls, "recording must have opened exactly one embedded session")
 
             var passedSharedSession: Any? = "not called"
@@ -294,9 +293,9 @@ class EmbeddedMirrorAutostartTest {
             }
             app.ensureEmbeddedMirror(tabId, autoStart = true)
 
-            awaitCondition(3_000) { app.embeddedMirrorFor(tabId) != null }
+            waitUntil(3_000) { app.embeddedMirrorFor(tabId) != null }
             val handle = requireNotNull(app.embeddedMirrorFor(tabId))
-            awaitCondition(5_000) { handle.snapshot.value.hasRenderableFrame() }
+            waitUntil(5_000) { handle.snapshot.value.hasRenderableFrame() }
 
             assertEquals(
                 controller.activeEmbeddedSession(), passedSharedSession,
@@ -356,21 +355,21 @@ class EmbeddedMirrorAutostartTest {
                 CaptureSettings(recordVideo = true, freeSpaceReserveBytes = 0),
                 CaptureTools(CaptureExecutable("adb"), null, runner),
             ) {}
-            awaitCondition(3_000) { controller.activeEmbeddedSession()?.hasStartedVideo() == true }
+            waitUntil(3_000) { controller.activeEmbeddedSession()?.hasStartedVideo() == true }
             assertEquals(1, transportOpenCalls, "video recording opens exactly one embedded device transport")
 
             app.ensureEmbeddedMirror(tabId, autoStart = true)
-            awaitCondition(3_000) { decoderStarts.get() == 1 }
-            awaitCondition(3_000) { app.embeddedMirrorFor(tabId)?.snapshot?.value?.hasRenderableFrame() == true }
+            waitUntil(3_000) { decoderStarts.get() == 1 }
+            waitUntil(3_000) { app.embeddedMirrorFor(tabId)?.snapshot?.value?.hasRenderableFrame() == true }
             val handle = requireNotNull(app.embeddedMirrorFor(tabId))
 
-            awaitCondition(3_000) { session.videoFile.length() > 0L }
+            waitUntil(3_000) { session.videoFile.length() > 0L }
             val sizeWhileMirrorLive = session.videoFile.length()
 
             app.stopEmbeddedMirror(tabId) // Disconnect
-            awaitCondition(3_000) { decoderCloses.get() == 1 }
+            waitUntil(3_000) { decoderCloses.get() == 1 }
 
-            awaitCondition(3_000) { session.videoFile.length() > sizeWhileMirrorLive }
+            waitUntil(3_000) { session.videoFile.length() > sizeWhileMirrorLive }
             assertTrue(
                 controller.snapshot.value.videoRecording,
                 "recording must still be active after the mirror disconnects",
@@ -436,9 +435,9 @@ class EmbeddedMirrorAutostartTest {
             }
             assertTrue(ensureRequested.await(5, TimeUnit.SECONDS), "test setup: beforeLogcatLaunch never ran")
 
-            awaitCondition(5_000) { app.embeddedMirrorFor(tabId) != null }
+            waitUntil(5_000) { app.embeddedMirrorFor(tabId) != null }
             val handle = requireNotNull(app.embeddedMirrorFor(tabId))
-            awaitCondition(5_000) { handle.snapshot.value.hasRenderableFrame() }
+            waitUntil(5_000) { handle.snapshot.value.hasRenderableFrame() }
 
             assertEquals(
                 controller.activeEmbeddedSession(), capturedSharedSession,
@@ -458,14 +457,6 @@ class EmbeddedMirrorAutostartTest {
             app.close()
             controller.close()
             root.deleteRecursively()
-        }
-    }
-
-    private fun awaitCondition(timeoutMs: Long, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * NANOS_PER_MILLISECOND
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "Timed out waiting for condition" }
-            Thread.sleep(POLL_INTERVAL_MS)
         }
     }
 
@@ -560,11 +551,9 @@ class EmbeddedMirrorAutostartTest {
     private data class H264Fixture(val width: Int, val height: Int, val config: ByteArray, val frames: List<Pair<ByteArray, Boolean>>)
 
     private companion object {
-        const val NANOS_PER_MILLISECOND = 1_000_000L
-        const val POLL_INTERVAL_MS = 10L
         val H264_FIXTURE: H264Fixture by lazy { encodeH264Fixture() }
 
-        @Suppress("MagicNumber", "CyclomaticComplexMethod")
+        @Suppress("CyclomaticComplexMethod")
         private fun encodeH264Fixture(): H264Fixture {
             // 64x48 (not the smaller fixtures elsewhere in this suite, which only ever feed the
             // muxer and never actually decode): this is the one test that runs the real

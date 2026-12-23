@@ -10,7 +10,6 @@ import com.indagium.ui.AppState
 import com.indagium.ui.casePreviewCopyText
 import com.indagium.ui.mkTab
 import java.io.File
-import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.io.path.createTempDirectory
@@ -48,15 +47,6 @@ class CaseLibraryStateTest {
         val state = AppState(autosaveFile = File.createTempFile("openlog-case-lib-test", ".cache"), notesDir = notesDir)
         openState = state
         return state
-    }
-
-    private fun waitUntil(timeoutMs: Long = 5_000, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            Thread.sleep(10)
-        }
-        assertTrue(condition())
     }
 
     private fun buildZipFixture(dir: File, name: String, entries: Map<String, String>): File {
