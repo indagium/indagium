@@ -7,18 +7,23 @@ import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.model.MessageRule
 import com.indagium.model.RuleTarget
-import com.indagium.ui.contextualMessageRuleCandidates
+import com.indagium.ui.accumulateContextualAndMsgs
 import com.indagium.ui.messageRuleInputSpec
 import com.indagium.ui.messageRulePillLabel
 import com.indagium.ui.messageRuleScopeOptions
 import com.indagium.ui.messageRuleScopePrompt
 import com.indagium.ui.regexFilterSummary
+import com.indagium.utils.CancellationCheck
+import com.indagium.utils.RegexEvaluationContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class MessageRuleInputTest {
+    private fun contextualCandidates(entries: List<LogEntry>, query: String, regex: Boolean) =
+        accumulateContextualAndMsgs(entries, query, regex, RegexEvaluationContext(), CancellationCheck {}).contextual
+
     @Test
     fun regexModeCreatesMessageRegexRule() {
         val spec = messageRuleInputSpec("""timeout\s+\d+""", regexMode = true)
@@ -86,8 +91,8 @@ class MessageRuleInputTest {
     fun contextualSuggestionsMatchBothTagSeparatorFormsAndMirrorFlyoutVariants() {
         val entry = LogEntry(1, "10:00:00.000", LogLevel.I, "com.my.app", "method call: id=42")
 
-        val spaced = contextualMessageRuleCandidates(listOf(entry), "com.my.app : method", regex = false)
-        val compact = contextualMessageRuleCandidates(listOf(entry), "com.my.app: method", regex = false)
+        val spaced = contextualCandidates(listOf(entry), "com.my.app : method", regex = false)
+        val compact = contextualCandidates(listOf(entry), "com.my.app: method", regex = false)
 
         val expected = listOf(
             Triple("com.my.app: method call", "method call", "com.my.app"),
@@ -103,7 +108,7 @@ class MessageRuleInputTest {
     fun contextualSuggestionsHonorRegexAndDoNotReplaceMessageOnlySuggestions() {
         val entry = LogEntry(1, "10:00:00.000", LogLevel.I, "com.my.app", "method call")
 
-        val regexMatches = contextualMessageRuleCandidates(listOf(entry), "com\\.my\\.app.*method", regex = true)
+        val regexMatches = contextualCandidates(listOf(entry), "com\\.my\\.app.*method", regex = true)
 
         assertEquals(
             listOf(
@@ -112,14 +117,14 @@ class MessageRuleInputTest {
             ),
             regexMatches.map { Triple(it.label, it.pattern, it.tag) },
         )
-        assertTrue(contextualMessageRuleCandidates(listOf(entry), "method", regex = false).isEmpty())
+        assertTrue(contextualCandidates(listOf(entry), "method", regex = false).isEmpty())
     }
 
     @Test
     fun contextualSuggestionsDeDuplicateRepeatedLogRows() {
         val entry = LogEntry(1, "10:00:00.000", LogLevel.I, "com.my.app", "method call")
 
-        val candidates = contextualMessageRuleCandidates(listOf(entry, entry.copy(id = 2)), "com.my.app.*method", regex = true)
+        val candidates = contextualCandidates(listOf(entry, entry.copy(id = 2)), "com.my.app.*method", regex = true)
 
         assertEquals(2, candidates.size)
     }
@@ -129,7 +134,7 @@ class MessageRuleInputTest {
         val entry = LogEntry(1, "10:00:00.000", LogLevel.I, "Car_SDK", "part_of_message")
         val typed = "Car_SDK.*part_of_message"
 
-        val candidates = contextualMessageRuleCandidates(listOf(entry), typed, regex = true)
+        val candidates = contextualCandidates(listOf(entry), typed, regex = true)
         val rule = messageRuleInputSpec(typed, regexMode = true)
 
         assertTrue(candidates.any { it.tag == "Car_SDK" })

@@ -103,7 +103,7 @@ fun rovingMove(
 fun rovingActivationId(items: List<RovingItem>, index: Int): String? =
     items.getOrNull(index)?.takeIf { it.enabled }?.id
 
-// [visibleSections] (null = every section, the legacy column) limits the list to the sections whose tiles are on screen.
+// [visibleSections] (null = every section) limits the list to the sections whose tiles are on screen.
 fun filterKeyboardTargets(
     levelCount: Int,
     sequenceIds: List<String>,

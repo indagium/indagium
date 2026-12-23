@@ -25,9 +25,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * AppState.logIdToVideoMs / videoMsToNearestLogId (plan doc's Task A "pure mapping helpers") —
- * deterministic anchor + row `ts` -> videoMs and back, including midnight rollover. Pure functions
- * taking a bare LogTab, so no VideoPlayerController/FFmpeg natives are involved.
+ * AppState.logIdToVideoMs / followTargetVisibleLogId — deterministic anchor + row `ts` -> videoMs and
+ * back (a floor: the last row at or before the playhead), including midnight rollover. No
+ * VideoPlayerController/FFmpeg natives are involved.
  */
 class VideoTimeMappingTest {
     private fun entry(id: Int, ts: String, tag: String = "Tag"): LogEntry = LogEntry(id, ts, LogLevel.I, tag, "msg $id")
@@ -51,18 +51,21 @@ class VideoTimeMappingTest {
     private val state = AppState()
 
     /**
-     * The nearest row in the FULL (unfiltered) log for a video position — the raw input the follow
-     * navigation path is expected to resolve down to a visible row. Replaces the former
-     * `AppState.mappedVideoLogId` convenience wrapper, deleted because a tabId-keyed "map the
-     * playhead to a log row" helper that ignores the filter is exactly the call Follow must never
-     * make; `followTargetVisibleLogId` is the production entry point.
+     * The row of the FULL (unfiltered) log at or before a video position — the raw input the follow
+     * navigation path is expected to resolve down to a visible row.
      *
      * Resolves against the tab as it CURRENTLY is in state, not a captured `LogTab` val — tests
      * that call `setVideoAnchor` mid-way leave their local val holding the superseded anchor, which
      * would silently change the expected row.
      */
-    private fun nearestFullLogId(tabId: String, videoMs: Long): Int =
-        assertNotNull(state.videoMsToNearestLogId(assertNotNull(state.tab(tabId)), videoMs))
+    private fun fullFloorLogId(tabId: String, videoMs: Long): Int =
+        assertNotNull(state.videoFollowMapping(tabId, videoMs).mappedFullFloorLogId)
+
+    /** What Follow would select in [tab] (unfiltered) at [videoMs]. */
+    private fun followTarget(tab: LogTab, videoMs: Long): Int? {
+        state.tabs = listOf(tab)
+        return state.followTargetVisibleLogId(tab.id, videoMs)
+    }
 
     @Test
     fun logIdToVideoMsIsNullWithNoVideoAttached() {
@@ -119,42 +122,40 @@ class VideoTimeMappingTest {
     }
 
     @Test
-    fun videoMsToNearestLogIdIsTheInverseOfLogIdToVideoMs() {
+    fun followTargetIsTheInverseOfLogIdToVideoMs() {
         val entries = listOf(
             entry(1, "10:00:00.000"),
             entry(2, "10:00:01.250"),
             entry(3, "10:00:02.500"),
         )
         val tab = tabWith(entries, anchor = VideoAnchor(videoMs = 5_000, logId = 1))
-        assertEquals(1, state.videoMsToNearestLogId(tab, 5_000))
-        assertEquals(2, state.videoMsToNearestLogId(tab, 6_250))
-        assertEquals(3, state.videoMsToNearestLogId(tab, 7_500))
+        assertEquals(1, followTarget(tab, 5_000))
+        assertEquals(2, followTarget(tab, 6_250))
+        assertEquals(3, followTarget(tab, 7_500))
     }
 
     @Test
-    fun videoMsToNearestLogIdPicksTheClosestRowForAnInBetweenTime() {
+    fun followTargetHoldsTheEarlierRowForAnInBetweenTime() {
         val entries = listOf(
             entry(1, "10:00:00.000"),
             entry(2, "10:00:01.000"),
             entry(3, "10:00:02.000"),
         )
         val tab = tabWith(entries, anchor = VideoAnchor(videoMs = 0, logId = 1))
-        // 1.6s is closer to row 3 (2.0s, diff 0.4s) than row 2 (1.0s, diff 0.6s).
-        assertEquals(3, state.videoMsToNearestLogId(tab, 1_600))
-        // Exactly halfway (diff 0.5s either way) rounds to whichever the loop sees first with a
-        // strictly-smaller diff — pins current, deterministic behavior rather than leaving it
-        // unspecified.
-        assertEquals(2, state.videoMsToNearestLogId(tab, 1_500))
+        // 1.6s is closer to row 3 (2.0s) than to row 2 (1.0s), but playback never jumps ahead.
+        assertEquals(2, followTarget(tab, 1_600))
+        assertEquals(2, followTarget(tab, 1_999))
+        assertEquals(3, followTarget(tab, 2_000))
     }
 
     @Test
-    fun videoMsToNearestLogIdIsNullWithNoAnchorOrUnparseableAnchorRow() {
+    fun followTargetIsNullWithNoAnchorOrUnparseableAnchorRow() {
         val entries = listOf(entry(1, "10:00:00.000"))
-        assertNull(state.videoMsToNearestLogId(tabWith(entries, anchor = null), 1_000))
+        assertNull(followTarget(tabWith(entries, anchor = null), 1_000))
 
-        val unparseableAnchor = listOf(entry(1, "")).let { it }
+        val unparseableAnchor = listOf(entry(1, ""))
         val tabBadAnchor = tabWith(unparseableAnchor, anchor = VideoAnchor(videoMs = 0, logId = 1))
-        assertNull(state.videoMsToNearestLogId(tabBadAnchor, 1_000))
+        assertNull(followTarget(tabBadAnchor, 1_000))
     }
 
     @Test
@@ -168,8 +169,8 @@ class VideoTimeMappingTest {
 
         assertEquals(8_000L, state.logIdToVideoMs(tab, 1))
         assertEquals(12_000L, state.logIdToVideoMs(tab, 3))
-        assertEquals(1, state.videoMsToNearestLogId(tab, 8_000))
-        assertEquals(3, state.videoMsToNearestLogId(tab, 12_000))
+        assertEquals(1, followTarget(tab, 8_000))
+        assertEquals(3, followTarget(tab, 12_000))
     }
 
     @Test
@@ -199,7 +200,7 @@ class VideoTimeMappingTest {
         val tab = tabWith(entries, anchor = VideoAnchor(videoMs = 5_000, logId = 1))
 
         assertEquals(4_900L, state.logIdToVideoMs(tab, 2))
-        assertEquals(2, state.videoMsToNearestLogId(tab, 4_900))
+        assertEquals(2, followTarget(tab, 4_900))
     }
 
     // Regression for a real reported failure: Follow held on a row from ~54 seconds before the true
@@ -429,11 +430,11 @@ class VideoTimeMappingTest {
 
         // The mapped row is hidden at +1s. Follow must stay at the anchor rather than jump ahead
         // to the visible +1min line.
-        state.navigateToVideoLog(tab.id, nearestFullLogId(tab.id, 1_000))
+        state.navigateToVideoLog(tab.id, fullFloorLogId(tab.id, 1_000))
         assertEquals(setOf(1), state.tab(tab.id)?.selected)
 
         // Once playback actually reaches the visible +1min row, follow advances normally.
-        state.navigateToVideoLog(tab.id, nearestFullLogId(tab.id, 60_000))
+        state.navigateToVideoLog(tab.id, fullFloorLogId(tab.id, 60_000))
         assertEquals(setOf(1_001), state.tab(tab.id)?.selected)
         assertTrue(state.isVideoFollowLogEnabled(tab.id))
     }
@@ -458,7 +459,7 @@ class VideoTimeMappingTest {
         // Set a fresh link at the one-minute row. A minute of video later maps to the two-minute
         // row in the full timeline and must move the filtered selection there.
         state.setVideoAnchor(tab.id, videoMs = 0, logId = 1_001)
-        state.navigateToVideoLog(tab.id, nearestFullLogId(tab.id, 60_000))
+        state.navigateToVideoLog(tab.id, fullFloorLogId(tab.id, 60_000))
 
         assertEquals(setOf(2_001), state.tab(tab.id)?.selected)
         assertTrue(state.isVideoFollowLogEnabled(tab.id))

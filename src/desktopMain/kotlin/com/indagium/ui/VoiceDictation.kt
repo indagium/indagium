@@ -165,7 +165,6 @@ class DictationControl internal constructor(
     val translationSupported: Boolean,
     val translationUnavailableReason: String?,
     private val menuOpenState: MutableState<Boolean>,
-    private val menuSuppressedUntil: MutableState<Long>,
     private val hoveredState: MutableState<Boolean>,
     private val focusedState: MutableState<Boolean>,
     private val actionPrepared: MutableState<Boolean>,
@@ -229,20 +228,12 @@ class DictationControl internal constructor(
 
     fun setFocused(focused: Boolean) { focusedState.value = focused }
 
-    fun toggleMenu() {
-        // A click on the control that opened the menu also dismisses it (the popup sees the press
-        // first), so ignore the toggle that immediately follows a dismissal.
-        if (System.currentTimeMillis() < menuSuppressedUntil.value) return
-        if (menuOpenState.value) dismissMenu() else openMenu()
-    }
-
     fun openMenu() {
         if (!enabled || phase == DictationPhase.Recording || phase == DictationPhase.Transcribing || phase == DictationPhase.CheckingModel) return
         menuOpenState.value = true
     }
 
     fun dismissMenu() {
-        menuSuppressedUntil.value = System.currentTimeMillis() + MENU_REOPEN_GUARD_MS
         menuOpenState.value = false
         restoreFocus?.invoke()
     }
@@ -274,7 +265,6 @@ private const val DICTATION_TICK_MS = 125L
 private const val DICTATION_BLINK_MS = 500L
 private const val DICTATION_SPINNER_STEP_MS = 125L
 private const val DICTATION_SPINNER_STEPS = 8L
-private const val MENU_REOPEN_GUARD_MS = 250L
 
 internal fun formatDictationElapsed(seconds: Int): String =
     "${seconds / SECONDS_PER_MINUTE}:${(seconds % SECONDS_PER_MINUTE).toString().padStart(2, '0')}"
@@ -303,7 +293,6 @@ internal fun rememberDictationControl(
     val failure = (state as? VoiceInputState.Failed)?.message
     var installDialogOpen by remember(targetId, ui.runtime) { mutableStateOf(false) }
     val menuOpen = remember(targetId) { mutableStateOf(false) }
-    val menuSuppressedUntil = remember(targetId) { mutableStateOf(0L) }
     val hovered = remember(targetId) { mutableStateOf(false) }
     val focused = remember(targetId) { mutableStateOf(false) }
     val actionPrepared = remember(targetId) { mutableStateOf(false) }
@@ -377,7 +366,6 @@ internal fun rememberDictationControl(
         translationSupported = translationSupported,
         translationUnavailableReason = translationUnavailableReason,
         menuOpenState = menuOpen,
-        menuSuppressedUntil = menuSuppressedUntil,
         hoveredState = hovered,
         focusedState = focused,
         actionPrepared = actionPrepared,

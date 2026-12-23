@@ -94,7 +94,7 @@ import com.indagium.utils.computeItems
 import com.indagium.utils.computeSeqGroups
 import com.indagium.utils.listArchiveLogCandidates
 import com.indagium.utils.listArchiveVideoCandidates
-import com.indagium.utils.parseLogFileResult
+import com.indagium.utils.parseLogFileResultWithProfiles
 import com.indagium.utils.passesFilter
 import com.indagium.utils.resolveProcessDisplayName
 import com.indagium.utils.visibleEntries
@@ -339,7 +339,7 @@ class AppStateBehaviorTest {
             File(dir, "state.cache"),
             parser = { file ->
                 release.await(10, TimeUnit.SECONDS)
-                parseLogFileResult(file)
+                parseLogFileResultWithProfiles(file, emptyList())
             },
             autoExportNotes = false,
         )
@@ -2811,7 +2811,7 @@ class AppStateBehaviorTest {
 
     @Test
     fun openingAnArchiveEntryOverTheExtractionBudgetShowsAClearErrorInsteadOfAnEmptyTab() {
-        // S-03: extractCandidate used to be swallowed into an empty tab on any failure, including a
+        // S-03: extractCandidateResultWithProfiles used to be swallowed into an empty tab on any failure, including a
         // budget breach — indistinguishable from "this entry legitimately has nothing in it." Using
         // the archiveEntryByteBudget test seam (tiny, instead of a real multi-hundred-MB fixture) to
         // force the breach deterministically.
@@ -3424,9 +3424,10 @@ class AppStateBehaviorTest {
         // The pane-size updates below now debounce through autosaveInBackground() (P-06 — this
         // used to be synchronous file I/O on every drag pointer-move event); wait past the
         // debounce before reading back what was persisted.
-        state.updateFilterPanelWidth(333f)
-        state.updateAnnotationPanelWidth(444f)
-        state.updateCompareSplit(0.72f)
+        state.filterPanelWidth = 333f
+        state.annotationPanelWidth = 444f
+        state.compareSplit = 0.72f
+        state.autosaveInBackground()
         // Autosave content is base64-encoded per field, so poll by restoring rather than matching
         // raw file text.
         waitUntil { cacheFile.exists() && AppState(cacheFile, restoreOnCreate = true).filterPanelWidth == 333f }
@@ -3486,7 +3487,8 @@ class AppStateBehaviorTest {
         val cacheFile = File(dir, "state.cache")
         val state = AppState(cacheFile)
 
-        state.updateFilterPanelWidth(333f)
+        state.filterPanelWidth = 333f
+        state.autosaveInBackground()
 
         val immediately = if (cacheFile.exists()) AppState(cacheFile, restoreOnCreate = true).filterPanelWidth else null
         assertTrue(immediately != 333f, "background write must not be synchronous")
@@ -3503,11 +3505,15 @@ class AppStateBehaviorTest {
         val cacheFile = File(dir, "state.cache")
         val state = AppState(cacheFile)
 
-        state.updateFilterPanelWidth(100f)
-        state.updateFilterPanelWidth(200f)
-        state.updateFilterPanelWidth(333f)
-        state.updateAnnotationPanelWidth(444f)
-        state.updateCompareSplit(0.72f)
+        state.filterPanelWidth = 100f
+        state.autosaveInBackground()
+        state.filterPanelWidth = 200f
+        state.autosaveInBackground()
+        state.filterPanelWidth = 333f
+        state.autosaveInBackground()
+        state.annotationPanelWidth = 444f
+        state.compareSplit = 0.72f
+        state.autosaveInBackground()
 
         waitUntil { cacheFile.exists() && AppState(cacheFile, restoreOnCreate = true).filterPanelWidth == 333f }
         val restored = AppState(cacheFile, restoreOnCreate = true)
@@ -7231,43 +7237,44 @@ class AppStateBehaviorTest {
     // ── Selection ─────────────────────────────────────────────────────────────
 
     @Test
-    fun selRowRangeSelectsAllIdsInRange() {
+    fun shiftClickSelectsAllIdsInRange() {
         val state = AppState()
         val entries = (1..4).map { LogEntry(it, "10:00:00.00$it", LogLevel.I, "App", "msg $it") }
         state.tabs = listOf(mkTab("t1", "test.log", entries))
 
-        state.selRowRange("t1", 1, 3)
+        state.selRow("t1", 1, multi = false, range = false)
+        state.selRow("t1", 3, multi = false, range = true)
 
         assertEquals(setOf(1, 2, 3), state.tabs.single().selected)
     }
 
-    // PERF-5: selRowRange used to always re-filter the full logData; it now prefers the
-    // ItemsSummary LogViewer already noted (same fallback rule selRow's range branch uses) and
-    // must produce the same selection either way.
+    // selRow's range branch prefers the ItemsSummary LogViewer already noted over recomputing the
+    // items and must produce the same selection either way.
     @Test
-    fun selRowRangeMatchesWithAndWithoutANotedSummary() {
+    fun shiftClickRangeMatchesWithAndWithoutANotedSummary() {
         val entries = (1..6).map { LogEntry(it, "10:00:00.00$it", LogLevel.I, "App", "msg $it") }
 
         val stateWithoutSummary = AppState()
         stateWithoutSummary.tabs = listOf(mkTab("t1", "test.log", entries))
-        stateWithoutSummary.selRowRange("t1", 2, 5)
+        stateWithoutSummary.selRow("t1", 2, multi = false, range = false)
+        stateWithoutSummary.selRow("t1", 5, multi = false, range = true)
 
         val stateWithSummary = AppState()
         stateWithSummary.tabs = listOf(mkTab("t1", "test.log", entries))
         val tab = stateWithSummary.tabs.single()
         stateWithSummary.noteVisibleItems("t1", summarizeItems(computeItems(tab, true)))
-        stateWithSummary.selRowRange("t1", 2, 5)
+        stateWithSummary.selRow("t1", 2, multi = false, range = false)
+        stateWithSummary.selRow("t1", 5, multi = false, range = true)
 
         assertEquals(setOf(2, 3, 4, 5), stateWithoutSummary.tabs.single().selected)
         assertEquals(stateWithoutSummary.tabs.single().selected, stateWithSummary.tabs.single().selected)
     }
 
-    // The case where the summary path genuinely diverges from a raw filter pass: a collapsed
-    // manual block hides its interior rows, and a range spanning the fold must select only what
-    // is actually visible (header included) rather than expanding through the collapsed block —
-    // the same rule selRow's range branch documents for shift-click.
+    // A collapsed manual block hides its interior rows: a shift-click range spanning the fold must
+    // select only what is actually visible (header included) rather than expanding through the
+    // collapsed block.
     @Test
-    fun selRowRangeWithSummaryDoesNotExpandThroughCollapsedBlock() {
+    fun shiftClickRangeWithSummaryDoesNotExpandThroughCollapsedBlock() {
         val entries = (1..8).map { LogEntry(it, "10:00:00.00$it", LogLevel.I, "App", "msg $it") }
         val state = AppState()
         val block = ManualCollapseBlock("mc1", anchorId = 3, direction = ManualCollapseDirection.RANGE, endId = 6)
@@ -7275,7 +7282,8 @@ class AppStateBehaviorTest {
         val tab = state.tabs.single()
         state.noteVisibleItems("t1", summarizeItems(computeItems(tab, true)))
 
-        state.selRowRange("t1", 2, 7)
+        state.selRow("t1", 2, multi = false, range = false)
+        state.selRow("t1", 7, multi = false, range = true)
 
         // Ids 4..6 sit inside the collapsed block (3 is its always-visible header row).
         assertEquals(setOf(2, 3, 7), state.tabs.single().selected)
@@ -7297,7 +7305,8 @@ class AppStateBehaviorTest {
         val state = AppState()
         val entries = (1..3).map { LogEntry(it, "10:00:00.00$it", LogLevel.I, "App", "msg $it") }
         state.tabs = listOf(mkTab("t1", "test.log", entries))
-        state.selRowRange("t1", 1, 3)
+        state.selRow("t1", 1, multi = false, range = false)
+        state.selRow("t1", 3, multi = false, range = true)
 
         state.clearSelection("t1")
 
@@ -7318,7 +7327,7 @@ class AppStateBehaviorTest {
         state.selRow("t1", 2, multi = false, range = false)
         assertTrue(state.isVideoFollowLogEnabled("t1"))
 
-        state.selRowRange("t1", 1, 3)
+        state.selRow("t1", 3, multi = false, range = true)
         assertTrue(state.isVideoFollowLogEnabled("t1"))
 
         state.setSelectedRows("t1", listOf(1, 2))

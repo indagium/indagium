@@ -6,15 +6,14 @@ import com.indagium.model.Filter
 import com.indagium.model.LogEntry
 import com.indagium.model.LogItem
 import com.indagium.model.LogLevel
+import com.indagium.model.LogTab
 import com.indagium.model.ManualCollapseBlock
 import com.indagium.model.ManualCollapseDirection
 import com.indagium.model.SequenceDef
-import com.indagium.ui.AnnotationNavigationTarget
 import com.indagium.ui.AppState
 import com.indagium.ui.DANGER_RED
 import com.indagium.ui.LogViewerScrollStateStore
 import com.indagium.ui.TabRef
-import com.indagium.ui.annotationNavigationTarget
 import com.indagium.ui.browserTabOrderDuringDrag
 import com.indagium.ui.centerAnchorIndex
 import com.indagium.ui.comparePickerOrderAfterOverflowSelection
@@ -33,7 +32,6 @@ import com.indagium.ui.splitTabsForVisibility
 import com.indagium.ui.stripVisualWrapBreaks
 import com.indagium.ui.tabOrderAfterVisibleReorder
 import com.indagium.ui.tabRenderX
-import com.indagium.ui.visibleRowRangeIds
 import com.indagium.ui.visualLogLineForWrapLimit
 import com.indagium.utils.computeItems
 import kotlin.test.Test
@@ -168,48 +166,35 @@ class SplitViewAndTabRegressionTest {
         assertTrue(withWiderGlyphs < withNarrowGlyphs)
     }
 
-    @Test
-    fun annotationNavigationPrefersFilteredPanelWhenReferencedLineIsVisible() {
-        val target = annotationNavigationTarget(
-            referencedIds = listOf(4, 9),
-            filteredVisibleIds = listOf(1, 4, 7),
-            originalOpen = false,
-        )
+    // Annotation navigation lands each panel on the first referenced line that panel can show.
+    private fun firstReachableIndex(tab: LogTab, applyFilter: Boolean, referencedIds: List<Int>): Int? =
+        referencedIds.firstNotNullOfOrNull { expansionAndIndexForEntry(tab, applyFilter = applyFilter, entryId = it) }?.index
 
-        assertEquals(AnnotationNavigationTarget(filteredEntryId = 4, originalEntryId = null), target)
+    private fun tabHidingNoise(): LogTab = mkTab(
+        "log",
+        "test.log",
+        listOf(
+            LogEntry(1, "10:00:00.000", LogLevel.I, "App", "first"),
+            LogEntry(4, "10:00:00.100", LogLevel.I, "App", "second"),
+            LogEntry(7, "10:00:00.200", LogLevel.I, "App", "third"),
+            LogEntry(9, "10:00:00.300", LogLevel.I, "Noise", "filtered out"),
+        ),
+    ).copy(filter = Filter(excludeTags = setOf("Noise")))
+
+    @Test
+    fun annotationNavigationResolvesTheFirstReferencedLineEachPanelCanShow() {
+        val tab = tabHidingNoise()
+
+        assertEquals(1, firstReachableIndex(tab, applyFilter = true, referencedIds = listOf(9, 4)))
+        assertEquals(3, firstReachableIndex(tab, applyFilter = false, referencedIds = listOf(9, 4)))
     }
 
     @Test
-    fun annotationNavigationTargetsOriginalOnlyWhenOriginalIsOpen() {
-        val target = annotationNavigationTarget(
-            referencedIds = listOf(4, 9),
-            filteredVisibleIds = listOf(1, 4, 7),
-            originalOpen = true,
-        )
+    fun annotationNavigationReachesAFilteredOutLineOnlyInTheOriginalPanel() {
+        val tab = tabHidingNoise()
 
-        assertEquals(AnnotationNavigationTarget(filteredEntryId = 4, originalEntryId = 4), target)
-    }
-
-    @Test
-    fun annotationNavigationDoesNotAutoOpenOriginalWhenFiltersHideReferencedLines() {
-        val target = annotationNavigationTarget(
-            referencedIds = listOf(4, 9),
-            filteredVisibleIds = listOf(1, 2, 3),
-            originalOpen = false,
-        )
-
-        assertEquals(null, target)
-    }
-
-    @Test
-    fun annotationNavigationUsesAlreadyOpenOriginalWhenFiltersHideReferencedLines() {
-        val target = annotationNavigationTarget(
-            referencedIds = listOf(4, 9),
-            filteredVisibleIds = listOf(1, 2, 3),
-            originalOpen = true,
-        )
-
-        assertEquals(AnnotationNavigationTarget(filteredEntryId = null, originalEntryId = 4), target)
+        assertEquals(null, firstReachableIndex(tab, applyFilter = true, referencedIds = listOf(9)))
+        assertEquals(3, firstReachableIndex(tab, applyFilter = false, referencedIds = listOf(9)))
     }
 
     @Test
@@ -524,31 +509,7 @@ class SplitViewAndTabRegressionTest {
     }
 
     @Test
-    fun selectedMarkdownTextCanUsePanelLocalSelection() {
-        val state = AppState()
-        state.tabs = listOf(
-            mkTab(
-                "log",
-                "test.log",
-                listOf(
-                    LogEntry(1, "10:00:00.000", LogLevel.I, "App", "filtered"),
-                    LogEntry(2, "10:00:00.100", LogLevel.W, "Binder", "original one"),
-                    LogEntry(3, "10:00:00.200", LogLevel.E, "Binder", "original two"),
-                ),
-            ).copy(selected = setOf(1)),
-        )
-
-        val text = state.selectedLinesMarkdownText("log", explicitIds = setOf(2, 3))
-
-        assertEquals(
-            "**[10:00:00.100] `W/Binder`:** original one\n" +
-                "**[10:00:00.200] `E/Binder`:** original two",
-            text,
-        )
-    }
-
-    @Test
-    fun selectedMarkdownTextFallsBackToTabSelection() {
+    fun selectedLineTextFallsBackToTabSelection() {
         val state = AppState()
         state.tabs = listOf(
             mkTab(
@@ -561,21 +522,13 @@ class SplitViewAndTabRegressionTest {
             ).copy(selected = setOf(1, 2)),
         )
 
-        val text = state.selectedLinesMarkdownText("log")
+        val text = state.selectedLinesText("log")
 
         assertEquals(
-            "**[10:00:00.000] `I/App`:** one\n" +
-                "**[10:00:00.100] `W/Binder`:** two",
+            "10:00:00.000  I/App  one\n" +
+                "10:00:00.100  W/Binder  two",
             text,
         )
-    }
-
-    @Test
-    fun visibleRowRangeIdsUsesCurrentPanelVisibleOrder() {
-        val visibleIds = listOf(10, 20, 30, 40)
-
-        assertEquals(listOf(20, 30, 40), visibleRowRangeIds(20, 40, visibleIds))
-        assertEquals(listOf(20, 30, 40), visibleRowRangeIds(40, 20, visibleIds))
     }
 
     @Test

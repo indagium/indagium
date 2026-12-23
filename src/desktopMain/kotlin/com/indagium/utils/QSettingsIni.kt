@@ -18,8 +18,6 @@ internal class QSettingsIni private constructor(
     /** Full keys whose value is an @Variant/@ByteArray/... blob this reader does not decode. */
     val undecodedKeys: List<String>,
 ) {
-    fun contains(key: String): Boolean = key in values
-
     fun value(key: String): QSettingsValue? = values[key]
 
     fun string(key: String): String? = values[key]?.text

@@ -2,6 +2,8 @@ package com.indagium.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -62,13 +64,13 @@ class FilterPanelPackagePidUiTest {
             archiveCacheDir = File(directory, "archives"),
             customCommandsDir = File(directory, "commands"),
             autoExportNotes = false,
-        ).also { it.tabs = listOf(tab); it.filterPanelWidth = 320f }
+        ).also { it.tabs = listOf(tab) }
 
         try {
             rule.setContent {
                 CompositionLocalProvider(LocalTheme provides LIGHT_THEME) {
-                    Column(Modifier.size(360.dp, 900.dp)) {
-                        BoundFilterPanel(state = state, tab = tab, width = 320f, liveMaxWidth = { 320f })
+                    Column(Modifier.size(320.dp, 900.dp).verticalScroll(rememberScrollState())) {
+                        BoundFilterPanel(state = state, tab = tab, host = StackedSectionHost)
                     }
                 }
             }

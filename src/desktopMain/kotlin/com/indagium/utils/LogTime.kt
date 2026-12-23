@@ -67,10 +67,7 @@ fun parseMillisOfDay(ts: String): Long {
  *  which measures a gap between two message timestamps with no string parsing involved) — so the
  *  midnight-wrap heuristic can't quietly drift out of sync between callers. A small negative
  *  result (e.g. from out-of-order merged sources) is returned as-is rather than clamped to zero —
- *  it's real, if surprising, data; see [deltaMillis]'s own doc for why that matters to a caller.
- *  NOT used by [widestAdjacentGapMagnitudeMs] — that function keeps its own inlined copy of this
- *  correction; see its own comment for why (it parses each entry's `ts` exactly once across a
- *  full pass, where routing through [deltaMillis] would parse every entry twice). */
+ *  it's real, if surprising, data; see [deltaMillis]'s own doc for why that matters to a caller. */
 fun elapsedMillisOfDay(from: Long, to: Long): Long {
     var delta = to - from
     if (delta < -ROLLOVER_THRESHOLD_MS) delta += HOURS_PER_DAY * MILLIS_PER_HOUR
@@ -582,59 +579,3 @@ fun formatElapsedAsClock(elapsedMs: Long): String {
  *  order tracks ascending entry id everywhere in this app. Returns null (the caller's signal to
  *  fall back to the ordinary previous-visible-row gap) when nothing is selected. */
 fun deltaAnchorId(selected: Set<Int>): Int? = selected.minOrNull()
-
-// These two functions size the Δt gutter column (LogViewer.kt's rememberTimeDeltaChars,
-// Theme.kt's timeDeltaColumnWidth) for the two DIFFERENT things that column can render, and they
-// are deliberately NOT interchangeable — that distinction is the entire reason this comment
-// exists. Anchor mode renders anchor-to-row (bounded by the two endpoints, an O(1) lookup).
-// Gap mode renders row-to-PREVIOUS-row (bounded by the single largest ADJACENT gap anywhere in
-// the file, which can only be found by scanning every consecutive pair — an O(n) pass). A prior
-// version of this code used the file's total time SPAN (last ts − first ts) as a stand-in for
-// both, on the theory that a span is always at least as large as any gap within it. That's true,
-// but it's a wildly loose bound for gap mode specifically: a two-hour log where every consecutive
-// row is milliseconds apart would size its column for "+120m00s" while every value actually drawn
-// is "+0.005"-shaped — precisely the dead-space bug this pair of functions replaces. Do not
-// collapse them back into one "total span" helper.
-
-/** O(1) upper bound for the Δt gutter's ANCHOR-mode column width (a row is selected): every
- *  visible row's signed offset from [anchorTs] is bounded by the wider of (anchor to [firstTs])
- *  and (anchor to [lastTs]) — the true widest string that mode can ever draw is always at one of
- *  those two endpoints, never something in the middle. [firstTs]/[lastTs] are the tab's own first
- *  and last entries by parse order. */
-fun widestAnchorDeltaMagnitudeMs(firstTs: String, lastTs: String, anchorTs: String): Long {
-    val toFirst = deltaMillis(anchorTs, firstTs)?.let { kotlin.math.abs(it) } ?: 0L
-    val toLast = deltaMillis(anchorTs, lastTs)?.let { kotlin.math.abs(it) } ?: 0L
-    return maxOf(toFirst, toLast)
-}
-
-/** O(n) — the true widest magnitude among every CONSECUTIVE pair's delta across [entries]' own
- *  `ts` fields (parse order). This is the correct (and only correct) bound for the Δt gutter's
- *  GAP-mode column width, since gap mode renders exactly this quantity — entries[i].ts vs
- *  entries[i-1].ts — for every visible row. Unlike [widestAnchorDeltaMagnitudeMs], there is no
- *  O(1) shortcut: the largest adjacent gap can sit anywhere in the file, not just at the
- *  endpoints, so every pair must be checked. Callers on a multi-million-row tab MUST run this off
- *  the UI thread — see LogViewer.kt's rememberTimeDeltaChars, which mirrors ui/Minimap.kt's own
- *  off-thread pattern for exactly this reason.
- *
- *  Takes [entries] directly (not a `List<String>` of timestamps) so a multi-million-row tab never
- *  materializes a second, equally huge list just to call this. Each entry's `ts` is parsed exactly
- *  ONCE — `prevMillis` carries the previous iteration's already-parsed value forward instead of
- *  going through [deltaMillis] (which would parse BOTH its arguments on every call, meaning every
- *  entry's ts got parsed twice over a full pass: once as "cur" for its own gap, again as "prev"
- *  for the next one). */
-fun widestAdjacentGapMagnitudeMs(entries: List<LogEntry>): Long {
-    if (entries.isEmpty()) return 0L
-    var widest = 0L
-    var prevMillis = parseMillisOfDay(entries[0].ts)
-    for (i in 1 until entries.size) {
-        val curMillis = parseMillisOfDay(entries[i].ts)
-        if (prevMillis != TS_UNKNOWN && curMillis != TS_UNKNOWN) {
-            var delta = curMillis - prevMillis
-            if (delta < -ROLLOVER_THRESHOLD_MS) delta += HOURS_PER_DAY * MILLIS_PER_HOUR
-            val gap = kotlin.math.abs(delta)
-            if (gap > widest) widest = gap
-        }
-        prevMillis = curMillis
-    }
-    return widest
-}

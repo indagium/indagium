@@ -42,7 +42,7 @@ class UnifiedCandidateScanTest {
     @Test
     fun tagQualifiedMatchSurfacesAsAContextualCandidateAheadOfPlainMessageStems() {
         // "com.my.app" doesn't appear in the message alone, only across the tag/message boundary —
-        // contextualMessageRuleCandidates' own contract (see MessageRuleInputTest, which pins the
+        // accumulateContextualAndMsgs' own contract (see MessageRuleInputTest, which pins the
         // exact same four variants for this entry).
         val logs = listOf(
             LogEntry(1, "10:00:00.000", LogLevel.I, "com.my.app", "method call: id=42"),

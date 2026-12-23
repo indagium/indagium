@@ -482,18 +482,9 @@ internal fun ScrollableItems(
     }
 }
 
-@Composable
-internal fun BoundedScrollBox(
-    rowLimit: Int,
-    rowDp: Int = 28,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit,
-) = BoundedScrollBoxDp(maxHeightDp = rowLimit * rowDp, modifier = modifier, content = content)
-
-// Same box as BoundedScrollBox, parameterized directly by the cap in dp rather than a row
-// count/row-height pair — for sections like Issues where rows aren't uniform height (a collapsed
-// group vs. an expanded one) and the caller has already reduced that down to a single dp figure
-// (see issuesBoxHeightDp).
+// A scrolling box capped at a height in dp rather than a row count, for sections like Issues where rows
+// aren't uniform height (a collapsed group vs. an expanded one) and the caller has already reduced
+// that down to a single dp figure (see issuesBoxHeightDp).
 @Composable
 internal fun BoundedScrollBoxDp(
     maxHeightDp: Int,
@@ -1599,9 +1590,7 @@ internal fun colorSwatchNeedsOutline(shown: Color, backdrop: Color): Boolean =
     abs(shown.luminance() - backdrop.luminance()) < SWATCH_MIN_LUMINANCE_GAP
 
 // ── Underline tabs ────────────────────────────────────────────────────
-// Extracted from FilterPanel's original "Tags / Regex" filter-mode switcher (now built on this
-// too) so a second, unrelated call site (the note editor dialog's Write/Preview switcher) can
-// share the exact same visuals instead of re-implementing them: a Row of weight(1f) columns, an
+// Shared by the note editor dialog's Write/Preview switcher and the Tests screens: a Row of weight(1f) columns, an
 // 11sp label (tc.ac + SemiBold when active, tc.td + Normal otherwise) over a 2dp underline (tc.ac
 // active, tc.br otherwise), the whole column clickable.
 @Composable

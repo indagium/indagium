@@ -39,7 +39,6 @@ class CaptureIndexPendingTest {
         assertEquals(VideoMappingKind.CAPTURE, pending.mappingKind)
         assertNull(onUiThread { state.followTargetVisibleLogId(tab.id, 150) })
         assertNull(onUiThread { state.logIdToVideoMs(tab, tab.logData[2].id) })
-        assertNull(onUiThread { state.videoMsToNearestLogId(tab, 150) })
         assertTrue(gate.started.await(10, TimeUnit.SECONDS), "the build starts in the background")
 
         // Composition reads the version state, so a publish invalidates what was told "pending".

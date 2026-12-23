@@ -4,16 +4,17 @@ import com.indagium.model.LogLevel
 import com.indagium.utils.ArchiveBudgetExceededException
 import com.indagium.utils.CONTENT_SNIFF_BYTES
 import com.indagium.utils.LogContentKind
+import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
 import com.indagium.utils.SEVEN_Z_UNFAMILIAR_SNIFF_SKIP_BYTES
+import com.indagium.utils.ZipLogCandidate
 import com.indagium.utils.ZipLogCandidateKind
 import com.indagium.utils.candidateKindFromContent
 import com.indagium.utils.extractArchiveVideoToCache
-import com.indagium.utils.extractCandidate
+import com.indagium.utils.extractCandidateResultWithProfiles
 import com.indagium.utils.isSupportedArchiveFile
 import com.indagium.utils.isZipFile
 import com.indagium.utils.listArchiveLogCandidates
 import com.indagium.utils.listArchiveVideoCandidates
-import com.indagium.utils.listLogcatCandidates
 import com.indagium.utils.openArchiveCandidateStream
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZMethod
@@ -30,6 +31,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BugReportZipTest {
+    private fun extractCandidate(archive: File, candidate: ZipLogCandidate, maxEntryBytes: Long = MAX_ARCHIVE_ENTRY_BYTES) =
+        extractCandidateResultWithProfiles(archive, candidate, maxEntryBytes, emptyList()).entries
+
     private fun buildZip(dir: File, name: String, entries: Map<String, ByteArray>): File {
         val file = File(dir, name)
         ZipOutputStream(file.outputStream()).use { zos ->
@@ -91,7 +95,7 @@ class BugReportZipTest {
     }
 
     @Test
-    fun listLogcatCandidatesFindsLogcatAndAnrTextEntriesOnly() {
+    fun listArchiveLogCandidatesFindsLogcatAndAnrTextEntriesOnly() {
         val dir = createTempDirectory("openlog-zip").toFile()
         val binaryHeapDump = byteArrayOf(0, 1, 2, 3, 0x89.toByte(), 'H'.code.toByte(), 'E'.code.toByte(), 'A'.code.toByte(), 'P'.code.toByte())
         val zip = buildZip(
@@ -107,7 +111,7 @@ class BugReportZipTest {
             ),
         )
 
-        val candidates = listLogcatCandidates(zip)
+        val candidates = listArchiveLogCandidates(zip)
 
         assertEquals(
             setOf(
@@ -129,21 +133,21 @@ class BugReportZipTest {
     }
 
     @Test
-    fun listLogcatCandidatesAcceptsExtensionlessLogNamedEntries() {
+    fun listArchiveLogCandidatesAcceptsExtensionlessLogNamedEntries() {
         val dir = createTempDirectory("openlog-zip").toFile()
         val zip = buildTextZip(dir, "bugreport.zip", mapOf("main_log" to "06-26 10:00:00.000  100  100 I App: hi"))
 
-        val candidates = listLogcatCandidates(zip)
+        val candidates = listArchiveLogCandidates(zip)
 
         assertEquals(listOf("main_log"), candidates.map { it.entryPath })
     }
 
     @Test
-    fun listLogcatCandidatesAcceptsReadableTxtRegardlessOfItsName() {
+    fun listArchiveLogCandidatesAcceptsReadableTxtRegardlessOfItsName() {
         val dir = createTempDirectory("openlog-zip").toFile()
         val zip = buildTextZip(dir, "archive(1).zip", mapOf("documents/session.txt" to "plain readable diagnostic text"))
 
-        assertEquals(listOf("documents/session.txt"), listLogcatCandidates(zip).map { it.entryPath })
+        assertEquals(listOf("documents/session.txt"), listArchiveLogCandidates(zip).map { it.entryPath })
     }
 
     @Test
@@ -270,7 +274,7 @@ class BugReportZipTest {
             dir, "bugreport.zip",
             mapOf("main_log.txt" to "06-26 10:00:00.000  100  100 E App: boom\n06-26 10:00:00.100  100  100 I App: after"),
         )
-        val candidate = listLogcatCandidates(zip).single()
+        val candidate = listArchiveLogCandidates(zip).single()
 
         val entries = extractCandidate(zip, candidate)
 
@@ -288,7 +292,7 @@ class BugReportZipTest {
         val bytes = byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + text.toByteArray(StandardCharsets.UTF_16BE)
         val zip = buildZip(dir, "bugreport.zip", mapOf("main_log.txt" to bytes))
 
-        val candidate = listLogcatCandidates(zip).single()
+        val candidate = listArchiveLogCandidates(zip).single()
         val entries = extractCandidate(zip, candidate)
 
         assertEquals(1, entries.size)
@@ -301,7 +305,7 @@ class BugReportZipTest {
         val dir = createTempDirectory("openlog-zip-stream").toFile()
         val text = "06-26 10:00:00.000  100  100 E App: boom\nraw second line\n"
         val zip = buildTextZip(dir, "bugreport.zip", mapOf("main_log.txt" to text))
-        val candidate = listLogcatCandidates(zip).single()
+        val candidate = listArchiveLogCandidates(zip).single()
 
         val raw = openArchiveCandidateStream(zip, candidate)!!.bufferedReader().use { it.readText() }
 
@@ -320,7 +324,7 @@ class BugReportZipTest {
         )
 
         assertTrue(isZipFile(zip))
-        val candidates = listLogcatCandidates(zip)
+        val candidates = listArchiveLogCandidates(zip)
         assertEquals(setOf("main_log.txt", "other_log.txt"), candidates.map { it.entryPath }.toSet())
         val zstdCandidate = candidates.first { it.entryPath == "main_log.txt" }
 
@@ -369,11 +373,11 @@ class BugReportZipTest {
     }
 
     @Test
-    fun listLogcatCandidatesReturnsEmptyForNonZipFile() {
+    fun listArchiveLogCandidatesReturnsEmptyForNonZipFile() {
         val dir = createTempDirectory("openlog-zip").toFile()
         val notAZip = File(dir, "notes.txt").apply { writeText("hello") }
 
-        assertTrue(listLogcatCandidates(notAZip).isEmpty())
+        assertTrue(listArchiveLogCandidates(notAZip).isEmpty())
     }
 
     @Test
@@ -398,7 +402,7 @@ class BugReportZipTest {
     fun extractCandidateRejectsEntryOverTheByteBudget() {
         val dir = createTempDirectory("openlog-zip-budget").toFile()
         val zip = buildTextZip(dir, "bugreport.zip", mapOf("main_log.txt" to "x".repeat(200)))
-        val candidate = listLogcatCandidates(zip).single()
+        val candidate = listArchiveLogCandidates(zip).single()
 
         assertFailsWith<ArchiveBudgetExceededException> {
             extractCandidate(zip, candidate, maxEntryBytes = 50)
@@ -410,7 +414,7 @@ class BugReportZipTest {
         val dir = createTempDirectory("openlog-zip-budget").toFile()
         val content = "06-26 10:00:00.000  100  100 I App: hi"
         val zip = buildTextZip(dir, "bugreport.zip", mapOf("main_log.txt" to content))
-        val candidate = listLogcatCandidates(zip).single()
+        val candidate = listArchiveLogCandidates(zip).single()
 
         // Exactly at the budget must still succeed — only strictly-over is rejected.
         val entries = extractCandidate(zip, candidate, maxEntryBytes = content.length.toLong())
@@ -427,7 +431,7 @@ class BugReportZipTest {
         val dir = createTempDirectory("openlog-zip-budget").toFile()
         val highlyCompressible = "A".repeat(50_000)
         val zip = buildTextZip(dir, "bugreport.zip", mapOf("main_log.txt" to highlyCompressible))
-        val candidate = listLogcatCandidates(zip).single()
+        val candidate = listArchiveLogCandidates(zip).single()
 
         assertFailsWith<ArchiveBudgetExceededException> {
             extractCandidate(zip, candidate, maxEntryBytes = 1_000)

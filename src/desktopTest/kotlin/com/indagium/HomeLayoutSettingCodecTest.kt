@@ -12,9 +12,9 @@ import com.indagium.model.HomeSectionId
 import com.indagium.model.HomeSplitAxis
 import com.indagium.model.MAX_HOME_OPEN_ACTIONS_HEIGHT_DP
 import com.indagium.model.MIN_HOME_OPEN_ACTIONS_HEIGHT_DP
-import com.indagium.ui.HOME_MAX_WEIGHT
-import com.indagium.ui.HOME_MIN_WEIGHT
 import com.indagium.ui.HomeLayoutPreset
+import com.indagium.ui.TILE_MAX_WEIGHT
+import com.indagium.ui.TILE_MIN_WEIGHT
 import com.indagium.ui.homeLayoutJson
 import com.indagium.ui.homeLeafSections
 import com.indagium.ui.settingsFromJson
@@ -28,7 +28,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-// Shaped after HomeRecentGridColumnsSettingCodecTest: the three home* fields are JSON-only, appended last per
+// Shaped after HomeRecentGridColumnsSettingCodecTest: the home* layout fields are JSON-only, appended last per
 // CLAUDE.md's rule. settingsFromToken must never gain them, so a legacy positional token defaults them, same as `{}`.
 class HomeLayoutSettingCodecTest {
     private fun decode(json: String): AppSettings = settingsFromJson(json)!!
@@ -63,11 +63,9 @@ class HomeLayoutSettingCodecTest {
                     ),
                 ),
             ),
-            homeLayoutTipDismissed = true,
             homeOpenActionsHeightDp = 248,
         )
         assertEquals(custom.homeLayout, decode(custom.settingsJson()).homeLayout)
-        assertTrue(decode(custom.settingsJson()).homeLayoutTipDismissed)
         assertEquals(248, decode(custom.settingsJson()).homeOpenActionsHeightDp)
 
         val hiddenCase = AppSettings(
@@ -77,7 +75,6 @@ class HomeLayoutSettingCodecTest {
         val decoded = decode(hiddenCase.settingsJson())
         assertEquals(hiddenCase.homeLayout, decoded.homeLayout)
         assertEquals(hiddenCase.homeHiddenSections, decoded.homeHiddenSections)
-        assertFalse(decoded.homeLayoutTipDismissed)
 
         for (preset in HomeLayoutPreset.entries) {
             val settings = AppSettings(homeLayout = preset.layout, homeHiddenSections = preset.hidden)
@@ -112,9 +109,16 @@ class HomeLayoutSettingCodecTest {
         listOf(jsonDefaults, legacyDefaults).forEach { settings ->
             assertEquals(DEFAULT_HOME_LAYOUT, settings.homeLayout)
             assertTrue(settings.homeHiddenSections.isEmpty())
-            assertFalse(settings.homeLayoutTipDismissed)
         }
         assertEquals(AppSettings().homeLayout, jsonDefaults.homeLayout)
+    }
+
+    @Test
+    fun aFileThatStillHoldsTheRemovedLayoutTipKeyLoads() {
+        val settings = decode("""{"homeLayoutTipDismissed":true,"homeOpenActionsHeightDp":248}""")
+        assertEquals(248, settings.homeOpenActionsHeightDp)
+        assertEquals(DEFAULT_HOME_LAYOUT, settings.homeLayout)
+        assertFalse("homeLayoutTipDismissed" in settings.settingsJson())
     }
 
     @Test
@@ -134,7 +138,6 @@ class HomeLayoutSettingCodecTest {
             val settings = decode(raw)
             assertEquals(DEFAULT_HOME_LAYOUT, settings.homeLayout, raw)
             assertTrue(settings.homeHiddenSections.isEmpty(), raw)
-            assertFalse(settings.homeLayoutTipDismissed, raw)
         }
     }
 
@@ -221,7 +224,7 @@ class HomeLayoutSettingCodecTest {
         val clamped = decode(
             """{"homeLayout":{"split":"row","children":[{"section":"open","w":0.001},{"section":"capture","w":99999},{"section":"tests","w":"x"}]}}""",
         )
-        assertEquals(listOf(HOME_MIN_WEIGHT, HOME_MAX_WEIGHT, 1f), (clamped.homeLayout as HomeLayoutSplit).children.map { it.weight }.take(3))
+        assertEquals(listOf(TILE_MIN_WEIGHT, TILE_MAX_WEIGHT, 1f), (clamped.homeLayout as HomeLayoutSplit).children.map { it.weight }.take(3))
 
         val infinity = decode("""{"homeLayout":{"split":"row","children":[{"section":"open","w":"Infinity"},{"section":"capture"},{"section":"tests"}]}}""")
         assertValid(infinity)

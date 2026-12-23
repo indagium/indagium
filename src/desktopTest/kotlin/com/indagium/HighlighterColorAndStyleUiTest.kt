@@ -62,6 +62,7 @@ import com.indagium.ui.HighlighterSection
 import com.indagium.ui.HighlighterSectionState
 import com.indagium.ui.LocalTheme
 import com.indagium.ui.MAX_CUSTOM_HIGHLIGHT_COLORS
+import com.indagium.ui.StackedSectionHost
 import com.indagium.ui.ThemeColors
 import com.indagium.ui.WARM_PAPER
 import com.indagium.ui.resolvedInterfaceFontFamily
@@ -546,6 +547,7 @@ class HighlighterColorAndStyleUiTest {
                         onTabOut = {},
                         onReclaimFocus = {},
                         onUiStateChanged = {},
+                        host = StackedSectionHost,
                     )
                 }
             }
@@ -649,6 +651,7 @@ class HighlighterColorAndStyleUiTest {
                         onTabOut = {},
                         onReclaimFocus = {},
                         onUiStateChanged = {},
+                        host = StackedSectionHost,
                     )
                 }
             }

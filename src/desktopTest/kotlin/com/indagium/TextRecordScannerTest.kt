@@ -254,14 +254,14 @@ class TextRecordScannerTest {
     }
 
     @Test
-    fun lastRecordAtOrBeforeAndRangesWorkOnTheScannedTimes() {
+    fun cutsUpToATimeAndLineLookupsWorkOnTheScannedTimes() {
         val (file, timing) = withTiming(listOf("one\ntwo\nthr" to 100L, "ee\nfour\n" to 200L, "five\n" to 300L))
         val index = TextRecordScanner.scan(file, timing, 7, includeUnterminatedLastLine = false)
-        assertNull(index.lastRecordAtOrBefore(99))
-        assertEquals(2, index.lastRecordAtOrBefore(100))
-        assertEquals(2, index.lastRecordAtOrBefore(150))
-        assertEquals(3, index.lastRecordAtOrBefore(200))
-        assertEquals(4, index.lastRecordAtOrBefore(999))
+        assertNull(index.recordsFromByte(0, 99))
+        assertEquals(0..2, index.recordsFromByte(0, 100))
+        assertEquals(0..2, index.recordsFromByte(0, 150))
+        assertEquals(0..3, index.recordsFromByte(0, 200))
+        assertEquals(0..4, index.recordsFromByte(0, 999))
         assertEquals(2, index.recordIndexForLine(3))
         assertEquals(4, index.recordIndexForLine(5))
         assertNull(index.recordIndexForLine(6))

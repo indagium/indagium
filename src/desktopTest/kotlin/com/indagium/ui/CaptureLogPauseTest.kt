@@ -251,10 +251,8 @@ class CaptureLogPauseTest {
         }
 
         assertEquals(2_000L, state.logIdToVideoMs(tab, 2), "rows the tab holds still map")
-        assertEquals(3, state.videoMsToNearestLogId(tab, 3_000))
         // A playhead on a row the tab never loaded (ordinal 5) resolves to "after the last row the tab
         // holds" (the index ignores timeline rows beyond logData.size) instead of indexing past it.
-        assertNull(state.videoMsToNearestLogId(tab, 5_000))
         assertNull(state.followTargetVisibleLogId(tab.id, 5_000))
         assertEquals(FollowMappingStatus.AFTER_LAST, state.videoFollowMapping(tab.id, 5_000).status)
         assertEquals(3, state.followTargetVisibleLogId(tab.id, 3_000))

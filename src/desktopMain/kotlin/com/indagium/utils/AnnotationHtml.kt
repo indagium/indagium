@@ -3,8 +3,8 @@ package com.indagium.utils
 import com.indagium.model.*
 import java.util.Base64
 
-// HTML counterpart to buildMd() (Filter.kt) for the "Copy rich preview" clipboard path
-// (ui/AppState.copyRichPreview). Mirrors the same block order/logic as buildMd() and
+// HTML counterpart to buildMd() (Filter.kt) for the rich clipboard copy of a note
+// (ui/AppState.buildAnnotationClipboardTransferable). Mirrors the same block order/logic as buildMd() and
 // AnnotationPanel's RenderedMarkdownPreview — prefix, numbered blocks, suffix — but emits real
 // markup instead of plain text: escaped paragraphs for Note/LogRef content, and each AnnBlock.
 // Image as an inline <img src="data:image/…;base64,…"> so a paste into a rich-text target (e.g.

@@ -12,22 +12,23 @@ import com.indagium.model.HomeSectionId.OPEN
 import com.indagium.model.HomeSectionId.TESTS
 import com.indagium.model.HomeSplitAxis
 import com.indagium.ui.HOME_MIN_PAIR_SHARE
-import com.indagium.ui.HOME_PAGE_BAND_DP
-import com.indagium.ui.HomeDropTarget
-import com.indagium.ui.HomeEdge
+import com.indagium.ui.HOME_MIN_SECTION_DP
 import com.indagium.ui.HomeLayoutPreset
-import com.indagium.ui.HomeRect
-import com.indagium.ui.dropHomeSection
+import com.indagium.ui.TILE_PAGE_BAND_DP
+import com.indagium.ui.TileDropTarget
+import com.indagium.ui.TileEdge
+import com.indagium.ui.TileRect
+import com.indagium.ui.dropTile
 import com.indagium.ui.homeDropLabel
-import com.indagium.ui.homeDropPreview
-import com.indagium.ui.homeDropTargetAt
 import com.indagium.ui.homeGeometry
 import com.indagium.ui.homeLayoutShapeEquals
 import com.indagium.ui.homeLeafSections
 import com.indagium.ui.normalizeHomeLayout
 import com.indagium.ui.removeHomeSection
-import com.indagium.ui.resizeHomeSplit
+import com.indagium.ui.resizeTileSplit
 import com.indagium.ui.sanitizeHomeLayoutState
+import com.indagium.ui.tileDropPreview
+import com.indagium.ui.tileDropTargetAt
 import com.indagium.ui.withHomeLayout
 import com.indagium.ui.withHomeLayoutPreset
 import com.indagium.ui.withHomeSectionHidden
@@ -55,6 +56,10 @@ private fun assertShape(expected: HomeLayoutNode, actual: HomeLayoutNode?) {
     assertNotNull(actual)
     assertTrue(homeLayoutShapeEquals(expected, actual), "expected shape $expected but was $actual")
 }
+
+// A splitter drag on the New tab: the engine resize with the New tab's section minimum and pair share.
+private fun resize(root: HomeLayoutNode, path: List<Int>, index: Int, deltaDp: Float, extentDp: Float) =
+    resizeTileSplit(root, path, index, deltaDp, extentDp, HOME_MIN_SECTION_DP, HOME_MIN_PAIR_SHARE)
 
 private fun weightsOf(node: HomeLayoutNode?): List<Float> = (node as HomeLayoutSplit).children.map { it.weight }
 
@@ -114,11 +119,11 @@ class HomeLayoutTest {
     @Test
     fun dropBesideATargetOfTheParentsAxisInsertsAndHalvesTheTargetsWeight() {
         val start = row(leaf(OPEN, 1f), leaf(CAPTURE, 2f), leaf(TESTS, 1f))
-        val onLeft = dropHomeSection(start, TESTS, HomeDropTarget.OnSection(CAPTURE, HomeEdge.LEFT))
+        val onLeft = dropTile(start, TESTS, TileDropTarget.OnSection(CAPTURE, TileEdge.LEFT))
         assertShape(row(leaf(OPEN), leaf(TESTS), leaf(CAPTURE)), onLeft)
         assertWeights(listOf(1f, 1f, 1f), onLeft)
 
-        val onRight = dropHomeSection(start, OPEN, HomeDropTarget.OnSection(CAPTURE, HomeEdge.RIGHT))
+        val onRight = dropTile(start, OPEN, TileDropTarget.OnSection(CAPTURE, TileEdge.RIGHT))
         assertShape(row(leaf(CAPTURE), leaf(OPEN), leaf(TESTS)), onRight)
         assertWeights(listOf(1f, 1f, 1f), onRight)
     }
@@ -126,29 +131,29 @@ class HomeLayoutTest {
     @Test
     fun dropOnTheOtherAxisWrapsTheTargetKeepingItsWeight() {
         val start = row(leaf(OPEN, 1f), leaf(CAPTURE, 2f), leaf(TESTS, 1f))
-        val result = dropHomeSection(start, TESTS, HomeDropTarget.OnSection(CAPTURE, HomeEdge.TOP))
+        val result = dropTile(start, TESTS, TileDropTarget.OnSection(CAPTURE, TileEdge.TOP))
         assertShape(row(leaf(OPEN), col(leaf(TESTS), leaf(CAPTURE))), result)
         assertWeights(listOf(1f, 2f), result)
         assertWeights(listOf(1f, 1f), (result as HomeLayoutSplit).children[1])
 
-        val below = dropHomeSection(leaf(OPEN), CAPTURE, HomeDropTarget.OnSection(OPEN, HomeEdge.BOTTOM))
+        val below = dropTile(leaf(OPEN), CAPTURE, TileDropTarget.OnSection(OPEN, TileEdge.BOTTOM))
         assertShape(col(leaf(OPEN), leaf(CAPTURE)), below)
     }
 
     @Test
     fun dropOnASingleLeafRootWrapsItToo() {
-        val result = dropHomeSection(row(leaf(OPEN), leaf(CAPTURE)), CAPTURE, HomeDropTarget.OnSection(OPEN, HomeEdge.LEFT))
+        val result = dropTile(row(leaf(OPEN), leaf(CAPTURE)), CAPTURE, TileDropTarget.OnSection(OPEN, TileEdge.LEFT))
         assertShape(row(leaf(CAPTURE), leaf(OPEN)), result)
     }
 
     @Test
     fun dropOnAPageEdgeOfTheRootsAxisJoinsTheRootWithTheAverageSiblingWeight() {
         val start = row(leaf(OPEN, 1f), leaf(CAPTURE, 3f), leaf(TESTS, 2f))
-        val leftmost = dropHomeSection(start, TESTS, HomeDropTarget.OnPage(HomeEdge.LEFT))
+        val leftmost = dropTile(start, TESTS, TileDropTarget.OnPage(TileEdge.LEFT))
         assertShape(row(leaf(TESTS), leaf(OPEN), leaf(CAPTURE)), leftmost)
         assertWeights(listOf(2f, 1f, 3f), leftmost)
 
-        val rightmost = dropHomeSection(start, OPEN, HomeDropTarget.OnPage(HomeEdge.RIGHT))
+        val rightmost = dropTile(start, OPEN, TileDropTarget.OnPage(TileEdge.RIGHT))
         assertShape(row(leaf(CAPTURE), leaf(TESTS), leaf(OPEN)), rightmost)
         assertWeights(listOf(3f, 2f, 2.5f), rightmost)
     }
@@ -156,7 +161,7 @@ class HomeLayoutTest {
     @Test
     fun dropOnAPageEdgeOfASingleLeafRootSplitsIt() {
         // Dragging the only other section out leaves a single leaf; the drop re-adds it on the requested edge.
-        val result = dropHomeSection(row(leaf(OPEN, 2f), leaf(CAPTURE)), CAPTURE, HomeDropTarget.OnPage(HomeEdge.TOP))
+        val result = dropTile(row(leaf(OPEN, 2f), leaf(CAPTURE)), CAPTURE, TileDropTarget.OnPage(TileEdge.TOP))
         assertShape(col(leaf(CAPTURE), leaf(OPEN)), result)
         assertWeights(listOf(1f, 1f), result)
     }
@@ -164,31 +169,31 @@ class HomeLayoutTest {
     @Test
     fun dropOnAPageEdgeOfTheOtherAxisBuildsANewRootInEdgeOrder() {
         val start = row(leaf(OPEN), leaf(CAPTURE), leaf(TESTS))
-        val bottom = dropHomeSection(start, TESTS, HomeDropTarget.OnPage(HomeEdge.BOTTOM))
+        val bottom = dropTile(start, TESTS, TileDropTarget.OnPage(TileEdge.BOTTOM))
         assertShape(col(row(leaf(OPEN), leaf(CAPTURE)), leaf(TESTS)), bottom)
         assertWeights(listOf(1.6f, 1f), bottom)
 
-        val top = dropHomeSection(start, TESTS, HomeDropTarget.OnPage(HomeEdge.TOP))
+        val top = dropTile(start, TESTS, TileDropTarget.OnPage(TileEdge.TOP))
         assertShape(col(leaf(TESTS), row(leaf(OPEN), leaf(CAPTURE))), top)
         assertWeights(listOf(1f, 1.6f), top)
     }
 
     @Test
     fun droppingOnItselfOrOnAnUnknownTargetLeavesTheLayoutUnchanged() {
-        assertSame(DEFAULT_HOME_LAYOUT, dropHomeSection(DEFAULT_HOME_LAYOUT, OPEN, HomeDropTarget.OnSection(OPEN, HomeEdge.LEFT)))
+        assertSame(DEFAULT_HOME_LAYOUT, dropTile(DEFAULT_HOME_LAYOUT, OPEN, TileDropTarget.OnSection(OPEN, TileEdge.LEFT)))
         val twoOnly = row(leaf(OPEN), leaf(CAPTURE))
-        assertSame(twoOnly, dropHomeSection(twoOnly, OPEN, HomeDropTarget.OnSection(TESTS, HomeEdge.LEFT)))
+        assertSame(twoOnly, dropTile(twoOnly, OPEN, TileDropTarget.OnSection(TESTS, TileEdge.LEFT)))
         // The only section on the page: nothing to move it relative to.
         val only = leaf(OPEN)
-        assertSame(only, dropHomeSection(only, OPEN, HomeDropTarget.OnPage(HomeEdge.LEFT)))
+        assertSame(only, dropTile(only, OPEN, TileDropTarget.OnPage(TileEdge.LEFT)))
     }
 
     @Test
     fun designScenarioTestsToThePageBottomThenCaptureBesideTests() {
-        val first = dropHomeSection(threeColumns, TESTS, HomeDropTarget.OnPage(HomeEdge.BOTTOM))
+        val first = dropTile(threeColumns, TESTS, TileDropTarget.OnPage(TileEdge.BOTTOM))
         assertShape(col(row(leaf(OPEN), leaf(CAPTURE)), leaf(TESTS)), first)
 
-        val second = dropHomeSection(first, CAPTURE, HomeDropTarget.OnSection(TESTS, HomeEdge.LEFT))
+        val second = dropTile(first, CAPTURE, TileDropTarget.OnSection(TESTS, TileEdge.LEFT))
         assertShape(col(leaf(OPEN), row(leaf(CAPTURE), leaf(TESTS))), second)
         assertContentEquals(listOf(OPEN, CAPTURE, TESTS), homeLeafSections(second))
     }
@@ -198,10 +203,10 @@ class HomeLayoutTest {
         val layouts = HomeLayoutPreset.entries.map { it.layout }.filter { homeLeafSections(it).size == HomeSectionId.entries.size }
         for (layout in layouts) {
             for (dragged in HomeSectionId.entries) {
-                val targets = HomeEdge.entries.map { HomeDropTarget.OnPage(it) } +
-                    HomeSectionId.entries.flatMap { s -> HomeEdge.entries.map { HomeDropTarget.OnSection(s, it) } }
+                val targets = TileEdge.entries.map { TileDropTarget.OnPage(it) } +
+                    HomeSectionId.entries.flatMap { s -> TileEdge.entries.map { TileDropTarget.OnSection(s, it) } }
                 for (target in targets) {
-                    val result = dropHomeSection(layout, dragged, target)
+                    val result = dropTile(layout, dragged, target)
                     assertEquals(HomeSectionId.entries.toSet(), homeLeafSections(result).toSet(), "$layout $dragged $target")
                     assertEquals(HomeSectionId.entries.size, homeLeafSections(result).size, "$layout $dragged $target")
                 }
@@ -214,41 +219,41 @@ class HomeLayoutTest {
     @Test
     fun resizeMovesWeightBetweenTheNeighboursAndKeepsTheirTotal() {
         // 900 dp shared by total weight 3: 90 dp is 0.3 weight.
-        val result = resizeHomeSplit(threeColumns, emptyList(), 1, 90f, 900f)
+        val result = resize(threeColumns, emptyList(), 1, 90f, 900f)
         assertWeights(listOf(1.3f, 0.7f, 1f), result)
-        val back = resizeHomeSplit(result, emptyList(), 1, -90f, 900f)
+        val back = resize(result, emptyList(), 1, -90f, 900f)
         assertWeights(listOf(1f, 1f, 1f), back)
     }
 
     @Test
     fun resizeClampsToTheMinimumPairShareAndTheMinimumDp() {
         // Large extent: the 0.18 share binds (pair weight 2 -> 0.36).
-        val shareBound = resizeHomeSplit(threeColumns, emptyList(), 1, 100_000f, 3000f)
+        val shareBound = resize(threeColumns, emptyList(), 1, 100_000f, 3000f)
         assertEquals(2f * HOME_MIN_PAIR_SHARE, weightsOf(shareBound)[1], EPS)
         assertEquals(2f - 2f * HOME_MIN_PAIR_SHARE, weightsOf(shareBound)[0], EPS)
 
         // 900 dp for weight 3 puts the 200 dp minimum at 0.667 weight.
-        val dpBound = resizeHomeSplit(threeColumns, emptyList(), 1, 100_000f, 900f)
+        val dpBound = resize(threeColumns, emptyList(), 1, 100_000f, 900f)
         assertEquals(200f * 3f / 900f, weightsOf(dpBound)[1], EPS)
-        val dpBoundOtherWay = resizeHomeSplit(threeColumns, emptyList(), 1, -100_000f, 900f)
+        val dpBoundOtherWay = resize(threeColumns, emptyList(), 1, -100_000f, 900f)
         assertEquals(200f * 3f / 900f, weightsOf(dpBoundOtherWay)[0], EPS)
         assertEquals(3f, weightsOf(dpBound).sum(), EPS)
     }
 
     @Test
     fun resizeIgnoresInvalidRequests() {
-        assertSame(threeColumns, resizeHomeSplit(threeColumns, emptyList(), 0, 10f, 900f))
-        assertSame(threeColumns, resizeHomeSplit(threeColumns, emptyList(), 3, 10f, 900f))
-        assertEquals(threeColumns, resizeHomeSplit(threeColumns, emptyList(), 1, 10f, 0f))
-        assertEquals(threeColumns, resizeHomeSplit(threeColumns, emptyList(), 1, Float.NaN, 900f))
-        assertEquals(threeColumns, resizeHomeSplit(threeColumns, listOf(0), 1, 10f, 900f))
+        assertSame(threeColumns, resize(threeColumns, emptyList(), 0, 10f, 900f))
+        assertSame(threeColumns, resize(threeColumns, emptyList(), 3, 10f, 900f))
+        assertEquals(threeColumns, resize(threeColumns, emptyList(), 1, 10f, 0f))
+        assertEquals(threeColumns, resize(threeColumns, emptyList(), 1, Float.NaN, 900f))
+        assertEquals(threeColumns, resize(threeColumns, listOf(0), 1, 10f, 900f))
         // A pair that cannot hold two minimum-size sections is left alone.
-        assertEquals(threeColumns, resizeHomeSplit(threeColumns, emptyList(), 1, 10f, 300f))
+        assertEquals(threeColumns, resize(threeColumns, emptyList(), 1, 10f, 300f))
     }
 
     @Test
     fun resizeReachesANestedSplitByPath() {
-        val result = resizeHomeSplit(DEFAULT_HOME_LAYOUT, listOf(0), 1, 99.2f, 992f)
+        val result = resize(DEFAULT_HOME_LAYOUT, listOf(0), 1, 99.2f, 992f)
         assertWeights(listOf(1.6f, 1f), result)
         val top = (result as HomeLayoutSplit).children[0]
         assertWeights(listOf(1.2f, 0.8f), top)
@@ -260,11 +265,11 @@ class HomeLayoutTest {
     fun defaultGeometryAt1000By600() {
         val geo = homeGeometry(DEFAULT_HOME_LAYOUT, 1000f, 600f, 8f)
         val topH = 592f * 1.6f / 2.6f
-        assertRect(HomeRect(0f, 0f, 496f, topH), geo.cardOf(OPEN)!!)
-        assertRect(HomeRect(504f, 0f, 496f, topH), geo.cardOf(CAPTURE)!!)
+        assertRect(TileRect(0f, 0f, 496f, topH), geo.cardOf(OPEN)!!)
+        assertRect(TileRect(504f, 0f, 496f, topH), geo.cardOf(CAPTURE)!!)
         // Diagrams and Tests share the bottom row, Diagrams on the left.
-        assertRect(HomeRect(0f, topH + 8f, 496f, 592f - topH), geo.cardOf(DIAGRAMS)!!)
-        assertRect(HomeRect(504f, topH + 8f, 496f, 592f - topH), geo.cardOf(TESTS)!!)
+        assertRect(TileRect(0f, topH + 8f, 496f, 592f - topH), geo.cardOf(DIAGRAMS)!!)
+        assertRect(TileRect(504f, topH + 8f, 496f, 592f - topH), geo.cardOf(TESTS)!!)
         assertEquals(3, geo.gaps.size)
     }
 
@@ -275,9 +280,9 @@ class HomeLayoutTest {
         val open = geo.cardOf(OPEN)!!
         val capture = geo.cardOf(CAPTURE)!!
         val tests = geo.cardOf(TESTS)!!
-        assertRect(HomeRect(0f, 0f, 496f, topH), open)
-        assertRect(HomeRect(504f, 0f, 496f, topH), capture)
-        assertRect(HomeRect(0f, topH + 8f, 1000f, 592f - topH), tests)
+        assertRect(TileRect(0f, 0f, 496f, topH), open)
+        assertRect(TileRect(504f, 0f, 496f, topH), capture)
+        assertRect(TileRect(0f, topH + 8f, 1000f, 592f - topH), tests)
         assertEquals(600f, tests.bottom, EPS)
 
         assertEquals(2, geo.gaps.size)
@@ -285,12 +290,12 @@ class HomeLayoutTest {
         assertEquals(emptyList(), horizontal.path)
         assertEquals(1, horizontal.index)
         assertEquals(592f, horizontal.splitExtent, EPS)
-        assertRect(HomeRect(0f, topH, 1000f, 8f), horizontal.rect)
+        assertRect(TileRect(0f, topH, 1000f, 8f), horizontal.rect)
         val vertical = geo.gaps.single { it.axis == HomeSplitAxis.ROW }
         assertEquals(listOf(0), vertical.path)
         assertEquals(1, vertical.index)
         assertEquals(992f, vertical.splitExtent, EPS)
-        assertRect(HomeRect(496f, 0f, 8f, topH), vertical.rect)
+        assertRect(TileRect(496f, 0f, 8f, topH), vertical.rect)
     }
 
     @Test
@@ -307,32 +312,32 @@ class HomeLayoutTest {
 
     private val geometry = homeGeometry(threeSectionDefault, 1000f, 600f, 8f)
 
-    private fun hit(x: Float, y: Float, dragged: HomeSectionId = TESTS) = homeDropTargetAt(geometry, HOST_W, HOST_H, x, y, dragged)
+    private fun hit(x: Float, y: Float, dragged: HomeSectionId = TESTS) = tileDropTargetAt(geometry, HOST_W, HOST_H, x, y, dragged)
 
     @Test
     fun pageBandsWinOverTheCardUnderThePointer() {
-        assertEquals(HomeDropTarget.OnPage(HomeEdge.LEFT), hit(HOME_PAGE_BAND_DP - 1f, 200f))
-        assertEquals(HomeDropTarget.OnPage(HomeEdge.RIGHT), hit(1000f - HOME_PAGE_BAND_DP + 1f, 200f))
-        assertEquals(HomeDropTarget.OnPage(HomeEdge.TOP), hit(500f, 5f))
-        assertEquals(HomeDropTarget.OnPage(HomeEdge.BOTTOM), hit(500f, 595f))
+        assertEquals(TileDropTarget.OnPage(TileEdge.LEFT), hit(TILE_PAGE_BAND_DP - 1f, 200f))
+        assertEquals(TileDropTarget.OnPage(TileEdge.RIGHT), hit(1000f - TILE_PAGE_BAND_DP + 1f, 200f))
+        assertEquals(TileDropTarget.OnPage(TileEdge.TOP), hit(500f, 5f))
+        assertEquals(TileDropTarget.OnPage(TileEdge.BOTTOM), hit(500f, 595f))
         // A corner picks the nearer edge, ties going to the horizontal axis first.
-        assertEquals(HomeDropTarget.OnPage(HomeEdge.LEFT), hit(5f, 5f))
-        assertEquals(HomeDropTarget.OnPage(HomeEdge.TOP), hit(8f, 3f))
+        assertEquals(TileDropTarget.OnPage(TileEdge.LEFT), hit(5f, 5f))
+        assertEquals(TileDropTarget.OnPage(TileEdge.TOP), hit(8f, 3f))
         // The band also wins over the dragged card itself.
-        assertEquals(HomeDropTarget.OnPage(HomeEdge.LEFT), hit(5f, 200f, dragged = OPEN))
+        assertEquals(TileDropTarget.OnPage(TileEdge.LEFT), hit(5f, 200f, dragged = OPEN))
         // Just inside the band is a card again.
-        assertEquals(HomeDropTarget.OnSection(OPEN, HomeEdge.LEFT), hit(HOME_PAGE_BAND_DP + 1f, 200f))
+        assertEquals(TileDropTarget.OnSection(OPEN, TileEdge.LEFT), hit(TILE_PAGE_BAND_DP + 1f, 200f))
     }
 
     @Test
     fun cardEdgeIsTheNearestOneByNormalizedDistance() {
         // The open card is (0,0)-(496,364.3).
-        assertEquals(HomeDropTarget.OnSection(OPEN, HomeEdge.LEFT), hit(60f, 180f))
-        assertEquals(HomeDropTarget.OnSection(OPEN, HomeEdge.RIGHT), hit(440f, 180f))
-        assertEquals(HomeDropTarget.OnSection(OPEN, HomeEdge.TOP), hit(250f, 60f))
-        assertEquals(HomeDropTarget.OnSection(OPEN, HomeEdge.BOTTOM), hit(250f, 330f))
-        assertEquals(HomeDropTarget.OnSection(CAPTURE, HomeEdge.TOP), hit(750f, 60f))
-        assertEquals(HomeDropTarget.OnSection(TESTS, HomeEdge.TOP), hit(500f, 395f, dragged = OPEN))
+        assertEquals(TileDropTarget.OnSection(OPEN, TileEdge.LEFT), hit(60f, 180f))
+        assertEquals(TileDropTarget.OnSection(OPEN, TileEdge.RIGHT), hit(440f, 180f))
+        assertEquals(TileDropTarget.OnSection(OPEN, TileEdge.TOP), hit(250f, 60f))
+        assertEquals(TileDropTarget.OnSection(OPEN, TileEdge.BOTTOM), hit(250f, 330f))
+        assertEquals(TileDropTarget.OnSection(CAPTURE, TileEdge.TOP), hit(750f, 60f))
+        assertEquals(TileDropTarget.OnSection(TESTS, TileEdge.TOP), hit(500f, 395f, dragged = OPEN))
     }
 
     @Test
@@ -346,20 +351,20 @@ class HomeLayoutTest {
 
     @Test
     fun previewAndLabelDescribeTheTarget() {
-        val onCard = homeDropPreview(geometry, 1000f, 600f, HomeDropTarget.OnSection(OPEN, HomeEdge.LEFT))!!
-        assertRect(HomeRect(0f, 0f, 248f, geometry.cardOf(OPEN)!!.h), onCard)
-        val bottomHalf = homeDropPreview(geometry, 1000f, 600f, HomeDropTarget.OnSection(TESTS, HomeEdge.BOTTOM))!!
+        val onCard = tileDropPreview(geometry, 1000f, 600f, TileDropTarget.OnSection(OPEN, TileEdge.LEFT))!!
+        assertRect(TileRect(0f, 0f, 248f, geometry.cardOf(OPEN)!!.h), onCard)
+        val bottomHalf = tileDropPreview(geometry, 1000f, 600f, TileDropTarget.OnSection(TESTS, TileEdge.BOTTOM))!!
         assertEquals(600f, bottomHalf.bottom, EPS)
         assertEquals(geometry.cardOf(TESTS)!!.h / 2, bottomHalf.h, EPS)
-        val page = homeDropPreview(geometry, 1000f, 600f, HomeDropTarget.OnPage(HomeEdge.RIGHT))!!
+        val page = tileDropPreview(geometry, 1000f, 600f, TileDropTarget.OnPage(TileEdge.RIGHT))!!
         assertEquals(1000f, page.right, EPS)
         assertEquals(600f, page.h, EPS)
-        assertNull(homeDropPreview(homeGeometry(leaf(OPEN), 100f, 100f, 8f), 100f, 100f, HomeDropTarget.OnSection(TESTS, HomeEdge.LEFT)))
+        assertNull(tileDropPreview(homeGeometry(leaf(OPEN), 100f, 100f, 8f), 100f, 100f, TileDropTarget.OnSection(TESTS, TileEdge.LEFT)))
 
-        assertEquals("Full height", homeDropLabel(HomeDropTarget.OnPage(HomeEdge.LEFT)))
-        assertEquals("Full width", homeDropLabel(HomeDropTarget.OnPage(HomeEdge.BOTTOM)))
-        assertEquals("Left of Capture", homeDropLabel(HomeDropTarget.OnSection(CAPTURE, HomeEdge.LEFT)))
-        assertEquals("Below Run tests", homeDropLabel(HomeDropTarget.OnSection(TESTS, HomeEdge.BOTTOM)))
+        assertEquals("Full height", homeDropLabel(TileDropTarget.OnPage(TileEdge.LEFT)))
+        assertEquals("Full width", homeDropLabel(TileDropTarget.OnPage(TileEdge.BOTTOM)))
+        assertEquals("Left of Capture", homeDropLabel(TileDropTarget.OnSection(CAPTURE, TileEdge.LEFT)))
+        assertEquals("Below Run tests", homeDropLabel(TileDropTarget.OnSection(TESTS, TileEdge.BOTTOM)))
     }
 
     // ---- presets ------------------------------------------------------------------------------------------------
@@ -392,7 +397,7 @@ class HomeLayoutTest {
         val settings = AppSettings().withHomeLayoutPreset(HomeLayoutPreset.LOGS_ON_TOP)
         assertTrue(HomeLayoutPreset.LOGS_ON_TOP.isActiveIn(settings))
         assertFalse(HomeLayoutPreset.DEFAULT.isActiveIn(settings))
-        val resized = settings.copy(homeLayout = resizeHomeSplit(settings.homeLayout, emptyList(), 1, 50f, 800f))
+        val resized = settings.copy(homeLayout = resize(settings.homeLayout, emptyList(), 1, 50f, 800f))
         assertTrue(HomeLayoutPreset.LOGS_ON_TOP.isActiveIn(resized))
         // Same single-leaf arrangement but different hidden sets is not the same preset.
         assertFalse(HomeLayoutPreset.LOGS_ONLY.isActiveIn(AppSettings(homeLayout = leaf(OPEN))))
@@ -521,7 +526,7 @@ class HomeLayoutTest {
     }
 }
 
-private fun assertRect(expected: HomeRect, actual: HomeRect) {
+private fun assertRect(expected: TileRect, actual: TileRect) {
     assertEquals(expected.x, actual.x, EPS, "x of $actual")
     assertEquals(expected.y, actual.y, EPS, "y of $actual")
     assertEquals(expected.w, actual.w, EPS, "w of $actual")

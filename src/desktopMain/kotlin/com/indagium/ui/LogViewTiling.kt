@@ -431,8 +431,6 @@ private fun TileScope<LogViewSectionId>.LogViewTiles(
     BoundFilterPanel(
         state = state,
         tab = tab,
-        width = 0f,
-        liveMaxWidth = { 0f },
         focusRequester = focus.filters,
         filterBarVisible = state.filterBarVisible,
         filterSearchRequest = inputs.filterSearchRequest,

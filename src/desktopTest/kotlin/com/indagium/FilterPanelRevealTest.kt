@@ -26,12 +26,12 @@ import com.indagium.ui.HL_COLORS
 import com.indagium.ui.HighlighterActions
 import com.indagium.ui.HighlighterSection
 import com.indagium.ui.HighlighterSectionState
+import com.indagium.ui.StackedSectionHost
 import com.indagium.ui.residualChipSectionsToReveal
 import com.indagium.ui.revealSections
 import org.junit.Rule
 import org.junit.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Residual filter-bar chip -> which Filters-panel sections get expanded and scrolled to. */
@@ -80,7 +80,7 @@ class FilterPanelRevealTest {
     }
 
     @Test
-    fun revealSectionsReachesTheEightActiveEndStateAndRequestsScroll() {
+    fun revealSectionsReachesTheEightActiveEndState() {
         val state = FilterPanelUiState().apply {
             highlightersExpanded = false
             hlListExpanded = false
@@ -90,7 +90,6 @@ class FilterPanelRevealTest {
         assertTrue(state.highlightersExpanded)
         assertTrue(state.hlListExpanded)
         assertTrue(state.lvlExpanded)
-        assertEquals(FilterPanelSection.HIGHLIGHTERS, state.revealSection)
     }
 
     @Test
@@ -99,7 +98,6 @@ class FilterPanelRevealTest {
         state.revealSections(emptySet())
         assertEquals(false, state.highlightersExpanded)
         assertEquals(false, state.lvlExpanded)
-        assertNull(state.revealSection)
     }
 
     @Test
@@ -132,6 +130,7 @@ class FilterPanelRevealTest {
                     mostUsedTagLimit = 5, filterListRows = 5, newHlPat = "", newHlRx = false,
                     newHlColor = HL_COLORS.first(), inputFocusRequester = FocusRequester(),
                     onInputFocusedChange = {}, onTabOut = {}, onReclaimFocus = {}, onUiStateChanged = {},
+                    host = StackedSectionHost,
                 )
             }
         }

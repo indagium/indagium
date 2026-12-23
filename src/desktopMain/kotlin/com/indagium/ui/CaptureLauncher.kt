@@ -935,7 +935,7 @@ internal fun UnfinishedSessionsSection(
     // unbounded panel that pushes the "Start capture" button and everything below it
     // off-screen, crowding out the rest of the capture zone. The default (15 rows of ~44dp: the
     // two-line (12sp + 10sp) text column plus the 8dp gap to the next row) is for the roomy dialog;
-    // the New tab's card passes a smaller cap. BoundedScrollBox draws the scrollbar.
+    // the New tab's card passes a smaller cap. BoundedScrollBoxDp draws the scrollbar.
     BoundedScrollBoxDp(
         maxHeightDp = listMaxHeightDp,
         modifier = Modifier.testTag("unfinished-session-list"),

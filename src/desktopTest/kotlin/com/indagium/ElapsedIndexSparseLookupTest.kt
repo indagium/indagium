@@ -70,18 +70,24 @@ class ElapsedIndexSparseLookupTest {
     fun anAnchorOnARowWithoutATimestampMapsNothing() {
         val tab = tab(anchorId = 15)
         assertNull(state.logIdToVideoMs(tab, 10))
-        assertNull(state.videoMsToNearestLogId(tab, 5_000))
+        state.tabs = listOf(tab)
+        assertNull(state.followTargetVisibleLogId(tab.id, 5_000))
     }
 
     @Test
-    fun videoMsToNearestLogIdReturnsRealIdsAndSkipsRowsWithoutATimestamp() {
+    fun followTargetReturnsRealIdsAndSkipsRowsWithoutATimestamp() {
         val tab = tab(anchorId = 10)
-        assertEquals(10, state.videoMsToNearestLogId(tab, 5_000))
-        assertEquals(11, state.videoMsToNearestLogId(tab, 6_000))
-        assertEquals(16, state.videoMsToNearestLogId(tab, 7_400))
-        assertEquals(40, state.videoMsToNearestLogId(tab, 8_100))
-        assertEquals(90, state.videoMsToNearestLogId(tab, 14_000))
-        assertEquals(91, state.videoMsToNearestLogId(tab, 99_000))
-        assertEquals(10, state.videoMsToNearestLogId(tab, -50_000))
+        state.tabs = listOf(tab)
+
+        fun target(videoMs: Long) = state.followTargetVisibleLogId(tab.id, videoMs)
+        assertEquals(10, target(5_000))
+        assertEquals(11, target(6_000))
+        assertEquals(11, target(7_400))
+        assertEquals(16, target(7_500))
+        assertEquals(40, target(8_100))
+        assertEquals(40, target(14_000))
+        assertEquals(91, target(99_000))
+        // Before the first timestamped row Follow holds on that first row.
+        assertEquals(10, target(-50_000))
     }
 }

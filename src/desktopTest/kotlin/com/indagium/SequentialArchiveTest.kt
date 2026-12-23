@@ -2,9 +2,11 @@ package com.indagium
 
 import com.indagium.utils.ArchiveBudgetExceededException
 import com.indagium.utils.ArchiveFormat
+import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
+import com.indagium.utils.ZipLogCandidate
 import com.indagium.utils.ZipLogCandidateKind
 import com.indagium.utils.detectArchiveFormat
-import com.indagium.utils.extractCandidate
+import com.indagium.utils.extractCandidateResultWithProfiles
 import com.indagium.utils.forEachSequentialEntry
 import com.indagium.utils.listArchiveLogCandidates
 import com.indagium.utils.listArchiveVideoCandidates
@@ -28,6 +30,9 @@ import kotlin.test.assertTrue
 // Mirrors BugReportZipTest's cases, applied to the sequential (tar/ar, no index) formats instead
 // of zip/7z — same candidate/extraction contract, different container underneath.
 class SequentialArchiveTest {
+    private fun extractCandidate(archive: File, candidate: ZipLogCandidate, maxEntryBytes: Long = MAX_ARCHIVE_ENTRY_BYTES) =
+        extractCandidateResultWithProfiles(archive, candidate, maxEntryBytes, emptyList()).entries
+
     private fun tarBytes(entries: Map<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         TarArchiveOutputStream(out).use { tos ->

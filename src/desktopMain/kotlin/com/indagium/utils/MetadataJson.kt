@@ -223,13 +223,10 @@ internal class MetadataJsonScanner(
         while (next() != null) readValue(emptyList())
     }
 
-    /** Reads the one JSON value a fragment parser starts on, with the same bounds and value shapes as the document walk. */
-    fun readFragment(path: List<String>): MetadataJsonValue? {
-        require(next() != null) { "Incomplete metadata JSON value." }
-        return readValue(path)
-    }
-
-    /** Like [readFragment], also giving the parser's line at the value's first token and just after its last. */
+    /**
+     * Reads the one JSON value a fragment parser starts on, with the same bounds and value shapes as the document walk, and
+     * gives the parser's line at the value's first token and just after its last.
+     */
     fun readLocatedFragment(path: List<String>): MetadataJsonLocatedValue? {
         require(next() != null) { "Incomplete metadata JSON value." }
         val startLine = parser.currentTokenLocation().lineNr.toLong()

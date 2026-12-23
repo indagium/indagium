@@ -166,7 +166,6 @@ import com.indagium.utils.CancellationCheck
 import com.indagium.utils.CrossingThreadHint
 import com.indagium.utils.DLT_EXPORT_COLUMNS
 import com.indagium.utils.EntryIdMap
-import com.indagium.utils.FilterPlan
 import com.indagium.utils.HeapPressure
 import com.indagium.utils.HeapPressureMonitor
 import com.indagium.utils.HeapSnapshot
@@ -241,7 +240,6 @@ import com.indagium.utils.parseLogcat
 import com.indagium.utils.passesFilter
 import com.indagium.utils.planSplitOutputs
 import com.indagium.utils.presentLogLine
-import com.indagium.utils.presentLogLineMarkdown
 import com.indagium.utils.pruneUnreferencedArchiveVideos
 import com.indagium.utils.recoverLogRefRows
 import com.indagium.utils.regexFullyMatches
@@ -675,9 +673,6 @@ private fun pendingAnalysis(data: List<LogEntry>, logFormat: LogFormat = LogForm
             ?: (logFormat != LogFormat.DLT),
     )
 
-internal fun logEntryMarkdownLine(entry: LogEntry): String =
-    "**[${entry.ts}] `${entry.level.key}/${entry.tag}`:** ${entry.msg}"
-
 private fun builtinProfileFor(format: LogFormat): LogFormatProfile = BUILTIN_LOG_FORMAT_PROFILES.first {
     it.engine == if (format == LogFormat.DLT) LogFormatEngine.DLT else LogFormatEngine.LOGCAT
 }
@@ -836,8 +831,6 @@ internal const val FILTER_PANEL_MIN_WIDTH = 140f
 // ANNOTATION_PANEL_MAX_WIDTH this is only the stored ceiling.
 internal const val FILTER_PANEL_MAX_WIDTH = 1400f
 
-internal const val COMPARE_SPLIT_MIN = 0.2f
-internal const val COMPARE_SPLIT_MAX = 0.8f
 internal const val RIGHT_SIDEBAR_SPLIT_MIN = 0.2f
 internal const val RIGHT_SIDEBAR_SPLIT_MAX = 0.8f
 internal const val VIDEO_PANEL_MIN_WIDTH = 280f
@@ -1450,7 +1443,7 @@ data class PendingNoteOverwrite(
     val pendingTab: LogTab,
     /**
      * WP14: non-null when this pending decision did NOT come from upAnn's file-export-target gate
-     * above, but from [com.indagium.ui.Seq3Session.confirm] about to silently overwrite a diagram
+     * above, but from [com.indagium.ui.Seq3Session.updateNote] about to silently overwrite a diagram
      * note whose fence was hand-edited since it was generated (`seq3NoteHasHandEdit`). Reusing this
      * one field — rather than a second `pendingSeq3NoteOverwrite` — keeps "at most one deferred
      * note decision is ever on screen" true for both origins, exactly the invariant this class
@@ -1461,7 +1454,7 @@ data class PendingNoteOverwrite(
      * is set to the tab exactly as already committed (this case never stashes an uncommitted
      * mutation — the block being protected already exists in `tabs`; the whole point is to NOT call
      * [AppState.updateBlock] on it yet) and [targetName] doubles as the dialog's display name for
-     * the diagram (the confirming session's document title), the same "name of the thing about to
+     * the diagram (the updating session's document title), the same "name of the thing about to
      * be overwritten" role it plays for a file conflict. [confirmNoteOverwrite]/
      * [openExistingNoteInsteadOfOverwrite]/[saveNotesToNewNoteFile] all guard on `handEdit == null`
      * — they perform actions ("open existing file", "save to a new file") that only make sense for
@@ -1472,9 +1465,9 @@ data class PendingNoteOverwrite(
 )
 
 /** See [PendingNoteOverwrite.handEdit]. [sessionId] is the [com.indagium.ui.Seq3Session]
- *  workspace whose [com.indagium.ui.Seq3Session.confirm] raised this — resolving "Overwrite" calls
+ *  workspace whose [com.indagium.ui.Seq3Session.updateNote] raised this — resolving "Overwrite" calls
  *  back into that exact session (not a fresh [tab]/[blockId] lookup) so it can also finish the rest
- *  of confirm()'s own bookkeeping (dirty flag, library record, live-link sync). [blockId] is kept
+ *  of updateNote()'s own bookkeeping (dirty flag, library record, live-link sync). [blockId] is kept
  *  alongside purely so the dialog/tests can identify which note is at stake without reaching into
  *  [com.indagium.ui.Seq3Session] internals for it. */
 data class PendingHandEditOverwrite(val sessionId: String, val blockId: String)
@@ -1895,7 +1888,7 @@ data class PendingZipPicker(
 // PendingZipPicker's `zipFile` is threaded through four archive-specific subsystems that are every
 // one of them WRONG for a folder: openZipEntry's fake "$path!$entry" sourcePath (breaks dedup for
 // a folder child, which has a real path of its own), LogTab.archiveCandidate persistence (restores
-// via extractCandidate, which can't run on a directory), startTailing's File(...).isFile check on
+// via extractCandidateResultWithProfiles, which can't run on a directory), startTailing's File(...).isFile check on
 // that fake path (always false, so a folder-opened log could never be tailed), and
 // attachVideoFromZip/VideoSource.ArchiveEntry (extracts from a directory as if it were a zip
 // entry). openFolder/openFolderEntries below route through the ordinary plain-file machinery
@@ -2057,8 +2050,8 @@ class AppState(
     // Test seam only: null in production (Main.kt passes nothing), where opening, splitting and
     // restoring parse through parseLogFileResultWithProfiles (parseFileWithFormatProfile), which
     // also handles bare compressed logs (.log.gz) and the user's custom log format profiles. A
-    // test may inject a parser; it then stands in for the native Logcat/DLT parse only. Do not wire
-    // ::parseLogFile here in production: it ignores custom profiles and their detection.
+    // test may inject a parser; it then stands in for the native Logcat/DLT parse only. Do not wire one
+    // here in production: it would ignore custom profiles and their detection.
     private val parser: ((File) -> ParsedLog)? = null,
     private val notesDir: File = DesktopStorage.notesDir(),
     private val archiveCacheDir: File = DesktopStorage.archiveCacheDir(),
@@ -3244,10 +3237,6 @@ class AppState(
     fun setAiProviderApiKey(profileId: String, apiKey: String) {
         if (profileId.isBlank()) return
         if (apiKey.isBlank()) aiProviderApiKeys.remove(profileId) else aiProviderApiKeys[profileId] = apiKey
-    }
-
-    fun clearAiProviderApiKey(profileId: String) {
-        aiProviderApiKeys.remove(profileId)
     }
 
     /**
@@ -8418,14 +8407,6 @@ class AppState(
         openTestsTab(closeLauncherTabId)
     }
 
-    /**
-     * The future entry point for upgrading the edition (a purchase / license page). Intentionally empty and not called from anywhere:
-     * no "Upgrade" links are shown yet, and the Tests UI will call this once there is somewhere to send people.
-     */
-    @Suppress("EmptyFunctionBlock")
-    fun openEditionUpgrade() {
-    }
-
     /** Closes the Tests workspace tab and returns to the surface it was opened from, when that still exists. */
     fun closeTestsTab() {
         if (!testsTabOpen) return
@@ -9259,7 +9240,7 @@ class AppState(
     }
 
     /**
-     * The filter bar's residual chip: show the Filters panel AND expand + scroll to the sections the
+     * The filter bar's residual chip: show the Filters panel AND expand the sections the
      * chip summarizes for [tabId]'s filter (see [residualChipSectionsToReveal]). Opening alone left
      * the Highlighters / Log level sections collapsed.
      */
@@ -9292,13 +9273,6 @@ class AppState(
         if (videoPanelVisible == visible) return
         videoPanelVisible = visible
         autosaveNow()
-    }
-
-    fun updateRightSidebarSplit(split: Float) {
-        val next = split.coerceIn(RIGHT_SIDEBAR_SPLIT_MIN, RIGHT_SIDEBAR_SPLIT_MAX)
-        if (rightSidebarSplit == next) return
-        rightSidebarSplit = next
-        autosaveInBackground()
     }
 
     fun updateCompareMode(enabled: Boolean) {
@@ -9355,34 +9329,6 @@ class AppState(
                 .forEach { scheduleSearchRecompute(it.id, SearchScope.FILTERED) }
         }
         autosaveNow()
-    }
-
-    fun updateFilterPanelWidth(width: Float) {
-        val next = width.coerceIn(FILTER_PANEL_MIN_WIDTH, FILTER_PANEL_MAX_WIDTH)
-        if (filterPanelWidth == next) return
-        filterPanelWidth = next
-        autosaveInBackground()
-    }
-
-    fun updateAnnotationPanelWidth(width: Float) {
-        val next = width.coerceIn(ANNOTATION_PANEL_MIN_WIDTH, ANNOTATION_PANEL_MAX_WIDTH)
-        if (annotationPanelWidth == next) return
-        annotationPanelWidth = next
-        autosaveInBackground()
-    }
-
-    fun updateVideoPanelWidth(width: Float) {
-        val next = width.coerceIn(VIDEO_PANEL_MIN_WIDTH, VIDEO_PANEL_MAX_WIDTH)
-        if (videoPanelWidth == next) return
-        videoPanelWidth = next
-        autosaveInBackground()
-    }
-
-    fun updateCompareSplit(split: Float) {
-        val next = split.coerceIn(COMPARE_SPLIT_MIN, COMPARE_SPLIT_MAX)
-        if (compareSplit == next) return
-        compareSplit = next
-        autosaveInBackground()
     }
 
     // ── Workspace profiles (Settings → General, ui/WorkspaceProfiles.kt) ──────────
@@ -11131,8 +11077,6 @@ class AppState(
         pendingTagPrefixConflict = null
     }
 
-    fun clearTags(tabId: String) = upFlt(tabId) { it.copy(activeTags = emptySet()) }
-
     fun setKw(tabId: String, v: String) = upFlt(tabId) { it.copy(kwText = v) }
 
     fun toggleKwRx(tabId: String) = upFlt(tabId) { it.copy(kwRegex = !it.kwRegex) }
@@ -11188,10 +11132,6 @@ class AppState(
             activeTags = if (adding) f.activeTags - tag else f.activeTags,
         )
     }.also { tagUsage = tagUsage + (tag to ((tagUsage[tag] ?: 0) + 1)) }
-
-    fun setExcludeKw(tabId: String, v: String) = upFlt(tabId) { it.copy(excludeKw = v) }
-
-    fun toggleExcludeKwRx(tabId: String) = upFlt(tabId) { it.copy(excludeKwRegex = !it.excludeKwRegex) }
 
     fun setKwInTag(tabId: String, v: String) = upFlt(tabId) { it.copy(kwInTag = v) }
 
@@ -11257,10 +11197,6 @@ class AppState(
                 },
             )
         }
-    }
-
-    fun toggleMessageRule(tabId: String, id: String) = upFlt(tabId) { f ->
-        f.copy(messageRules = f.messageRules.map { if (it.id == id) it.copy(enabled = !it.enabled) else it })
     }
 
     fun removeMessageRule(tabId: String, id: String) = upFlt(tabId) { f ->
@@ -12295,23 +12231,6 @@ class AppState(
         // and Follow resumes driving selection on the next playhead move. Only the explicit
         // "Following" toggle (setVideoFollowLog) turns Follow off.
         t.copy(selected = n, inspectedRecordId = id)
-    }
-
-    fun selRowRange(tabId: String, fromId: Int, toId: Int) = upTab(tabId) { t ->
-        // Prefer the summary LogViewer already computed (same rationale as selRow's range case
-        // above) instead of re-filtering the full logData on every shift-click.
-        val regexContext = RegexEvaluationContext()
-        val ids = visibleItemsByTab[tabId]?.allIds
-            ?: FilterPlan(t.filter, t.analysis.processNames, t.analysis.tagPids).let { plan ->
-                t.logData.filter { passesFilter(it, plan, regexContext) }
-            }
-                .map { it.id }
-                .ifEmpty { t.logData.map { it.id } }
-                .toIntArray()
-        val a = ids.indexOfId(fromId)
-        val b = ids.indexOfId(toId)
-        if (a < 0 || b < 0) return@upTab t
-        t.copy(selected = OrderedIntSet.of(ids, minOf(a, b), maxOf(a, b) + 1))
     }
 
     fun setSelectedRows(tabId: String, ids: List<Int>) = upTab(tabId) { t ->
@@ -13539,29 +13458,6 @@ class AppState(
         } else {
             unrollLogTimeline(listOf(row)).byId.isNotEmpty()
         }
-    }
-
-    /** Inverse of [logIdToVideoMs]: the entry whose mapped video-time is closest to [videoMs]. */
-    fun videoMsToNearestLogId(tab: LogTab, videoMs: Long): Int? {
-        if (hasCaptureTimeline(tab)) {
-            val index = captureTimelineIndex(tab) ?: return null
-            val point = index.nearest(videoMs, tab.attachedVideo?.captureOffsetMs ?: 0L).point ?: return null
-            return tab.logData.getOrNull(point.ordinal - 1)?.id
-        }
-        val anchor = tab.attachedVideo?.anchor ?: return null
-        val index = logElapsedIndex(tab)
-        val anchorElapsed = index.elapsedOf(anchor.logId) ?: return null
-        val targetDeltaMs = videoMs - anchor.videoMs
-        var bestId: Int? = null
-        var bestDiff = Long.MAX_VALUE
-        for (i in index.ids.indices) {
-            val diff = kotlin.math.abs((index.elapsed[i] - anchorElapsed) - targetDeltaMs)
-            if (diff < bestDiff) {
-                bestDiff = diff
-                bestId = index.ids[i]
-            }
-        }
-        return bestId
     }
 
     /**
@@ -15215,16 +15111,8 @@ class AppState(
         ctx = null
     }
 
-    fun copySelectedLines(tabId: String) {
-        copySelectedLines(tabId, null)
-    }
-
     fun copySelectedLines(tabId: String, explicitIds: Set<Int>?) {
         copyToClipboard(selectedLinesText(tabId, explicitIds))
-    }
-
-    fun copySelectedLinesAsMarkdown(tabId: String, explicitIds: Set<Int>?) {
-        copyToClipboard(selectedLinesMarkdownText(tabId, explicitIds))
     }
 
     fun selectedLinesText(tabId: String, explicitIds: Set<Int>? = null): String {
@@ -15234,16 +15122,6 @@ class AppState(
         val context = LogLinePresentationContext(t, settings, emptyList(), ids)
         return ids.sorted().mapNotNull { id -> t.rmap[id] }.joinToString("\n") { entry ->
             presentLogLine(t, entry, settings, context)
-        }
-    }
-
-    fun selectedLinesMarkdownText(tabId: String, explicitIds: Set<Int>? = null): String {
-        val t = tab(tabId) ?: return ""
-        val ids = explicitIds ?: t.selected
-        if (ids.isEmpty()) return ""
-        val context = LogLinePresentationContext(t, settings, emptyList(), ids)
-        return ids.sorted().mapNotNull { id -> t.rmap[id] }.joinToString("\n") { entry ->
-            presentLogLineMarkdown(t, entry, settings, context)
         }
     }
 
@@ -15917,7 +15795,7 @@ class AppState(
             // would almost never fire for it even on a huge log, and there's no SplitSource for a
             // compressed file to route into anyway. It's bounded by BoundedInputStream/
             // MAX_ARCHIVE_ENTRY_BYTES during parsing instead, the same deal an archive entry
-            // already has (see extractCandidate's KDoc) — never split-prompted, just capped.
+            // already has (see extractCandidateResultWithProfiles) — never split-prompted, just capped.
             // DLT is not exempt here (frame-aware splitting handles it — see DltSplitter.kt); only
             // an unsplittable v2 stream is refused, and only once the user actually chooses Split.
             requiresSplitPrompt(file.length(), splitPromptThresholdBytes)
@@ -16401,7 +16279,7 @@ class AppState(
                 // log-row <-> video-position pin the export estimated (see
                 // com.indagium.capture.estimateCaptureSyncAnchor) — turned into an ordinary
                 // VideoAnchor here, against the log this coroutine just parsed, so it's synced
-                // exactly the way a manual link is (AppState.logIdToVideoMs/videoMsToNearestLogId
+                // exactly the way a manual link is (AppState.logIdToVideoMs/followTargetVisibleLogId
                 // fall back to that arithmetic whenever captureTimeline is null). v1/v2 archives
                 // have no syncAnchor and instead populate imported.timeline below.
                 val syncAnchor = imported.syncAnchor?.let { anchor ->
@@ -17814,10 +17692,6 @@ class AppState(
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
     }
 
-    fun copyAnn(tabId: String) {
-        copyAnnotationFormat(tabId, settings.annotationCopyFormat)
-    }
-
     /**
      * Builds one explicit annotation clipboard payload from the tab's current notes and settings, or
      * null when the tab is gone. Pure computation (HTML + Markdown + diagram PNGs): safe off the UI
@@ -17847,17 +17721,11 @@ class AppState(
         return annotationClipboardTransferable(t, currentSettings, format, html, lineContext)
     }
 
-    /** One explicit annotation clipboard format. Choosing a menu item never changes the saved default.
-     * Synchronous (builds on the calling thread); the UI uses [copyAnnotationFormatAsync]. */
-    fun copyAnnotationFormat(tabId: String, format: AnnotationCopyFormat) {
-        val transferable = buildAnnotationClipboardTransferable(tabId, format) ?: return
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(transferable, null)
-    }
-
     /**
-     * Like [copyAnnotationFormat] but builds the payload on [ioScope] and only touches the system
-     * clipboard on the EDT, so a large note (many log blocks, embedded screenshots, diagram PNGs)
-     * never freezes the UI. [onDone] runs on the EDT with whether the clipboard was actually set.
+     * Copies one explicit annotation clipboard format; choosing a menu item never changes the saved
+     * default. Builds the payload on [ioScope] and only touches the system clipboard on the EDT, so
+     * a large note (many log blocks, embedded screenshots, diagram PNGs) never freezes the UI.
+     * [onDone] runs on the EDT with whether the clipboard was actually set.
      */
     @Suppress("TooGenericExceptionCaught")
     fun copyAnnotationFormatAsync(tabId: String, format: AnnotationCopyFormat, onDone: (Boolean) -> Unit) {
@@ -17908,15 +17776,6 @@ class AppState(
                 onFailure = { e -> AppLogger.error("export", "Failed to save sequence diagram PNG to ${target.absolutePath}", e) },
             )
         }
-    }
-
-    // "Copy rich preview" (AnnotationPanel header / MdPreviewDialog) — the whole annotation, as
-    // buildAnnotationsHtml() renders it, on the clipboard as text/html with inline <img> data
-    // URIs, so a single paste reproduces text *and* pictures. Text is copy-masked before it becomes
-    // HTML; falls back to the same masked buildMd() text copyAnn() writes for editors that don't
-    // accept the HTML flavor.
-    fun copyRichPreview(tabId: String) {
-        copyAnnotationFormat(tabId, AnnotationCopyFormat.JIRA_CLOUD)
     }
 
     fun exportAnalysisTo(tabId: String, file: File): Boolean {
@@ -19234,12 +19093,12 @@ class AppState(
     }
 
     // Case Library preview's "Copy"/"Export" (design point: reuse the Notes panel's own copy/
-    // export primitives rather than reimplementing them). copyAnn/exportAnalysisTo are both tab-
-    // scoped (they build fresh Markdown via buildMd(tab, settings)), but a previewed case may not
+    // export primitives rather than reimplementing them). The Notes copy and exportAnalysisTo are both
+    // tab-scoped (they build fresh Markdown via buildMd(tab, settings)), but a previewed case may not
     // correspond to any currently-open tab at all — so these call the SAME underlying primitives
     // (copyToClipboard, the masking maskWordForCopy already applies, and the same FileDialog+
     // writeText shape saveAnalysis uses) directly against the preview's already-rendered text
-    // instead. "Copy" masks its output exactly like copyAnn — the case may contain the same
+    // instead. "Copy" masks its output exactly like a Notes copy — the case may contain the same
     // sensitive content the Notes panel's own Copy button is careful about.
     //
     // buildMd (and reconstructAnnotationsText, the .ann-only equivalent CaseIndexer.readCaseText
@@ -19755,9 +19614,9 @@ class AppState(
     // see that field's doc). "Cancel" needs no analogue here: plain cancelNoteOverwrite() above
     // already does exactly the right thing for this case too (null the field, write nothing).
 
-    /** "Overwrite": Seq3Session.confirm() found a drifted note and deferred to here instead of
+    /** "Overwrite": Seq3Session.updateNote() found a drifted note and deferred to here instead of
      *  silently re-deriving the fence from the document. Delegates the actual write to
-     *  Seq3Session.resolveHandEditOverwrite rather than calling confirm() again — confirm() would
+     *  Seq3Session.resolveHandEditOverwrite rather than calling updateNote() again — updateNote() would
      *  re-run the very drift check that raised this prompt, against the text this call is about to
      *  replace, and loop forever. */
     fun confirmSeq3NoteOverwrite() {
@@ -19933,10 +19792,10 @@ class AppState(
         val committed = synchronized(stateLock) {
             val live = noteTab(tabId) ?: return
             live.requireSharedNoteWriteAccess()
-            // WP14: `it.handEdit == null` excludes a Seq3Session.confirm() hand-edit conflict
+            // WP14: `it.handEdit == null` excludes a Seq3Session.updateNote() hand-edit conflict
             // (PendingNoteOverwrite.handEdit) from this fold — unlike the file-conflict case, that
             // pending never stashed an uncommitted mutation to begin with (the protected block
-            // already exists in `tabs`; confirm() simply never called updateBlock), so there is
+            // already exists in `tabs`; updateNote() simply never called updateBlock), so there is
             // nothing here to fold INTO, and folding anyway would mean whatever `fn` computes next
             // gets silently dropped instead of committed once the diagram prompt resolves (neither
             // confirmSeq3NoteOverwrite nor keepSeq3NoteText commits `pendingTab` — they were never
@@ -20220,9 +20079,6 @@ class AppState(
             .filter { root -> isUnderCanonicalRoot(canonical, root) }
             .maxByOrNull { File(it).toPath().nameCount }
     }
-
-    private fun belongsToSourceFolder(path: String, rootAbs: String): Boolean =
-        belongsToSourceFolder(path, canonicalSourcePath(rootAbs), registeredSourceRoots())
 
     private fun belongsToSourceFolder(path: String, canonicalRoot: String, roots: List<String>): Boolean =
         if (canonicalRoot in roots) {
@@ -20608,11 +20464,6 @@ class AppState(
         )
     }
 
-    fun showSourceForLine(tabId: String, lineId: Int) {
-        val matches = resolveForLine(tabId, lineId)
-        if (matches.isNotEmpty()) sourceCodeView = SourceCodeView(matches)
-    }
-
     // Opens filePath at line in an editor, dispatched on settings.editorChoice:
     //  - "auto" / "" (default, also the migration default for a never-configured install): tries
     //    every installed editor in detection order, including Linux .desktop launchers.
@@ -20761,11 +20612,6 @@ class AppState(
         // Publish the total last so callers observing it can rely on the temporary-data figure
         // from the same refresh already being available.
         refreshAppDataSizeInfo()
-    }
-
-    /** Compatibility entry point; the Settings counter now reports all app data. */
-    fun refreshArchiveCacheInfo() {
-        refreshStorageSizeInfo()
     }
 
     /** [refreshStorageSizeInfo] for the UI thread: the recursive walks run on [ioScope]. */

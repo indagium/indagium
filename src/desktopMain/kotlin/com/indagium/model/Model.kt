@@ -808,7 +808,7 @@ data class TidMapState(
 // One manual anchor links a moment in the attached video to a log row: [videoMs] is the video's
 // own playback position (milliseconds from the start of the file), [logId] is the LogEntry.id it
 // was linked to. Every other log-line <-> video-time lookup (AppState.logIdToVideoMs/
-// videoMsToNearestLogId) is a relative offset from this single point (slope 1 — see LogTime.kt's
+// followTargetVisibleLogId) is a relative offset from this single point (slope 1 — see LogTime.kt's
 // deltaMillis) rather than an absolute-clock join, since LogEntry.ts carries no date. Phase 2 (see
 // the plan doc) may add a second anchor for clock-drift correction; MVP intentionally has one.
 data class VideoAnchor(val videoMs: Long, val logId: Int)
@@ -1572,7 +1572,7 @@ data class AppSettings(
     val mcpControlPort: Int = 8991,
     // Some issue trackers (e.g. certain Jira instances) reject comments containing the literal
     // word "java" outside a code block. This masks a configurable whole word when copying a
-    // note's Markdown (copyAnn) — the {code:java}/{code} fence markers are never touched.
+    // note's Markdown — the {code:java}/{code} fence markers are never touched.
     val maskWordOnCopy: Boolean = false,
     /**
      * Legacy single-rule fields. Keep these so their established autosave token positions stay
@@ -1834,12 +1834,11 @@ data class AppSettings(
     // Local English spelling/grammar suggestions; JSON-only so the legacy positional settings
     // decoder remains frozen. Decorations are transient UI state and are never serialized.
     val proofreading: ProofreadingSettings = ProofreadingSettings(),
-    // The New tab's tiling layout: the arrangement of the visible sections (homeLayout, see ui/HomeLayout.kt), the sections
-    // the user hid (homeHiddenSections: kept out of homeLayout until restored) and whether the layout tip was dismissed.
+    // The New tab's tiling layout: the arrangement of the visible sections (homeLayout, see ui/HomeLayout.kt) and the sections
+    // the user hid (homeHiddenSections: kept out of homeLayout until restored).
     // JSON-only (ui/HomeLayoutSettingsJson.kt), same rule as above: the frozen positional settings decoder must not gain a field.
     val homeLayout: HomeLayoutNode = DEFAULT_HOME_LAYOUT,
     val homeHiddenSections: List<HomeSectionId> = emptyList(),
-    val homeLayoutTipDismissed: Boolean = false,
     // The log view's tiling layout (ui/LogViewLayout.kt). A null layout means "Classic derived from the legacy
     // filterPanelWidth / annotationPanelWidth / rightSidebarSplit / compareSplit" (lazy migration); the tree, once stored, holds
     // every section of its scope exactly once, and the *Hidden lists name the sections currently not shown (they keep their

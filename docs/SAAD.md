@@ -431,7 +431,7 @@ observed in the code and enforced by convention and review rather than by toolin
   reuse the identical tool contract without any HTTP involved.
 - **UI leaf panels do not receive `AppState`.** `FilterPanel`, `LogViewer`, `AnnotationPanel`,
   `SearchBar`, `Minimap`, and `TidMapOverlay` take plain data plus callback lambdas. The binding is
-  done by adapter composables — `BoundFilterPanel` (`ui/FileView.kt:32`) and the inline binding at
+  done by adapter composables — `BoundFilterPanel` (`ui/FileView.kt`) and the inline binding at
   `ui/FileView.kt:188-231`. See [§11.4](#114-the-bound-adapter-pattern) for the trade-off this makes.
 
 ### 6.2 Capture boundary and tab integration
@@ -1211,12 +1211,13 @@ optional header action, body) per section and hands them to `HomeTilingHost` (`u
   (`DEFAULT_HOME_LAYOUT`). A layout saved before `DIAGRAMS` existed lacks it and gets it from `sanitizeHomeLayoutState` like any
   other missing section: appended at the trailing page edge (a full-width row below a `COLUMN` root, right of a `ROW` root), unless the
   saved hidden list names it. Hidden sections live in `homeHiddenSections` and are kept out of the tree until restored. `ui/HomeLayout.kt`
-  is UI-free: normalisation (empty splits dropped, single-child splits collapsed, same-axis child splits flattened), `dropHomeSection`,
-  `resizeHomeSplit` (the neighbour pair's total weight is constant; clamped to `HOME_MIN_PAIR_SHARE` and `HOME_MIN_SECTION_DP`),
+  is UI-free: normalisation (empty splits dropped, single-child splits collapsed, same-axis child splits flattened),
   `homeGeometry` (the one source of card and gap rectangles for layout, drop overlay and preset icons),
-  `homeDropTargetAt` (page-edge bands win over the card under the pointer), the five `HomeLayoutPreset`s and the `AppSettings.withHome*`
+  the five `HomeLayoutPreset`s and the `AppSettings.withHome*`
   mutators (`withHomeSectionHidden` refuses to hide the last visible section; `withHomeSectionShown` re-adds at the trailing page
-  edge). The settings JSON codec is `ui/HomeLayoutSettingsJson.kt` (§13.4).
+  edge). Drop, drop hit-testing (page-edge bands win over the card under the pointer) and resize (the neighbour pair's total weight is
+  constant; clamped to `HOME_MIN_PAIR_SHARE` and `HOME_MIN_SECTION_DP`) are the tile engine's `dropTile`, `tileDropTargetAt` and
+  `resizeTileSplit` (`ui/TileLayout.kt`). The settings JSON codec is `ui/HomeLayoutSettingsJson.kt` (§13.4).
 - **Moving a section is a manual pointer drag, not Compose or AWT drag-and-drop.** The card's grip uses `detectMoveDragGestures`
   (`ui/AppCursors.kt`) and an overlay draws the drop preview, label and the "Full width"/"Full height" page strips. A manual drag never
   reaches the window's file-drop target (`App.kt`), the overlay can follow the pointer live, and a UI test can drive it. A drop is one
@@ -1233,8 +1234,7 @@ optional header action, body) per section and hands them to `HomeTilingHost` (`u
   (the 3 s poll is a `LaunchedEffect` inside `HomeCaptureSection`). A "Hidden:" chip in the top bar restores it.
 - **Narrow windows.** Below `HOME_STACK_BELOW_DP` (720 dp) the sections stack in one vertical scroll in tree order, each at 75% of the
   viewport height clamped to 320-560 dp; grips and splitters are off, hide and presets still work.
-- **Presets and tip.** The top bar shows a mini-icon per preset (drawn from `homeGeometry`; the active one is `isActiveIn`) and a
-  dismissible tip (`homeLayoutTipDismissed`); once dismissed, a "?" button shows it again.
+- **Presets.** The top bar shows a mini-icon per preset (drawn from `homeGeometry`; the active one is `isActiveIn`).
 
 The Diagrams section (`ui/HomeDiagramsSection.kt`, pure half `ui/HomeDiagrams.kt`) lists the diagram library
 (`Seq3Session.listLibrary`) under a `No ticket | Ticket | All` segmented control (`AppSettings.homeDiagramsSegment`, default No ticket),
@@ -2219,7 +2219,8 @@ Diagram workspaces remain deliberately separate from `LogTab`, same shape as bef
 non-log variant now that the v1/v2 `ActiveSurface.Diagram` case is gone). A session carries the
 source-log id (nullable — see §11.6), the generated/edited document, its own undo stack (one entry
 per `applySeq3Command` call, including a whole regeneration apply), dirty/draft-saved state, and
-the note block id a confirm writes into. A source tab can close without destroying an already-built
+the note block id "Update note" rewrites (set when the session was opened from a note or attached as a
+live link; Attach snapshot and Attach live link are what add notes). A source tab can close without destroying an already-built
 session; regeneration is disabled (`requestGenerate` is a no-op) until the session is relinked.
 
 The workspace uses `DiagramWorkspaceTilingHost` (`ui/DiagramWorkspaceTiling.kt`) to put Messages, Lifelines, Artifacts, and Diagram preview in the
@@ -2298,7 +2299,7 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 | `HomeScreen.kt` | The New tab: builds one `HomeSectionSlot` per section (`HomeOpenZone`, `HomeCaptureSection`, `HomeTestsSection`, `HomeDiagramsSection`) and hands them to `HomeTilingHost`; also the Recent-files grid/list, its filter row and the pure helpers behind them (§6.3) |
 | `HomeTiling.kt` | `HomeTilingHost`: the New tab's tiling host. One-row top bar (title, tip, hidden-section chips, preset icons), splitter hit areas inset by the 8 dp card corner, section cards with grip/hide button, manual-pointer-drag overlay, splitters with a draft layout committed on release, stacked layout below 720 dp (§6.3) |
 | `TilingHost.kt` / `TileLayout.kt` / `TileScrolling.kt` | The generic tiling surface and its pure engine (§6.3, §6.4): fixed-order flat `Layout`, cards, headers, invisible splitters with a draft layout committed on release, drop overlay; trees, geometry, resize, drops, projection and scrolling columns (`TileScrollRegion`); the scroll offsets, wheel scrollables, viewport clip and scrollbar of those columns |
-| `HomeLayout.kt` / `HomeLayoutSettingsJson.kt` | UI-free half of the tiling: split-tree normalise/drop/resize, `homeGeometry`, drop hit-testing, presets, `sanitizeHomeLayoutState` and the `AppSettings.withHome*` mutators; and the keyed-JSON codec for `homeLayout`, `homeHiddenSections`, `homeLayoutTipDismissed` (kept out of `AutosaveCodec.kt`, which is at detekt's per-file function limit, §13.4) |
+| `HomeLayout.kt` / `HomeLayoutSettingsJson.kt` | UI-free half of the tiling: split-tree normalisation, `homeGeometry`, presets, `sanitizeHomeLayoutState` and the `AppSettings.withHome*` mutators; and the keyed-JSON codec for `homeLayout`, `homeHiddenSections` (kept out of `AutosaveCodec.kt`, which is at detekt's per-file function limit, §13.4) |
 | `LogViewTiling.kt` / `LogViewLayoutState.kt` / `TiledSectionHost.kt` | The single log view on tiles (§6.4): `LogViewTilingHost` (size via `onSizeChanged`, fixed emission order, capture video pin, parked video, maximize), the `AppState` extensions behind the Layout menu, shortcuts and tab-strip toggles (commit/hide/show/preset/reset/lock/collapse/reveal), and the `SectionHost` that turns the filter panel's sections into tiles |
 | `LogToolbarLayout.kt` / `LogToolbarControls.kt` | The log toolbar's width variants (pure) and the buttons / "⋯" overflow menu that draw them (§6.4) |
 | `CompareTiling.kt` / `CompareFilters.kt` / `CompareLayoutState.kt` | The compare view on tiles (§6.4): the strip with the A \| B \| Both switch and the scroll link, the host and its fixed emission order, the A / B badges, `CompareScrollSync`; the pure filter-target rules and `nearestEntryIndexByTime`; the `AppState` extensions for the tab pair, tile context, layout commit, presets and badge |
@@ -2373,10 +2374,9 @@ stays local to the text editor; Ctrl+Z/Cmd+Z elsewhere restores the active sessi
 
 v3 (the "v3 cutover", `docs/plans/use-the-claude-design-mcp-compiled-lighthouse.md` phase 6)
 replaced the whole `diagram` package outright — the model in §8.3, the generator, the raster, and
-the note codec are a fresh, much smaller design with no v1–v5 compatibility layer. One file from
-the old package survived, moved rather than deleted: `source/SourceTraceModel.kt` (package renamed
-from `com.indagium.diagram`), because `source/SourceTraceInference.kt` depends on its types and v3
-itself does no source-trace enrichment.
+the note codec are a fresh, much smaller design with no v1–v5 compatibility layer. The source-trace
+result types moved from the old package to `source/SourceTraceModel.kt`, beside the engine that
+produces them (`source/SourceTraceInference.kt`).
 
 | File | Role |
 |---|---|
@@ -2384,12 +2384,12 @@ itself does no source-trace enrichment.
 | `diagram3/Seq3Tokenizer.kt` | Occurrence texts → one `Seq3Match` with named `{token}` captures, and the reverse `matches(text)` check. |
 | `diagram3/Seq3Correlation.kt` | Thread-handoff and shared-correlation-token evidence between two adjacent log entries — the only signals a message's target may be inferred from. |
 | `diagram3/Seq3Generator.kt` | Cancellable range resolution, tag-activity lifeline ranking, near-identical occurrence grouping, and adjacent-evidence target inference. No source-index enrichment, no rules mode, no overrides. |
-| `diagram3/Seq3Layout.kt` | `layoutSeq3`: the single unit-less geometry source for both the Compose canvas and the raster (arrow/self-loop/unresolved-stub/note/fragment boxes, lifeline-arrangement crossing count). |
+| `diagram3/Seq3Layout.kt` | `layoutSeq3`: the single unit-less geometry source for both the Compose canvas and the raster (arrow/self-loop/unresolved-stub/note/fragment boxes). |
 | `diagram3/Seq3Raster.kt` | Headless Graphics2D rasterizer over a `Seq3Layout` → `BufferedImage`/PNG bytes. Mandatory, not optional: note export, the rich-clipboard data-URI, and `diagram-NN.png` all depend on it (§13.7). |
 | `diagram3/Seq3Emitters.kt` | Mermaid and PlantUML source emission. |
 | `diagram3/Seq3Codec.kt` | The `<!-- indagium:diagram3 v1 {json} -->` note-header codec — the whole `Seq3Document` as JSON, SHA-256 body-hash guard, own bounds discipline. Exactly one version constant; a note written by an unrecognised/future version degrades to "not a diagram note" rather than throwing. |
 | `diagram3/Seq3Queue.kt` / `Seq3Guided.kt` / `Seq3Regeneration.kt` / `Seq3Commands.kt` | Pure filter/sort/selection/bulk-action logic, the guided target-resolution pass, the regenerate-review diff, and every mutation as a named command producing one undo entry. |
-| `ui/Seq3Session.kt` | State owner (`AppState.seq3Sessions`): session lifecycle keyed off a source log tab, the debounced generate+layout pipeline, per-session undo stack, note-write on confirm, and the `DiagramLibraryStore` integration that keeps a confirmed diagram reachable from the source tab's standalone Diagram library tile. Declares `ActiveSurface` (moved here from the deleted `ui/SeqDiagramCoordinator.kt`). |
+| `ui/Seq3Session.kt` | State owner (`AppState.seq3Sessions`): session lifecycle keyed off a source log tab, the debounced generate+layout pipeline, per-session undo stack, the note writes (attach snapshot, attach live link, "Update note" for the note a diagram was opened from), and the `DiagramLibraryStore` integration that keeps a generated diagram reachable from the source tab's standalone Diagram library tile. Declares `ActiveSurface` (moved here from the deleted `ui/SeqDiagramCoordinator.kt`). |
 | `ui/DiagramWorkspaceTiling.kt` | Diagram session's four-tile layout, shared tile chrome, narrow stacked behavior, presets, and hide/collapse state. |
 | `ui/DiagramWorkspaceViewCodec.kt` | Per-library-item diagram tile preferences, with legacy queue flags projected from current state and migrated on restore. |
 | `ui/Seq3Workspace.kt` / `Seq3QueuePanel.kt` / `Seq3Canvas.kt` / `Seq3Inspector.kt` / `Seq3GuidedPass.kt` / `Seq3RegenerateSheet.kt` | The workspace shell, message/lifeline/artifact tile bodies, Compose canvas (drawn from `Seq3Layout`), pattern/kind/evidence inspector, guided "Fix these" mode, and regenerate review sheet. |
@@ -2667,7 +2667,7 @@ export cannot stop or replace the live recorder.
 ### 11.4 The `Bound*` adapter pattern
 
 Leaf panels do not receive `AppState`. `FilterPanel` takes plain data and roughly ninety callback
-lambdas, wired by `BoundFilterPanel` (`ui/FileView.kt:32-131`); `LogViewer` is bound inline at
+lambdas, wired by `BoundFilterPanel` (`ui/FileView.kt`); `LogViewer` is bound inline at
 `ui/FileView.kt:188-231`.
 
 **The benefit** is that the entire log-viewing UI can be composed in a test or a preview with fake
@@ -2864,7 +2864,7 @@ from any single file:
 | Tail re-analysis | 1500 ms | `ui/TailCoordinator.kt:128` | Continuous appends into periodic crash re-detection |
 | AI UI update | 75 ms | `ai/AiSidebarRuntime.kt:281-288` | Token deltas, so Markdown is not reparsed per token |
 | Diagram session generate | 180 ms | `ui/Seq3Session.kt` | Range/option edits into one cancellable `generateSeq3` build; never metadata-only edits |
-| Diagram draft save | 400 ms | `ui/Seq3Session.kt` (`markDirty`/`scheduleDraftSave`) | A burst of canvas edits (`applyCommand`) into one `autoSaveDraftToLibrary` + `syncLiveLinkedNote` pass instead of one per edit; `flush()` runs any pending save immediately on `confirm`/`attach`/`close` so nothing is lost |
+| Diagram draft save | 400 ms | `ui/Seq3Session.kt` (`markDirty`/`scheduleDraftSave`) | A burst of canvas edits (`applyCommand`) into one `autoSaveDraftToLibrary` + `syncLiveLinkedNote` pass instead of one per edit; `flush()` runs any pending save immediately on `updateNote`/`attach`/`close` so nothing is lost |
 | Loading indicator grace | 250 ms | `ui/LogViewer.kt:72` | Suppresses a flashing spinner for sub-quarter-second recomputes |
 
 ### 12.6 Threading map
@@ -3076,15 +3076,14 @@ lives only in the OS keychain (§26.9.3). Test suites, runs and issues are store
 `AppSettings.proofreading` is also keyed-JSON-only; it defaults to enabled English (`en-US`), with
 `en-GB` as the alternate variant. The frozen positional settings decoder is unchanged.
 
-The New tab's tiling (§6.3) adds four more JSON-only settings (the fourth, `homeDiagramsSegment`, below), appended last to `settingsJson()` after `workflowAiSelections`
+The New tab's tiling (§6.3) adds three more JSON-only settings (the third, `homeDiagramsSegment`, below), appended last to `settingsJson()` after `workflowAiSelections`
 (`ui/AutosaveCodec.kt:698-701`) and decoded by `homeLayoutSettingsFromJson()` (`ui/HomeLayoutSettingsJson.kt`), called from
 `settingsFromJson` (`:905`); like the rest they never enter the positional form.
 
 - `homeLayout`: the split tree. A split is `{"split":"row"|"column","w":1.6,"children":[...]}`, a leaf `{"section":"open"|"capture"|"tests"|"diagrams","w":1}`.
 - `homeHiddenSections`: an array of the same section keys, in the order they were hidden.
-- `homeLayoutTipDismissed`: a boolean, default `false`.
 - `homeDiagramsSegment`: the Diagrams section's segment, `NO_TICKET` (default), `TICKET` or `ALL`; an unknown or malformed value reads as the default.
-  All four are written by `putHomeSettings` (`ui/HomeLayoutSettingsJson.kt`).
+  All three are written by `putHomeSettings` (`ui/HomeLayoutSettingsJson.kt`).
 
 The decoder never throws, and a hand-edited or corrupt file still yields a layout holding every section exactly once. A node that is
 malformed, names an unknown section id, or nests deeper than `HOME_LAYOUT_MAX_DEPTH` (8) is dropped, then `sanitizeHomeLayoutState`
@@ -3164,22 +3163,19 @@ serialised constant names (`IMAGE`/`SOURCE`) moved into `diagram3` unchanged, so
 `AutosaveCodec`'s `diagramDefaultExportMode` setting keeps reading old autosaves.
 
 `Seq3Layout`/`Seq3Raster` are mandatory, not optional: PNG export has no fallback path. Every
-consumer — the rich-clipboard data-URI (`AppState.copyRichPreview`), the `diagram-NN.png` files
+consumer — the rich-clipboard data-URI (`AppState.copyAnnotationFormatAsync`), the `diagram-NN.png` files
 `writeAnnotationDiagramImages` writes beside an exported `.md`, and `exportAnnotationFrames`'s
 `_frames` folder — rasterizes through the same `Seq3RenderCache` (§10.2) rather than a bespoke path,
 so a theme switch is honoured everywhere identically. `DiagramLibraryStore` is unchanged by the
 cutover: it always stored the codec's encoded text verbatim (`DiagramLibrarySnapshot.
 encodedDiagramNote`), so only the bytes it now stores changed, not its own format or on-disk layout.
 
-Diagram3's generator deliberately does **no** source-index enrichment (`Seq3Generator.kt`'s own
-header) — a message's target lifeline is inferred only from adjacent-entry evidence in the log
-itself (thread handoff, correlation token; see §8.3), never from the source index. The source-trace
-reconstruction engine described below (`source/SourceTraceInference.kt`,
-`SourceTraceInferenceEngine`) therefore currently has **no production caller**: the old
-`diagram/SeqDiagramBuilder.kt` was its only consumer, and it was deleted with the rest of that
-package. The engine and its model (moved intact to `source/SourceTraceModel.kt` — see §9.7) remain
-in the tree, covered by their own test suite (`SourceTraceInferenceTest.kt`), on the phase-6 brief's
-explicit instruction to preserve them; nothing currently invokes them at runtime.
+Diagram3's generator infers a message's target lifeline from evidence in the log itself (thread
+handoff, correlation token; see §8.3) and, as one more signal in the same vote, from the source
+index: when a caller supplies a built index and `Seq3GenerateOptions.sourceTraceEnabled` is on,
+`generateSeq3` runs `SourceTraceInferenceEngine.resolve` (`source/SourceTraceInference.kt`) once and
+counts the log rows it confirmed as the callee side of a call. The generator never builds or
+refreshes an index itself.
 
 The source index uses schema v19. In addition to methods, log sites, and resolved call edges, it
 persists source-ordered executable operations, branch/merge successors, continuations, returns,
@@ -3188,7 +3184,7 @@ trusted: it would be rebuilt before source-trace reconstruction is offered. Test
 excluded from runtime call candidates, and runtime values remain log evidence rather than index
 content.
 
-Were it wired to a caller again, `SourceTraceInferenceEngine.resolve` reconstructs lane-isolated
+`SourceTraceInferenceEngine.resolve` reconstructs lane-isolated
 invocation stacks over the indexed operations: calls and returns are structural operations, selected
 log rows are separate trace events and remain visible exactly once at their source owner, PID/TID
 and logged values refine ambiguity and return correlation, prefix/suffix boundaries are never
@@ -3196,8 +3192,7 @@ synthesized, and ambiguous/stale/unsupported/incompatible lanes stay log-only wi
 rather than guessed arrows. Async dispatches cross lanes only when indexed evidence proves the
 handoff and never push a blocking synchronous activation. Source reconstruction is segment-based: a
 verified prefix or suffix is retained when a middle row is stale, ambiguous, low-confidence, or
-branch-incompatible (`PARTIAL_SOURCE_TRACE` distinguishes that projection from a complete
-`SOURCE_TRACE`); synthetic callback methods for Kotlin trailing lambdas and Java/Kotlin anonymous
+branch-incompatible; synthetic callback methods for Kotlin trailing lambdas and Java/Kotlin anonymous
 callback bodies are stored with stable IDs and async registration edges; only async paths may cross
 branch operations, and synchronous call/return proof remains straight-line and conservative.
 
@@ -4253,11 +4248,10 @@ with synthetic files: MagicYUV, CineForm HD and FFV1 video, a VobSub index named
 URL all open without the guard and are refused with it; AC-3 sound is dropped while its picture plays; mp4, mov, Matroska
 and AVI still play. Widen a list only for a format a real recording uses.
 
-**Bundled JDK modules.** jpackage's jlink runtime contains only the modules `jdeps` detects, so two
-are added explicitly (`modules(...)` in `build.gradle.kts`): `jdk.httpserver`
-(`com.sun.net.httpserver`) and `jdk.management` (`com.sun.management.GarbageCollectionNotificationInfo`, read by the
-heap-pressure watchdog, §19.1). `jdeps` cannot see either usage, and without them the packaged app
-fails at first use (`NoClassDefFoundError`) even though `desktopRun` works on the full local JDK.
+**Bundled JDK modules.** jpackage's jlink runtime contains only the modules `jdeps` detects, so
+`jdk.management` (`com.sun.management.GarbageCollectionNotificationInfo`, read by the heap-pressure
+watchdog, §19.1) is added explicitly (`modules(...)` in `build.gradle.kts`). `jdeps` cannot see that usage, and without
+it the packaged app fails at first use (`NoClassDefFoundError`) even though `desktopRun` works on the full local JDK.
 Windows additionally adds `jdk.crypto.mscapi`.
 
 **File associations.** `nativeDistributions` declares `fileAssociation(...)` for the log extensions and
@@ -4286,7 +4280,6 @@ level.
 |---|---|
 | detekt | `buildUponDefaultConfig`, **baselined not ignored** — pre-existing findings are suppressed, any new finding fails the build |
 | ktlint | Verbose, HTML + Checkstyle reports, generated sources excluded |
-| kover | Pure Compose UI classes excluded from coverage as untestable without a Compose harness |
 
 The detekt choice is the notable one: `ignoreFailures` would make findings invisible to every build;
 a baseline keeps existing debt quiet while catching new debt.
@@ -4554,7 +4547,7 @@ on `ui`.
 
 ### R8 — Panel binding adapters are large and hand-maintained
 
-`BoundFilterPanel` (`ui/FileView.kt:32-131`) passes roughly ninety lambdas. Every new filter control
+`BoundFilterPanel` (`ui/FileView.kt`) passes roughly ninety lambdas. Every new filter control
 means editing both the panel signature and the adapter, and a missed wiring is a silent no-op rather
 than a compile error.
 
@@ -5148,7 +5141,7 @@ the step's checks, the judge only for judge checks, then `decideFlow`: pass, ret
 
 - **SCRIPT.** `TestScriptRunner` runs the library script (adb or host target, env-only arguments, its own timeout and output
   cap). A script with permission `ASK` waits for a card (`LaneHandle.awaitScriptConfirmation`, listed with the agent's cards in
-  `pendingConfirmations`, answered by the UI or `resolve_test_confirmation`; no answer within the run's confirmation timeout
+  `pendingConfirmations`, answered by the UI or by `resolve_test_confirmation` from the in-app AI panel, never by an external MCP client; no answer within the run's confirmation timeout
   is a refusal): a refusal BLOCKS the step and nothing runs. A non-zero exit, a timeout, an unmet `exitCode` or a missing
   `stdoutContains` fails it; then the step's other checks run (skipped when the script already failed).
 - **MANUAL.** Depending on the run's `manualSteps` option (`ManualStepsOption`): `SKIP` reports the step `SKIPPED` and goes
@@ -6246,7 +6239,9 @@ out (warning), then the images.
 update of a reopened recording rewrites only `recording.json` atomically. They run on the IO dispatcher inside
 `TestStepRecordingApplyService`'s `afterApplied` callback, after the steps are in the library and while the reviewed rows are frozen;
 no `stateLock` or store lock is held. A failed save clears the link again and only warns. Deleting runs on `RecordingCleanup`'s single
-background thread.
+background thread. Opening a library also queues `removeLeftovers` there: it removes staging folders a crash left behind once nothing
+in them has changed for a day, so a save still running (here or in another instance) keeps its folder, and it keeps a moved-aside
+previous recording while the recording itself is missing.
 
 **Lifecycle.** The step link is `TestStep.recordingRef` (per-step provenance survives reorders and deletes; a case-level list would not
 say which steps). Deleting a case or suite deletes its recordings; moving a case to another suite moves them; duplicating a case, step or

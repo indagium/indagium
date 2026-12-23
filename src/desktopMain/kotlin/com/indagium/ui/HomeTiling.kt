@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
 import com.indagium.model.HomeSectionId
-import com.indagium.model.HomeSplitAxis
 
 // The New tab's tiling host (design A2): sections as cards in a window-manager-style layout whose arrangement comes from
 // AppSettings.homeLayout (pure model + geometry in HomeLayout.kt). The cards, grips, splitters and drop overlay are the generic
@@ -42,9 +40,6 @@ internal class HomeSectionSlot(
     val body: @Composable () -> Unit,
 )
 
-/** Arrow-key resize of a focused splitter: left/right on a ROW gap, up/down on a COLUMN gap; null for any other key. */
-internal fun homeSplitterKeyDelta(axis: HomeSplitAxis, key: Key): Float? = tileSplitterKeyDelta(axis, key)
-
 /** Card height (dp) in the stacked narrow layout: 75% of the viewport, kept between 320 and 560. */
 internal fun homeStackedCardHeight(viewportHeightDp: Float): Float =
     (viewportHeightDp * HOME_STACKED_HEIGHT_SHARE).coerceIn(HOME_STACKED_MIN_HEIGHT_DP, HOME_STACKED_MAX_HEIGHT_DP)
@@ -68,7 +63,7 @@ private fun homeTilingCallbacks(state: AppState, onReclaimFocus: () -> Unit) = T
     onToggleCollapse = {},
     onMaximize = {},
     onReclaimFocus = onReclaimFocus,
-    dropLabel = { homeDropLabel(it.toHome()) },
+    dropLabel = { homeDropLabel(it) },
 )
 
 // The slots as tiles; the last visible section's hide button is disabled (withHomeSectionHidden refuses it anyway).

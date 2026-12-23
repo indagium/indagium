@@ -2,9 +2,12 @@ package com.indagium
 
 import com.indagium.model.Filter
 import com.indagium.model.FilterMode
+import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
 import com.indagium.model.MessageRule
-import com.indagium.ui.contextualMessageRuleCandidates
+import com.indagium.ui.accumulateContextualAndMsgs
+import com.indagium.utils.CancellationCheck
+import com.indagium.utils.RegexEvaluationContext
 import com.indagium.utils.isLikelyTextFile
 import com.indagium.utils.isLikelyTextStream
 import com.indagium.utils.isUtf16LogFile
@@ -22,6 +25,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LogParserTest {
+    private fun contextualCandidates(entries: List<LogEntry>, query: String, regex: Boolean) =
+        accumulateContextualAndMsgs(entries, query, regex, RegexEvaluationContext(), CancellationCheck {}).contextual
+
     private fun utf16Bytes(text: String, charset: java.nio.charset.Charset, bom: ByteArray): ByteArray =
         bom + text.toByteArray(charset)
 
@@ -166,7 +172,7 @@ class LogParserTest {
             "literal message rules must not start matching the tag/message boundary",
         )
         assertTrue(
-            contextualMessageRuleCandidates(
+            contextualCandidates(
                 entries.take(1),
                 "Car_SDK.*part_of_message",
                 regex = true,

@@ -230,11 +230,8 @@ internal fun HighlighterSection(
     onTabOut: () -> Unit,
     onReclaimFocus: () -> Unit,
     onUiStateChanged: () -> Unit,
-    // Where the section is laid out (see SectionHost.kt). [sectionModifier] wraps the column host's header and body (the panel's
-    // scroll-into-view requester); [dividerAfter] adds the column host's divider below; [bodyModifier] is the panel's input chain.
-    host: SectionHost = ColumnSectionHost,
-    sectionModifier: Modifier = Modifier,
-    dividerAfter: Boolean = false,
+    // Where the section is laid out (see SectionHost.kt); [bodyModifier] is the panel's input chain.
+    host: SectionHost,
     bodyModifier: Modifier = Modifier,
 ) {
     val tc = tc()
@@ -301,7 +298,6 @@ internal fun HighlighterSection(
             } else {
                 null
             },
-            expanded = fpState.highlightersExpanded,
             onToggle = {
                 fpState.highlightersExpanded = !fpState.highlightersExpanded
                 onUiStateChanged()
@@ -313,11 +309,6 @@ internal fun HighlighterSection(
                     onInputFocusedChange(false)
                 }
             },
-            column = ColumnSectionOptions(
-                headerTestTag = "highlighters-section-header",
-                wrapper = sectionModifier,
-                dividerAfter = dividerAfter,
-            ),
             bodyModifier = bodyModifier,
         ),
     ) {

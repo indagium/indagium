@@ -1587,7 +1587,7 @@ fun App(
             // silently pick "Cancel" for the user.
             state.pendingNoteOverwrite?.let { pending ->
                 // WP14: pending.handEdit != null is a DIFFERENT origin sharing this same field/
-                // dialog slot — Seq3Session.confirm() about to overwrite a hand-edited diagram
+                // dialog slot — Seq3Session.updateNote() about to overwrite a hand-edited diagram
                 // note, not the file-export-target conflict this dialog was originally built for.
                 // See PendingNoteOverwrite.handEdit's own doc for why one field, and
                 // AppState.confirmSeq3NoteOverwrite/keepSeq3NoteText for this branch's own actions

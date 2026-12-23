@@ -230,8 +230,6 @@ private fun TileScope<LogViewSectionId>.CompareTiles(
     BoundFilterPanel(
         state = state,
         tab = editTab,
-        width = 0f,
-        liveMaxWidth = { 0f },
         focusRequester = panels.filters,
         filterBarVisible = false,
         filterSearchRequest = focus.filterSearchRequest,

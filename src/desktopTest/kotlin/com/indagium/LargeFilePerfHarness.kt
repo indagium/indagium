@@ -5,12 +5,14 @@ import com.indagium.model.FilterMode
 import com.indagium.model.SequenceDef
 import com.indagium.model.TemplateGranularity
 import com.indagium.ui.mkTab
+import com.indagium.utils.MAX_ARCHIVE_ENTRY_BYTES
+import com.indagium.utils.ZipLogCandidate
 import com.indagium.utils.appendLogEntries
 import com.indagium.utils.computeCrashSites
 import com.indagium.utils.computeItems
 import com.indagium.utils.computeMessageTemplates
 import com.indagium.utils.computeStackTraceGroups
-import com.indagium.utils.extractCandidate
+import com.indagium.utils.extractCandidateResultWithProfiles
 import com.indagium.utils.foldTemplates
 import com.indagium.utils.invalidateComputeCache
 import com.indagium.utils.listArchiveLogCandidates
@@ -44,6 +46,9 @@ private const val FULL_SAMPLE_EVERY = 10
 // of roughly 1.5 GB. Deliberately not part of the normal suite: it needs a multi-GB heap and
 // minutes of wall time.
 class LargeFilePerfHarness {
+    private fun extractCandidate(archive: File, candidate: ZipLogCandidate, maxEntryBytes: Long = MAX_ARCHIVE_ENTRY_BYTES) =
+        extractCandidateResultWithProfiles(archive, candidate, maxEntryBytes, emptyList()).entries
+
     private fun seqDef(matchText: String) = SequenceDef(
         id = "s1",
         matchText = matchText,

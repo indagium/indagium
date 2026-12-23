@@ -98,43 +98,6 @@ fun presentLogLine(
     return (prefix + legacyFields).joinToString("  ")
 }
 
-/** Markdown keeps the familiar bold timestamp/level treatment while drawing its metadata from
- * the exact same decision path as [presentLogLine]. */
-fun presentLogLineMarkdown(
-    tab: LogTab,
-    entry: LogEntry,
-    settings: AppSettings,
-    context: LogLinePresentationContext? = null,
-    allowProcessName: Boolean = true,
-): String {
-    val prefix = buildList {
-        if (settings.copyRowNumber && settings.showRowNumbers) add(entry.id.toString())
-        context?.deltaFor(entry)?.let(::add)
-    }
-    val profileColumns = profileDisplayColumns(entry)
-    if (profileColumns != null) {
-        val processName = copiedProfileProcessName(tab, entry, settings, allowProcessName)
-        val profileText = profileDisplayText(profileColumns, processName, settings.copyPidTid)
-        val prefixText = prefix.joinToString("  ")
-        return buildString {
-            if (prefixText.isNotEmpty()) append("**[$prefixText]**  ")
-            append(profileText)
-        }
-    }
-    val legacyPrefix = (prefix + buildList {
-        add(entry.ts)
-        if (settings.copyPidTid && entry.pid > 0) {
-            val displayPid = if (settings.copyPidAsName && allowProcessName) {
-                tab.analysis.processNames[entry.pid] ?: entry.pid.toString()
-            } else {
-                entry.pid.toString()
-            }
-            add("$displayPid ${entry.tid}")
-        }
-    }).joinToString("  ")
-    return "**[$legacyPrefix] `${entry.displayLevelAndComponent}`:** ${entry.msg}"
-}
-
 private fun copiedProfileProcessName(
     tab: LogTab,
     entry: LogEntry,

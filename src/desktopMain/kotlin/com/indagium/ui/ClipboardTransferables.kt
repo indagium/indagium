@@ -56,7 +56,7 @@ internal fun imageBytesFromFile(file: File): ByteArray? = runCatching {
 }.getOrNull()
 
 // Two custom Transferables for the "get pictures into Jira" clipboard paths (see AppState.
-// copyImageToClipboard / copyRichPreview). Kept as standalone classes — rather than building the
+// copyImageToClipboard / copyAnnotationFormatAsync). Kept as standalone classes — rather than building the
 // Transferable inline at the clipboard.setContents() call site — specifically so
 // getTransferData()/isDataFlavorSupported() can be unit-tested directly, without touching the
 // real (headless-unfriendly) system clipboard.

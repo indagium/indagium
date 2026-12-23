@@ -1,6 +1,5 @@
 package com.indagium.utils
 
-import com.indagium.model.LogEntry
 import com.indagium.model.LogFormatProfile
 import com.indagium.model.VIDEO_FILE_EXTENSIONS
 import org.apache.commons.compress.archivers.ArchiveEntry
@@ -26,7 +25,7 @@ import java.util.concurrent.CancellationException
 // decompressed into memory before giving up with a clear error.
 const val MAX_ARCHIVE_ENTRY_BYTES: Long = 500L * 1024L * 1024L
 
-// Caps how many entries listLogcatCandidates/listArchiveLogCandidates will examine — an archive
+// Caps how many entries listArchiveLogCandidates will examine — an archive
 // crafted with an enormous number of entries could otherwise stall listing even before any entry
 // is decompressed.
 const val MAX_ARCHIVE_ENTRIES_SCANNED: Int = 20_000
@@ -41,7 +40,7 @@ class ArchiveBudgetExceededException(message: String) : IOException(message)
 // never trusted as the real limit — a hostile entry can under-report or omit it while still
 // decompressing to gigabytes.
 //
-// internal (not private): CompressedLog.kt's parseCompressedLog wraps a bare compressed file's
+// internal (not private): CompressedLog.kt's parseCompressedLogResultWithProfiles wraps a bare compressed file's
 // decompressed stream in this too, for the same reason a bare .log.gz deserves the same bomb
 // protection an archive entry already has (see its doc comment).
 internal class BoundedInputStream(private val delegate: InputStream, private val budget: Long) : InputStream() {
@@ -154,9 +153,6 @@ fun isSupportedArchiveFile(file: File): Boolean = when (detectArchiveFormat(file
 
 // A bounded content sample lets the picker offer logs, ANR traces, and other readable text
 // such as captured stdout saved with a custom suffix.
-fun listLogcatCandidates(zipFile: File, maxEntries: Int = MAX_ARCHIVE_ENTRIES_SCANNED): List<ZipLogCandidate> =
-    listArchiveLogCandidates(zipFile, maxEntries)
-
 fun listArchiveLogCandidates(archiveFile: File, maxEntries: Int = MAX_ARCHIVE_ENTRIES_SCANNED): List<ZipLogCandidate> =
     scanArchiveCandidates(archiveFile, maxEntries).logCandidates
 
@@ -515,21 +511,13 @@ fun extractArchiveVideoToCache(
     }
 }.getOrNull()
 
-// Parses in-memory, straight from the archive entry's stream — never extracts to a temp dir.
-// [maxEntryBytes] bounds actual decompressed bytes read (see BoundedInputStream); a candidate that
-// exceeds it throws ArchiveBudgetExceededException instead of silently swallowing to an empty list
-// the way other extraction failures (corrupt entry, IO error) still do below.
-fun extractCandidate(zipFile: File, candidate: ZipLogCandidate, maxEntryBytes: Long = MAX_ARCHIVE_ENTRY_BYTES): List<LogEntry> =
-    extractCandidateResult(zipFile, candidate, maxEntryBytes).entries
-
-/** Content-aware archive extraction used by AppState; [extractCandidate] remains source-compatible. */
-fun extractCandidateResult(
-    zipFile: File,
-    candidate: ZipLogCandidate,
-    maxEntryBytes: Long = MAX_ARCHIVE_ENTRY_BYTES,
-): ParsedLog = extractCandidateResultWithProfiles(zipFile, candidate, maxEntryBytes, emptyList())
-
-/** Extracts through the selected format profile while keeping archive byte limits and source IDs. */
+/**
+ * Extracts through the selected format profile, keeping archive byte limits and source IDs. Parses in memory,
+ * straight from the archive entry's stream; it never extracts to a temp dir. [maxEntryBytes] bounds the actual
+ * decompressed bytes read (see BoundedInputStream): a candidate that exceeds it throws
+ * ArchiveBudgetExceededException instead of becoming an empty list the way other extraction failures
+ * (corrupt entry, IO error) do.
+ */
 fun extractCandidateResultWithProfiles(
     zipFile: File,
     candidate: ZipLogCandidate,

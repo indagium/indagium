@@ -447,7 +447,8 @@ private fun rememberTimeDeltaChars(tab: LogTab, visibleItems: List<LogItem>): In
     return chars
 }
 
-private fun widestVisibleTimeDeltaMagnitudeMs(items: List<LogItem>): Long {
+/** The widest Δt the visible [items] can show: between two adjacent rows, or from the first to the last. */
+internal fun widestVisibleTimeDeltaMagnitudeMs(items: List<LogItem>): Long {
     var firstEntry: LogEntry? = null
     var previousEntry: LogEntry? = null
     var widest = 0L
@@ -472,46 +473,13 @@ private fun widestVisibleTimeDeltaMagnitudeMs(items: List<LogItem>): Long {
     return widest
 }
 
-internal data class AnnotationNavigationTarget(
-    val filteredEntryId: Int?,
-    val originalEntryId: Int?,
-)
-
 internal data class ExpansionAndIndexTarget(
     val expanded: Set<String>,
     val index: Int,
 )
 
-internal fun annotationNavigationTarget(
-    referencedIds: List<Int>,
-    filteredVisibleIds: List<Int>,
-    originalOpen: Boolean,
-): AnnotationNavigationTarget? {
-    val filteredId = referencedIds.firstOrNull { it in filteredVisibleIds }
-    val originalId = referencedIds.firstOrNull()?.takeIf { originalOpen }
-    if (filteredId == null && originalId == null) return null
-    return AnnotationNavigationTarget(filteredEntryId = filteredId, originalEntryId = originalId)
-}
-
-internal fun annotationNavigationTarget(
-    referencedIds: List<Int>,
-    filteredVisibleIds: IntArray,
-    originalOpen: Boolean,
-): AnnotationNavigationTarget? {
-    val filteredId = referencedIds.firstOrNull { filteredVisibleIds.contains(it) }
-    val originalId = referencedIds.firstOrNull()?.takeIf { originalOpen }
-    if (filteredId == null && originalId == null) return null
-    return AnnotationNavigationTarget(filteredEntryId = filteredId, originalEntryId = originalId)
-}
-
-internal fun visibleRowRangeIds(fromId: Int, toId: Int, visibleIds: List<Int>): List<Int> {
-    val a = visibleIds.indexOf(fromId)
-    val b = visibleIds.indexOf(toId)
-    return if (a >= 0 && b >= 0) visibleIds.subList(minOf(a, b), maxOf(a, b) + 1) else emptyList()
-}
-
-// IntArray twin of the above for the drag-select hot path — no per-element boxing, and (P-05)
-// an O(log n) indexOfId lookup instead of an O(n) .indexOf scan on every drag pointer-move event.
+// The ids from [fromId] to [toId] in display order, for the drag-select hot path: no per-element boxing, and an
+// O(log n) indexOfId lookup on every drag pointer-move event.
 internal fun visibleRowRangeIds(fromId: Int, toId: Int, visibleIds: IntArray): List<Int> {
     val a = visibleIds.indexOfId(fromId)
     val b = visibleIds.indexOfId(toId)

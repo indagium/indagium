@@ -5,7 +5,7 @@ import com.indagium.model.LogLevel
 import com.indagium.utils.dltStorageFrameSize
 import com.indagium.utils.parseDltContent
 import com.indagium.utils.parseLogContent
-import com.indagium.utils.parseLogFileResult
+import com.indagium.utils.parseLogFileResultWithProfiles
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import kotlin.test.Test
@@ -404,7 +404,7 @@ class DltParserTest {
             val file = Files.createTempFile("openlog-utf16-", ".log").toFile()
             try {
                 file.writeBytes(bytes)
-                val fromFile = parseLogFileResult(file)
+                val fromFile = parseLogFileResultWithProfiles(file, emptyList())
                 assertEquals(LogFormat.LOGCAT, fromFile.format)
                 assertEquals("unicode", fromFile.entries.single().msg)
             } finally {

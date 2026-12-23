@@ -70,7 +70,7 @@ class InactiveTabScrollResidencyUiTest {
             parser = { file ->
                 parserEntered.countDown()
                 releaseParser.await(10, TimeUnit.SECONDS)
-                com.indagium.utils.parseLogFileResult(file)
+                com.indagium.utils.parseLogFileResultWithProfiles(file, emptyList())
             },
             monotonicNowNanos = { now },
         ).also { it.closedTabRowsReleaseDelayMs = 10L }

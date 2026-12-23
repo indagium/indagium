@@ -23,18 +23,12 @@ internal fun LogTab.profileCapability(
 }
 
 /** Partial coverage remains usable; only explicit unavailability blocks an action. */
-internal fun LogTab.canUseProfileCapability(capability: LogCapability): Boolean =
-    profileCapability(capability)?.availability != CapabilityAvailability.UNAVAILABLE
-
 internal fun LogTab.canUseProfileCapability(
     capability: LogCapability,
     capabilities: Map<LogCapability, LogCapabilityStatus>,
 ): Boolean = profileCapability(capability, capabilities)?.availability != CapabilityAvailability.UNAVAILABLE
 
 /** Explains only a blocked action, so callers can keep the expected control visible when appropriate. */
-internal fun LogTab.profileCapabilityUnavailableReason(capability: LogCapability): String? =
-    profileCapability(capability)?.takeIf { it.availability == CapabilityAvailability.UNAVAILABLE }?.reason
-
 internal fun LogTab.profileCapabilityUnavailableReason(
     capability: LogCapability,
     capabilities: Map<LogCapability, LogCapabilityStatus>,
@@ -42,9 +36,6 @@ internal fun LogTab.profileCapabilityUnavailableReason(
     ?.takeIf { it.availability == CapabilityAvailability.UNAVAILABLE }?.reason
 
 /** Provides the coverage reason for controls that remain available with partial data. */
-internal fun LogTab.profileCapabilityPartialReason(capability: LogCapability): String? =
-    profileCapability(capability)?.takeIf { it.availability == CapabilityAvailability.PARTIAL }?.reason
-
 internal fun LogTab.profileCapabilityPartialReason(
     capability: LogCapability,
     capabilities: Map<LogCapability, LogCapabilityStatus>,

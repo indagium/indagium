@@ -17,7 +17,7 @@ import com.indagium.model.VideoAttachment
 import com.indagium.model.VideoSource
 import com.indagium.utils.ParsedLog
 import com.indagium.utils.computeItems
-import com.indagium.utils.parseLogFileResult
+import com.indagium.utils.parseLogFileResultWithProfiles
 import com.indagium.video.VideoPlayerController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -570,7 +570,7 @@ class InactiveTabResidencyTest {
             autosaveFile = autosave,
             restoreOnCreate = true,
             autoExportNotes = false,
-            parser = { file -> parses.incrementAndGet(); parseLogFileResult(file) },
+            parser = { file -> parses.incrementAndGet(); parseLogFileResultWithProfiles(file, emptyList()) },
         )
         try {
             assertTrue(restored.tabs.all { it.contentState == TabContentState.UNLOADED }, "restore initially publishes shells only")
@@ -678,7 +678,7 @@ class InactiveTabResidencyTest {
         val app = AppState(
             autosaveFile = File(dir, "state.cache"),
             autoExportNotes = false,
-            parser = { file -> parserCalls.incrementAndGet(); parseLogFileResult(file) },
+            parser = { file -> parserCalls.incrementAndGet(); parseLogFileResultWithProfiles(file, emptyList()) },
             monotonicNowNanos = { now },
         )
         try {

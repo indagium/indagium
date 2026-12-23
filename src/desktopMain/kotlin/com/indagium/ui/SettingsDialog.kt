@@ -27,7 +27,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.*
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -37,14 +36,12 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.indagium.model.*
 import com.indagium.ui.holiday.*
-import kotlin.math.roundToInt
 
 // ── Settings dialog ───────────────────────────────────────────────────
 // Left-hand nav lists every page in labelled groups; only the selected page's content renders on the
@@ -532,8 +529,7 @@ private fun TabsToolbarSettingsSection(state: AppState, reclaimFocus: () -> Unit
 /**
  * A row of compact settings spread across the full content width: cells keep their natural width,
  * the first starts on the left edge, the last ends on the right edge, the space between is even,
- * and the row wraps onto a second line if the cells cannot fit. For several rows that should line
- * up as columns use [SettingsGrid] instead.
+ * and the row wraps onto a second line if the cells cannot fit.
  */
 @Composable
 internal fun SettingsControlRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -542,43 +538,6 @@ internal fun SettingsControlRow(modifier: Modifier = Modifier, content: @Composa
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) { content() }
-}
-
-/**
- * Compact settings on a grid with [columns] columns; the children fill it row by row. Each column is
- * exactly as wide as its widest cell (label or control) and the width left over is split into equal
- * gaps between columns, so the first column starts on the left edge, the last column's widest cell
- * ends on the right edge, and every column reads as one clean left edge. Cells are top-aligned
- * and start-aligned in their column.
- */
-@Composable
-internal fun SettingsGrid(
-    columns: Int,
-    modifier: Modifier = Modifier,
-    rowSpacing: Dp = 10.dp,
-    content: @Composable () -> Unit,
-) {
-    Layout(content, modifier.fillMaxWidth()) { measurables, constraints ->
-        val width = constraints.maxWidth
-        val placeables = measurables.map { it.measure(Constraints(maxWidth = width)) }
-        val rows = placeables.chunked(columns)
-        val columnWidths = List(columns) { column -> rows.maxOfOrNull { it.getOrNull(column)?.width ?: 0 } ?: 0 }
-        val gap = if (columns > 1) ((width - columnWidths.sum()) / (columns - 1).toFloat()).coerceAtLeast(0f) else 0f
-        val spacing = rowSpacing.roundToPx()
-        val rowHeights = rows.map { row -> row.maxOfOrNull { it.height } ?: 0 }
-        val height = rowHeights.sum() + spacing * (rows.size - 1).coerceAtLeast(0)
-        layout(width, height) {
-            var y = 0
-            rows.forEachIndexed { rowIndex, row ->
-                var x = 0f
-                row.forEachIndexed { column, placeable ->
-                    placeable.placeRelative(x.roundToInt(), y)
-                    x += columnWidths[column] + gap
-                }
-                y += rowHeights[rowIndex] + spacing
-            }
-        }
-    }
 }
 
 // Reuses MS_PER_MINUTE/MS_PER_SECOND from McpInfoDialog.kt (same package); only the hour/day/

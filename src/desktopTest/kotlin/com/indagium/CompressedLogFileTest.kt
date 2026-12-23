@@ -4,9 +4,8 @@ import com.indagium.model.LogFormat
 import com.indagium.ui.AppState
 import com.indagium.utils.ArchiveBudgetExceededException
 import com.indagium.utils.isSupportedArchiveFile
-import com.indagium.utils.parseCompressedLog
-import com.indagium.utils.parseCompressedLogResult
-import com.indagium.utils.parseLogFile
+import com.indagium.utils.parseCompressedLogResultWithProfiles
+import com.indagium.utils.parseLogFileResultWithProfiles
 import com.indagium.utils.parseLogcat
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream
@@ -22,7 +21,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-// parseLogFile/parseCompressedLog at the utils level — CompressedLogOpenBehaviorTest covers the
+// parseLogFileResultWithProfiles/parseCompressedLogResultWithProfiles at the utils level — CompressedLogOpenBehaviorTest covers the
 // same feature through AppState (tabs, dedup, autosave restore, tailing).
 class CompressedLogFileTest {
     private val sampleLog = """
@@ -37,8 +36,10 @@ class CompressedLogFileTest {
         return file
     }
 
+    private fun parsedRows(file: File) = parseLogFileResultWithProfiles(file, emptyList()).entries
+
     @Test
-    fun parseLogFileOnEveryCompressorEqualsParseLogcatOnTheOriginalText() {
+    fun parsingEveryCompressorEqualsParseLogcatOnTheOriginalText() {
         val dir = createTempDirectory("compressed-log-file").toFile()
         val original = File(dir, "original.log").apply { writeText(sampleLog) }
         val expected = parseLogcat(original)
@@ -48,18 +49,18 @@ class CompressedLogFileTest {
         val xz = buildCompressed(dir, "payload3.bin", sampleLog) { XZCompressorOutputStream(it) }
         val lzma = buildCompressed(dir, "payload4.bin", sampleLog) { LZMACompressorOutputStream(it) }
 
-        assertEquals(expected, parseLogFile(gz))
-        assertEquals(expected, parseLogFile(bz2))
-        assertEquals(expected, parseLogFile(xz))
-        assertEquals(expected, parseLogFile(lzma))
+        assertEquals(expected, parsedRows(gz))
+        assertEquals(expected, parsedRows(bz2))
+        assertEquals(expected, parsedRows(xz))
+        assertEquals(expected, parsedRows(lzma))
     }
 
     @Test
-    fun parseLogFileOnAnUncompressedFileIsUnchangedFromParseLogcat() {
+    fun parsingAnUncompressedFileIsUnchangedFromParseLogcat() {
         val dir = createTempDirectory("compressed-log-file").toFile()
         val plain = File(dir, "plain.log").apply { writeText(sampleLog) }
 
-        assertEquals(parseLogcat(plain), parseLogFile(plain))
+        assertEquals(parseLogcat(plain), parsedRows(plain))
     }
 
     @Test
@@ -70,7 +71,7 @@ class CompressedLogFileTest {
         val gz = File(dir, "utf16.log.gz")
         GzipCompressorOutputStream(gz.outputStream()).use { it.write(bytes) }
 
-        val entries = parseLogFile(gz)
+        val entries = parsedRows(gz)
 
         assertEquals(1, entries.size)
         assertEquals("App", entries.single().tag)
@@ -85,7 +86,7 @@ class CompressedLogFileTest {
         // inference, is under test.
         GzipCompressorOutputStream(compressed.outputStream()).use { it.write(dltTestFrame("compressed DLT")) }
 
-        val parsed = parseCompressedLogResult(compressed, "gz")
+        val parsed = parseCompressedLogResultWithProfiles(compressed, "gz", emptyList())
 
         assertEquals(LogFormat.DLT, parsed.format)
         assertEquals("compressed DLT", parsed.entries.single().msg)
@@ -98,7 +99,7 @@ class CompressedLogFileTest {
         val gz = buildCompressed(dir, "big.log.gz", huge) { GzipCompressorOutputStream(it) }
 
         assertFailsWith<ArchiveBudgetExceededException> {
-            parseCompressedLog(gz, compressorName = "gz", maxBytes = 1_000)
+            parseCompressedLogResultWithProfiles(gz, compressorName = "gz", profiles = emptyList(), maxBytes = 1_000)
         }
     }
 

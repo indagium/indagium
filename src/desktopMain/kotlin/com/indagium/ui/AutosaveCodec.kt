@@ -953,7 +953,6 @@ internal fun settingsFromJson(raw: String): AppSettings? = runCatching {
         workflowAiSelections = o.workflowAiSelectionsFromJson(),
         homeLayout = home.layout,
         homeHiddenSections = home.hidden,
-        homeLayoutTipDismissed = home.tipDismissed,
         homeOpenActionsHeightDp = o.intOrDefault("homeOpenActionsHeightDp", DEFAULT_HOME_OPEN_ACTIONS_HEIGHT_DP)
             .coerceIn(MIN_HOME_OPEN_ACTIONS_HEIGHT_DP, MAX_HOME_OPEN_ACTIONS_HEIGHT_DP),
         homeDiagramsSegment = o.homeDiagramsSegmentFromJson(),

@@ -49,7 +49,7 @@ internal fun filterTileSizing(id: LogViewSectionId): TileBodySizing =
  * layout; [collapsibleTiles] are the filter tiles whose header exposes collapse (a row child keeps its width and shrinks to its header height).
  * [toggles]
  * collects each section's own expand/collapse handler (it also clears editors and pickers), which the surface's collapse button calls
- * so a collapse from the tile header behaves exactly like the legacy section header's chevron.
+ * so a collapse from the tile header also clears them.
  */
 internal class TiledSectionHost(
     private val scope: TileScope<LogViewSectionId>,
@@ -57,13 +57,11 @@ internal class TiledSectionHost(
     private val collapsibleTiles: Set<LogViewSectionId>,
     private val toggles: MutableMap<LogViewSectionId, () -> Unit>,
 ) : SectionHost {
-    override val hostsInColumn: Boolean = false
-
     // The first visible filter tile in panel order carries the panel's FocusRequester.
     override val focusOwner: LogViewSectionId? = LOG_VIEW_FILTER_TILES.firstOrNull { it in visibleSections }
 
     @Composable
-    override fun Section(id: LogViewSectionId, chrome: SectionChrome, content: @Composable (TileBodyInfo?) -> Unit) {
+    override fun Section(id: LogViewSectionId, chrome: SectionChrome, content: @Composable () -> Unit) {
         val onToggle = chrome.onToggle
         SideEffect {
             if (onToggle != null) toggles[id] = onToggle else toggles.remove(id)
@@ -113,6 +111,6 @@ internal class TiledSectionHost(
 // A tile body: the section's content in a column (scrolling as a whole unless the tile is sized by its content, where the section's own
 // FlexRegion scrolls), under the panel's input chain (keys, drops, focus group, focus border).
 @Composable
-private fun SectionTileBody(chrome: SectionChrome, info: TileBodyInfo, content: @Composable (TileBodyInfo?) -> Unit) {
-    TileBodyColumn(info, chrome.bodyModifier) { content(info) }
+private fun SectionTileBody(chrome: SectionChrome, info: TileBodyInfo, content: @Composable () -> Unit) {
+    TileBodyColumn(info, chrome.bodyModifier) { content() }
 }

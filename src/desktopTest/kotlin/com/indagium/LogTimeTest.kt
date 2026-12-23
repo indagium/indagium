@@ -1,7 +1,9 @@
 package com.indagium
 
 import com.indagium.model.LogEntry
+import com.indagium.model.LogItem
 import com.indagium.model.LogLevel
+import com.indagium.ui.widestVisibleTimeDeltaMagnitudeMs
 import com.indagium.utils.LogTimelinePoint
 import com.indagium.utils.TS_UNKNOWN
 import com.indagium.utils.deltaAnchorId
@@ -12,17 +14,14 @@ import com.indagium.utils.formatDuration
 import com.indagium.utils.formatSignedDelta
 import com.indagium.utils.parseMillisOfDay
 import com.indagium.utils.unrollLogTimeline
-import com.indagium.utils.widestAdjacentGapMagnitudeMs
-import com.indagium.utils.widestAnchorDeltaMagnitudeMs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class LogTimeTest {
-    // widestAdjacentGapMagnitudeMs takes entries (not raw ts strings) — only ts matters for these
-    // fixtures, everything else is a filler value.
-    private fun entriesWithTs(vararg ts: String): List<LogEntry> =
-        ts.mapIndexed { i, t -> LogEntry(i + 1, t, LogLevel.I, "Tag", "msg") }
+    // Only ts matters for these fixtures, everything else is a filler value.
+    private fun rowsWithTs(vararg ts: String): List<LogItem> =
+        ts.mapIndexed { i, t -> LogItem.Row(LogEntry(i + 1, t, LogLevel.I, "Tag", "msg"), 0) }
 
     @Test
     fun parsesAValidThreeDigitFractionTimestamp() {
@@ -210,71 +209,36 @@ class LogTimeTest {
     }
 
     @Test
-    fun widestAnchorDeltaMagnitudeIsTheWiderOfTheTwoExtremes() {
-        // Anchor sits much closer to firstTs than to lastTs — the widest string that mode will
-        // ever render is the anchor-to-last distance, not the anchor-to-first one or the full span.
-        val widest = widestAnchorDeltaMagnitudeMs(firstTs = "10:00:00.000", lastTs = "12:00:00.000", anchorTs = "10:00:01.000")
-        assertEquals(7_199_000L, widest) // 12:00:00.000 - 10:00:01.000
+    fun widestVisibleDeltaBoundsEveryDistanceFromASelectedRow() {
+        // With a row selected the column shows that row's distance to every other one; the first-to-last span bounds them all.
+        val rows = rowsWithTs("10:00:00.000", "10:00:01.000", "12:00:00.000")
+        assertEquals(7_200_000L, widestVisibleTimeDeltaMagnitudeMs(rows))
     }
 
     @Test
-    fun widestAnchorDeltaMagnitudeIsZeroWhenTimestampsDontParse() {
-        assertEquals(0L, widestAnchorDeltaMagnitudeMs(firstTs = "", lastTs = "", anchorTs = "10:00:00.000"))
-        assertEquals(0L, widestAnchorDeltaMagnitudeMs(firstTs = "garbage", lastTs = "10:00:00.000", anchorTs = "10:00:00.000"))
+    fun widestVisibleDeltaIsZeroWhenTimestampsDontParse() {
+        assertEquals(0L, widestVisibleTimeDeltaMagnitudeMs(rowsWithTs("", "")))
+        assertEquals(0L, widestVisibleTimeDeltaMagnitudeMs(rowsWithTs("garbage", "10:00:00.000")))
     }
 
     @Test
-    fun widestAdjacentGapMagnitudeFindsTheOneLargerGapAmongOtherwiseTinyOnes() {
-        // Mostly-5ms consecutive gaps with one deliberately larger 250ms gap in the middle — the
-        // result must be exactly that 250ms, not the (much larger) first-to-last span, and not one
-        // of the surrounding 5ms gaps either.
-        // "10:00:00.255" is the +250ms adjacent gap; the pairs on either side of it are all 5ms.
-        val entries = entriesWithTs(
-            "10:00:00.000",
-            "10:00:00.005",
-            "10:00:00.255",
-            "10:00:00.260",
-            "10:00:00.265",
-        )
-        assertEquals(250L, widestAdjacentGapMagnitudeMs(entries))
+    fun widestVisibleDeltaTakesAnAdjacentGapThatExceedsTheSpan() {
+        // Out-of-order rows: the 250 ms neighbours are further apart than the first and last row.
+        assertEquals(250L, widestVisibleTimeDeltaMagnitudeMs(rowsWithTs("10:00:00.000", "10:00:00.250", "10:00:00.005")))
     }
 
     @Test
-    fun widestAdjacentGapMagnitudeStaysNarrowEvenWhenTheTotalSpanIsHours() {
-        // The exact bug report scenario: a log spanning over two hours (first to last) where every
-        // CONSECUTIVE row is only milliseconds apart. A "total span" bound would size this column
-        // for "+120m00s"+; the correct adjacent-gap bound must stay a single-digit millisecond
-        // value, since that's what's actually rendered for every row.
-        // Total span (first to last) is ~2h13m, but this function only ever looks at consecutive
-        // PAIRS — there's exactly one huge pair here (the last two), which is legitimately the
-        // widest adjacent gap.
-        val entries = entriesWithTs(
-            "10:00:00.000",
-            "10:00:00.005",
-            "10:00:00.010",
-            "10:00:00.015",
-            "12:13:45.000",
-        )
-        // 12:13:45.000 - 10:00:00.015
-        assertEquals(8_024_985L, widestAdjacentGapMagnitudeMs(entries))
+    fun widestVisibleDeltaCoversTheWholeVisibleSpan() {
+        val hours = rowsWithTs("10:00:00.000", "10:00:00.005", "10:00:00.010", "10:00:00.015", "12:13:45.000")
+        assertEquals(8_025_000L, widestVisibleTimeDeltaMagnitudeMs(hours))
 
-        // Same total span shape, but with NO stall anywhere — every consecutive pair is 5ms. This
-        // is the actual regression case: the widest adjacent gap must be tiny even though nothing
-        // here bounds it away from the (nonexistent, in this fixture) total-span number.
-        val allNarrowGaps = entriesWithTs(
-            "10:00:00.000",
-            "10:00:00.005",
-            "10:00:00.010",
-            "10:00:00.015",
-            "10:00:00.020",
-        )
-        assertEquals(5L, widestAdjacentGapMagnitudeMs(allNarrowGaps))
+        val allNarrowGaps = rowsWithTs("10:00:00.000", "10:00:00.005", "10:00:00.010", "10:00:00.015", "10:00:00.020")
+        assertEquals(20L, widestVisibleTimeDeltaMagnitudeMs(allNarrowGaps))
     }
 
     @Test
-    fun widestAdjacentGapMagnitudeIgnoresUnparseablePairs() {
-        assertEquals(0L, widestAdjacentGapMagnitudeMs(emptyList()))
-        assertEquals(0L, widestAdjacentGapMagnitudeMs(entriesWithTs("10:00:00.000")))
-        assertEquals(0L, widestAdjacentGapMagnitudeMs(entriesWithTs("", "")))
+    fun widestVisibleDeltaIsZeroWithFewerThanTwoRows() {
+        assertEquals(0L, widestVisibleTimeDeltaMagnitudeMs(emptyList()))
+        assertEquals(0L, widestVisibleTimeDeltaMagnitudeMs(rowsWithTs("10:00:00.000")))
     }
 }

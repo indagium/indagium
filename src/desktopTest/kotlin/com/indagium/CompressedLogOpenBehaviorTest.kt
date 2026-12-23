@@ -17,7 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 // AppState-level behavior for a bare compressed log (foo.log.gz) — CompressedLogFileTest covers
-// the same feature at the utils level (parseLogFile/parseCompressedLog in isolation).
+// the same feature at the utils level (parseLogFileResultWithProfiles in isolation).
 class CompressedLogOpenBehaviorTest {
     private fun waitUntil(timeoutMs: Long = 10_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -131,9 +131,9 @@ class CompressedLogOpenBehaviorTest {
         restored.startPendingRestoredTabLoads()
         waitUntil { restored.tabs.size == 1 && !restored.isLoading }
 
-        // Fails without the AppState `parser` seam defaulting to ::parseLogFile — loadRestoredTab
-        // would otherwise re-parse the raw gzip bytes as garbage RAW logcat lines on every
-        // relaunch of a restored .log.gz tab instead of decompressing first.
+        // Fails unless loadRestoredTab goes through the file parser that handles compressed logs: it would
+        // otherwise re-parse the raw gzip bytes as garbage RAW logcat lines on every relaunch of a restored
+        // .log.gz tab instead of decompressing first.
         assertEquals(original.logData, restored.tabs.single().logData)
         assertEquals(gz.absolutePath, restored.tabs.single().sourcePath)
     }

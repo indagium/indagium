@@ -28,7 +28,6 @@ import java.time.MonthDay
 
 private const val CALM_COUNT_SCALE = 0.4f
 private const val CALM_SPEED_SCALE = 0.6f
-private const val MAX_CLOCK_REFRESH_MS = 60L * 60L * 1000L
 private const val MIN_CLOCK_REFRESH_MS = 1_000L
 
 /** A yearly date range, both ends inclusive. [end] before [start] means the range wraps past New Year. */
@@ -177,17 +176,6 @@ internal val LocalHoliday = compositionLocalOf<HolidayLook?> { null }
 
 /** True while animation should stand still (capturing, playing video); separate so play/pause never recomposes the chrome. */
 val LocalHolidayPaused = compositionLocalOf { false }
-
-/** Today's date, re-read at local midnight and at least hourly, so Automatic mode flips without a restart. */
-@Composable
-fun rememberHolidayToday(): State<LocalDate> = produceState(LocalDate.now()) {
-    while (true) {
-        val now = LocalDateTime.now()
-        val untilMidnight = Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).toMillis()
-        delay(untilMidnight.coerceIn(MIN_CLOCK_REFRESH_MS, MAX_CLOCK_REFRESH_MS))
-        value = LocalDate.now()
-    }
-}
 
 /** Re-read the local clock on minute boundaries, including weekly schedule transitions. */
 @Composable

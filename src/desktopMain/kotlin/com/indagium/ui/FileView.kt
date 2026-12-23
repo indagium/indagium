@@ -37,13 +37,6 @@ internal fun consumeFilterSearchRequest(
 internal fun BoundFilterPanel(
     state: AppState,
     tab: LogTab,
-    // The width this panel actually renders at: min(state.filterPanelWidth, the window-relative
-    // guard). The stored value is never rewritten by the guard, same as the annotation sidebar.
-    width: Float,
-    // The window-relative max RIGHT NOW, re-evaluated on every call. The divider drag below calls
-    // this instead of closing over a value computed at the last recomposition — see the comment
-    // on the divider callback.
-    liveMaxWidth: () -> Float,
     focusRequester: FocusRequester? = null,
     filterBarVisible: Boolean = false,
     filterSearchRequest: FilterSearchRequest? = null,
@@ -51,7 +44,7 @@ internal fun BoundFilterPanel(
     onPanelFocusChanged: (Boolean) -> Unit = {},
     captureDeviceEvents: CaptureDeviceEventsModel? = null,
     onCaptureDeviceEventReturnFocus: () -> Unit = {},
-    host: SectionHost? = null,
+    host: SectionHost,
 ) {
     if (!state.filterVisible) return
     val profileCapabilities = remember(
@@ -248,7 +241,6 @@ internal fun BoundFilterPanel(
         mostUsedTagLimit = state.settings.mostUsedTagLimit,
         filterListRows = state.settings.filterListRows,
         customIssueRules = state.settings.customIssueRules,
-        width = width,
         focusRequester = focusRequester,
         filterBarVisible = filterBarVisible,
         filterSearchRequest = filterSearchRequest,
@@ -263,18 +255,6 @@ internal fun BoundFilterPanel(
         tagColumnHidden = tagColumnHidden,
         onShowTagColumn = { state.toggleMetadataJsonTag(tab.id) },
     )
-    // Tiled, the splitters between tiles replace this panel's own right-edge divider and its width guard.
-    if (host != null && !host.hostsInColumn) return
-    HDivider { delta ->
-        // Recompute live instead of closing over `width`/`liveMaxWidth()` as of the last
-        // recomposition: the drag gesture can deliver several deltas before recomposition catches
-        // up, and state.filterPanelWidth already reflects each prior delta (mutableStateOf writes
-        // are synchronous). Starting from the stale rendered width would land every delta on the
-        // pre-drag base — the jitter/snap-back FileView's sidebar divider documents.
-        val liveMax = liveMaxWidth()
-        val liveRendered = minOf(state.filterPanelWidth, liveMax)
-        state.updateFilterPanelWidth((liveRendered + delta).coerceAtMost(liveMax))
-    }
 }
 
 // ── FileView ──────────────────────────────────────────────────────────

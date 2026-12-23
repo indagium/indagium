@@ -10,9 +10,6 @@ import com.indagium.model.AnnotationLogBlockStyle
 const val ANALYSIS_ATTRIBUTION_PRODUCT = "Indagium"
 const val ANALYSIS_ATTRIBUTION_URL = "https://indagium.com"
 
-/** Plain analysis attribution, useful to callers that need to compare/compose a formatted sink. */
-fun analysisAttributionText(): String = "Analyzed with $ANALYSIS_ATTRIBUTION_PRODUCT"
-
 /**
  * Markdown presentation of the analysis attribution. Jira wiki links and ordinary Markdown use
  * different delimiters, so the setting is passed in explicitly at the one shared sink helper.

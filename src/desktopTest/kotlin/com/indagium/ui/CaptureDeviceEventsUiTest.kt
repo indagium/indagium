@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -136,13 +138,12 @@ class CaptureDeviceEventsUiTest {
             rule.setContent {
                 CompositionLocalProvider(LocalTheme provides LIGHT_THEME) {
                     val events = rememberCaptureDeviceEvents(state, tab)
-                    Column(Modifier.size(360.dp, 900.dp)) {
+                    Column(Modifier.size(320.dp, 900.dp).verticalScroll(rememberScrollState())) {
                         BoundFilterPanel(
                             state = state,
                             tab = tab,
-                            width = 320f,
-                            liveMaxWidth = { 320f },
                             captureDeviceEvents = events,
+                            host = StackedSectionHost,
                         )
                     }
                 }

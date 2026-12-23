@@ -33,9 +33,6 @@ internal fun parseRecordJson(raw: String?): JsonElement? {
     return runCatching { KJson.parseToJsonElement(raw) }.getOrNull()?.takeIf { it is JsonObject || it is JsonArray }
 }
 
-/** The JSON text of [entry]'s record when it is a JSON object or array, else null. */
-internal fun LogEntry.jsonRecordSource(): String? = rawRecord?.takeIf { parseRecordJson(it) != null }
-
 /** The field at [path] (object keys, array indices written "[2]") under [root], or null when the record has no such field. */
 internal fun jsonSubtreeAt(root: JsonElement, path: List<String>): JsonElement? {
     var node: JsonElement = root

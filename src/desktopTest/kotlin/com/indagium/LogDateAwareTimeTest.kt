@@ -428,8 +428,9 @@ class LogDateAwareTimeTest {
         val yesterdayMs = assertNotNull(state.logIdToVideoMs(tab, 2))
         assertTrue(yesterdayMs < -20 * hourMs, "yesterday's row mapped to $yesterdayMs")
         assertNull(state.validatedVideoRange(tab, yesterdayMs, yesterdayMs + 1))
-        assertEquals(3, state.videoMsToNearestLogId(tab, 1_000))
-        assertEquals(4, state.videoMsToNearestLogId(tab, 3_000))
+        state.tabs = listOf(tab)
+        assertEquals(3, state.followTargetVisibleLogId(tab.id, 1_000))
+        assertEquals(4, state.followTargetVisibleLogId(tab.id, 3_000))
     }
 
     @Test

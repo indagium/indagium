@@ -7,8 +7,6 @@ import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
@@ -99,28 +97,6 @@ internal data class ContextualMessageRuleCandidate(
     val tag: String?,
 )
 
-// A tag-qualified query must not replace normal message-only suggestions. It supplements them
-// only when the query matches the tag/message boundary but not the message on its own.
-internal fun contextualMessageRuleCandidates(
-    entries: List<LogEntry>,
-    query: String,
-    regex: Boolean,
-    regexContext: RegexEvaluationContext = RegexEvaluationContext(),
-): List<ContextualMessageRuleCandidate> = entries.asSequence()
-    .filter { entry ->
-        val matchesTagAndMessage =
-            containsPattern("${entry.tag}: ${entry.msg}", query, regex, regexContext = regexContext) ||
-                containsPattern("${entry.tag} : ${entry.msg}", query, regex, regexContext = regexContext)
-        !containsPattern(entry.msg, query, regex, regexContext = regexContext) && matchesTagAndMessage
-    }
-    .flatMap { entry ->
-        messageRuleVariantsForEntry(entry).asSequence().map { variant ->
-            ContextualMessageRuleCandidate(variant.label, variant.pattern, variant.tag)
-        }
-    }
-    .distinctBy { candidate -> Triple(candidate.label, candidate.pattern, candidate.tag) }
-    .toList()
-
 // ── Off-thread, single-pass backing for unifiedCandidates/relevantScopeTags (P-01) ──────────────
 // The composable versions of these two used to be bare `remember(...) { ... }` blocks running
 // synchronously INSIDE composition, on the UI thread, over up to LARGE_FILE_CANDIDATE_SCAN_LIMIT
@@ -177,18 +153,15 @@ private fun scanUnifiedCandidateEntries(
 
 // One pass over an already-scoped subset (inScopeEntries or outOfScopeEntries above — never the
 // full candidateEntries) that builds BOTH the contextual tag/message variants and the message-only
-// stems together, evaluating each entry's msg-only containsPattern exactly once instead of once
-// inside contextualMessageRuleCandidates' own filter AND again inside the old matchingMsgsOf.
-// Mirrors contextualMessageRuleCandidates' exact filter (`!matchesMsgOnly && matchesTagAndMessage`)
-// and its trailing distinctBy — kept as a separate function (rather than reusing
-// contextualMessageRuleCandidates itself) so that function stays exactly as MessageRuleInputTest
-// pins it, byte for byte.
-private class ScopedCandidateAccumulation(
+// stems together, evaluating each entry's msg-only containsPattern exactly once. A tag-qualified
+// query must not replace normal message-only suggestions: it supplements them only when the query
+// matches the tag/message boundary but not the message on its own.
+internal class ScopedCandidateAccumulation(
     val contextual: List<ContextualMessageRuleCandidate>,
     val msgs: List<String>,
 )
 
-private fun accumulateContextualAndMsgs(
+internal fun accumulateContextualAndMsgs(
     entries: List<LogEntry>,
     query: String,
     regex: Boolean,
@@ -555,10 +528,6 @@ class FilterPanelUiState {
     // FilterPanel instance being hidden/reshown (same reasoning as every other field in this
     // class), not a full app restart.
     val dismissedCrossingThreadHints = mutableStateSetOf<String>()
-
-    // One-shot "scroll this section into view" request from the filter bar's residual chip (see
-    // FilterPanelReveal.kt). Transient on purpose: never persisted; the panel clears it once handled.
-    var revealSection by mutableStateOf<FilterPanelSection?>(null)
 }
 
 @OptIn(
@@ -657,7 +626,6 @@ internal fun FilterPanel(
     mostUsedTagLimit: Int,
     filterListRows: Int,
     customIssueRules: List<CustomIssueRule>,
-    width: Float,
     focusRequester: FocusRequester? = null,
     filterBarVisible: Boolean = false,
     filterSearchRequest: FilterSearchRequest? = null,
@@ -667,9 +635,8 @@ internal fun FilterPanel(
     captureDeviceEvents: CaptureDeviceEventsModel? = null,
     captureDeviceEventsState: AppState? = null,
     onCaptureDeviceEventReturnFocus: () -> Unit = {},
-    // How the panel's sections are laid out. Null / ColumnSectionHost is today's single scrolling column; a tiled host
-    // emits each section as its own tile (see SectionHost.kt).
-    host: SectionHost? = null,
+    // Lays the panel's sections out, each as its own tile (see SectionHost.kt).
+    host: SectionHost,
     profileCapabilities: Map<LogCapability, LogCapabilityStatus> = tab.logCapabilities,
     // Set when the log view hides the TAG column the Tags filter still matches (a metadata JSON tab): the tile says so, with a way to show it.
     tagColumnHidden: Boolean = false,
@@ -677,7 +644,6 @@ internal fun FilterPanel(
 ) {
     val tc = tc()
     val filter = tab.filter
-    val sectionHost = host ?: ColumnSectionHost
     var panelFocused by remember { mutableStateOf(false) }
     val severityUnavailableReason = tab.profileCapabilityUnavailableReason(LogCapability.SEVERITY_FILTER, profileCapabilities)
     val severityPartialReason = tab.profileCapabilityPartialReason(LogCapability.SEVERITY_FILTER, profileCapabilities)
@@ -874,7 +840,7 @@ internal fun FilterPanel(
         tab.manualBlocks,
         savedFilters,
         filterBarVisible,
-        sectionHost.visibleSections,
+        host.visibleSections,
     ) {
         filterKeyboardTargets(
             levelCount = LogLevel.entries.size,
@@ -882,7 +848,7 @@ internal fun FilterPanel(
             manualCollapseIds = tab.manualBlocks.map { it.id },
             savedFilterIds = savedFilters.map { it.id },
             includeModeControls = !filterBarVisible,
-            visibleSections = sectionHost.visibleSections,
+            visibleSections = host.visibleSections,
         )
     }
 
@@ -1134,23 +1100,6 @@ internal fun FilterPanel(
     LaunchedEffect(msgRuleScopeOpen) {
         if (msgRuleScopeOpen) runCatching { msgRuleScopeFr.requestFocus() }
     }
-    val scroll = rememberScrollState()
-    val highlightersReveal = remember { BringIntoViewRequester() }
-    val levelsReveal = remember { BringIntoViewRequester() }
-    val pendingReveal = fpState.revealSection
-    LaunchedEffect(pendingReveal) {
-        val target = pendingReveal ?: return@LaunchedEffect
-        // Let the just-expanded section (and a freshly mounted panel) lay out before measuring it.
-        withFrameNanos { }
-        withFrameNanos { }
-        runCatching {
-            when (target) {
-                FilterPanelSection.HIGHLIGHTERS -> highlightersReveal
-                FilterPanelSection.LOG_LEVEL -> levelsReveal
-            }.bringIntoView()
-        }
-        if (fpState.revealSection == target) fpState.revealSection = null
-    }
     val filterDropTarget = remember(onImportFiltersFromFiles, onUnhandledFileDrop) {
         object : DragAndDropTarget {
             override fun onDrop(event: DragAndDropEvent): Boolean {
@@ -1221,13 +1170,12 @@ internal fun FilterPanel(
         }
     }
 
-    // The panel's drop target, focus, and keyboard handling. The column host applies one copy on the outer scrolling Column; a tiled
-    // host applies a copy to every tile body (SectionChrome.bodyModifier) so keys and drops work wherever focus lands. A
-    // FocusRequester may be attached to a single node, so only the host's focusOwner tile gets the panel's; [id] tells the focus
-    // callback which tile moved, so "the panel has focus" stays true while focus moves between tiles.
-    val focusedTiles = remember { mutableSetOf<LogViewSectionId?>() }
+    // The panel's drop target, focus, and keyboard handling. A copy goes on every tile body (SectionChrome.bodyModifier) so keys and
+    // drops work wherever focus lands. A FocusRequester may be attached to a single node, so only the host's focusOwner tile gets the
+    // panel's; [id] tells the focus callback which tile moved, so "the panel has focus" stays true while focus moves between tiles.
+    val focusedTiles = remember { mutableSetOf<LogViewSectionId>() }
 
-    fun inputChain(id: LogViewSectionId?, withRequester: Boolean): Modifier = Modifier
+    fun inputChain(id: LogViewSectionId, withRequester: Boolean): Modifier = Modifier
         .dragAndDropTarget(
             shouldStartDragAndDrop = { event ->
                 runCatching { isFileDropData(event.dragData()) }.getOrDefault(false)
@@ -1244,25 +1192,14 @@ internal fun FilterPanel(
             onPanelFocusChanged(focused)
         }
         .onPreviewKeyEvent(panelKeyHandler)
-    val panelInputModifier = inputChain(null, true)
-    val tiledHost = !sectionHost.hostsInColumn
-    val focusBorder = if (tiledHost && panelFocused && keyboardFocusVisible) Modifier.border(1.dp, tc.ac) else Modifier
-    // The Tags tile's right edge anchors the tag dropdowns that open beside the panel (the column host measures it on its Column).
-    val tagsAnchor = if (tiledHost) {
-        Modifier.onGloballyPositioned { coords -> panelRightPx = (coords.positionInWindow().x + coords.size.width).roundToInt() }
-    } else {
-        Modifier
-    }
+    val focusBorder = if (panelFocused && keyboardFocusVisible) Modifier.border(1.dp, tc.ac) else Modifier
+    // The Tags tile's right edge anchors the tag dropdowns that open beside the panel.
+    val tagsAnchor = Modifier.onGloballyPositioned { coords -> panelRightPx = (coords.positionInWindow().x + coords.size.width).roundToInt() }
     val inputFor: (LogViewSectionId) -> Modifier = { id ->
-        if (!tiledHost) {
-            panelInputModifier
-        } else {
-            inputChain(id, withRequester = id == sectionHost.focusOwner).then(focusBorder).then(if (id == LogViewSectionId.TAGS) tagsAnchor else Modifier)
-        }
+        inputChain(id, withRequester = id == host.focusOwner).then(focusBorder).then(if (id == LogViewSectionId.TAGS) tagsAnchor else Modifier)
     }
 
-    // Hosted, the dialogs live inside the TAGS / SAVED_FILTERS section bodies so nothing is emitted outside a section; unhosted they
-    // stay after the column, where they always were.
+    // The dialogs live inside the TAGS / SAVED_FILTERS section bodies so nothing is emitted outside a section.
     val regexEditorDialog: @Composable () -> Unit = {
         if (regexEditorOpen) {
             RegexSearchEditor(
@@ -1305,7 +1242,7 @@ internal fun FilterPanel(
     val sections: @Composable () -> Unit = {
         if (filterBarVisible) {
             tab.filterNormalizationNotice?.let { notice ->
-                sectionHost.Section(
+                host.Section(
                     LogViewSectionId.TAGS,
                     SectionChrome(
                         "Filters adjusted",
@@ -1323,7 +1260,7 @@ internal fun FilterPanel(
             val exNeg = DANGER_RED
             val totalActive = filter.pkgPrefixes.size + filter.excludePkgPrefixes.size + filter.activeTags.size + filter.excludeTags.size
             val componentLabel = remember(tab.id, tab.logData) { tab.componentFilterLabel() }
-            sectionHost.Section(
+            host.Section(
                 LogViewSectionId.TAGS,
                 SectionChrome(
                     componentLabel,
@@ -1356,8 +1293,6 @@ internal fun FilterPanel(
                         { index -> if (index == 1) onStartRegexSearch() else onSetFilterMode(FilterMode.TAGS) },
                         compactLabels = listOf(remember(tab.id, tab.logData) { tab.compactComponentFilterLabel() }, "Regex"),
                     ),
-                    // Regex mode has never had a section header, only the mode strip above the pattern field.
-                    column = ColumnSectionOptions(headerShown = filter.mode == FilterMode.TAGS),
                     bodyModifier = inputFor(LogViewSectionId.TAGS),
                 ),
             ) {
@@ -1694,7 +1629,7 @@ internal fun FilterPanel(
                             SquareIconButton("×", fontSize = 12.sp, onClick = { kwDisplay = ""; onSetKw("") }, size = 16.dp)
                     }
                 }
-                if (host != null) regexEditorDialog()
+                regexEditorDialog()
             }
 
             if (filter.mode == FilterMode.TAGS) {
@@ -1704,7 +1639,7 @@ internal fun FilterPanel(
                 val msgExNeg = DANGER_RED
                 val msgInc = filter.messageRules.filter { it.include && it.mode == FilterMode.TAGS }
                 val msgExc = filter.messageRules.filter { !it.include && it.mode == FilterMode.TAGS }
-                sectionHost.Section(
+                host.Section(
                     LogViewSectionId.MESSAGE_RULES,
                     SectionChrome(
                         "Message rules",
@@ -2077,11 +2012,10 @@ internal fun FilterPanel(
         // AppState.requestMessageComposition — only while this section is expanded; Stage 1
         // measured the scan at ~4s on a 10M-line file, too much to pay on every load for a panel
         // most sessions never open.
-        sectionHost.Section(
+        host.Section(
             LogViewSectionId.LOG_COMPOSITION,
             SectionChrome(
                 "Log composition",
-                expanded = fpState.logCompositionExpanded,
                 onToggle = {
                     fpState.logCompositionExpanded = !fpState.logCompositionExpanded
                     onUiStateChanged()
@@ -2198,24 +2132,20 @@ internal fun FilterPanel(
             onTabOut = { runCatching { tagFr.requestFocus() } },
             onReclaimFocus = { runCatching { focusRequester?.requestFocus() } },
             onUiStateChanged = onUiStateChanged,
-            host = sectionHost,
-            sectionModifier = Modifier.bringIntoViewRequester(highlightersReveal),
-            dividerAfter = true,
+            host = host,
             bodyModifier = inputFor(LogViewSectionId.HIGHLIGHTERS),
         )
 
         // ── Log Level ─────────────────────────────────────────────
-        if (severityUnavailableReason == null) sectionHost.Section(
+        if (severityUnavailableReason == null) host.Section(
             LogViewSectionId.LOG_LEVEL,
             SectionChrome(
                 "Log level",
                 summary = logLevelSummary(filter),
-                expanded = fpState.lvlExpanded,
                 onToggle = {
                     fpState.lvlExpanded = !fpState.lvlExpanded
                     onUiStateChanged()
                 },
-                column = ColumnSectionOptions(wrapper = Modifier.bringIntoViewRequester(levelsReveal)),
                 bodyModifier = inputFor(LogViewSectionId.LOG_LEVEL),
             ),
         ) {
@@ -2244,12 +2174,11 @@ internal fun FilterPanel(
         }
 
         // ── Sequences ─────────────────────────────────────────────
-        sectionHost.Section(
+        host.Section(
             LogViewSectionId.SEQUENCES,
             SectionChrome(
                 "Sequences",
                 summary = sequencesSummary(filter, tab.manualBlocks),
-                expanded = fpState.seqExpanded,
                 onToggle = {
                     fpState.seqExpanded = !fpState.seqExpanded
                     onUiStateChanged()
@@ -2665,7 +2594,7 @@ internal fun FilterPanel(
         val shouldRenderDeviceEventRows = showingDeviceEventsCategory
         val hasDeviceEventRows = shouldRenderDeviceEventRows && captureDeviceEvents != null && captureDeviceEventsState != null
         val issueHeaderCount = if (showingDeviceEventsCategory) eventCount else crashSites.size
-        sectionHost.Section(
+        host.Section(
             LogViewSectionId.ISSUES,
             SectionChrome(
                 "Issues",
@@ -2679,7 +2608,6 @@ internal fun FilterPanel(
                         modifier = Modifier.testTag("issues-header-count"),
                     )
                 }) else null,
-                expanded = fpState.crashExpanded,
                 onToggle = {
                     fpState.crashExpanded = !fpState.crashExpanded
                     onUiStateChanged()
@@ -2827,17 +2755,15 @@ internal fun FilterPanel(
         }
 
         // ── Saved Filters ─────────────────────────────────────────
-        sectionHost.Section(
+        host.Section(
             LogViewSectionId.SAVED_FILTERS,
             SectionChrome(
                 "Saved filters",
                 summary = savedFiltersSummary(savedFilters.size),
-                expanded = fpState.sfExpanded,
                 onToggle = {
                     fpState.sfExpanded = !fpState.sfExpanded
                     onUiStateChanged()
                 },
-                column = ColumnSectionOptions(dividerAfter = false),
                 bodyModifier = inputFor(LogViewSectionId.SAVED_FILTERS),
             ),
         ) {
@@ -2905,26 +2831,11 @@ internal fun FilterPanel(
                     }
                 }
             }
-            if (host != null) folderNameDialog()
+            folderNameDialog()
         }
     }
 
-    if (sectionHost.hostsInColumn) {
-        Column(
-            Modifier.width(width.dp).fillMaxHeight().background(tc.p)
-                .onGloballyPositioned { coords -> panelRightPx = (coords.positionInWindow().x + coords.size.width).roundToInt() }
-                .border(BorderStroke(1.dp, if (panelFocused && keyboardFocusVisible) tc.ac else tc.br))
-                .then(panelInputModifier)
-                .verticalScroll(scroll),
-        ) { sections() }
-    } else {
-        sections()
-    }
-
-    if (host == null) {
-        regexEditorDialog()
-        folderNameDialog()
-    }
+    sections()
 }
 
 @Composable
@@ -3739,7 +3650,7 @@ private const val LOG_COMPOSITION_REFRESH_DEBOUNCE_MS = 400L
 // for a different kind of row, so paging keeps its own fixed size. 10 matches the pre-paging "top
 // 10" default (Stage 2a), so a session that never leaves page 1 looks exactly as before.
 // filterListRows continues to do what it already did: bound how many of the CURRENT page's rows
-// are visible before the BoundedScrollBox below starts scrolling, same as every other section here.
+// are visible before the BoundedScrollBoxDp below starts scrolling, same as every other section here.
 private const val LOG_COMPOSITION_PAGE_SIZE = 10
 
 // How many page numbers the pager shows on each side of the current page — see

@@ -565,7 +565,7 @@ class ScriptVideoCaptureTest {
             firstToSecondMs = requireNotNull(state.logIdToVideoMs(tab, second)) - firstMs
             assertTrue(firstMs >= 0, "The first row arrived after the video started: $firstMs")
             assertTrue(firstToSecondMs in 800L..5_000L, "The rows arrived about a second apart: $firstToSecondMs")
-            assertEquals(second, state.videoMsToNearestLogId(tab, firstMs + firstToSecondMs))
+            assertEquals(second, state.followTargetVisibleLogId(tab.id, firstMs + firstToSecondMs))
             assertTrue(File("${tab.sourcePath}.line-timing").isFile)
             state.autosaveNow()
         } finally {

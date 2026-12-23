@@ -65,10 +65,6 @@ class CopyMetadataPresentationTest {
             "2  0.000  10:00:00.250  com.example.app 7  E/App  boom",
             state.selectedLinesText("log", explicitIds = setOf(2)),
         )
-        assertEquals(
-            "**[2  0.000  10:00:00.250  com.example.app 7] `E/App`:** boom",
-            state.selectedLinesMarkdownText("log", explicitIds = setOf(2)),
-        )
     }
 
     @Test
@@ -93,11 +89,6 @@ class CopyMetadataPresentationTest {
             "2  0.000  10:00:00.250  com.example.app 7  W/Binder  original one\n" +
                 "3  +0.750  10:00:01.000  com.example.app 7  E/Binder  original two",
             state.selectedLinesText("log", explicitIds = setOf(2, 3)),
-        )
-        assertEquals(
-            "**[2  0.000  10:00:00.250  com.example.app 7] `W/Binder`:** original one\n" +
-                "**[3  +0.750  10:00:01.000  com.example.app 7] `E/Binder`:** original two",
-            state.selectedLinesMarkdownText("log", explicitIds = setOf(2, 3)),
         )
     }
 

@@ -45,7 +45,6 @@ import com.indagium.utils.filteredCsvValues
 import com.indagium.utils.passesFilter
 import com.indagium.utils.presentAnnotationLogLine
 import com.indagium.utils.presentLogLine
-import com.indagium.utils.presentLogLineMarkdown
 import com.indagium.utils.profileDisplayColumns
 import com.indagium.utils.profileDisplayTextProjection
 import com.indagium.utils.remapOffset
@@ -160,7 +159,6 @@ class ProfileLogPresentationTest {
 
         assertEquals(displayed, visibleLogLineText(entry))
         assertEquals(displayed, presentLogLine(tab, entry, settings))
-        assertTrue(presentLogLineMarkdown(tab, entry, settings).contains(displayed))
         assertTrue(passesFilter(entry, Filter(mode = FilterMode.KEYWORD, kwText = "trace-17")))
         // A field that is not a visible column is still in the source record, which Find searches; the keyword
         // filter must keep exactly the rows Find reports, so it matches the record too.
@@ -237,7 +235,6 @@ class ProfileLogPresentationTest {
 
         assertEquals("", visibleLogLineText(entry))
         assertEquals("", presentLogLine(tab, entry, settings))
-        assertEquals("", presentLogLineMarkdown(tab, entry, settings))
         assertTrue(filteredCsvHeader(tab, settings).isEmpty())
         assertTrue(filteredCsvValues(tab, entry, settings, context).isEmpty())
         assertEquals(System.lineSeparator().repeat(2), buildFilteredCsv(tab, settings))
@@ -380,7 +377,6 @@ class ProfileLogPresentationTest {
 
         val copyName = AppSettings(copyPidTid = true, copyPidAsName = true)
         assertEquals(renderedText, presentLogLine(tab, entry, copyName))
-        assertTrue(presentLogLineMarkdown(tab, entry, copyName).contains("worker-service"))
         assertEquals(listOf("pid", "pid_name", "tid", "timestamp", "message"), filteredCsvHeader(tab, copyName))
         assertEquals(
             listOf("42", "worker-service", "43", "10:00:00", "finished"),
