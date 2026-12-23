@@ -75,9 +75,9 @@ class TestsRunsScreenUiTest {
     }
 
     private fun suiteNamed(name: String): TestSuite {
-        val suite = (state.createTestSuite(name) as StoreResult.Ok).value
-        state.createTestCase(suite.id, TestCase("", "Login"))
-        return state.testLibrary.suite(suite.id)!!
+        val suite = (state.testLibraryManager.createTestSuite(name) as StoreResult.Ok).value
+        state.testLibraryManager.createTestCase(suite.id, TestCase("", "Login"))
+        return state.testLibraryManager.testLibrary.suite(suite.id)!!
     }
 
     private fun saveRun(suite: TestSuite, status: RunStatus, createdAt: Long): TestRun {
@@ -95,7 +95,7 @@ class TestsRunsScreenUiTest {
             ),
             status = status, createdAt = createdAt, finishedAt = createdAt + 50_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
         return run
     }
 
@@ -252,11 +252,11 @@ class TestsRunsScreenUiTest {
             lanes = listOf(LaneResult(lane.id, lane, status, listOf(CaseResult(case.id, case.name, 1, caseStatus, steps, startedAt = 1_000L, finishedAt = 49_000L)), startedAt = 1_000L)),
             status = status, createdAt = createdAt, finishedAt = createdAt + 50_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
         return run
     }
 
-    private fun runDir(run: TestRun) = File(state.activeTestFolders().second, run.id)
+    private fun runDir(run: TestRun) = File(state.testLibraryManager.activeTestFolders().second, run.id)
 
     private fun nodesTagged(tag: String) = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
 
@@ -379,7 +379,7 @@ class TestsRunsScreenUiTest {
         seed()
         openRuns()
         rule.waitUntilAtLeastOneExists(hasText("Today"), timeoutMillis = 10_000)
-        val before = state.activeTestFolders().second.listFiles { f -> f.isDirectory }.orEmpty().size
+        val before = state.testLibraryManager.activeTestFolders().second.listFiles { f -> f.isDirectory }.orEmpty().size
         assertEquals(4, before)
 
         rule.onNodeWithContentDescription("Failed, 2").performClick()
@@ -394,7 +394,7 @@ class TestsRunsScreenUiTest {
         }
         rule.onNodeWithText("Delete 2 runs").performClick()
 
-        rule.waitUntil(timeoutMillis = 10_000) { state.activeTestFolders().second.listFiles { f -> f.isDirectory }.orEmpty().size == 2 }
+        rule.waitUntil(timeoutMillis = 10_000) { state.testLibraryManager.activeTestFolders().second.listFiles { f -> f.isDirectory }.orEmpty().size == 2 }
         // The passed and the cancelled run are the ones left.
         rule.onNodeWithContentDescription("Passed, 1").assertExists()
         rule.onNodeWithContentDescription("Cancelled, 1").assertExists()
@@ -406,7 +406,7 @@ class TestsRunsScreenUiTest {
         val finished = saveRunWithSteps(smoke, 1, 1, System.currentTimeMillis() - 1_000L)
         // A run that is still going has its status RUNNING on disk (the app would write it while it runs).
         val running = saveRunWithSteps(smoke, 0, 1, System.currentTimeMillis() - 2_000L)
-        TestRunStore { state.activeTestFolders().second }.save(running.copy(status = RunStatus.RUNNING, finishedAt = null)).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(running.copy(status = RunStatus.RUNNING, finishedAt = null)).getOrThrow()
         openRuns()
         rule.waitUntilAtLeastOneExists(hasText("Today"), timeoutMillis = 10_000)
 

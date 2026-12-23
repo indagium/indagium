@@ -128,10 +128,12 @@ internal fun TestsRunsScreen() {
 private fun TestRunList() {
     val ui = LocalTestsUi.current
     val view = ui.view
-    val runs = ui.state.testRuns
+    val runs = ui.state.testRunManager.testRuns
     val revision = runs.map { "${it.id}:${it.status}" }
     // Null until the first read finished: "No runs yet" must not flash while the stored runs are still loading.
-    val loaded by produceState<List<RunSummary>?>(null, revision, ui.state.testRunsFolderEpoch) { value = ui.state.testRunCoordinator.listRuns() }
+    val loaded by produceState<List<RunSummary>?>(null, revision, ui.state.testRunManager.testRunsFolderEpoch) {
+        value = ui.state.testRunManager.testRunCoordinator.listRuns()
+    }
     val suites = ui.library.suites
     val suiteId = view.runsSuiteId?.takeIf { id -> suites.any { it.id == id } }
     val summaries = loaded
@@ -140,7 +142,7 @@ private fun TestRunList() {
     val shown = remember(inSuite, view.runsFilter) { filterRuns(inSuite, null, view.runsFilter) }
     val sizes by rememberRunSizes()
     var deleteRequest by remember { mutableStateOf<RunDeleteRequest?>(null) }
-    val activeRunIds = ui.state.testRuns.filter { !it.isFinished }.mapTo(HashSet()) { it.id }
+    val activeRunIds = ui.state.testRunManager.testRuns.filter { !it.isFinished }.mapTo(HashSet()) { it.id }
     val deletable = remember(shown, activeRunIds) { deletableRuns(shown, activeRunIds) }
     TestsScreenScaffold(header = {
         TestsPageHeader(
@@ -265,7 +267,7 @@ private fun RunHistoryRow(run: RunSummary, showSuite: Boolean, zone: ZoneId, onD
             AppText(formatClock(run.createdAt, zone), color = tc.td, fontSize = 10.sp, fontFamily = MONO)
         }
         if (onDelete != null) {
-            val active = run.status.isActiveRun() || ui.state.testRuns.any { it.id == run.id && !it.isFinished }
+            val active = run.status.isActiveRun() || ui.state.testRunManager.testRuns.any { it.id == run.id && !it.isFinished }
             Box(Modifier.size(RUN_MENU_SLOT).alpha(if (hovered) 1f else 0f)) {
                 TestsOverflowMenu(
                     listOf(
@@ -354,8 +356,8 @@ internal fun StatusChip(label: String, color: Color, modifier: Modifier = Modifi
 @Composable
 private fun TestRunReportScreen(runId: String) {
     val ui = LocalTestsUi.current
-    val coordinator = ui.state.testRunCoordinator
-    val live = ui.state.testRuns.firstOrNull { it.id == runId }
+    val coordinator = ui.state.testRunManager.testRunCoordinator
+    val live = ui.state.testRunManager.testRuns.firstOrNull { it.id == runId }
     val loaded by produceState<TestRun?>(null, runId, live == null) { if (live == null) value = coordinator.loadRun(runId) }
     val run = live ?: loaded
     if (run == null) {
@@ -419,14 +421,14 @@ private fun RunReport(run: TestRun, runDir: File) {
     // The previous run is read only while the Compare tab or the picker needs it, never to decorate the results.
     val needCompare = tab == RunReportTab.Compare || showComparePicker
     val summaries by produceState<List<RunSummary>?>(null, run.id, run.suite.id, needCompare) {
-        if (needCompare) value = ui.state.testRunCoordinator.listRunSummariesForSuite(run.suite.id)
+        if (needCompare) value = ui.state.testRunManager.testRunCoordinator.listRunSummariesForSuite(run.suite.id)
     }
     val previousRun = remember(summaries, run.id, run.suite.id, run.createdAt) { summaries?.let { previousTerminalRunSummaryOfSameSuite(it, run) } }
     val wantedCompareId = compareRunId ?: previousRun?.id
     val comparedRun by produceState<TestRun?>(null, wantedCompareId, needCompare) {
         if (needCompare) {
             value = null
-            value = wantedCompareId?.let { ui.state.testRunCoordinator.loadRun(it) }
+            value = wantedCompareId?.let { ui.state.testRunManager.testRunCoordinator.loadRun(it) }
         }
     }
     val profiles = ui.state.settings.aiProviderProfiles

@@ -79,9 +79,9 @@ class HomeTestsSectionUiTest {
     }
 
     private fun suiteWithCases(name: String, caseCount: Int = 1): TestSuite {
-        val suite = (state.createTestSuite(name) as StoreResult.Ok).value
-        repeat(caseCount) { state.createTestCase(suite.id, TestCase("", "Case ${it + 1}")) }
-        return state.testLibrary.suite(suite.id)!!
+        val suite = (state.testLibraryManager.createTestSuite(name) as StoreResult.Ok).value
+        repeat(caseCount) { state.testLibraryManager.createTestCase(suite.id, TestCase("", "Case ${it + 1}")) }
+        return state.testLibraryManager.testLibrary.suite(suite.id)!!
     }
 
     private fun saveFinishedRun(suite: TestSuite, status: RunStatus = RunStatus.PASSED): TestRun {
@@ -105,7 +105,7 @@ class HomeTestsSectionUiTest {
             ),
             status = status, createdAt = createdAt, finishedAt = createdAt + 50_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
         return run
     }
 
@@ -207,7 +207,7 @@ class HomeTestsSectionUiTest {
         rule.onNodeWithTag("home-tests-new-suite").performClick()
         rule.waitForIdle()
 
-        val created = state.testLibrary.suites.single()
+        val created = state.testLibraryManager.testLibrary.suites.single()
         assertEquals("New suite", created.name)
         assertTrue(state.testsSurfaceActive)
         assertEquals(created.id, state.testsView.selectedSuiteId)
@@ -261,7 +261,7 @@ class HomeTestsSectionUiTest {
 
         assertTrue(state.tabs.none { it.isCaptureLauncher })
         assertTrue(state.testsSurfaceActive)
-        assertEquals(state.testLibrary.suites.single().id, state.testsView.selectedSuiteId)
+        assertEquals(state.testLibraryManager.testLibrary.suites.single().id, state.testsView.selectedSuiteId)
     }
 
     // ── Pure text helpers ────────────────────────────────────────────

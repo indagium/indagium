@@ -40,7 +40,8 @@ private sealed interface TrackerPreview {
 }
 
 private suspend fun previewOfIssue(appState: AppState, issueId: String): TrackerPreview {
-    val issue = withContext(Dispatchers.IO) { appState.issueStore.load(issueId) } ?: return TrackerPreview.Missing("Issue '$issueId' was not found.")
+    val issue = withContext(Dispatchers.IO) { appState.testRunManager.issueStore.load(issueId) }
+        ?: return TrackerPreview.Missing("Issue '$issueId' was not found.")
     return TrackerPreview.Found(issue.draft.preview())
 }
 
@@ -52,8 +53,10 @@ private suspend fun previewOfStep(appState: AppState, a: ToolArgs): TrackerPrevi
     val caseId = a.requiredString("caseId")
     val iteration = a.int("iteration") ?: 1
     val stepId = a.requiredString("stepId")
-    val run = appState.testRunCoordinator.loadRun(runId) ?: return TrackerPreview.Missing("Run '$runId' was not found.")
-    val existing = run.stepResult(laneId, caseId, iteration, stepId)?.issueId?.let { withContext(Dispatchers.IO) { appState.issueStore.load(it) } }
+    val run = appState.testRunManager.testRunCoordinator.loadRun(runId) ?: return TrackerPreview.Missing("Run '$runId' was not found.")
+    val existing = run.stepResult(laneId, caseId, iteration, stepId)?.issueId?.let {
+        withContext(Dispatchers.IO) { appState.testRunManager.issueStore.load(it) }
+    }
     val draft = existing?.draft ?: appState.buildIssueSeed(runId, laneId, caseId, iteration, stepId).getOrElse {
         return TrackerPreview.Missing(it.message ?: "No issue can be made from this step.")
     }.draft

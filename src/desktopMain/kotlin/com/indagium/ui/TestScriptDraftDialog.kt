@@ -185,7 +185,7 @@ internal fun TestScriptDraftDialog(existing: TestScript?, onApplied: (TestScript
                         error = null
                         job = ui.scope.launch {
                             try {
-                                val result = ui.state.testScriptDraftService.generate(
+                                val result = ui.state.testRunManager.testScriptDraftService.generate(
                                     profileId = selected.id,
                                     description = request,
                                     existing = ui.library.scripts,
@@ -214,9 +214,9 @@ internal fun TestScriptDraftDialog(existing: TestScript?, onApplied: (TestScript
                     ) {
                         val edited = draft ?: return@DialogActionButton
                         val result: StoreResult<TestScript> = if (existing == null) {
-                            ui.state.createTestScript(edited)
+                            ui.state.testLibraryManager.createTestScript(edited)
                         } else {
-                            ui.state.updateTestScript(existing.id) { edited.copy(id = it.id) }
+                            ui.state.testLibraryManager.updateTestScript(existing.id) { edited.copy(id = it.id) }
                         }
                         when (result) {
                             is StoreResult.Ok -> {

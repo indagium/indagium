@@ -67,7 +67,8 @@ internal suspend fun AppState.deliverToNotes(record: IssueRecord, tabId: String?
         target = openLogTab(logFile)?.let(::notesTargetFor) ?: return IssueActionResult.Failed("The lane's log could not be opened as a tab.")
     }
     val screenshot = withContext(Dispatchers.IO) {
-        record.draft.attachments.firstOrNull { it.kind == IssueAttachmentKind.SCREENSHOT }?.let { issueStore.attachmentFile(record, it) }?.readBytes()
+        record.draft.attachments.firstOrNull { it.kind == IssueAttachmentKind.SCREENSHOT }
+            ?.let { testRunManager.issueStore.attachmentFile(record, it) }?.readBytes()
     }
     // One write for the note and its screenshot: a denied or deferred write leaves neither behind (a shared note's membership can
     // change between two writes). A denied write throws SharedNoteWriteDenied, which the tool gateway reports as the tool's error.
@@ -82,7 +83,7 @@ internal suspend fun AppState.deliverToNotes(record: IssueRecord, tabId: String?
 internal suspend fun AppState.laneLogOfIssue(record: IssueRecord): File? {
     val run = runOfIssue(record) ?: return null
     val relative = run.lane(record.source.laneId)?.logPath ?: return null
-    return File(testRunCoordinator.runDir(run.id), relative)
+    return File(testRunManager.testRunCoordinator.runDir(run.id), relative)
 }
 
 private const val MAX_IMAGE_CAPTION_CHARS = 200

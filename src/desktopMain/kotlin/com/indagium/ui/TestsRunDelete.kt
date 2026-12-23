@@ -8,7 +8,7 @@ import com.indagium.testing.model.RunSummary
 import kotlinx.coroutines.launch
 
 // Deleting stored test runs from the Runs screen, a run's report and a suite's Runs tab. The disk work is
-// AppState.deleteTestRun(s) -> TestRunCoordinator.deleteRun -> TestRunStore.delete; this file is the confirmation and the sizes
+// TestRunManager.deleteTestRun(s) -> TestRunCoordinator.deleteRun -> TestRunStore.delete; this file is the confirmation and the sizes
 // the confirmation and the Runs header quote.
 
 /** Which runs the confirmation is about, and what to do once they are gone (for example leave the deleted run's report). */
@@ -18,8 +18,8 @@ internal class RunDeleteRequest(val runs: List<RunSummary>, val onDeleted: () ->
 @Composable
 internal fun rememberRunSizes(): State<Map<String, Long>?> {
     val ui = LocalTestsUi.current
-    val liveRevision = ui.state.testRuns.map { "${it.id}:${it.status}" }
-    return produceState<Map<String, Long>?>(null, liveRevision, ui.state.testRunsFolderEpoch) { value = ui.state.testRunSizes() }
+    val liveRevision = ui.state.testRunManager.testRuns.map { "${it.id}:${it.status}" }
+    return produceState<Map<String, Long>?>(null, liveRevision, ui.state.testRunManager.testRunsFolderEpoch) { value = ui.state.testRunManager.testRunSizes() }
 }
 
 /** "3 runs · 1.2 GB" (or just "3 runs" while the sizes are still being read). */
@@ -44,7 +44,7 @@ internal fun RunDeleteDialog(request: RunDeleteRequest, onDismiss: () -> Unit) {
         confirmLabel = if (count == 1) "Delete run" else "Delete $count runs",
         onConfirm = {
             ui.scope.launch {
-                val outcome = ui.state.deleteTestRuns(ids)
+                val outcome = ui.state.testRunManager.deleteTestRuns(ids)
                 if (outcome.failed == 0) {
                     ui.info(if (outcome.deleted == 1) "Deleted 1 run." else "Deleted ${outcome.deleted} runs.")
                 } else {

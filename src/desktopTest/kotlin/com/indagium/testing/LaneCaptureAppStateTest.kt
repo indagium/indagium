@@ -73,7 +73,7 @@ class LaneCaptureAppStateTest {
         val handle = h.startLane("lane-a")
         assertNotNull(handle.tabId)
         assertNull(h.state.liveCaptureTabId, "a lane tab is not the user's live capture")
-        assertNull(h.state.liveCaptureSerial())
+        assertNull(h.state.testRunManager.liveCaptureSerial())
     }
 
     // ── The per-device guard ────────────────────────────────────────
@@ -187,14 +187,14 @@ class LaneCaptureAppStateTest {
         val h = harness()
         val manual = TabCaptureControllerFixture.liveManualCapture(h)
         val recording = TestStepRecordingSession(FIXTURE_SERIAL)
-        assertIs<StoreResult.Ok<TestStepRecordingSession>>(h.state.registerTestStepRecording(recording, "suite", "case"))
+        assertIs<StoreResult.Ok<TestStepRecordingSession>>(h.state.testRecordingManager.registerTestStepRecording(recording, "suite", "case"))
 
         val failure = assertFailsWith<IllegalStateException> { h.startLane("lane-a") }
 
         assertTrue(failure.message.orEmpty().contains("Stop recording steps"), failure.message)
         assertEquals(com.indagium.capture.RecorderState.RECORDING, manual.controller.snapshot.value.state)
         assertNull(h.state.laneCaptureOnDevice(FIXTURE_SERIAL))
-        h.state.clearTestStepRecording(force = true)
+        h.state.testRecordingManager.clearTestStepRecording(force = true)
         manual.close()
     }
 
@@ -204,10 +204,10 @@ class LaneCaptureAppStateTest {
         h.startLane("lane-a")
         val session = TestStepRecordingSession(FIXTURE_SERIAL)
 
-        val result = h.state.registerTestStepRecording(session, "suite", "case")
+        val result = h.state.testRecordingManager.registerTestStepRecording(session, "suite", "case")
 
         assertIs<StoreResult.Invalid>(result)
-        assertNull(h.state.testStepRecordingSession)
+        assertNull(h.state.testRecordingManager.testStepRecordingSession)
         assertEquals(h.ref("lane-a"), h.state.laneCaptureOnDevice(FIXTURE_SERIAL))
     }
 
@@ -220,13 +220,13 @@ class LaneCaptureAppStateTest {
             fixtureTools(h.farm.adb(FIXTURE_SERIAL))
         }
 
-        val result = runBlocking { h.state.prepareTestStepRecording(FIXTURE_SERIAL, "missing-suite", "missing-case") }
+        val result = runBlocking { h.state.testRecordingManager.prepareTestStepRecording(FIXTURE_SERIAL, "missing-suite", "missing-case") }
 
         assertIs<StoreResult.NotFound>(result)
         assertFalse(toolsRequested, "preflight rejects before adb/device discovery")
         assertFalse(h.state.captureStartInProgress)
         assertNull(h.state.liveCaptureTabId)
-        assertNull(h.state.testStepRecordingSession)
+        assertNull(h.state.testRecordingManager.testStepRecordingSession)
     }
 
     @Test

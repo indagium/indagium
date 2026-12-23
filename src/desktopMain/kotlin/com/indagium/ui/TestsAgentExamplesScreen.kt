@@ -130,7 +130,7 @@ private fun ExampleEvidence(item: AgentExampleRow) {
             }
         }
         is StepExample.GoldenScreenshot -> {
-            val file = item.suiteId?.let { ui.state.testGoldenImageFile(it, example.assetPath) }
+            val file = item.suiteId?.let { ui.state.testLibraryManager.testGoldenImageFile(it, example.assetPath) }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 GoldenThumbnail(file, EXAMPLE_IMAGE_SIZE)
                 AppText(example.assetPath, color = tc.ts, fontSize = 10.sp, fontFamily = MONO, maxLines = 2, overflow = TextOverflow.Ellipsis)

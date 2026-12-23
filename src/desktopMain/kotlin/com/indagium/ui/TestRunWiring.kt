@@ -50,7 +50,7 @@ import java.io.File
 
 // Connects the AI test-run coordinator (testing/run, which knows nothing of AppState) to the app: where runs are stored,
 // which AI profiles and keys exist, how a lane opens its device and how it starts an agent. Production uses the
-// defaults; tests replace pieces through AppState.testRunOverrides BEFORE the first use of the coordinator, so no
+// defaults; tests replace pieces through TestRunManager.testRunOverrides BEFORE the first use of the coordinator, so no
 // real adb, CLI or model is needed.
 
 /** Test seams for the run coordinator. A null piece means "the production behaviour". */
@@ -279,7 +279,7 @@ internal suspend fun AppState.runAgentForText(request: AgentTextRequest): String
     val profile = base.withRunOverrides(request.model, request.reasoningEffort)
     val profileProblems = profileProblems("Model", profile, ::aiProviderApiKey)
     check(profileProblems.isEmpty()) { profileProblems.joinToString(" ") }
-    val agent = productionAgentFactory(testRunOverrides).create(profile, aiProviderApiKey(request.profileId))
+    val agent = productionAgentFactory(testRunManager.testRunOverrides).create(profile, aiProviderApiKey(request.profileId))
     val tabId = "${request.wording.sessionPrefix}:${java.util.UUID.randomUUID()}"
     val session = com.indagium.ai.AiSession(tabId)
     var run: AiRun? = null
@@ -373,7 +373,7 @@ internal fun AppState.createTestRunCoordinator(overrides: TestRunOverrides, base
     val deviceProblem = overrides.deviceProblem ?: { serial -> productionDeviceProblem(serial) }
     return TestRunCoordinator(
         CoordinatorDeps(
-            library = { testLibrary },
+            library = { testLibraryManager.testLibrary },
             limits = { editionService.limits() },
             store = TestRunStore(baseDir),
             profiles = { normalizeAiProviderProfiles(settings.aiProviderProfiles) },
@@ -383,9 +383,9 @@ internal fun AppState.createTestRunCoordinator(overrides: TestRunOverrides, base
             agentFactory = agentFactory,
             scriptRunner = overrides.scriptRunner ?: TestScriptRunner(),
             tuning = overrides.tuning,
-            goldenImage = { suiteId, assetPath -> testGoldenImageFile(suiteId, assetPath)?.let(::readBoundedTestAsset) },
-            issues = issueStore,
-            goldenFile = { suiteId, assetPath -> testGoldenImageFile(suiteId, assetPath) },
+            goldenImage = { suiteId, assetPath -> testLibraryManager.testGoldenImageFile(suiteId, assetPath)?.let(::readBoundedTestAsset) },
+            issues = testRunManager.issueStore,
+            goldenFile = { suiteId, assetPath -> testLibraryManager.testGoldenImageFile(suiteId, assetPath) },
             streamTargets = { streamTargetCatalog(settings, ::logFormatProfile) },
         ),
         onChanged = onChanged,
@@ -400,7 +400,7 @@ private suspend fun AppState.productionDeviceProblem(serial: String): String? = 
         when {
             device == null -> "Device $serial is not connected."
             !device.available -> "Device $serial is not ready (${device.state})."
-            testStepRecordingSession?.let { it.deviceSerial == serial && it.snapshot.value.active } == true ->
+            testRecordingManager.testStepRecordingSession?.let { it.deviceSerial == serial && it.snapshot.value.active } == true ->
                 "Device $serial has an active test-step recording. Stop recording steps before starting the AI test run."
             laneCaptureOnDevice(serial) != null ->
                 "Device $serial is recording for an AI test run (run ${laneCaptureOnDevice(serial)?.runId}); wait for it to finish."
@@ -413,9 +413,9 @@ private suspend fun AppState.productionDeviceProblem(serial: String): String? = 
 
 /** Where an improvement of a saved case finds the runs of its suite: this launch's runs and the stored ones, through the coordinator. */
 internal fun AppState.improveRunSource(): ImproveRunSource = object : ImproveRunSource {
-    override suspend fun summaries(suiteId: String) = testRunCoordinator.listRunSummariesForSuite(suiteId)
+    override suspend fun summaries(suiteId: String) = testRunManager.testRunCoordinator.listRunSummariesForSuite(suiteId)
 
-    override suspend fun load(runId: String) = testRunCoordinator.loadRun(runId)
+    override suspend fun load(runId: String) = testRunManager.testRunCoordinator.loadRun(runId)
 
-    override fun runDir(runId: String): File = testRunCoordinator.runDir(runId)
+    override fun runDir(runId: String): File = testRunManager.testRunCoordinator.runDir(runId)
 }

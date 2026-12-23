@@ -124,7 +124,7 @@ internal object SystemPageTags {
  */
 @Composable
 internal fun SaveFolderSetting(state: AppState, kind: SaveFolderKind, asRow: Boolean = false) {
-    val locked = kind.affectsTestStorage && state.testRunInProgress
+    val locked = kind.affectsTestStorage && state.testRunManager.testRunInProgress
     when (kind) {
         SaveFolderKind.ROOT -> SaveFolderRow(
             label = "Default save folder",
@@ -183,7 +183,7 @@ internal fun SaveFolderSetting(state: AppState, kind: SaveFolderKind, asRow: Boo
             detail = "Where your AI test suites are kept (library.json, suites/ and golden-screenshot assets/). " +
                 "Changing it loads the suites found there; the old folder is left as it is.",
             explicitValue = state.settings.testSuitesDir,
-            effectivePath = state.effectiveTestSuitesDirForDisplay().absolutePath,
+            effectivePath = state.testLibraryManager.effectiveTestSuitesDirForDisplay().absolutePath,
             onBrowse = { state.pickSaveFolder(SaveFolderKind.TEST_SUITES) },
             onReset = { state.resetSaveFolder(SaveFolderKind.TEST_SUITES) },
             enabled = !locked,
@@ -196,7 +196,7 @@ internal fun SaveFolderSetting(state: AppState, kind: SaveFolderKind, asRow: Boo
             detail = "Where each AI test run keeps its evidence (run.json, lane recordings, screenshots, transcripts). " +
                 "Changing it lists the runs found there; the old folder is left as it is.",
             explicitValue = state.settings.testRunsDir,
-            effectivePath = state.effectiveTestRunsDirForDisplay().absolutePath,
+            effectivePath = state.testLibraryManager.effectiveTestRunsDirForDisplay().absolutePath,
             onBrowse = { state.pickSaveFolder(SaveFolderKind.TEST_RUNS) },
             onReset = { state.resetSaveFolder(SaveFolderKind.TEST_RUNS) },
             enabled = !locked,
@@ -209,7 +209,7 @@ internal fun SaveFolderSetting(state: AppState, kind: SaveFolderKind, asRow: Boo
             detail = "Where the issues made from failed test steps are kept, one folder each with its evidence. " +
                 "Changing it lists the issues found there; the old folder is left as it is.",
             explicitValue = state.settings.testIssuesDir,
-            effectivePath = state.effectiveTestIssuesDirForDisplay().absolutePath,
+            effectivePath = state.testLibraryManager.effectiveTestIssuesDirForDisplay().absolutePath,
             onBrowse = { state.pickSaveFolder(SaveFolderKind.TEST_ISSUES) },
             onReset = { state.resetSaveFolder(SaveFolderKind.TEST_ISSUES) },
             enabled = !locked,
@@ -300,7 +300,7 @@ internal fun SaveFolderRow(
 internal fun StorageSettingsSection(state: AppState, reclaimFocus: () -> Unit) {
     SettingsGroup("Folders") {
         SaveFolderKind.entries.filter { it !in TEST_FOLDER_KINDS }.forEach { kind -> SaveFolderSetting(state, kind, asRow = true) }
-        state.testStorageStatus?.let { message -> SettingsNoteRow(message, error = true) }
+        state.testLibraryManager.testStorageStatus?.let { message -> SettingsNoteRow(message, error = true) }
     }
     SettingsGroup("Saving") {
         SettingsRow("Auto-save", STORAGE_AUTO_SAVE_HINT) {

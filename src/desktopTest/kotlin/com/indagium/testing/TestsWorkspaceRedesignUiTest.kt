@@ -81,8 +81,8 @@ class TestsWorkspaceRedesignUiTest {
     @Test
     fun creationActionsStayAboveTheScrollingCaseListAndAllSevenTilesExist() = runDesktopComposeUiTest(WORKSPACE_WIDTH, WORKSPACE_HEIGHT) {
         rule = this
-        val suite = (state.createTestSuite("Smoke") as StoreResult.Ok).value
-        repeat(30) { index -> state.createTestCase(suite.id, TestCase("", "Case ${index + 1}")) }
+        val suite = (state.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value
+        repeat(30) { index -> state.testLibraryManager.createTestCase(suite.id, TestCase("", "Case ${index + 1}")) }
         state.testsView.selectedSuiteId = suite.id
         openWorkspace()
 
@@ -103,11 +103,11 @@ class TestsWorkspaceRedesignUiTest {
     @Test
     fun changingSelectionReplacesDetailsAndClearsPreviousStepEvidence() = runDesktopComposeUiTest(WORKSPACE_WIDTH, WORKSPACE_HEIGHT) {
         rule = this
-        val suite = (state.createTestSuite("Smoke") as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value
         val withEvidence = plainStep("Open settings").copy(expected = "Settings are visible", examples = listOf(
             StepExample.ReferenceLog("ref-ready", "Synthetic ready line", "Ready evidence"),
         ))
-        val case = (state.createTestCase(suite.id, TestCase("", "Settings", steps = listOf(withEvidence))) as StoreResult.Ok).value
+        val case = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Settings", steps = listOf(withEvidence))) as StoreResult.Ok).value
         state.testsView.selectedSuiteId = suite.id
         state.testsView.selectedCaseId = case.id
         state.testsView.selectedStepId = case.steps.single().id
@@ -126,7 +126,7 @@ class TestsWorkspaceRedesignUiTest {
     @Test
     fun onlyWorkspaceAndEvidenceOfferMaximizeAndEscapeRestoresTheLayout() = runDesktopComposeUiTest(WORKSPACE_WIDTH, WORKSPACE_HEIGHT) {
         rule = this
-        state.createTestSuite("Smoke")
+        state.testLibraryManager.createTestSuite("Smoke")
         openWorkspace()
         listOf("suites", "library", "activity", "execution", "details").forEach { key ->
             rule.onNodeWithTag("tests-tile-maximize-$key").assertDoesNotExist()

@@ -67,17 +67,20 @@ class TestStorageFoldersTest {
         suiteNames.forEach { assertIs<StoreResult.Ok<*>>(store.createSuite(it)) }
     }
 
-    private fun AppState.suiteNames() = testLibrary.suites.map { it.name }
+    private fun AppState.suiteNames() = testLibraryManager.testLibrary.suites.map { it.name }
 
     @Test
     fun theDefaultsAreSubfoldersOfTheDefaultSaveFolderAndAnEmptyStartWritesNothing() {
         val state = appState()
 
-        assertEquals(File(saveRoot, "test-suites"), state.effectiveTestSuitesDir())
-        assertEquals(File(saveRoot, "test-runs"), state.effectiveTestRunsDir())
-        assertEquals(File(saveRoot, "test-issues"), state.effectiveTestIssuesDir())
-        assertEquals(Triple(File(saveRoot, "test-suites"), File(saveRoot, "test-runs"), File(saveRoot, "test-issues")), state.activeTestFolders())
-        assertTrue(state.testLibrary.suites.isEmpty())
+        assertEquals(File(saveRoot, "test-suites"), state.testLibraryManager.effectiveTestSuitesDir())
+        assertEquals(File(saveRoot, "test-runs"), state.testLibraryManager.effectiveTestRunsDir())
+        assertEquals(File(saveRoot, "test-issues"), state.testLibraryManager.effectiveTestIssuesDir())
+        assertEquals(
+            Triple(File(saveRoot, "test-suites"), File(saveRoot, "test-runs"), File(saveRoot, "test-issues")),
+            state.testLibraryManager.activeTestFolders()
+        )
+        assertTrue(state.testLibraryManager.testLibrary.suites.isEmpty())
         assertFalse(saveRoot.exists(), "nothing is created until the first write")
     }
 
@@ -85,10 +88,10 @@ class TestStorageFoldersTest {
     fun withNoSaveRootTheFoldersStayInsideTheInjectedLegacyDirectory() {
         val state = appState(withSaveRoot = false)
 
-        assertEquals(legacy, state.effectiveTestSuitesDir())
-        assertEquals(File(legacy, "runs"), state.effectiveTestRunsDir())
-        assertEquals(File(legacy, "issues"), state.effectiveTestIssuesDir())
-        state.createTestSuite("Bare")
+        assertEquals(legacy, state.testLibraryManager.effectiveTestSuitesDir())
+        assertEquals(File(legacy, "runs"), state.testLibraryManager.effectiveTestRunsDir())
+        assertEquals(File(legacy, "issues"), state.testLibraryManager.effectiveTestIssuesDir())
+        state.testLibraryManager.createTestSuite("Bare")
         assertTrue(File(legacy, "library.json").isFile)
     }
 
@@ -99,11 +102,11 @@ class TestStorageFoldersTest {
 
         assertTrue(state.setSaveFolder(SaveFolderKind.TEST_RUNS, mine.absolutePath))
 
-        assertEquals(mine, state.effectiveTestRunsDir())
-        assertEquals(File(saveRoot, "test-suites"), state.effectiveTestSuitesDir())
-        assertEquals(File(saveRoot, "test-issues"), state.effectiveTestIssuesDir())
-        assertEquals(mine, state.activeTestFolders().second)
-        assertEquals(mine, state.testRunCoordinator.runDir("r1").parentFile)
+        assertEquals(mine, state.testLibraryManager.effectiveTestRunsDir())
+        assertEquals(File(saveRoot, "test-suites"), state.testLibraryManager.effectiveTestSuitesDir())
+        assertEquals(File(saveRoot, "test-issues"), state.testLibraryManager.effectiveTestIssuesDir())
+        assertEquals(mine, state.testLibraryManager.activeTestFolders().second)
+        assertEquals(mine, state.testRunManager.testRunCoordinator.runDir("r1").parentFile)
     }
 
     @Test
@@ -111,13 +114,13 @@ class TestStorageFoldersTest {
         val other = File(dir, "other-suites")
         libraryIn(other, "From other")
         val state = appState()
-        state.createTestSuite("In default")
+        state.testLibraryManager.createTestSuite("In default")
         assertEquals(listOf("In default"), state.suiteNames())
 
         assertTrue(state.setSaveFolder(SaveFolderKind.TEST_SUITES, other.absolutePath))
 
         assertEquals(listOf("From other"), state.suiteNames(), "the mirror follows the new folder")
-        state.createTestSuite("Added after switching")
+        state.testLibraryManager.createTestSuite("Added after switching")
         assertEquals(listOf("From other", "Added after switching"), state.suiteNames())
         assertEquals(2, TestLibraryStore(other).library.value.suites.size, "writes go to the new folder")
         assertEquals(1, TestLibraryStore(File(saveRoot, "test-suites")).library.value.suites.size, "the old folder is untouched")
@@ -131,13 +134,13 @@ class TestStorageFoldersTest {
         val other = File(dir, "other-suites")
         val state = appState()
         state.setSaveFolder(SaveFolderKind.TEST_SUITES, other.absolutePath)
-        val suite = (state.createTestSuite("With image") as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("With image") as StoreResult.Ok).value
         val source = File(dir, "shot.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
 
-        val name = (state.importTestGoldenImage(suite.id, source) as StoreResult.Ok).value
+        val name = (state.testLibraryManager.importTestGoldenImage(suite.id, source) as StoreResult.Ok).value
 
         assertTrue(File(other, "assets/${suite.id}/$name").isFile)
-        assertEquals(File(other, "assets/${suite.id}/$name").canonicalFile, state.testGoldenImageFile(suite.id, name)?.canonicalFile)
+        assertEquals(File(other, "assets/${suite.id}/$name").canonicalFile, state.testLibraryManager.testGoldenImageFile(suite.id, name)?.canonicalFile)
     }
 
     @Test
@@ -145,13 +148,16 @@ class TestStorageFoldersTest {
         val newRoot = File(dir, "NewRoot")
         libraryIn(File(newRoot, "test-suites"), "At new root")
         val state = appState()
-        state.createTestSuite("At old root")
+        state.testLibraryManager.createTestSuite("At old root")
 
         assertTrue(state.setSaveFolder(SaveFolderKind.ROOT, newRoot.absolutePath))
 
         assertEquals(listOf("At new root"), state.suiteNames())
-        assertEquals(Triple(File(newRoot, "test-suites"), File(newRoot, "test-runs"), File(newRoot, "test-issues")), state.activeTestFolders())
-        assertEquals(File(newRoot, "test-issues/x1"), state.issueStore.issueDir("x1"))
+        assertEquals(
+            Triple(File(newRoot, "test-suites"), File(newRoot, "test-runs"), File(newRoot, "test-issues")),
+            state.testLibraryManager.activeTestFolders()
+        )
+        assertEquals(File(newRoot, "test-issues/x1"), state.testRunManager.issueStore.issueDir("x1"))
     }
 
     @Test
@@ -162,8 +168,8 @@ class TestStorageFoldersTest {
 
         state.setSaveFolder(SaveFolderKind.ROOT, File(dir, "NewRoot").absolutePath)
 
-        assertEquals(mine, state.activeTestFolders().third)
-        assertEquals(File(dir, "NewRoot/test-runs"), state.activeTestFolders().second)
+        assertEquals(mine, state.testLibraryManager.activeTestFolders().third)
+        assertEquals(File(dir, "NewRoot/test-runs"), state.testLibraryManager.activeTestFolders().second)
     }
 
     @Test
@@ -179,21 +185,21 @@ class TestStorageFoldersTest {
 
         assertEquals(mine.absolutePath, second.settings.testSuitesDir)
         assertEquals(listOf("Mine"), second.suiteNames())
-        assertEquals(mine, second.activeTestFolders().first)
+        assertEquals(mine, second.testLibraryManager.activeTestFolders().first)
     }
 
     private fun startExternalRun(state: AppState): String {
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             openDevice = LaneDeviceOpener { _, laneDir, _ -> openFixtureSession(adb, laneDir) },
             deviceProblem = { null },
             tuning = EngineTuning(persistDebounceMs = 50L),
         )
-        val suite = (state.createTestSuite("Running") as StoreResult.Ok).value
-        state.updateTestSuite(suite.id) { it.copy(targetPackage = "com.example.app") }
-        val case = (state.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok).value
-        state.createTestStep(case.id, TestStep("", "Open the app", "It opens"))
+        val suite = (state.testLibraryManager.createTestSuite("Running") as StoreResult.Ok).value
+        state.testLibraryManager.updateTestSuite(suite.id) { it.copy(targetPackage = "com.example.app") }
+        val case = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok).value
+        state.testLibraryManager.createTestStep(case.id, TestStep("", "Open the app", "It opens"))
         val lane = LaneConfig(kind = LaneKind.EXTERNAL, profileId = EXTERNAL_LANE_PROFILE_ID, deviceSerial = FIXTURE_SERIAL)
-        val started = runBlocking { state.testRunCoordinator.start(RunConfig(suite.id, null, listOf(lane))) }
+        val started = runBlocking { state.testRunManager.testRunCoordinator.start(RunConfig(suite.id, null, listOf(lane))) }
         return assertIs<StartRunResult.Started>(started).runId
     }
 
@@ -201,41 +207,41 @@ class TestStorageFoldersTest {
     fun theTestFoldersCannotChangeWhileARunIsActive() {
         val state = appState()
         val runId = startExternalRun(state)
-        assertTrue(state.isTestRunActive())
-        val before = state.activeTestFolders()
+        assertTrue(state.testRunManager.isTestRunActive())
+        val before = state.testLibraryManager.activeTestFolders()
         val other = File(dir, "elsewhere")
 
         for (kind in listOf(SaveFolderKind.TEST_SUITES, SaveFolderKind.TEST_RUNS, SaveFolderKind.TEST_ISSUES, SaveFolderKind.ROOT)) {
             assertFalse(state.setSaveFolder(kind, other.absolutePath), kind.name)
         }
 
-        assertEquals(before, state.activeTestFolders())
+        assertEquals(before, state.testLibraryManager.activeTestFolders())
         assertNull(state.settings.testSuitesDir)
         assertNull(state.settings.saveRootDir)
-        assertNotNull(state.testStorageStatus)
+        assertNotNull(state.testLibraryManager.testStorageStatus)
         assertTrue(state.setSaveFolder(SaveFolderKind.ANALYSIS, other.absolutePath), "folders that do not touch the test data stay editable")
-        state.testRunCoordinator.cancel(runId)
-        waitUntil { !state.isTestRunActive() }
-        waitUntil { state.testStorageStatus == null }
+        state.testRunManager.testRunCoordinator.cancel(runId)
+        waitUntil { !state.testRunManager.isTestRunActive() }
+        waitUntil { state.testLibraryManager.testStorageStatus == null }
         assertTrue(state.setSaveFolder(SaveFolderKind.TEST_RUNS, other.absolutePath))
-        assertEquals(other, state.activeTestFolders().second)
+        assertEquals(other, state.testLibraryManager.activeTestFolders().second)
     }
 
     @Test
     fun aSettingChangedByOtherMeansWhileARunIsActiveIsAppliedWhenTheRunEnds() {
         val state = appState()
         val runId = startExternalRun(state)
-        val oldRuns = state.activeTestFolders().second
+        val oldRuns = state.testLibraryManager.activeTestFolders().second
         val other = File(dir, "later-runs")
 
         state.updateSettings { it.copy(testRunsDir = other.absolutePath) }
 
-        assertEquals(oldRuns, state.activeTestFolders().second, "the run keeps writing where it started")
-        assertNotNull(state.testStorageStatus)
-        state.testRunCoordinator.cancel(runId)
-        waitUntil { state.activeTestFolders().second == other }
-        assertNull(state.testStorageStatus)
-        assertTrue(state.testRuns.isEmpty(), "the finished run belongs to the old folder")
+        assertEquals(oldRuns, state.testLibraryManager.activeTestFolders().second, "the run keeps writing where it started")
+        assertNotNull(state.testLibraryManager.testStorageStatus)
+        state.testRunManager.testRunCoordinator.cancel(runId)
+        waitUntil { state.testLibraryManager.activeTestFolders().second == other }
+        assertNull(state.testLibraryManager.testStorageStatus)
+        assertTrue(state.testRunManager.testRuns.isEmpty(), "the finished run belongs to the old folder")
     }
 
     @Test

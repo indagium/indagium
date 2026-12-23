@@ -184,7 +184,7 @@ private fun InsertSharedDialog(case: TestCase, selectedStep: TestStep?, onDismis
             },
             footer = {
                 DialogActionButton("Insert", active = true, enabled = chosen != null) {
-                    chosen?.let { ui.report(ui.state.insertSharedSteps(case.id, it.id, position.index)) }
+                    chosen?.let { ui.report(ui.state.testLibraryManager.insertSharedSteps(case.id, it.id, position.index)) }
                     dismiss()
                 }
                 DialogActionButton("Cancel", active = false) { dismiss() }
@@ -223,16 +223,16 @@ internal fun TestStepDraftDialog(suiteId: String, case: TestCase, onDismiss: () 
 
     fun discardPreview() {
         job?.cancel()
-        draft?.let { ui.state.testStepDraftService.discard(it.id) }
-        ui.state.testStepDraftService.discardAuthoringSession(authoringSessionId)
+        draft?.let { ui.state.testRunManager.testStepDraftService.discard(it.id) }
+        ui.state.testRunManager.testStepDraftService.discardAuthoringSession(authoringSessionId)
         onDismiss()
     }
 
     DisposableEffect(Unit) {
         onDispose {
             job?.cancel()
-            draft?.let { ui.state.testStepDraftService.discard(it.id) }
-            ui.state.testStepDraftService.discardAuthoringSession(authoringSessionId)
+            draft?.let { ui.state.testRunManager.testStepDraftService.discard(it.id) }
+            ui.state.testRunManager.testStepDraftService.discardAuthoringSession(authoringSessionId)
         }
     }
 
@@ -307,7 +307,7 @@ internal fun TestStepDraftDialog(suiteId: String, case: TestCase, onDismiss: () 
                         error = null
                         job = ui.scope.launch {
                             try {
-                                when (val result = ui.state.testStepDraftService.create(
+                                when (val result = ui.state.testRunManager.testStepDraftService.create(
                                     suiteId, case.id, selected.id, prompt, selection.modelId, selection.reasoningEffort,
                                     authoringSessionId = authoringSessionId,
                                     onUsage = { latest, total -> attemptUsage = latest; sessionUsage = total },
@@ -331,7 +331,7 @@ internal fun TestStepDraftDialog(suiteId: String, case: TestCase, onDismiss: () 
                         working = true
                         job = ui.scope.launch {
                             try {
-                                when (val result = ui.state.testStepDraftService.apply(activeDraft.id, editableSteps.toList(), insertion.index)) {
+                                when (val result = ui.state.testRunManager.testStepDraftService.apply(activeDraft.id, editableSteps.toList(), insertion.index)) {
                                     is StoreResult.Ok -> {
                                         ui.report(result)
                                         onDismiss()
@@ -345,7 +345,7 @@ internal fun TestStepDraftDialog(suiteId: String, case: TestCase, onDismiss: () 
                     }
                     DialogActionButton("Back", active = false) {
                         job?.cancel()
-                        draft?.let { ui.state.testStepDraftService.discard(it.id) }
+                        draft?.let { ui.state.testRunManager.testStepDraftService.discard(it.id) }
                         draft = null
                         error = null
                     }
@@ -408,7 +408,7 @@ private fun LogChecksDialog(stepId: String, onDismiss: () -> Unit) {
             },
             footer = {
                 DialogActionButton("Insert checks", active = true, enabled = preview.checks.isNotEmpty()) {
-                    when (val result = ui.state.insertTestChecks(stepId, editableChecks.toList(), insertion.index.takeIf { it != Int.MAX_VALUE })) {
+                    when (val result = ui.state.testLibraryManager.insertTestChecks(stepId, editableChecks.toList(), insertion.index.takeIf { it != Int.MAX_VALUE })) {
                         is StoreResult.Ok -> { ui.report(result); onDismiss() }
                         else -> error = result.userMessage()
                     }
@@ -487,7 +487,7 @@ internal fun RecordedEvidencePreview(session: TestStepRecordingSession, row: Rec
 @Composable
 internal fun TestsRecordingReviewDetails() {
     val ui = LocalTestsUi.current
-    val session = ui.state.testStepRecordingSession
+    val session = ui.state.testRecordingManager.testStepRecordingSession
     TestsScrollColumn(Modifier.fillMaxSize(), contentModifier = Modifier.padding(12.dp)) {
         if (!ui.view.recordingReviewOpen || session == null) {
             TestsHint("Select a recorded step to review its action and expected result.")
@@ -513,11 +513,11 @@ private fun RecordingReviewDetailsContent(session: TestStepRecordingSession) {
         TestsHint(if (snapshot.excludedSourceInputIds.isNotEmpty()) "Restore removed inputs from the Execution tile." else "No input has been recorded yet.")
         return
     }
-    val target = ui.state.testStepRecordingTarget
+    val target = ui.state.testRecordingManager.testStepRecordingTarget
     val case = target?.second?.let(ui.library::findCase)?.case
     val editable = !snapshot.active && snapshot.pendingSnapshots == 0 &&
-        !ui.state.isTestStepRecordingApplying(session.id) && !ui.state.isTestStepRecordingRewriting(session.id)
-    val replacement = remember(case?.steps?.map { it.id }, session.id) { ui.state.reopenedReplacementPlan(session.id) }
+        !ui.state.testRecordingManager.isTestStepRecordingApplying(session.id) && !ui.state.testRecordingManager.isTestStepRecordingRewriting(session.id)
+    val replacement = remember(case?.steps?.map { it.id }, session.id) { ui.state.testRecordingManager.reopenedReplacementPlan(session.id) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TestsInspectorHeader("Recorded draft", "Step ${rowIndex + 1}", Modifier.weight(1f))
@@ -622,7 +622,7 @@ private fun RecordingReviewDetailsContent(session: TestStepRecordingSession) {
 @Composable
 internal fun TestsRecordingReviewEvidence() {
     val ui = LocalTestsUi.current
-    val session = ui.state.testStepRecordingSession
+    val session = ui.state.testRecordingManager.testStepRecordingSession
     TestsScrollColumn(Modifier.fillMaxSize(), contentModifier = Modifier.padding(12.dp)) {
         if (!ui.view.recordingReviewOpen || session == null) {
             TestsHint("Recorded evidence appears here while a draft step is selected.")
@@ -638,7 +638,8 @@ internal fun TestsRecordingReviewEvidence() {
                         session,
                         row,
                         editable = !snapshot.active && snapshot.pendingSnapshots == 0 &&
-                            !ui.state.isTestStepRecordingApplying(session.id) && !ui.state.isTestStepRecordingRewriting(session.id),
+                            !ui.state.testRecordingManager.isTestStepRecordingApplying(session.id) &&
+                            !ui.state.testRecordingManager.isTestStepRecordingRewriting(session.id),
                     )
                 }
             }

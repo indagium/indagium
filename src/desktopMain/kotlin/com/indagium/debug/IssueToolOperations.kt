@@ -35,7 +35,8 @@ internal class IssueToolOperations(private val appState: AppState) {
         "export_issue_step_clip" to suspendTool { a -> exportStepClip(a) },
     )
 
-    private fun IssueRecord.toMap(): Map<String, Any?> = issueToJson(this).toPlainMap() + ("folder" to appState.issueStore.issueDir(id).absolutePath)
+    private fun IssueRecord.toMap(): Map<String, Any?> = issueToJson(this).toPlainMap() +
+        ("folder" to appState.testRunManager.issueStore.issueDir(id).absolutePath)
 
     private fun IssueActionResult.Done.toMap(extra: Map<String, Any?> = emptyMap()): Map<String, Any?> = buildMap {
         put("issueId", record.id)
@@ -85,7 +86,7 @@ internal class IssueToolOperations(private val appState: AppState) {
         val runId = a.string("runId")?.trim()?.takeIf { it.isNotEmpty() }
         val status = a.enum("status", IssueStatus.entries)
         val limit = (a.int("limit") ?: DEFAULT_LIST_LIMIT).coerceIn(1, MAX_LIST_LIMIT)
-        val issues = withContext(Dispatchers.IO) { appState.issueStore.list() }
+        val issues = withContext(Dispatchers.IO) { appState.testRunManager.issueStore.list() }
             .filter { (runId == null || it.source.runId == runId) && (status == null || it.status == status) }
             .take(limit)
         return mapOf(
@@ -104,7 +105,7 @@ internal class IssueToolOperations(private val appState: AppState) {
         val issueId = a.requiredString("issueId")
         val format = a.string("format")?.trim()?.lowercase() ?: "json"
         if (format != "json" && format != "markdown") toolArgError("format must be json or markdown.")
-        val record = withContext(Dispatchers.IO) { appState.issueStore.load(issueId) } ?: return errorMap("Issue '$issueId' was not found.")
+        val record = withContext(Dispatchers.IO) { appState.testRunManager.issueStore.load(issueId) } ?: return errorMap("Issue '$issueId' was not found.")
         return if (format == "markdown") {
             mapOf("issueId" to record.id, "format" to "markdown", "markdown" to withContext(Dispatchers.IO) { appState.issueMarkdown(record) })
         } else {

@@ -437,7 +437,7 @@ private fun LatestFailureCard(runId: String, ordinal: Int?) {
     // Only this one run is read in full; the grid above comes from compact outcomes.
     val load by produceState<FailureLoad>(FailureLoad.Loading, runId) {
         value = FailureLoad.Loading
-        val run = runCatching { ui.state.testRunCoordinator.loadRun(runId) }
+        val run = runCatching { ui.state.testRunManager.testRunCoordinator.loadRun(runId) }
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
         val failure = run?.let { withContext(Dispatchers.Default) { latestFailureOf(it) } }

@@ -30,14 +30,14 @@ class AppStateTestLibraryTest {
         val dir = createTempDirectory("appstate-testing").toFile()
         val app = appState(dir)
         try {
-            val suite = (app.createTestSuite("Smoke") as StoreResult.Ok).value
-            val case = (app.createTestCase(suite.id, plainCase("c")) as StoreResult.Ok).value
-            app.createTestStep(case.id, plainStep())
-            val second = (app.createTestSuite("Second") as StoreResult.Ok).value
-            app.moveTestSuite(second.id, 0)
+            val suite = (app.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value
+            val case = (app.testLibraryManager.createTestCase(suite.id, plainCase("c")) as StoreResult.Ok).value
+            app.testLibraryManager.createTestStep(case.id, plainStep())
+            val second = (app.testLibraryManager.createTestSuite("Second") as StoreResult.Ok).value
+            app.testLibraryManager.moveTestSuite(second.id, 0)
 
-            assertEquals(listOf(second.id, suite.id), app.testLibrary.suites.map { it.id })
-            assertEquals(1, app.testLibrary.suite(suite.id)!!.cases.single().steps.size)
+            assertEquals(listOf(second.id, suite.id), app.testLibraryManager.testLibrary.suites.map { it.id })
+            assertEquals(1, app.testLibraryManager.testLibrary.suite(suite.id)!!.cases.single().steps.size)
             assertTrue(File(dir, "testing/suites/${suite.id}.json").isFile)
             assertTrue(File(dir, "testing/library.json").isFile)
         } finally {
@@ -51,13 +51,13 @@ class AppStateTestLibraryTest {
         val dir = createTempDirectory("appstate-testing-reload").toFile()
         val first = appState(dir)
         try {
-            first.createTestSuite("Persisted")
+            first.testLibraryManager.createTestSuite("Persisted")
         } finally {
             first.close()
         }
         val second = appState(dir)
         try {
-            assertEquals(listOf("Persisted"), second.testLibrary.suites.map { it.name })
+            assertEquals(listOf("Persisted"), second.testLibraryManager.testLibrary.suites.map { it.name })
         } finally {
             second.close()
             dir.deleteRecursively()
@@ -69,13 +69,13 @@ class AppStateTestLibraryTest {
         val dir = createTempDirectory("appstate-testing-edition").toFile()
         val app = appState(dir)
         try {
-            app.createTestSuite("One")
-            assertIs<StoreResult.Ok<*>>(app.createTestSuite("Two"))
+            app.testLibraryManager.createTestSuite("One")
+            assertIs<StoreResult.Ok<*>>(app.testLibraryManager.createTestSuite("Two"))
 
             assertTrue(app.editionService.setForDev(Edition.FREE))
 
-            assertIs<StoreResult.LimitReached>(app.createTestSuite("Three"))
-            assertEquals(2, app.testLibrary.suites.size)
+            assertIs<StoreResult.LimitReached>(app.testLibraryManager.createTestSuite("Three"))
+            assertEquals(2, app.testLibraryManager.testLibrary.suites.size)
         } finally {
             app.close()
             dir.deleteRecursively()
@@ -87,7 +87,7 @@ class AppStateTestLibraryTest {
         val dir = createTempDirectory("appstate-testing-empty").toFile()
         val app = appState(dir)
         try {
-            assertTrue(app.testLibrary.suites.isEmpty())
+            assertTrue(app.testLibraryManager.testLibrary.suites.isEmpty())
             assertFalse(File(dir, "testing").exists())
         } finally {
             app.close()

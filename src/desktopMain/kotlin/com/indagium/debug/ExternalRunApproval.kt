@@ -199,7 +199,7 @@ internal fun describeRunSuiteCall(
     settings: AppSettings = appState.settings,
 ): ExternalActionDetails? {
     val options = runCardOptions(arguments) ?: return null
-    val library = appState.testLibrary
+    val library = appState.testLibraryManager.testLibrary
     val suite = (arguments["suiteId"] as? String)?.let(library::suite) ?: return null
     val laneItems = (arguments["lanes"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
     if (laneItems.isEmpty()) return null
@@ -274,13 +274,13 @@ internal suspend fun describeRunStartCall(appState: AppState, toolName: String, 
 private data class RerunTarget(val config: RunConfig, val suite: TestSuite, val case: TestCase, val stepNumber: Int)
 
 private suspend fun rerunTarget(appState: AppState, arguments: Map<String, Any?>): RerunTarget? {
-    val run = (arguments["runId"] as? String)?.let { appState.testRunCoordinator.loadRun(it) }
+    val run = (arguments["runId"] as? String)?.let { appState.testRunManager.testRunCoordinator.loadRun(it) }
     val laneId = arguments["laneId"] as? String
     val caseId = arguments["caseId"] as? String
     val stepId = arguments["stepId"] as? String
     if (run == null || laneId == null || caseId == null || stepId == null) return null
     val config = rerunConfig(run, laneId, caseId, stepId).getOrNull() ?: return null
-    val suite = appState.testLibrary.suite(config.suiteId) ?: return null
+    val suite = appState.testLibraryManager.testLibrary.suite(config.suiteId) ?: return null
     val case = suite.cases.firstOrNull { it.id == caseId } ?: return null
     val stepNumber = case.steps.indexOfFirst { it.id == stepId } + 1
     return if (stepNumber == 0) null else RerunTarget(config, suite, case, stepNumber)
@@ -310,7 +310,9 @@ internal suspend fun describeRerunStepCall(
             "Lane" to laneLine(appState, lane.profileId ?: EXTERNAL_LANE_PROFILE_ID, lane.target, lane.model, lane.reasoningEffort, settings),
             judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort, settings)?.let { "Judge" to it },
         ) + recordingFields(config.capture, config.lanes.map { it.target }, config.openLaneTabs) + listOf(
-            "Scripts that may run" to scriptLines(appState.testLibrary, suite, streamCaptureScriptLines(settings, config.lanes.map { it.target })),
+            "Scripts that may run" to scriptLines(
+                appState.testLibraryManager.testLibrary, suite, streamCaptureScriptLines(settings, config.lanes.map { it.target })
+            ),
         ),
         allowLabel = "Start run",
         declinedMessage = DECLINED_RUN_MESSAGE,
@@ -325,9 +327,9 @@ internal suspend fun describeRerunFailedCall(
     settings: AppSettings = appState.settings,
 ): Pair<ExternalActionDetails, RunConfig>? {
     val runId = arguments["runId"] as? String ?: return null
-    val run = appState.testRunCoordinator.loadRun(runId) ?: return null
+    val run = appState.testRunManager.testRunCoordinator.loadRun(runId) ?: return null
     val config = rerunFailedCasesConfig(run).getOrNull() ?: return null
-    val suite = appState.testLibrary.suite(config.suiteId) ?: return null
+    val suite = appState.testLibraryManager.testLibrary.suite(config.suiteId) ?: return null
     val selected = config.caseIds.orEmpty()
     if (selected.isEmpty() || selected.any { id -> suite.cases.none { it.id == id } }) return null
     return ExternalActionDetails(
@@ -343,7 +345,9 @@ internal suspend fun describeRerunFailedCall(
             "Repeat" to config.repeat.toString(),
             judgeLine(appState, config.judgeProfileId, config.judgeMode, config.judgeModel, config.judgeReasoningEffort, settings)?.let { "Judge" to it },
         ) + recordingFields(config.capture, config.lanes.map { it.target }, config.openLaneTabs) + listOf(
-            "Scripts that may run" to scriptLines(appState.testLibrary, suite, streamCaptureScriptLines(settings, config.lanes.map { it.target })),
+            "Scripts that may run" to scriptLines(
+                appState.testLibraryManager.testLibrary, suite, streamCaptureScriptLines(settings, config.lanes.map { it.target })
+            ),
         ),
         allowLabel = "Start run",
         declinedMessage = DECLINED_RUN_MESSAGE,
@@ -371,7 +375,7 @@ internal fun laneToolApproval(appState: AppState, a: ToolArgs, clientName: Strin
     val laneId = a.requiredString("laneId")
     // The lane gateway looks the name up exactly as sent, so it is not trimmed here either.
     val tool = a.requiredString("tool")
-    val run = appState.testRunCoordinator.run(runId) ?: return refusedCall("Run '$runId' is not running in this session.")
+    val run = appState.testRunManager.testRunCoordinator.run(runId) ?: return refusedCall("Run '$runId' is not running in this session.")
     val lane = run.lane(laneId) ?: return refusedCall("Run '$runId' has no lane '$laneId'.")
     // On a DLT or script lane the name is always the built-in reset; on an Android lane it can only be a script of that name.
     val stream = lane.config.target as? LaneTarget.Stream

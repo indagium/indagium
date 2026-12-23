@@ -65,13 +65,13 @@ internal fun TestsIssuesScreen() {
     var query by remember { mutableStateOf("") }
     val shown = remember(issues, query) { filterIssues(issues, query) }
     // When the run is still on disk its own start time is shown in the origin line; otherwise the issue's creation time stands in.
-    val runStarts by produceState<Map<String, Long>>(emptyMap(), issues.size, ui.state.testRunsFolderEpoch) {
-        value = ui.state.testRunCoordinator.listRuns().associate { it.id to it.createdAt }
+    val runStarts by produceState<Map<String, Long>>(emptyMap(), issues.size, ui.state.testRunManager.testRunsFolderEpoch) {
+        value = ui.state.testRunManager.testRunCoordinator.listRuns().associate { it.id to it.createdAt }
     }
     val selected = view.selectedIssueId
-    val issueRevision by ui.state.issueStore.revision.collectAsState()
+    val issueRevision by ui.state.testRunManager.issueStore.revision.collectAsState()
     val selectedIssue by produceState<Result<IssueRecord?>?>(null, selected, issueRevision) {
-        value = selected?.let { id -> Result.success(withContext(Dispatchers.IO) { ui.state.issueStore.load(id) }) }
+        value = selected?.let { id -> Result.success(withContext(Dispatchers.IO) { ui.state.testRunManager.issueStore.load(id) }) }
     }
     var deleteRequest by remember { mutableStateOf<List<IssueRecord>?>(null) }
     val deletable = remember(shown) { shown.filterNot { it.readOnly } }
@@ -192,8 +192,8 @@ private fun recheckColor(outcome: RecheckOutcome): Color = if (outcome == Rechec
 @Composable
 private fun rememberIssues(): List<IssueRecord>? {
     val ui = LocalTestsUi.current
-    val revision by ui.state.issueStore.revision.collectAsState()
-    val issues by produceState<List<IssueRecord>?>(null, revision) { value = withContext(Dispatchers.IO) { ui.state.issueStore.list() } }
+    val revision by ui.state.testRunManager.issueStore.revision.collectAsState()
+    val issues by produceState<List<IssueRecord>?>(null, revision) { value = withContext(Dispatchers.IO) { ui.state.testRunManager.issueStore.list() } }
     return issues
 }
 
@@ -272,7 +272,9 @@ private fun IssueDetail(issue: IssueRecord, runCreatedAt: Long?) {
             listOf(
                 TestsMenuItem("Copy Markdown", onClick = { ui.state.copyToClipboard(markdown); ui.info("The issue as Markdown was copied to the clipboard.") }),
                 TestsMenuItem("Add to notes", onClick = { addToNotes(openLaneLog = false) }),
-                TestsMenuItem("Open folder", onClick = { ui.openFolderReportingFailure(ui.state.issueStore.issueDir(issue.id), "the issue folder") }),
+                TestsMenuItem("Open folder", onClick = {
+                    ui.openFolderReportingFailure(ui.state.testRunManager.issueStore.issueDir(issue.id), "the issue folder")
+                }),
                 TestsMenuItem(
                     "Delete…", onClick = { deleting = true }, danger = true, dividerBefore = true,
                     enabled = !issue.readOnly, disabledHint = ISSUE_READ_ONLY_DELETE_HINT,
@@ -346,7 +348,7 @@ private fun IssueDetail(issue: IssueRecord, runCreatedAt: Long?) {
 private fun IssueEvidenceFor(issue: IssueRecord) {
     val ui = LocalTestsUi.current
     val evidence by produceState(emptyList<EvidenceRow>(), issue) {
-        value = withContext(Dispatchers.IO) { issueEvidenceRows(issue.draft.attachments) { ui.state.issueStore.attachmentFile(issue, it) } }
+        value = withContext(Dispatchers.IO) { issueEvidenceRows(issue.draft.attachments) { ui.state.testRunManager.issueStore.attachmentFile(issue, it) } }
     }
     if (evidence.isEmpty()) {
         TestsHint("No saved attachments for this issue.")

@@ -127,7 +127,7 @@ class RecordingRewriteUpFrontTest {
         val profile = AiProviderProfile(PROFILE_ID, "Up front model", "http://127.0.0.1:1234/v1", "base-model", kind = AiProviderKind.OPENAI_COMPATIBLE)
         val app = AppState(autosaveFile = File(dir, "state.cache"), autoExportNotes = false, notesDir = File(dir, "notes"), testingDir = File(dir, "testing"))
         app.updateSettings { it.copy(aiProviderProfiles = listOf(profile)) }
-        app.testRunOverrides = TestRunOverrides(agentFactory = factory)
+        app.testRunManager.testRunOverrides = TestRunOverrides(agentFactory = factory)
         state = app
         return app
     }

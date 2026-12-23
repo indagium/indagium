@@ -203,7 +203,7 @@ private fun TileScope<TestsWorkspaceTileId>.TestsWorkspaceTiles(
         TileSlot(
             icon = Icons.Outlined.AccountTree,
             title = testsWorkspaceTileTitle(TestsWorkspaceTileId.ACTIVITY),
-            summary = ui.state.testRuns.size.toString(),
+            summary = ui.state.testRunManager.testRuns.size.toString(),
             collapsible = TestsWorkspaceTileId.ACTIVITY in collapsible,
             canHide = testsWorkspaceCanHide(ui, TestsWorkspaceTileId.ACTIVITY),
             sizing = TileBodySizing.FILL,

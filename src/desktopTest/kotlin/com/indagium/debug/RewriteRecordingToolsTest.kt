@@ -59,8 +59,8 @@ class RewriteRecordingToolsTest {
             testingDir = File(dir, "testing"),
         )
         useProfile(AiProviderKind.OPENAI_COMPATIBLE, "http://127.0.0.1:1234/v1")
-        suiteId = (state.createTestSuite("Shop suite") as StoreResult.Ok).value.id
-        caseId = (state.createTestCase(suiteId, TestCase("", "Search for music")) as StoreResult.Ok).value.id
+        suiteId = (state.testLibraryManager.createTestSuite("Shop suite") as StoreResult.Ok).value.id
+        caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Search for music")) as StoreResult.Ok).value.id
         operations = IndagiumToolOperations(state)
     }
 
@@ -76,7 +76,7 @@ class RewriteRecordingToolsTest {
     }
 
     private fun scripted(turns: List<Turn>): TurnProvider = TurnProvider(turns).also { provider ->
-        state.testRunOverrides = TestRunOverrides(agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(provider, chosen) })
+        state.testRunManager.testRunOverrides = TestRunOverrides(agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(provider, chosen) })
     }
 
     private fun scripted(vararg turns: Turn): TurnProvider = scripted(turns.toList())
@@ -95,7 +95,7 @@ class RewriteRecordingToolsTest {
         answer(text),
     )
 
-    private fun record() = recordedShopSession().also { check(state.registerTestStepRecording(it, suiteId, caseId) is StoreResult.Ok) }
+    private fun record() = recordedShopSession().also { check(state.testRecordingManager.registerTestStepRecording(it, suiteId, caseId) is StoreResult.Ok) }
 
     @Suppress("UNCHECKED_CAST")
     private fun call(tool: String, vararg args: Pair<String, Any?>): Map<String, Any?> =
@@ -112,7 +112,7 @@ class RewriteRecordingToolsTest {
             "replayRowIds" to listOf(rows.first().id),
         )
         assertNull(applied["error"], applied.toString())
-        val steps = state.testLibrary.suite(suiteId)!!.cases.single { it.id == caseId }.steps
+        val steps = state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.single { it.id == caseId }.steps
         assertEquals(StepKind.REPLAY, steps.first().kind)
         assertTrue(steps.drop(1).all { it.kind == StepKind.AGENT })
         assertNotNull(steps.first().recordedInput)
@@ -143,7 +143,7 @@ class RewriteRecordingToolsTest {
         assertEquals(2, provider.requests.size, "one tool round, then the answer")
         assertEquals(2, session.snapshot.value.steps.size)
         assertEquals(3, session.snapshot.value.rawSteps?.size)
-        assertFalse(state.isTestStepRecordingRewriting(session.id))
+        assertFalse(state.testRecordingManager.isTestStepRecordingRewriting(session.id))
     }
 
     @Test
@@ -172,7 +172,7 @@ class RewriteRecordingToolsTest {
             answer("""{"steps":[{"action":"Tap it","expected":"Done"}]}"""),
         )
 
-        val draft = state.testStepDraftService.create(suiteId, caseId, PROFILE_ID, "Add sign-in", model = "draft-model", effort = "low")
+        val draft = state.testRunManager.testStepDraftService.create(suiteId, caseId, PROFILE_ID, "Add sign-in", model = "draft-model", effort = "low")
         assertIs<StoreResult.Ok<*>>(draft)
         assertEquals(listOf("draft-model", "low"), listOf(provider.requests[0].model, provider.requests[0].reasoningEffort))
 
@@ -198,24 +198,33 @@ class RewriteRecordingToolsTest {
             emit(LlmStreamEvent.TextDelta(VALID_SHOP_REWRITE))
             emit(LlmStreamEvent.Completed)
         })
-        val running = async { state.rewriteTestStepRecording(session.id, PROFILE_ID) }
+        val running = async { state.testRecordingManager.rewriteTestStepRecording(session.id, PROFILE_ID) }
         withTimeout(10_000) { entered.await() }
 
-        assertTrue(state.isTestStepRecordingRewriting(session.id))
+        assertTrue(state.testRecordingManager.isTestStepRecordingRewriting(session.id))
         val rows = session.snapshot.value.steps
-        assertTrue("being rewritten" in assertIs<StoreResult.Invalid>(state.applyTestStepRecording(session.id, rows.map { it.action to "ok" })).reason)
-        assertTrue("being rewritten" in assertIs<StoreResult.Invalid>(state.updateReviewedTestRecording(session.id, rows.map { it.action to "ok" })).reason)
-        assertTrue("being rewritten" in assertIs<StoreResult.Invalid>(state.restoreTestStepRecordingRaw(session.id)).reason)
-        assertTrue("already being rewritten" in assertIs<StoreResult.Invalid>(state.rewriteTestStepRecording(session.id, PROFILE_ID)).reason)
-        assertFalse(state.clearTestStepRecording(session.id), "a recording that is being rewritten cannot be discarded")
+        assertTrue(
+            "being rewritten" in assertIs<StoreResult.Invalid>(
+                state.testRecordingManager.applyTestStepRecording(session.id, rows.map { it.action to "ok" })).reason
+        )
+        assertTrue(
+            "being rewritten" in assertIs<StoreResult.Invalid>(
+                state.testRecordingManager.updateReviewedTestRecording(session.id, rows.map { it.action to "ok" })).reason
+        )
+        assertTrue("being rewritten" in assertIs<StoreResult.Invalid>(state.testRecordingManager.restoreTestStepRecordingRaw(session.id)).reason)
+        assertTrue(
+            "already being rewritten" in assertIs<StoreResult.Invalid>(
+                state.testRecordingManager.rewriteTestStepRecording(session.id, PROFILE_ID)).reason
+        )
+        assertFalse(state.testRecordingManager.clearTestStepRecording(session.id), "a recording that is being rewritten cannot be discarded")
 
         release.complete(Unit)
         assertIs<StoreResult.Ok<*>>(withTimeout(10_000) { running.await() })
-        assertFalse(state.isTestStepRecordingRewriting(session.id))
-        assertIs<StoreResult.Ok<*>>(state.restoreTestStepRecordingRaw(session.id))
+        assertFalse(state.testRecordingManager.isTestStepRecordingRewriting(session.id))
+        assertIs<StoreResult.Ok<*>>(state.testRecordingManager.restoreTestStepRecordingRaw(session.id))
         assertEquals(3, session.snapshot.value.steps.size)
-        assertTrue("no AI rewrite" in assertIs<StoreResult.Invalid>(state.restoreTestStepRecordingRaw(session.id)).reason)
-        assertTrue(state.clearTestStepRecording(session.id))
+        assertTrue("no AI rewrite" in assertIs<StoreResult.Invalid>(state.testRecordingManager.restoreTestStepRecordingRaw(session.id)).reason)
+        assertTrue(state.testRecordingManager.clearTestStepRecording(session.id))
     }
 
     @Test
@@ -230,24 +239,27 @@ class RewriteRecordingToolsTest {
             emit(LlmStreamEvent.TextDelta(VALID_SHOP_REWRITE))
             emit(LlmStreamEvent.Completed)
         })
-        val running = async { state.rewriteTestStepRecording(session.id, PROFILE_ID) }
+        val running = async { state.testRecordingManager.rewriteTestStepRecording(session.id, PROFILE_ID) }
         withTimeout(10_000) { entered.await() }
 
         val newRow = RecordedTestStep(action = "Added")
-        assertTrue("being rewritten" in assertIs<StoreResult.Invalid>(state.moveTestRecordingRow(session.id, rows[0].id, 2)).reason)
-        assertTrue("being rewritten" in assertIs<StoreResult.Invalid>(state.insertTestRecordingRow(session.id, 0, newRow)).reason)
+        assertTrue("being rewritten" in assertIs<StoreResult.Invalid>(state.testRecordingManager.moveTestRecordingRow(session.id, rows[0].id, 2)).reason)
+        assertTrue("being rewritten" in assertIs<StoreResult.Invalid>(state.testRecordingManager.insertTestRecordingRow(session.id, 0, newRow)).reason)
         release.complete(Unit)
         assertIs<StoreResult.Ok<*>>(withTimeout(10_000) { running.await() })
 
-        assertIs<StoreResult.Ok<*>>(state.restoreTestStepRecordingRaw(session.id))
+        assertIs<StoreResult.Ok<*>>(state.testRecordingManager.restoreTestStepRecordingRaw(session.id))
         assertNotNull(session.freezeReviewedSnapshotForApply())
-        assertIs<StoreResult.Invalid>(state.moveTestRecordingRow(session.id, rows[0].id, 2), "the session itself refuses while reserved for apply")
-        assertIs<StoreResult.Invalid>(state.insertTestRecordingRow(session.id, 0, newRow))
+        assertIs<StoreResult.Invalid>(
+            state.testRecordingManager.moveTestRecordingRow(session.id, rows[0].id, 2),
+            "the session itself refuses while reserved for apply"
+        )
+        assertIs<StoreResult.Invalid>(state.testRecordingManager.insertTestRecordingRow(session.id, 0, newRow))
         session.releaseApplyReservation()
         assertEquals(rows.map { it.id }, session.snapshot.value.steps.map { it.id }, "nothing moved or added while refused")
-        assertIs<StoreResult.Ok<*>>(state.moveTestRecordingRow(session.id, rows[0].id, 2))
-        assertIs<StoreResult.Invalid>(state.moveTestRecordingRow("unknown", rows[0].id, 0))
-        assertIs<StoreResult.Invalid>(state.moveTestRecordingRow(session.id, "unknown", 0))
+        assertIs<StoreResult.Ok<*>>(state.testRecordingManager.moveTestRecordingRow(session.id, rows[0].id, 2))
+        assertIs<StoreResult.Invalid>(state.testRecordingManager.moveTestRecordingRow("unknown", rows[0].id, 0))
+        assertIs<StoreResult.Invalid>(state.testRecordingManager.moveTestRecordingRow(session.id, "unknown", 0))
         assertEquals(listOf(rows[1].id, rows[2].id, rows[0].id), session.snapshot.value.steps.map { it.id })
     }
 
@@ -360,7 +372,7 @@ class RewriteRecordingToolsTest {
             "steps" to rowEdits(stepRows(removed)).map { it + ("expected" to (it["expected"] as String).ifBlank { "ok" }) },
         )
         assertNull(applied["error"], applied.toString())
-        val steps = state.testLibrary.suite(suiteId)!!.cases.single { it.id == caseId }.steps
+        val steps = state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.single { it.id == caseId }.steps
         assertEquals(listOf("Sign in"), steps.filter { it.action == "Sign in" }.map { it.action })
         assertEquals(1, steps.indexOfFirst { it.action == "Sign in" })
         assertEquals("Home is shown", steps[1].expected)
@@ -371,11 +383,11 @@ class RewriteRecordingToolsTest {
         val session = record()
         val entered = CompletableDeferred<Unit>()
         scripted({ entered.complete(Unit); kotlinx.coroutines.awaitCancellation() })
-        val running = async(start = CoroutineStart.DEFAULT) { state.rewriteTestStepRecording(session.id, PROFILE_ID) }
+        val running = async(start = CoroutineStart.DEFAULT) { state.testRecordingManager.rewriteTestStepRecording(session.id, PROFILE_ID) }
         withTimeout(10_000) { entered.await() }
         running.cancelAndJoin()
 
-        assertFalse(state.isTestStepRecordingRewriting(session.id))
+        assertFalse(state.testRecordingManager.isTestStepRecordingRewriting(session.id))
         assertNull(session.snapshot.value.rawSteps)
         assertEquals(3, session.snapshot.value.steps.size)
     }
@@ -385,9 +397,9 @@ class RewriteRecordingToolsTest {
         val session = record()
         scripted(answer(VALID_SHOP_REWRITE))
         assertNotNull(session.freezeReviewedSnapshotForApply())
-        val result = state.rewriteTestStepRecording(session.id, PROFILE_ID)
+        val result = state.testRecordingManager.rewriteTestStepRecording(session.id, PROFILE_ID)
         assertTrue("being applied" in assertIs<StoreResult.Invalid>(result).reason)
-        assertFalse(state.isTestStepRecordingRewriting(session.id))
+        assertFalse(state.testRecordingManager.isTestStepRecordingRewriting(session.id))
     }
 
     // ── The two tools ────────────────────────────────────────────────
@@ -472,7 +484,7 @@ class RewriteRecordingToolsTest {
             "steps" to rows.map { mapOf("id" to it["id"], "action" to it["action"], "expected" to it["expected"]) },
         )
         assertNull(applied["error"], applied.toString())
-        val hint = state.testLibrary.suite(suiteId)!!.cases.single { it.id == caseId }
+        val hint = state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.single { it.id == caseId }
             .steps.first().examples.filterIsInstance<StepExample.ReferenceLog>().single()
         assertEquals("Recorded input (hint; prefer what is on screen)", hint.caption)
     }

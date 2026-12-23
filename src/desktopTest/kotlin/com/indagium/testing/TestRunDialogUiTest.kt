@@ -75,7 +75,7 @@ class TestRunDialogUiTest {
 
     @After
     fun tearDown() {
-        state.testsView.selectedRunId?.let { state.testRunCoordinator.cancel(it) }
+        state.testsView.selectedRunId?.let { state.testRunManager.testRunCoordinator.cancel(it) }
         state.close()
         dir.deleteRecursively()
     }
@@ -84,11 +84,11 @@ class TestRunDialogUiTest {
     private fun seed(): String {
         val profile = AiProviderProfile(DIALOG_PROFILE_ID, "Dialog model", "http://127.0.0.1:1/v1", "base-model", kind = AiProviderKind.OPENAI_COMPATIBLE)
         state.updateSettings { it.copy(aiProviderProfiles = listOf(profile)) }
-        val suite = (state.createTestSuite("Shop suite") as StoreResult.Ok).value
-        state.updateTestSuite(suite.id) { it.copy(targetPackage = "com.example.app") }
+        val suite = (state.testLibraryManager.createTestSuite("Shop suite") as StoreResult.Ok).value
+        state.testLibraryManager.updateTestSuite(suite.id) { it.copy(targetPackage = "com.example.app") }
         listOf("Login" to 2, "Checkout" to 3).forEach { (name, steps) ->
-            val case = (state.createTestCase(suite.id, TestCase("", name)) as StoreResult.Ok).value
-            repeat(steps) { state.createTestStep(case.id, TestStep("", "Do $it", "Done")) }
+            val case = (state.testLibraryManager.createTestCase(suite.id, TestCase("", name)) as StoreResult.Ok).value
+            repeat(steps) { state.testLibraryManager.createTestStep(case.id, TestStep("", "Do $it", "Done")) }
         }
         return suite.id
     }
@@ -153,7 +153,7 @@ class TestRunDialogUiTest {
     @Test
     fun startStillStartsARunWithTheChosenConfig() {
         val suiteId = seed()
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             openDevice = LaneDeviceOpener { _, laneDir, _ -> openFixtureSession(adb, laneDir) },
             deviceProblem = { null },
             tuning = EngineTuning(persistDebounceMs = 50L),
@@ -169,7 +169,7 @@ class TestRunDialogUiTest {
 
         rule.waitUntil(WAIT_MS) { state.testsView.selectedRunId != null }
         assertEquals(navigationBeforeStart, state.testsView.nav, "Starting a run keeps the current authoring screen open")
-        val run = assertNotNull(state.testRunCoordinator.run(state.testsView.selectedRunId!!))
+        val run = assertNotNull(state.testRunManager.testRunCoordinator.run(state.testsView.selectedRunId!!))
         assertEquals(3, run.config.repeat)
         assertEquals("every_step", run.config.judgeMode)
         assertEquals(DIALOG_PROFILE_ID, run.config.judgeProfileId)
@@ -186,7 +186,7 @@ class TestRunDialogUiTest {
             id = newRunId(), suite = suite, scripts = emptyList(), sharedSteps = emptyList(),
             config = RunConfig(suite.id, null, listOf(lane)), lanes = emptyList(), status = RunStatus.PASSED, createdAt = 1_700_000_000_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
         return run
     }
 

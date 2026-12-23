@@ -59,11 +59,11 @@ private fun IssueRecord.asReady() = DialogLoad.Ready(this, source, draft, linkTo
 
 private suspend fun loadDialog(state: AppState, target: IssueDialogTarget): DialogLoad = when (target) {
     is IssueDialogTarget.Existing ->
-        withContext(Dispatchers.IO) { state.issueStore.load(target.issueId) }?.asReady() ?: DialogLoad.Failed("The issue was not found.")
+        withContext(Dispatchers.IO) { state.testRunManager.issueStore.load(target.issueId) }?.asReady() ?: DialogLoad.Failed("The issue was not found.")
     is IssueDialogTarget.FromStep -> {
-        val run = state.testRunCoordinator.loadRun(target.runId)
+        val run = state.testRunManager.testRunCoordinator.loadRun(target.runId)
         val existingId = run?.stepResult(target.laneId, target.caseId, target.iteration, target.stepId)?.issueId
-        val record = existingId?.let { withContext(Dispatchers.IO) { state.issueStore.load(it) } }
+        val record = existingId?.let { withContext(Dispatchers.IO) { state.testRunManager.issueStore.load(it) } }
         if (record != null) {
             record.asReady()
         } else {
@@ -130,7 +130,7 @@ private fun IssueForm(ready: DialogLoad.Ready, close: () -> Unit) {
     val evidenceFiles by produceState(emptyList<File?>(), form.attachments, storedId) {
         value = withContext(Dispatchers.IO) {
             form.attachments.map { attachment ->
-                storedId?.let { ui.state.issueStore.attachmentFile(it, attachment) }
+                storedId?.let { ui.state.testRunManager.issueStore.attachmentFile(it, attachment) }
                     ?: attachment.sourcePath?.let(::File)?.takeIf { it.isFile }
             }
         }

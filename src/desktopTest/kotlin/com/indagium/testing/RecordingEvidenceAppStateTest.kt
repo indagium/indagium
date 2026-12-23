@@ -44,8 +44,8 @@ class RecordingEvidenceAppStateTest {
             sourceIndexFile = File(dir, "source-index"),
             testingDir = File(dir, "testing"),
         )
-        suiteId = (state.createTestSuite("Shop") as StoreResult.Ok).value.id
-        caseId = (state.createTestCase(suiteId, TestCase("", "Search")) as StoreResult.Ok).value.id
+        suiteId = (state.testLibraryManager.createTestSuite("Shop") as StoreResult.Ok).value.id
+        caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Search")) as StoreResult.Ok).value.id
     }
 
     @AfterTest
@@ -58,14 +58,16 @@ class RecordingEvidenceAppStateTest {
 
     private fun recordingsDir() = File(dir, "testing/assets/$suiteId/recordings")
 
-    private fun steps() = state.testLibrary.findCase(caseId)!!.case.steps
+    private fun steps() = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps
 
     /** Records, registers and applies a fresh shop recording; returns the steps it made. */
     private fun applyFresh(typed: String = "lofi", password: Boolean = false): List<TestStep> {
         val session = recordedShopSession(typed, passwordField = password)
-        assertIs<StoreResult.Ok<*>>(state.registerTestStepRecording(session, suiteId, caseId))
+        assertIs<StoreResult.Ok<*>>(state.testRecordingManager.registerTestStepRecording(session, suiteId, caseId))
         val rows = session.snapshot.value.steps
-        val result = runBlocking { state.applyTestStepRecording(session.id, rows.map { it.action to "It works" }, null, emptySet(), rows.map { it.id }) }
+        val result = runBlocking {
+            state.testRecordingManager.applyTestStepRecording(session.id, rows.map { it.action to "It works" }, null, emptySet(), rows.map { it.id })
+        }
         return assertIs<StoreResult.Ok<List<TestStep>>>(result).value
     }
 
@@ -74,7 +76,9 @@ class RecordingEvidenceAppStateTest {
     }
 
     private fun reopen(): com.indagium.testing.authoring.TestStepRecordingSession =
-        assertIs<StoreResult.Ok<com.indagium.testing.authoring.TestStepRecordingSession>>(runBlocking { state.reopenTestStepRecording(caseId) }).value
+        assertIs<StoreResult.Ok<com.indagium.testing.authoring.TestStepRecordingSession>>(runBlocking {
+            state.testRecordingManager.reopenTestStepRecording(caseId)
+        }).value
 
     @Test
     fun theSettingIsOffByDefaultAndThenNothingIsWritten() {
@@ -85,8 +89,8 @@ class RecordingEvidenceAppStateTest {
         assertEquals(3, made.size)
         assertTrue(made.all { it.recordingRef == null })
         assertFalse(recordingsDir().exists(), "the full recording is not retained")
-        assertEquals(emptyList(), state.storedRecordingIds(caseId))
-        assertIs<StoreResult.Invalid>(runBlocking { state.reopenTestStepRecording(caseId) })
+        assertEquals(emptyList(), state.testRecordingManager.storedRecordingIds(caseId))
+        assertIs<StoreResult.Invalid>(runBlocking { state.testRecordingManager.reopenTestStepRecording(caseId) })
     }
 
     @Test
@@ -100,9 +104,9 @@ class RecordingEvidenceAppStateTest {
         assertEquals(listOf(ref), recordingsDir().list()!!.toList())
         val json = File(recordingsDir(), "$ref/recording.json").readText()
         assertTrue(made.all { "\"${it.id}\"" in json }, "the file names the steps it produced")
-        assertEquals(listOf(ref), state.storedRecordingIds(caseId))
+        assertEquals(listOf(ref), state.testRecordingManager.storedRecordingIds(caseId))
         assertEquals(ref, steps().first().recordingRef)
-        assertEquals(1, state.storedRecordingUsage().recordings)
+        assertEquals(1, state.testRecordingManager.storedRecordingUsage().recordings)
     }
 
     @Test
@@ -116,25 +120,27 @@ class RecordingEvidenceAppStateTest {
         assertFalse(File(folder, "video").exists())
         assertEquals(0, File(folder, "screens").listFiles().orEmpty().size)
         assertFalse("hunter2-secret" in folder.walkTopDown().filter { it.isFile }.joinToString { it.readText(Charsets.ISO_8859_1) })
-        assertTrue(runBlocking { state.reopenTestStepRecording(caseId) } is StoreResult.Ok)
-        assertTrue(state.testStepRecordingSession!!.snapshot.value.reopened!!.passwordSensitive)
+        assertTrue(runBlocking { state.testRecordingManager.reopenTestStepRecording(caseId) } is StoreResult.Ok)
+        assertTrue(state.testRecordingManager.testStepRecordingSession!!.snapshot.value.reopened!!.passwordSensitive)
     }
 
     @Test
     fun applyingAReopenedRecordingReplacesItsStepsInPlaceAndUpdatesTheStoredRows() {
         keep(true)
-        val before = state.createTestStep(caseId, plainStep("First, unrelated")).let { (it as StoreResult.Ok).value }
+        val before = state.testLibraryManager.createTestStep(caseId, plainStep("First, unrelated")).let { (it as StoreResult.Ok).value }
         val made = applyFresh()
-        state.createTestStep(caseId, plainStep("Last, unrelated"))
+        state.testLibraryManager.createTestStep(caseId, plainStep("Last, unrelated"))
         val ref = made.first().recordingRef!!
 
         val session = reopen()
         assertEquals(3, session.snapshot.value.steps.size)
-        assertIs<ReplacementPlan.Replace>(state.reopenedReplacementPlan(session.id))
+        assertIs<ReplacementPlan.Replace>(state.testRecordingManager.reopenedReplacementPlan(session.id))
         val rows = session.snapshot.value.steps.take(2)
         assertTrue(session.removeReviewedRows(setOf(session.snapshot.value.steps.last().id)))
         val result = runBlocking {
-            state.applyTestStepRecording(session.id, rows.map { "${it.action} (re-reviewed)" to "Still works" }, 99, emptySet(), rows.map { it.id })
+            state.testRecordingManager.applyTestStepRecording(
+                session.id, rows.map { "${it.action} (re-reviewed)" to "Still works" }, 99, emptySet(), rows.map { it.id }
+            )
         }
 
         val inserted = assertIs<StoreResult.Ok<List<TestStep>>>(result).value
@@ -147,7 +153,7 @@ class RecordingEvidenceAppStateTest {
         val json = File(recordingsDir(), "$ref/recording.json").readText()
         assertTrue(inserted.all { "\"${it.id}\"" in json } && made.none { "\"${it.id}\"" in json })
         assertTrue("(re-reviewed)" in json)
-        assertNull(state.testStepRecordingSession, "a successful apply closes the review")
+        assertNull(state.testRecordingManager.testStepRecordingSession, "a successful apply closes the review")
     }
 
     @Test
@@ -155,20 +161,22 @@ class RecordingEvidenceAppStateTest {
         keep(true)
         val made = applyFresh()
         val ref = made.first().recordingRef!!
-        state.deleteTestStep(made[1].id)
+        state.testLibraryManager.deleteTestStep(made[1].id)
 
         val session = reopen()
-        val plan = state.reopenedReplacementPlan(session.id)
+        val plan = state.testRecordingManager.reopenedReplacementPlan(session.id)
         assertIs<ReplacementPlan.Ambiguous>(plan)
         val rows = session.snapshot.value.steps
         val edited = rows.map { it.action to "Result" }
 
-        val refused = runBlocking { state.applyTestStepRecording(session.id, edited, null, emptySet(), rows.map { it.id }) }
+        val refused = runBlocking { state.testRecordingManager.applyTestStepRecording(session.id, edited, null, emptySet(), rows.map { it.id }) }
         assertTrue(assertIs<StoreResult.Invalid>(refused).reason.contains("Insert as new steps"))
         assertEquals(2, steps().size, "nothing changed")
-        assertNotNull(state.testStepRecordingSession, "the review stays open")
+        assertNotNull(state.testRecordingManager.testStepRecordingSession, "the review stays open")
 
-        val inserted = runBlocking { state.applyTestStepRecording(session.id, edited, 0, emptySet(), rows.map { it.id }, insertAsNew = true) }
+        val inserted = runBlocking {
+            state.testRecordingManager.applyTestStepRecording(session.id, edited, 0, emptySet(), rows.map { it.id }, insertAsNew = true)
+        }
 
         val added = assertIs<StoreResult.Ok<List<TestStep>>>(inserted).value
         assertEquals(5, steps().size)
@@ -187,31 +195,31 @@ class RecordingEvidenceAppStateTest {
 
         val session = reopen()
         assertTrue(session.updateReviewedSteps(session.snapshot.value.steps.map { "changed" to "changed" }))
-        assertTrue(state.clearTestStepRecording(session.id))
+        assertTrue(state.testRecordingManager.clearTestStepRecording(session.id))
 
         assertEquals(stored, digest(recordingsDir()))
         assertEquals(librarySteps, steps())
-        assertEquals(1, state.storedRecordingIds(caseId).size)
+        assertEquals(1, state.testRecordingManager.storedRecordingIds(caseId).size)
     }
 
     @Test
     fun deletingTheCaseRemovesItsRecordingsAndDeleteAllClearsTheLinks() {
         keep(true)
         applyFresh()
-        assertEquals(1, state.storedRecordingUsage().recordings)
+        assertEquals(1, state.testRecordingManager.storedRecordingUsage().recordings)
 
         val open = reopen()
-        assertIs<StoreResult.Invalid>(state.deleteStoredRecordingEvidence(), "refused while a recording is open")
-        state.clearTestStepRecording(open.id)
-        val removed = assertIs<StoreResult.Ok<*>>(state.deleteStoredRecordingEvidence())
+        assertIs<StoreResult.Invalid>(state.testRecordingManager.deleteStoredRecordingEvidence(), "refused while a recording is open")
+        state.testRecordingManager.clearTestStepRecording(open.id)
+        val removed = assertIs<StoreResult.Ok<*>>(state.testRecordingManager.deleteStoredRecordingEvidence())
         assertTrue(removed.value.toString().contains("recordings=1"))
-        assertEquals(0, state.storedRecordingUsage().recordings)
+        assertEquals(0, state.testRecordingManager.storedRecordingUsage().recordings)
         assertTrue(steps().all { it.recordingRef == null })
 
         applyFresh()
-        state.deleteTestCase(caseId)
+        state.testLibraryManager.deleteTestCase(caseId)
         RecordingCleanup.awaitIdle(5_000)
-        assertEquals(0, state.storedRecordingUsage().recordings)
+        assertEquals(0, state.testRecordingManager.storedRecordingUsage().recordings)
     }
 
     @Test
@@ -260,7 +268,7 @@ class RecordingEvidenceAppStateTest {
         val sensitive = recordedShopSession("hunter2-sensitive", passwordField = true)
 
         for (session in listOf(raw, sensitive)) {
-            assertIs<StoreResult.Ok<*>>(state.registerTestStepRecording(session, suiteId, caseId))
+            assertIs<StoreResult.Ok<*>>(state.testRecordingManager.registerTestStepRecording(session, suiteId, caseId))
             val rows = session.snapshot.value.steps
             val payload = rows.map { row ->
                 mapOf("id" to row.id, "action" to row.action, "expected" to "It is visible", "useScreenshotAsExpected" to true)
@@ -268,7 +276,7 @@ class RecordingEvidenceAppStateTest {
             val response = call("update_test_recording", "sessionId" to session.id, "steps" to payload)
             assertTrue(response["error"] != null, response.toString())
             assertTrue(session.snapshot.value.steps.all { it.expectedScreenshotJpeg == null })
-            state.clearTestStepRecording(session.id)
+            state.testRecordingManager.clearTestStepRecording(session.id)
         }
     }
 
@@ -296,7 +304,7 @@ class RecordingEvidenceAppStateTest {
         val tappedRow = session.snapshot.value.steps.first { it.id == initialTap.id }
         assertNotNull(tappedRow.screenshotJpeg, "fixture must include the raw mirror screenshot")
         assertEquals(secretTarget, assertNotNull(tappedRow.tappedElement, "fixture must include target text").text)
-        assertIs<StoreResult.Ok<*>>(state.registerTestStepRecording(session, suiteId, caseId))
+        assertIs<StoreResult.Ok<*>>(state.testRecordingManager.registerTestStepRecording(session, suiteId, caseId))
         val response = call("get_test_recording", "sessionId" to session.id, "rowId" to tappedRow.id)
 
         assertFalse("imageBase64" in response.toString(), "raw or nested preview images must be omitted in a password window")
@@ -305,7 +313,7 @@ class RecordingEvidenceAppStateTest {
         assertEquals(null, preview["rawInput"])
         assertEquals(null, preview["before"])
         assertEquals(null, preview["after"])
-        assertTrue(state.clearTestStepRecording(session.id))
+        assertTrue(state.testRecordingManager.clearTestStepRecording(session.id))
     }
 
     @Test

@@ -86,7 +86,7 @@ class TrackerToolsTest {
             customCommandsDir = File(dir, "commands"), controlTokenFile = File(dir, "token"), sourceIndexFile = File(dir, "source-index"),
             testingDir = File(dir, "testing"), secretStore = MapSecrets(),
         )
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(model, chosen) },
             tuning = EngineTuning(agentCancelWaitMs = 2_000L),
             trackerClients = TrackerMcpClientFactory { client },
@@ -131,7 +131,7 @@ class TrackerToolsTest {
     }
 
     private fun storedIssueId(): String = (
-        state.issueStore.create(
+        state.testRunManager.issueStore.create(
             IssueDraft("Settings crash", IssueSeverity.HIGH, listOf("smoke"), listOf("Open"), "Opens", "Crashes"),
             IssueSource("run-1", "lane-1", "suite-1", "case-1", "step-1", caseName = "Login", stepNumber = 2),
         ) as StoreResult.Ok
@@ -200,7 +200,7 @@ class TrackerToolsTest {
     fun theApprovalDialogNamesTheTrackerTheAgentTheIssueAndItsEvidence() {
         configureTracker()
         val issueId = storedIssueId()
-        state.issueStore.update(issueId) { record ->
+        state.testRunManager.issueStore.update(issueId) { record ->
             val file = File(dir, "evidence.log").apply { writeText("log lines") }
             record.copy(
                 draft = record.draft.copy(

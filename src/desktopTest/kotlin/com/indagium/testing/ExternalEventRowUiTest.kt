@@ -65,14 +65,14 @@ class ExternalEventRowUiTest {
 
     /** A tap, then a USB stick appearing on its own: a stopped recording of the case, shown in the Tests workspace. */
     private fun openReview() {
-        suiteId = (state.createTestSuite("Hub") as StoreResult.Ok).value.id
-        caseId = (state.createTestCase(suiteId, TestCase("", "Plug")) as StoreResult.Ok).value.id
+        suiteId = (state.testLibraryManager.createTestSuite("Hub") as StoreResult.Ok).value.id
+        caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Plug")) as StoreResult.Ok).value.id
         session = TestStepRecordingSession("fixture-device")
         session.accept(touchCommand(MirrorTouchAction.DOWN, 540, 1200), null, 960, InputSource.DEVICE)
         session.accept(touchCommand(MirrorTouchAction.UP, 540, 1200), null, 1_000, InputSource.DEVICE)
         session.environmentSink.environmentEvents(listOf(EnvironmentEvent("usb.devices", "", "0781:5581 Ultra", atMs = 9_000, sinceMs = 8_000)))
         runBlocking { session.stopAndDrain() }
-        check(state.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
+        check(state.testRecordingManager.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suiteId
         state.testsView.selectedCaseId = caseId
@@ -116,7 +116,7 @@ class ExternalEventRowUiTest {
         rule.onNodeWithText("+ New script").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
 
-        val script = state.testLibrary.scripts.single()
+        val script = state.testLibraryManager.testLibrary.scripts.single()
         assertEquals("connect_usb_device", script.toolName)
         assertEquals(EVENT_SCRIPT_PLACEHOLDER_COMMAND, script.commandTemplate, "no command is invented")
         assertTrue(script.commandTemplate.contains("exit 1"), "a step cannot pass before someone wrote the command")
@@ -132,7 +132,9 @@ class ExternalEventRowUiTest {
 
     @Test
     fun aScriptRowCanKeepTheTesterAsAFallbackAndGoBackToWaiting() {
-        val hub = (state.createTestScript(TestScript("", "hub_on", commandTemplate = "true", permission = ScriptPermission.AUTO)) as StoreResult.Ok).value
+        val hub = (state.testLibraryManager.createTestScript(
+            TestScript("", "hub_on", commandTemplate = "true", permission = ScriptPermission.AUTO))
+            as StoreResult.Ok).value
         openReview()
         val row = external()
         val scripted = session.snapshot.value.steps.map { if (it.id == row.id) it.copy(stepKind = StepKind.SCRIPT, script = ScriptCall(hub.id)) else it }
@@ -157,8 +159,8 @@ class ExternalEventRowUiTest {
     /** The Details tile is not keyed by row: selecting another row reuses its editor, and the button must follow the selection. */
     @Test
     fun anAddedDeviceCheckGoesToTheRowSelectedNow() {
-        suiteId = (state.createTestSuite("Hub") as StoreResult.Ok).value.id
-        caseId = (state.createTestCase(suiteId, TestCase("", "Plug")) as StoreResult.Ok).value.id
+        suiteId = (state.testLibraryManager.createTestSuite("Hub") as StoreResult.Ok).value.id
+        caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Plug")) as StoreResult.Ok).value.id
         session = TestStepRecordingSession("fixture-device")
         session.accept(touchCommand(MirrorTouchAction.DOWN, 540, 1200), null, 960, InputSource.DEVICE)
         session.accept(touchCommand(MirrorTouchAction.UP, 540, 1200), null, 1_000, InputSource.DEVICE)
@@ -169,7 +171,7 @@ class ExternalEventRowUiTest {
             ),
         )
         runBlocking { session.stopAndDrain() }
-        check(state.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
+        check(state.testRecordingManager.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suiteId
         state.testsView.selectedCaseId = caseId
@@ -190,15 +192,15 @@ class ExternalEventRowUiTest {
     /** The same editor reuse for rows the author added: their kind editor has its own "+ Add check". */
     @Test
     fun anAddedDeviceCheckGoesToTheAuthorAddedRowSelectedNow() {
-        suiteId = (state.createTestSuite("Hub") as StoreResult.Ok).value.id
-        caseId = (state.createTestCase(suiteId, TestCase("", "Plug")) as StoreResult.Ok).value.id
+        suiteId = (state.testLibraryManager.createTestSuite("Hub") as StoreResult.Ok).value.id
+        caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Plug")) as StoreResult.Ok).value.id
         session = TestStepRecordingSession("fixture-device")
         session.accept(touchCommand(MirrorTouchAction.DOWN, 540, 1200), null, 960, InputSource.DEVICE)
         session.accept(touchCommand(MirrorTouchAction.UP, 540, 1200), null, 1_000, InputSource.DEVICE)
         runBlocking { session.stopAndDrain() }
         assertTrue(session.insertReviewedRow(0, RecordedTestStep(action = "Plug the hub in", stepKind = StepKind.MANUAL)))
         assertTrue(session.insertReviewedRow(1, RecordedTestStep(action = "Plug the stick in", stepKind = StepKind.MANUAL)))
-        check(state.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
+        check(state.testRecordingManager.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suiteId
         state.testsView.selectedCaseId = caseId
@@ -221,14 +223,14 @@ class ExternalEventRowUiTest {
 
     @Test
     fun whatFollowedARecordedInputIsShownWithAShortcutToUseItAsTheExpectedResult() {
-        suiteId = (state.createTestSuite("Hub") as StoreResult.Ok).value.id
-        caseId = (state.createTestCase(suiteId, TestCase("", "Wifi")) as StoreResult.Ok).value.id
+        suiteId = (state.testLibraryManager.createTestSuite("Hub") as StoreResult.Ok).value.id
+        caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Wifi")) as StoreResult.Ok).value.id
         session = TestStepRecordingSession("fixture-device")
         session.accept(touchCommand(MirrorTouchAction.DOWN, 540, 1200), null, 960, InputSource.DEVICE)
         session.accept(touchCommand(MirrorTouchAction.UP, 540, 1200), null, 1_000, InputSource.DEVICE)
         session.environmentSink.environmentEvents(listOf(EnvironmentEvent("wifi.enabled", "true", "false", atMs = 1_900, sinceMs = 1_500)))
         runBlocking { session.stopAndDrain() }
-        check(state.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
+        check(state.testRecordingManager.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suiteId
         state.testsView.selectedCaseId = caseId

@@ -74,7 +74,7 @@ internal fun RecordingRewriteSection(session: TestStepRecordingSession, case: Te
     var stage by remember { mutableStateOf<RewriteStage?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     val catalog = remember { ModelCatalog() }
-    val busy = rewriting || locked || ui.state.isTestStepRecordingRewriting(session.id)
+    val busy = rewriting || locked || ui.state.testRecordingManager.isTestStepRecordingRewriting(session.id)
     val blocked = snapshot.pendingSnapshots > 0
     DisposableEffect(session.id) { onDispose { job?.cancel() } }
 
@@ -115,7 +115,7 @@ internal fun RecordingRewriteSection(session: TestStepRecordingSession, case: Te
         if (snapshot.rewriteApplied) {
             AppButton(
                 "Undo rewrite",
-                onClick = { error = ui.state.restoreTestStepRecordingRaw(session.id).takeIf { it !is StoreResult.Ok }?.userMessage() },
+                onClick = { error = ui.state.testRecordingManager.restoreTestStepRecordingRaw(session.id).takeIf { it !is StoreResult.Ok }?.userMessage() },
                 enabled = !busy && snapshot.pendingSnapshots == 0,
                 variant = ButtonVariant.Ghost,
             )
@@ -136,7 +136,7 @@ internal fun RecordingRewriteSection(session: TestStepRecordingSession, case: Te
                 error = null
                 job = ui.scope.launch {
                     try {
-                        val result = ui.state.rewriteTestStepRecording(
+                        val result = ui.state.testRecordingManager.rewriteTestStepRecording(
                             session.id, chosen.id, selection.modelId, selection.reasoningEffort, note, scope,
                             onStage = { stage = it },
                         )

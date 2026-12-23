@@ -72,7 +72,9 @@ class ExternalScriptApprovalTest {
 
     private fun script(template: String, params: List<ScriptParam> = emptyList(), target: ScriptTarget = ScriptTarget.HOST_SHELL): TestScript {
         val toolName = "try_me_${scriptCounter++}"
-        val created = state.createTestScript(TestScript(id = "", toolName = toolName, params = params, commandTemplate = template, target = target))
+        val created = state.testLibraryManager.createTestScript(
+            TestScript(id = "", toolName = toolName, params = params, commandTemplate = template, target = target)
+        )
         return (created as StoreResult.Ok).value
     }
 
@@ -176,7 +178,7 @@ class ExternalScriptApprovalTest {
         val response = callTry(session(), """{"scriptId":"${saved.id}"}""")
         state.awaitExternalApproval()
 
-        state.updateTestScript(saved.id) { it.copy(commandTemplate = "touch '${editedMarker.absolutePath}'") }
+        state.testLibraryManager.updateTestScript(saved.id) { it.copy(commandTemplate = "touch '${editedMarker.absolutePath}'") }
         answer(true)
 
         val body = response.get().body()
@@ -192,7 +194,7 @@ class ExternalScriptApprovalTest {
         val response = callTry(session(), """{"scriptId":"${saved.id}"}""")
         state.awaitExternalApproval()
 
-        state.deleteTestScript(saved.id)
+        state.testLibraryManager.deleteTestScript(saved.id)
         answer(true)
 
         val body = response.get().body()

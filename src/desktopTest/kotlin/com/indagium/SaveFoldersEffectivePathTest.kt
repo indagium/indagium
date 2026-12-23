@@ -27,9 +27,9 @@ class SaveFoldersEffectivePathTest {
         assertEquals(File(platformRoot, "captures"), state.effectiveCaptureSessionsDir())
         assertEquals(File(platformRoot, "snapshots"), state.effectiveCaptureSnapshotsDir())
         assertEquals(File(platformRoot, "saved-captures"), state.effectiveCaptureZipDirForDisplay())
-        assertEquals(File(platformRoot, "test-suites"), state.effectiveTestSuitesDirForDisplay())
-        assertEquals(File(platformRoot, "test-runs"), state.effectiveTestRunsDirForDisplay())
-        assertEquals(File(platformRoot, "test-issues"), state.effectiveTestIssuesDirForDisplay())
+        assertEquals(File(platformRoot, "test-suites"), state.testLibraryManager.effectiveTestSuitesDirForDisplay())
+        assertEquals(File(platformRoot, "test-runs"), state.testLibraryManager.effectiveTestRunsDirForDisplay())
+        assertEquals(File(platformRoot, "test-issues"), state.testLibraryManager.effectiveTestIssuesDirForDisplay())
     }
 
     @Test
@@ -40,16 +40,16 @@ class SaveFoldersEffectivePathTest {
         val state = AppState(autosaveFile = File(dir, "state.cache"), platformDefaultSaveRootDir = rootA)
         state.updateSettings { it.copy(testRunsDir = mine.absolutePath) }
 
-        assertEquals(File(rootA, "test-suites"), state.effectiveTestSuitesDir())
-        assertEquals(mine, state.effectiveTestRunsDir())
-        assertEquals(File(rootA, "test-issues"), state.effectiveTestIssuesDir())
+        assertEquals(File(rootA, "test-suites"), state.testLibraryManager.effectiveTestSuitesDir())
+        assertEquals(mine, state.testLibraryManager.effectiveTestRunsDir())
+        assertEquals(File(rootA, "test-issues"), state.testLibraryManager.effectiveTestIssuesDir())
 
         val rootB = File(dir, "root-b")
         state.updateSettings { it.copy(saveRootDir = rootB.absolutePath) }
 
-        assertEquals(File(rootB, "test-suites"), state.effectiveTestSuitesDirForDisplay())
-        assertEquals(mine, state.effectiveTestRunsDirForDisplay())
-        assertEquals(File(rootB, "test-issues"), state.effectiveTestIssuesDirForDisplay())
+        assertEquals(File(rootB, "test-suites"), state.testLibraryManager.effectiveTestSuitesDirForDisplay())
+        assertEquals(mine, state.testLibraryManager.effectiveTestRunsDirForDisplay())
+        assertEquals(File(rootB, "test-issues"), state.testLibraryManager.effectiveTestIssuesDirForDisplay())
     }
 
     @Test
@@ -120,9 +120,9 @@ class SaveFoldersEffectivePathTest {
         val testing = File(dir, "testing")
         val state = AppState(autosaveFile = File(dir, "state.cache"), testingDir = testing)
 
-        assertEquals(testing, state.effectiveTestSuitesDir())
-        assertEquals(File(testing, "runs"), state.effectiveTestRunsDir())
-        assertEquals(File(testing, "issues"), state.effectiveTestIssuesDir())
+        assertEquals(testing, state.testLibraryManager.effectiveTestSuitesDir())
+        assertEquals(File(testing, "runs"), state.testLibraryManager.effectiveTestRunsDir())
+        assertEquals(File(testing, "issues"), state.testLibraryManager.effectiveTestIssuesDir())
     }
 
     @Test

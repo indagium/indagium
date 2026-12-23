@@ -51,8 +51,8 @@ class StepKindEditorUiTest {
     }
 
     private fun openNewStep(): String {
-        val suite = (state.createTestSuite("Hub") as StoreResult.Ok).value
-        val case = (state.createTestCase(suite.id, TestCase("", "Plug")) as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("Hub") as StoreResult.Ok).value
+        val case = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Plug")) as StoreResult.Ok).value
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suite.id
         state.testsView.selectedCaseId = case.id
@@ -68,7 +68,7 @@ class StepKindEditorUiTest {
         rule.waitForIdle()
     }
 
-    private fun stepOf(caseId: String) = state.testLibrary.findCase(caseId)!!.case.steps.single()
+    private fun stepOf(caseId: String) = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps.single()
 
     @Test
     fun choosingManualMakesATesterStepWithTheLongWaitAndItsCompletionControls() {
@@ -90,8 +90,10 @@ class StepKindEditorUiTest {
 
     @Test
     fun choosingScriptPicksTheFirstUsableScriptAndShowsItsExpectations() {
-        state.createTestScript(TestScript("", "only_setup", commandTemplate = "true", permission = ScriptPermission.SETUP_TEARDOWN_ONLY))
-        val usable = (state.createTestScript(TestScript("", "hub_on", commandTemplate = "true", permission = ScriptPermission.AUTO)) as StoreResult.Ok).value
+        state.testLibraryManager.createTestScript(TestScript("", "only_setup", commandTemplate = "true", permission = ScriptPermission.SETUP_TEARDOWN_ONLY))
+        val usable = (state.testLibraryManager.createTestScript(
+            TestScript("", "hub_on", commandTemplate = "true", permission = ScriptPermission.AUTO))
+            as StoreResult.Ok).value
         val caseId = openNewStep()
 
         rule.onNodeWithText("Script").performSemanticsAction(SemanticsActions.OnClick)
@@ -113,7 +115,7 @@ class StepKindEditorUiTest {
         rule.onNodeWithText("Script").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
 
-        val created = state.testLibrary.scripts.single()
+        val created = state.testLibraryManager.testLibrary.scripts.single()
         assertEquals(created.id, stepOf(caseId).script?.scriptId, "the new script is already the step's")
         assertEquals(TestsNav.Scripts, state.testsView.nav)
         assertEquals(created.id, state.testsView.selectedScriptId)
@@ -126,7 +128,7 @@ class StepKindEditorUiTest {
         assertEquals(stepId, state.testsView.selectedStepId)
         assertNull(state.testsView.scriptReturn)
         rule.onNodeWithText("Script to run").assertExists()
-        assertNotNull(state.testLibrary.script(created.id))
+        assertNotNull(state.testLibraryManager.testLibrary.script(created.id))
     }
 
     @Test

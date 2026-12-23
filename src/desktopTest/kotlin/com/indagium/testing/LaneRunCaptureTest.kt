@@ -54,7 +54,7 @@ class LaneRunCaptureTest {
 
     private fun useAgents(vararg providers: Pair<String, com.indagium.ai.LlmProvider>) {
         h.state.updateSettings { it.copy(aiProviderProfiles = providers.map { (id, _) -> profileOf(id) }) }
-        h.state.testRunOverrides = TestRunOverrides(
+        h.state.testRunManager.testRunOverrides = TestRunOverrides(
             agentFactory = agentsByProfile(providers.toMap()),
             deviceProblem = { null },
             tuning = FAST_TUNING.copy(persistDebounceMs = 50L),
@@ -62,10 +62,10 @@ class LaneRunCaptureTest {
     }
 
     private fun createSuite(vararg actions: String): String {
-        val suite = (h.state.createTestSuite("Lane capture suite") as StoreResult.Ok).value
-        h.state.updateTestSuite(suite.id) { it.copy(targetPackage = "com.example.app") }
-        val case = (h.state.createTestCase(suite.id, TestCase("", "Sign in")) as StoreResult.Ok).value
-        actions.forEach { h.state.createTestStep(case.id, TestStep("", it, "It works", emptyList(), retries = 0)) }
+        val suite = (h.state.testLibraryManager.createTestSuite("Lane capture suite") as StoreResult.Ok).value
+        h.state.testLibraryManager.updateTestSuite(suite.id) { it.copy(targetPackage = "com.example.app") }
+        val case = (h.state.testLibraryManager.createTestCase(suite.id, TestCase("", "Sign in")) as StoreResult.Ok).value
+        actions.forEach { h.state.testLibraryManager.createTestStep(case.id, TestStep("", it, "It works", emptyList(), retries = 0)) }
         return suite.id
     }
 
@@ -73,11 +73,11 @@ class LaneRunCaptureTest {
 
     private fun start(suiteId: String, vararg lanes: LaneConfig, openTabs: Boolean = true): StartRunResult.Started {
         val config = RunConfig(suiteId, null, lanes.toList(), capture = h.captureSettings, openLaneTabs = openTabs)
-        return assertIs(runBlocking { h.state.testRunCoordinator.start(config) }, "the run starts")
+        return assertIs(runBlocking { h.state.testRunManager.testRunCoordinator.start(config) }, "the run starts")
     }
 
     private fun finished(runId: String): TestRun =
-        runBlocking { withTimeout(RUN_WAIT_MS) { assertNotNull(h.state.testRunCoordinator.awaitFinished(runId)) } }
+        runBlocking { withTimeout(RUN_WAIT_MS) { assertNotNull(h.state.testRunManager.testRunCoordinator.awaitFinished(runId)) } }
 
     private fun emitRows(serial: String = SERIAL_A) = repeat(4) { index -> h.emit(serial, "app row $index") }
 
@@ -92,7 +92,7 @@ class LaneRunCaptureTest {
         assertEquals(RunStatus.FAILED, run.status, run.toString())
         val laneId = started.laneIds.single()
         val tab = assertNotNull(h.state.tabs.singleOrNull { it.testLane != null }, "one tab per lane")
-        assertEquals(h.state.testRunCoordinator.run(run.id)?.lane(laneId)?.config?.id, tab.testLane?.laneId)
+        assertEquals(h.state.testRunManager.testRunCoordinator.run(run.id)?.lane(laneId)?.config?.id, tab.testLane?.laneId)
         assertEquals(run.id, tab.testLane?.runId)
         assertTrue(tab.filename.startsWith("Test lane — "), tab.filename)
         assertNull(tab.captureSessionId, "the capture stopped when the lane ended")
@@ -109,7 +109,7 @@ class LaneRunCaptureTest {
         assertTrue(blocks.any { it is AnnBlock.Image }, "the step's screenshot is under the marker")
         assertTrue(blocks.any { it is AnnBlock.LogRef }, "and so is the log window around the failure")
         val logPath = assertNotNull(run.lanes.single().logPath)
-        assertTrue(h.state.testRunCoordinator.runDir(run.id).resolve(logPath).isFile, "the lane's log is where the report reads it")
+        assertTrue(h.state.testRunManager.testRunCoordinator.runDir(run.id).resolve(logPath).isFile, "the lane's log is where the report reads it")
     }
 
     @Test
@@ -131,7 +131,7 @@ class LaneRunCaptureTest {
 
         assertEquals(RunStatus.FAILED, run.status, run.toString())
         assertTrue(h.state.tabs.none { it.testLane != null }, "no tab was opened")
-        val laneDir = h.state.testRunCoordinator.runDir(run.id).resolve("lanes/${started.laneIds.single()}")
+        val laneDir = h.state.testRunManager.testRunCoordinator.runDir(run.id).resolve("lanes/${started.laneIds.single()}")
         val sessions = File(laneDir, "capture").listFiles { file -> file.isDirectory }.orEmpty()
         assertEquals(1, sessions.size, "the same capture session a tab lane records")
         assertTrue(File(sessions.single(), "logs/logcat.log").readText().contains("app row 3"))
@@ -170,7 +170,7 @@ class LaneRunCaptureTest {
         val stored = record.draft.attachments.single { it.kind == IssueAttachmentKind.CAPTURE_ARCHIVE }
         assertNotNull(stored.storedPath)
         assertTrue(stored.include)
-        val zip = assertNotNull(h.state.issueStore.attachmentFile(record, stored))
+        val zip = assertNotNull(h.state.testRunManager.issueStore.attachmentFile(record, stored))
         assertTrue(CaptureArchiveReader.isCaptureArchive(zip), "the same archive a capture tab's Save ZIP writes")
 
         // The importer ("Bug report / archive" on the home screen) shows the log, and the marker note at the failure.
@@ -213,7 +213,7 @@ class LaneRunCaptureTest {
         waitUntil("both lane tabs recording") { h.state.tabs.count { it.testLane != null && it.captureSessionId != null } == 2 }
         assertNull(h.state.liveCaptureTabId, "two lane captures at once and still no manual live capture")
 
-        assertTrue(h.state.testRunCoordinator.cancel(started.runId))
+        assertTrue(h.state.testRunManager.testRunCoordinator.cancel(started.runId))
         val run = finished(started.runId)
 
         assertEquals(RunStatus.CANCELLED, run.status)

@@ -12,7 +12,6 @@ import com.indagium.ai.AiSidebarRuntime
 import com.indagium.ai.CustomAiCommand
 import com.indagium.ai.CustomAiCommandName
 import com.indagium.ai.LocalAccountCli
-import com.indagium.ai.acceptsImagesUpFront
 import com.indagium.ai.normalizeAiProviderProfiles
 import com.indagium.ai.recoveredBundledCodexPath
 import com.indagium.ai.validateAiProviderProfile
@@ -24,7 +23,6 @@ import com.indagium.capture.CaptureExportResult
 import com.indagium.capture.CaptureExtractKind
 import com.indagium.capture.CaptureExtractPlan
 import com.indagium.capture.CaptureExtractSource
-import com.indagium.capture.CaptureMirrorMode
 import com.indagium.capture.CaptureMirrorStartRoute
 import com.indagium.capture.CaptureRecordingLease
 import com.indagium.capture.CaptureResetAction
@@ -72,12 +70,10 @@ import com.indagium.capture.nativeMediaAdaptationNotice
 import com.indagium.capture.parseMarkerHeader
 import com.indagium.capture.persistImportedCaptureSnapshotCursors
 import com.indagium.capture.processBuilderArguments
-import com.indagium.capture.readScreencapPng
 import com.indagium.capture.refreshImportedCaptureSnapshotCursors
 import com.indagium.capture.streamRecordingLeaseFile
 import com.indagium.capture.streamRecordingUseLeaseFile
 import com.indagium.capture.validationMessage
-import com.indagium.capture.withMirrorMode
 import com.indagium.cases.CaseIndexer
 import com.indagium.cases.CaseRecord
 import com.indagium.cases.CaseSearch
@@ -106,47 +102,15 @@ import com.indagium.source.SourceIndexer
 import com.indagium.source.SourceMatch
 import com.indagium.source.SourceStructureParser
 import com.indagium.source.sourceConfigurationFingerprint
-import com.indagium.testing.authoring.AdbDeviceInputEnvironment
-import com.indagium.testing.authoring.DeviceInputPreflight
-import com.indagium.testing.authoring.DeviceInputRecorder
-import com.indagium.testing.authoring.GETEVENT_STREAM_COMMAND
-import com.indagium.testing.authoring.RecordedVideoTimeline
-import com.indagium.testing.authoring.RecordingAdb
-import com.indagium.testing.authoring.RecordingEnvironmentWatcher
-import com.indagium.testing.authoring.RecordingScreenProbe
-import com.indagium.testing.authoring.TestStepRecordingSession
-import com.indagium.testing.authoring.preflightDeviceInput
 import com.indagium.testing.model.LaneTarget
-import com.indagium.testing.model.SharedStep
 import com.indagium.testing.model.StreamTargetKind
-import com.indagium.testing.model.TestCase
-import com.indagium.testing.model.TestLibrary
-import com.indagium.testing.model.TestRun
-import com.indagium.testing.model.TestScript
-import com.indagium.testing.model.TestStep
-import com.indagium.testing.model.TestSuite
-import com.indagium.testing.model.recordingRefs
-import com.indagium.testing.model.withFreshId
 import com.indagium.testing.run.DLT_RESET_FINGERPRINT_KEY
-import com.indagium.testing.run.TestRunCoordinator
 import com.indagium.testing.run.controlScriptFingerprintKey
 import com.indagium.testing.run.scriptCaptureFingerprintKey
 import com.indagium.testing.run.streamScriptFingerprints
 import com.indagium.testing.run.videoScriptFingerprintKey
 import com.indagium.testing.script.HostCommandSpec
 import com.indagium.testing.script.ProcessBuilderHostCommandRunner
-import com.indagium.testing.store.DEFAULT_TEST_ISSUES_FOLDER_NAME
-import com.indagium.testing.store.DEFAULT_TEST_RUNS_FOLDER_NAME
-import com.indagium.testing.store.DEFAULT_TEST_SUITES_FOLDER_NAME
-import com.indagium.testing.store.ISSUES_DIR_NAME
-import com.indagium.testing.store.IssueStore
-import com.indagium.testing.store.LEGACY_TEST_RUNS_DIR_NAME
-import com.indagium.testing.store.StoreResult
-import com.indagium.testing.store.TestLibraryStore
-import com.indagium.testing.store.TestStorageMigrationReport
-import com.indagium.testing.store.importGoldenImage
-import com.indagium.testing.store.migrateLegacyTestStorage
-import com.indagium.testing.store.resolveTestAsset
 import com.indagium.ui.holiday.effectiveThemeColors
 import com.indagium.ui.holiday.holidayThemesFor
 import com.indagium.update.ReleaseInfo
@@ -390,8 +354,6 @@ private typealias CaptureSettingsOverride = (com.indagium.capture.CaptureSetting
 private const val CAPTURE_START_TIMEOUT_SECONDS = 120L
 private const val CAPTURE_POLL_INTERVAL_MS = 100L
 
-/** Upper bound for the adb screencap PNG a recorded test step may read when the mirror carries no pixels. */
-private const val RECORDING_SCREENCAP_MAX_BYTES = 24 * 1024 * 1024
 private const val BYTES_PER_MEGABYTE = 1024L * 1024L
 
 // How long a fresh marker stays undoable (AppState.markerUndoByTab / undoMarkIssue).
@@ -867,11 +829,6 @@ internal const val DEFAULT_MCP_PORT = 8991
 // (defaultSaveDir) and this enum's historical default-parameter position on pickSaveFolder() both
 // stayed put so no existing caller needed to change. TEST_SUITES / TEST_RUNS / TEST_ISSUES are the AI test-suite
 // folders; they and ROOT (which moves their defaults) are the kinds that cannot change while a test run is active.
-private const val TEST_FOLDER_CHANGE_REFUSED_MESSAGE =
-    "A test run is in progress. Change the test folders after it has finished."
-private const val TEST_FOLDER_SWITCH_DEFERRED_MESSAGE =
-    "A test run is in progress; the test folders switch to the new location when it has finished."
-
 internal enum class SaveFolderKind(val affectsTestStorage: Boolean = false) {
     ROOT(affectsTestStorage = true),
     ANALYSIS,
@@ -1282,8 +1239,6 @@ private const val EMBEDDED_MIRROR_SESSION_WAIT_MS = 5_000L
  * before giving up rather than silently opening a second embedded scrcpy server — see that
  * function's doc for the race this closes. */
 private const val EMBEDDED_MIRROR_RECORDING_SESSION_WAIT_MS = 10_000L
-private const val AUTHORING_MIRROR_WAIT_MS = 30_000L
-private const val AUTHORING_MIRROR_POLL_MS = 50L
 
 /** Upper bound a closed capture tab's recorder stop waits for that tab's mirror close to finish first. */
 private const val RECORDER_STOP_MIRROR_CLOSE_WAIT_MS = 10_000L
@@ -2166,10 +2121,10 @@ class AppState(
     private val bundledCodexExecutableProvider: () -> String? = LocalAccountCli::bundledCodexExecutable,
     // The LEGACY home of the AI test data (<app data>/testing) and the fallback of the three test folders when no save
     // root is known: with a save root the folders are the "Test suites folder" / "Test runs folder" / "Issues folder"
-    // settings (see effectiveTestSuitesDir). Injectable like customCommandsDir/notesDir; a bare AppState() in tests
+    // settings (see TestLibraryManager.effectiveTestSuitesDir). Injectable like customCommandsDir/notesDir; a bare AppState() in tests
     // resolves it under the sandboxed user.home build.gradle.kts sets for every test run, and nothing is written until a
     // mutation. Data found here is moved to the resolved folders once (testing/store/TestStorageLayout.kt).
-    private val testingDir: File = DesktopStorage.testingDir(),
+    internal val testingDir: File = DesktopStorage.testingDir(),
     // The edition that sets the test-suite limits. Packaged default: Free; development: Unlimited. Main.kt resolves the real
     // one from -Dindagium.edition / INDAGIUM_EDITION. A per-AppState instance, never a global.
     val editionService: EditionService = EditionService(),
@@ -2255,956 +2210,12 @@ class AppState(
     /** Source folder path whose SourceFolderInfoDialog is open; null means closed. */
     internal var sourceFolderInfoEditorTarget by mutableStateOf<String?>(null)
 
-    // ── AI test suites ──────────────────────────────────────────────
-    // The library is disk-backed by TestLibraryStore (its own leaf locks — never held together with stateLock, and the
-    // store never calls back into AppState). [testLibrary] mirrors the store's StateFlow for Compose: it is refreshed
-    // after every delegate below, reading the flow's value INSIDE testLibraryMirrorLock so the last assignment is always
-    // the freshest one even when several threads (UI, MCP) mutate at once. No collector is involved, so there is no async
-    // lag to test around. The store is created by initTestStorage() once the saved settings are restored (so it opens the
-    // folder the user chose, never a default first) and replaced by reconcileTestStorage() when a folder setting changes.
-    @Volatile private lateinit var testLibraryStore: TestLibraryStore
-    private val testLibraryMirrorLock = Any()
-
-    // The folders the stores use RIGHT NOW. They follow the settings through reconcileTestStorage(), which never switches
-    // them while a test run is active: a run writes under these folders until it is over. testStorageLock is a leaf lock
-    // (nothing that takes stateLock is called while holding it).
-    private val testStorageLock = Any()
-
-    @Volatile private var activeTestSuitesDir: File = testingDir
-
-    @Volatile private var activeTestRunsDir: File = File(testingDir, LEGACY_TEST_RUNS_DIR_NAME)
-
-    @Volatile private var activeTestIssuesDir: File = File(testingDir, ISSUES_DIR_NAME)
-
-    @Volatile private var testStorageSwitchPending = false
-
-    /** Bumped whenever the runs folder changed, so a screen that lists runs reloads. */
-    var testRunsFolderEpoch by mutableStateOf(0)
-        private set
-
-    /** The last thing worth telling the user about the test folders (a move that failed, a switch waiting for a run), or null. */
-    var testStorageStatus by mutableStateOf<String?>(null)
-        private set
-
-    /** The test library in the user's order; observe this from composables. Mutate through the delegates below. */
-    var testLibrary by mutableStateOf(TestLibrary())
-        private set
-
-    /** The last failure to write the test library to disk, or null. */
-    val testLibraryPersistError: String? get() = testLibraryStore.persistError.value
-
-    /** Files skipped while loading the test library (invalid, unreadable, mismatched name). */
-    val testLibraryLoadIssues: List<String> get() = testLibraryStore.loadIssues
-
-    private fun syncTestLibrary() {
-        synchronized(testLibraryMirrorLock) { testLibrary = testLibraryStore.library.value }
-    }
-
-    internal var testStepRecordingSession by mutableStateOf<TestStepRecordingSession?>(null)
-        private set
-    internal var testStepRecordingTarget by mutableStateOf<Pair<String, String>?>(null)
-        private set
-    private val testStepRecordingLock = Any()
-    private val recordingApplications = mutableSetOf<String>()
-    private val recordingRewrites = mutableSetOf<String>()
-
-    private val testStepRecordingApplyService by lazy {
-        com.indagium.testing.authoring.TestStepRecordingApplyService(
-            preflight = ::recordingTargetPreflight,
-            importImage = ::importTestGoldenImage,
-            resolveImage = ::testGoldenImageFile,
-            insertSteps = ::createTestSteps,
-            insertStepsWithUsage = { caseId, steps, index, usage -> createTestSteps(caseId, steps, index, usage) },
-            replaceStepsWithUsage = { caseId, replacedIds, steps, usage, baseline ->
-                testStoreOp { replaceSteps(caseId, replacedIds, steps, usage, baseline) }
-            },
-        )
-    }
-
-    /** Saves, reads and deletes the evidence of applied recordings in the Test suites folder ("Keep recording evidence with recorded cases"). */
-    internal val recordingEvidenceService by lazy {
-        com.indagium.testing.authoring.RecordingEvidenceService(
-            files = { testLibraryStore.evidence },
-            clearRefs = { ids -> testStoreOp { clearRecordingRefs(ids) } },
-            unlinkSteps = { ids -> testStoreOp { clearRecordingRefsOfSteps(ids) } },
-        )
-    }
-
-    internal val testRecordingRewriteService by lazy {
-        com.indagium.testing.authoring.RecordingRewriteService(
-            library = { testLibrary },
-            preflight = ::recordingTargetPreflight,
-            generate = { request -> generateRecordingRewrite(request) },
-            acceptsImagesUpFront = { profileId ->
-                normalizeAiProviderProfiles(settings.aiProviderProfiles).firstOrNull { it.id == profileId }?.kind?.acceptsImagesUpFront() ?: true
-            },
-        )
-    }
-
-    internal fun liveEmbeddedMirrorSerials(): List<String> = synchronized(stateLock) {
-        embeddedMirrorsByTab.values.mapNotNull { handle ->
-            handle.snapshot.value.deviceSerial?.takeIf { handle.snapshot.value.state == com.indagium.capture.mirror.EmbeddedMirrorState.LIVE }
-        }.distinct()
-    }
-
-    /**
-     * Starts a recording of [serial] for the case. Input comes from the Indagium mirror when one is live and from the device itself
-     * (adb getevent) when [input] is ready; at least one of the two is needed. Without a live mirror the recording has no video
-     * timeline and reads its screens over adb. [startupWarnings] are put on the recording. Blocking (spawns adb): not for the UI thread.
-     */
-    @Suppress("ReturnCount") // Preconditions return typed messages before a mirror observer or recording session is created.
-    internal fun startTestStepRecording(
-        serial: String,
-        suiteId: String,
-        caseId: String,
-        input: DeviceInputPreflight? = null,
-        startupWarnings: List<String> = emptyList(),
-    ): StoreResult<TestStepRecordingSession> {
-        laneCaptureOnDevice(serial)?.let { lane -> return StoreResult.Invalid(laneHoldsDeviceMessage(serial, lane)) }
-        validateTestStepRecordingTarget(suiteId, caseId)?.let { return it }
-        val mirror = synchronized(stateLock) {
-            embeddedMirrorsByTab.values.firstOrNull { handle ->
-                handle.snapshot.value.deviceSerial == serial && handle.snapshot.value.state == com.indagium.capture.mirror.EmbeddedMirrorState.LIVE
-            }
-        }
-        val deviceInput = input as? DeviceInputPreflight.Ready
-        if (mirror == null && deviceInput == null) {
-            val reason = (input as? DeviceInputPreflight.Unavailable)?.reason ?: "Device input was not checked."
-            return StoreResult.Invalid(
-                "Nothing can be recorded from this device: the Indagium mirror is not connected and the device's own input cannot be " +
-                    "observed over adb ($reason) Open and connect the mirror for this device, then try again.",
-            )
-        }
-        // GPU mirror paths publish no CPU pixels with an input, so the session falls back to adb on its own image worker.
-        val recordingTools = captureToolsProvider(settings.captureSettings)
-        val screencap = { recordingTools.readScreencapPng(serial, RECORDING_SCREENCAP_MAX_BYTES) }
-        val recordingAdb = RecordingAdb { arguments, timeout, limit -> recordingTools.runAdb(serial, arguments, timeout, limit) }
-        // The probe reads the UI hierarchy, top activity and an image over adb on the session's own worker; it never touches the mirror.
-        val probe = RecordingScreenProbe(adb = recordingAdb, screencap = screencap)
-        val recorder = AtomicReference<DeviceInputRecorder?>(null)
-        val session = TestStepRecordingSession(
-            serial,
-            screencap = screencap,
-            screenProbeWithScreenshot = { onScreenshot ->
-                // Each probe also tells the device recorder the display rotation, so touches stay converted correctly.
-                probe.read(onScreenshot).also { state -> state?.rotation?.let { recorder.get()?.updateRotation(it) } }
-            },
-            videoTimeline = if (mirror != null) RecordedVideoTimeline() else null,
-        )
-        registerTestStepRecording(session, suiteId, caseId).let { if (it !is StoreResult.Ok) return it }
-        startupWarnings.forEach(session::addWarning)
-        session.attach(MirrorInputObservers.observe(serial) { observed -> session.accept(observed.command, observed.frame) })
-        if (mirror != null) session.attachVideoSubscription(mirror.observeVideoPackets(requireNotNull(session.videoTimeline)::offer))
-        if (deviceInput != null) {
-            val started = DeviceInputRecorder(
-                plan = deviceInput,
-                startStream = { recordingTools.startAdb(serial, GETEVENT_STREAM_COMMAND) },
-                environment = AdbDeviceInputEnvironment(recordingAdb),
-                sink = session.deviceInputSink,
-            )
-            recorder.set(started)
-            session.attachDeviceInput(started)
-            started.start()
-        }
-        // Whatever the input source, the device's surroundings (USB, Bluetooth, power, screen) are watched for changes no input explains.
-        val environment = RecordingEnvironmentWatcher(recordingAdb, session.environmentSink)
-        session.attachEnvironmentWatcher(environment)
-        environment.start()
-        return StoreResult.Ok(session)
-    }
-
-    private fun validateTestStepRecordingTarget(suiteId: String, caseId: String): StoreResult<Nothing>? {
-        val library = testLibraryStore.library.value
-        val suite = library.suite(suiteId) ?: return StoreResult.NotFound("suite", suiteId)
-        if (suite.cases.none { it.id == caseId }) return StoreResult.NotFound("case", caseId)
-        when {
-            library.readOnly -> return StoreResult.Invalid(LIBRARY_READ_ONLY_MESSAGE)
-            suite.readOnly -> return StoreResult.Invalid(SUITE_READ_ONLY_MESSAGE)
-        }
-        return when (val decision = com.indagium.testing.limits.decide(
-            library,
-            com.indagium.testing.limits.LimitOperation.EditCase(suiteId, caseId),
-            editionService.limits(),
-        )) {
-            is com.indagium.testing.limits.LimitDecision.Refused -> StoreResult.LimitReached(decision)
-            else -> null
-        }
-    }
-
-    /** ADB device discovery for recording authoring; call from a background coroutine. */
-    internal fun discoverTestStepRecordingDevices(): List<CaptureDevice> =
-        testStepRecordingDeviceDiscovery().filter { it.available }
-
-    /**
-     * Opens or reuses a capture for the chosen device, then awaits its embedded mirror without changing the Tests surface. Starting
-     * adb/scrcpy can take several seconds, so callers invoke this from the workspace coroutine rather than the Compose event thread.
-     */
-    internal suspend fun prepareTestStepRecording(
-        serial: String,
-        suiteId: String,
-        caseId: String,
-    ): StoreResult<TestStepRecordingSession> {
-        recordingPreparationProblem(serial, suiteId, caseId)?.let { return it }
-        val deviceResult = discoverAuthoringDevice(serial)
-        deviceResult.failureOrNull()?.let { return it }
-        val device = (deviceResult as StoreResult.Ok).value
-        val captureResult = chooseAuthoringCapture(serial, device)
-        captureResult.failureOrNull()?.let { return it }
-        val (tabId, _) = (captureResult as StoreResult.Ok).value
-        // The mirror is optional: without it the recording still observes the device's own input and has no video timeline.
-        val mirrorProblem = awaitAuthoringMirror(tabId, serial)
-        currentCoroutineContext().ensureActive()
-        if (mirrorProblem == null) detachEmbeddedMirror(tabId)
-        val input = withContext(Dispatchers.IO) { preflightTestStepRecordingInput(serial) }
-        currentCoroutineContext().ensureActive()
-        val warnings = buildList {
-            mirrorProblem?.let {
-                add("${it.trimEnd('.')}. Recording continues without the mirror: no video timeline, and screens are read with adb screenshots.")
-            }
-            (input as? DeviceInputPreflight.Unavailable)?.let {
-                add("${it.reason} Only input sent through the Indagium mirror is recorded; taps on the device itself are not.")
-            }
-        }
-        return withContext(Dispatchers.IO) { startTestStepRecording(serial, suiteId, caseId, input, warnings) }
-    }
-
-    /** Looks at what input the device can report over adb (see [preflightDeviceInput]); blocking, so call it off the UI thread. */
-    private fun preflightTestStepRecordingInput(serial: String): DeviceInputPreflight {
-        val tools = captureToolsProvider(settings.captureSettings)
-        return preflightDeviceInput { arguments, timeout, limit -> tools.runAdb(serial, arguments, timeout, limit) }
-    }
-
-    private fun recordingPreparationProblem(
-        serial: String,
-        suiteId: String,
-        caseId: String,
-    ): StoreResult<Nothing>? {
-        laneCaptureOnDevice(serial)?.let { lane -> return StoreResult.Invalid(laneHoldsDeviceMessage(serial, lane)) }
-        if (testStepRecordingSession != null) return StoreResult.Invalid("Stop or review the current recording before starting another.")
-        return validateTestStepRecordingTarget(suiteId, caseId)
-    }
-
-    @Suppress("TooGenericExceptionCaught") // ADB discovery can fail through process, authorization, or native-tool wrappers.
-    private suspend fun discoverAuthoringDevice(serial: String): StoreResult<CaptureDevice> {
-        val devices = try {
-            withContext(Dispatchers.IO) { discoverTestStepRecordingDevices() }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            val detail = failure.message ?: failure::class.simpleName
-            return StoreResult.Invalid("Could not discover Android devices: $detail")
-        }
-        val device = devices.firstOrNull { it.serial == serial }
-        return device?.let { StoreResult.Ok(it) } ?: StoreResult.Invalid("Android device $serial is not connected or authorized.")
-    }
-
-    private fun chooseAuthoringCapture(
-        serial: String,
-        device: CaptureDevice,
-    ): StoreResult<Pair<String, TabCaptureController>> {
-        val liveTabId = liveCaptureTabId
-        val liveController = liveTabId?.let(::captureControllerFor)
-        val currentSerial = liveController?.selectedSession?.value?.device?.serial
-        if (liveTabId != null && currentSerial != null && currentSerial != serial) {
-            return StoreResult.Invalid("A capture is already live on $currentSerial. Stop it or select that device to record steps.")
-        }
-        if (liveTabId != null && currentSerial == null) {
-            return StoreResult.Invalid("The live capture is still starting; try again shortly.")
-        }
-        val tabId = liveTabId ?: startCaptureTab(
-            device,
-            settingsOverride = { it.withMirrorMode(CaptureMirrorMode.EMBEDDED) },
-            takeFocus = false,
-        ) ?: return StoreResult.Invalid(captureService.error ?: "The capture could not start.")
-        val controller = captureControllerFor(tabId) ?: return StoreResult.Invalid("The capture is no longer available. Try again.")
-        val sourceSession = controller.selectedSession.value
-        if (sourceSession != null && sourceSession.device.serial != serial) {
-            return StoreResult.Invalid("The live capture belongs to ${sourceSession.device.serial}, not $serial.")
-        }
-        return StoreResult.Ok(tabId to controller)
-    }
-
-    private suspend fun awaitAuthoringMirror(tabId: String, serial: String): String? {
-        val controller = captureControllerFor(tabId) ?: return "The capture is no longer available. Try again."
-        val session = awaitCaptureSession(controller)
-            ?: return "The capture did not become ready in time. Check capture status and try again."
-        if (session.device.serial != serial) return "The live capture belongs to ${session.device.serial}, not $serial."
-        ensureEmbeddedMirror(tabId, autoStart = true)
-        val mirrorReady = withTimeoutOrNull(AUTHORING_MIRROR_WAIT_MS) {
-            while (true) {
-                when (embeddedMirrorFor(tabId)?.snapshot?.value?.state) {
-                    com.indagium.capture.mirror.EmbeddedMirrorState.LIVE -> return@withTimeoutOrNull true
-                    com.indagium.capture.mirror.EmbeddedMirrorState.FAILED -> return@withTimeoutOrNull false
-                    else -> if (embeddedMirrorSetupError(tabId) != null) return@withTimeoutOrNull false
-                }
-                delay(AUTHORING_MIRROR_POLL_MS)
-            }
-            @Suppress("UNREACHABLE_CODE")
-            false
-        } ?: false
-        if (mirrorReady) return null
-        val reason = embeddedMirrorSetupError(tabId)
-            ?: embeddedMirrorFor(tabId)?.snapshot?.value?.error
-            ?: "the connection timed out"
-        return "Could not connect the embedded mirror for recording: $reason"
-    }
-
-    private fun <T> StoreResult<T>.failureOrNull(): StoreResult<Nothing>? = when (this) {
-        is StoreResult.Ok -> null
-        is StoreResult.Invalid -> this
-        is StoreResult.LimitReached -> this
-        is StoreResult.NotFound -> this
-    }
-
-    /** Makes [session] the app's one recording, for the case [caseId] of [suiteId]; refused while another recording exists. */
-    internal fun registerTestStepRecording(
-        session: TestStepRecordingSession,
-        suiteId: String,
-        caseId: String,
-        deviceBound: Boolean = true,
-    ): StoreResult<TestStepRecordingSession> =
-        synchronized(stateLock) {
-            // A reopened recording has no device behind it, so a test lane holding the device it was recorded on is no obstacle.
-            val lane = laneCaptureSerials[session.deviceSerial].takeIf { deviceBound }
-            if (lane != null) {
-                StoreResult.Invalid(laneHoldsDeviceMessage(session.deviceSerial, lane))
-            } else {
-                synchronized(testStepRecordingLock) {
-                    if (testStepRecordingSession != null) {
-                        StoreResult.Invalid("A recording session already exists. Review or discard it before starting another.")
-                    } else {
-                        testStepRecordingSession = session
-                        testStepRecordingTarget = suiteId to caseId
-                        StoreResult.Ok(session)
-                    }
-                }
-            }
-        }.also { if (it !is StoreResult.Ok) session.close() }
-
-    internal fun stopTestStepRecording(): TestStepRecordingSession? {
-        testStepRecordingSession?.stop()
-        return testStepRecordingSession
-    }
-
-    internal fun testStepRecordingSnapshot(sessionId: String): StoreResult<com.indagium.testing.authoring.TestStepRecordingSnapshot> {
-        val session = testStepRecordingSession?.takeIf { it.id == sessionId } ?: return StoreResult.Invalid("That recording session is no longer available.")
-        return StoreResult.Ok(session.snapshot.value)
-    }
-
-    internal fun testStepRecordingPreview(
-        sessionId: String,
-        rowId: String,
-    ): StoreResult<com.indagium.testing.authoring.RecordingPreviewEvidence> {
-        val session = testStepRecordingSession?.takeIf { it.id == sessionId }
-            ?: return StoreResult.Invalid("That recording session is no longer available.")
-        return StoreResult.Ok(session.previewEvidenceFor(rowId))
-    }
-
-    internal fun testStepRecordingGestureHints(
-        sessionId: String,
-        rowId: String,
-    ): StoreResult<List<com.indagium.testing.model.RecordedGestureHint>> {
-        val session = testStepRecordingSession?.takeIf { it.id == sessionId }
-            ?: return StoreResult.Invalid("That recording session is no longer available.")
-        return StoreResult.Ok(session.gestureHintsForPreview(rowId))
-    }
-
-    internal fun testStepRecordingTappedElement(
-        sessionId: String,
-        rowId: String,
-    ): StoreResult<com.indagium.testing.authoring.TappedElement?> {
-        val session = testStepRecordingSession?.takeIf { it.id == sessionId }
-            ?: return StoreResult.Invalid("That recording session is no longer available.")
-        return StoreResult.Ok(session.tappedElementForPreview(rowId))
-    }
-
-    internal suspend fun stopTestStepRecordingAndDrain(sessionId: String): StoreResult<com.indagium.testing.authoring.TestStepRecordingSnapshot> {
-        val session = testStepRecordingSession?.takeIf { it.id == sessionId } ?: return StoreResult.Invalid("That recording session is no longer active.")
-        return StoreResult.Ok(session.stopAndDrain())
-    }
-
-    internal fun updateReviewedTestRecording(
-        sessionId: String,
-        edited: List<Pair<String, String>>,
-        expectedScreenshotIds: Set<String> = emptySet(),
-        expectedRowIds: List<String>? = null,
-        optionalOverrides: Map<String, Pair<Boolean, String?>> = emptyMap(),
-        performerEdits: Map<String, com.indagium.testing.authoring.RecordedPerformerEdit> = emptyMap(),
-    ): StoreResult<com.indagium.testing.authoring.TestStepRecordingSnapshot> {
-        val session = synchronized(testStepRecordingLock) {
-            testStepRecordingSession?.takeIf { it.id == sessionId }
-                ?: return StoreResult.Invalid("That recording session is no longer active.")
-        }
-        val selections = expectedScreenshotIds.associateWith { id ->
-            session.expectedScreenshotSelectionFor(id)
-                ?: return StoreResult.Invalid("Only an eligible settled after image can be selected as an expected screenshot.")
-        }
-        return synchronized(testStepRecordingLock) {
-            if (testStepRecordingSession !== session) return@synchronized StoreResult.Invalid("That recording session is no longer active.")
-            if (sessionId in recordingApplications) {
-                return@synchronized StoreResult.Invalid("This recording is already being applied; its reviewed rows are frozen.")
-            }
-            if (sessionId in recordingRewrites) {
-                return@synchronized StoreResult.Invalid("This recording is being rewritten; wait for it to finish or cancel it.")
-            }
-            if (!session.updateReviewedSteps(
-                    edited, expectedScreenshotIds, expectedRowIds, optionalOverrides,
-                    allowReorder = true, performerEdits, expectedScreenshotSelections = selections,
-                )
-            ) {
-                return@synchronized StoreResult.Invalid(
-                    "The recording must be stopped and the edited rows and eligible after-image choices must match its current draft; " +
-                        "row ids may be sent in any order but must name every current row once.",
-                )
-            }
-            StoreResult.Ok(session.snapshot.value)
-        }
-    }
-
-    internal fun removeTestRecordingRows(sessionId: String, rowIds: Set<String>): StoreResult<com.indagium.testing.authoring.TestStepRecordingSnapshot> =
-        synchronized(testStepRecordingLock) {
-            val session = testStepRecordingSession?.takeIf { it.id == sessionId }
-                ?: return@synchronized StoreResult.Invalid("That recording session is no longer active.")
-            when {
-                sessionId in recordingApplications -> StoreResult.Invalid("This recording is already being applied; its reviewed rows are frozen.")
-                sessionId in recordingRewrites -> StoreResult.Invalid("This recording is being rewritten; wait for it to finish or cancel it.")
-                session.snapshot.value.active -> StoreResult.Invalid("Stop the recording before removing reviewed steps.")
-                session.snapshot.value.pendingSnapshots > 0 -> StoreResult.Invalid(
-                    "Wait for captured screen snapshots to finish before removing reviewed steps.",
-                )
-                !session.removeReviewedRows(rowIds) -> StoreResult.Invalid("Select one or more rows from the current stopped preview to remove.")
-                else -> StoreResult.Ok(session.snapshot.value)
-            }
-        }
-
-    /** Moves one reviewed row to [toIndex] (clamped); refused while recording, applying or rewriting. Evidence travels with the row. */
-    internal fun moveTestRecordingRow(
-        sessionId: String,
-        rowId: String,
-        toIndex: Int,
-    ): StoreResult<com.indagium.testing.authoring.TestStepRecordingSnapshot> = synchronized(testStepRecordingLock) {
-        val session = testStepRecordingSession?.takeIf { it.id == sessionId }
-            ?: return@synchronized StoreResult.Invalid("That recording session is no longer active.")
-        when {
-            sessionId in recordingApplications -> StoreResult.Invalid("This recording is already being applied; its reviewed rows are frozen.")
-            sessionId in recordingRewrites -> StoreResult.Invalid("This recording is being rewritten; wait for it to finish or cancel it.")
-            session.snapshot.value.active -> StoreResult.Invalid("Stop the recording before moving reviewed steps.")
-            session.snapshot.value.pendingSnapshots > 0 -> StoreResult.Invalid("Wait for captured screen snapshots to finish before moving reviewed steps.")
-            !session.moveReviewedRow(rowId, toIndex) -> StoreResult.Invalid("Select a row from the current stopped preview to move.")
-            else -> StoreResult.Ok(session.snapshot.value)
-        }
-    }
-
-    /** Inserts an author-added [row] before position [index] (0..size) of the review; same refusals as [moveTestRecordingRow]. */
-    internal fun insertTestRecordingRow(
-        sessionId: String,
-        index: Int,
-        row: com.indagium.testing.authoring.RecordedTestStep,
-    ): StoreResult<com.indagium.testing.authoring.TestStepRecordingSnapshot> = synchronized(testStepRecordingLock) {
-        val session = testStepRecordingSession?.takeIf { it.id == sessionId }
-            ?: return@synchronized StoreResult.Invalid("That recording session is no longer active.")
-        when {
-            sessionId in recordingApplications -> StoreResult.Invalid("This recording is already being applied; its reviewed rows are frozen.")
-            sessionId in recordingRewrites -> StoreResult.Invalid("This recording is being rewritten; wait for it to finish or cancel it.")
-            session.snapshot.value.active -> StoreResult.Invalid("Stop the recording before adding reviewed steps.")
-            session.snapshot.value.pendingSnapshots > 0 -> StoreResult.Invalid("Wait for captured screen snapshots to finish before adding reviewed steps.")
-            !session.insertReviewedRow(index, row) ->
-                StoreResult.Invalid(
-                    "The step could not be added: use an index from 0 to the number of steps and a valid optional condition " +
-                        "(a review holds at most 100 steps).",
-                )
-            else -> StoreResult.Ok(session.snapshot.value)
-        }
-    }
-
-    internal fun restoreRemovedTestRecordingInputs(sessionId: String): StoreResult<com.indagium.testing.authoring.TestStepRecordingSnapshot> =
-        synchronized(testStepRecordingLock) {
-            val session = testStepRecordingSession?.takeIf { it.id == sessionId }
-                ?: return@synchronized StoreResult.Invalid("That recording session is no longer active.")
-            when {
-                sessionId in recordingApplications -> StoreResult.Invalid("This recording is already being applied; its reviewed rows are frozen.")
-                sessionId in recordingRewrites -> StoreResult.Invalid("This recording is being rewritten; wait for it to finish or cancel it.")
-                session.snapshot.value.active -> StoreResult.Invalid("Stop the recording before restoring removed inputs.")
-                session.snapshot.value.pendingSnapshots > 0 -> StoreResult.Invalid(
-                    "Wait for captured screen snapshots to finish before restoring removed inputs.",
-                )
-                !session.restoreExcludedInputs() -> StoreResult.Invalid("This recording has no removed inputs to restore.")
-                else -> StoreResult.Ok(session.snapshot.value)
-            }
-        }
-
-    /**
-     * Applies a stopped recording to its case. A recording reopened from stored evidence replaces the steps it made before, in place;
-     * when those steps were deleted or moved ([com.indagium.testing.authoring.planReplacement] cannot tell which to replace) it is
-     * refused with the reason, and [insertAsNew] adds the steps as new ones at [index] instead. With "Keep recording evidence with
-     * recorded cases" on, a recording made just now also saves its evidence; a reopened one always updates what it stored.
-     */
-    @Suppress("ReturnCount") // Each refusal returns its own message before the recording is touched.
-    internal suspend fun applyTestStepRecording(
-        sessionId: String,
-        edited: List<Pair<String, String>>,
-        index: Int? = null,
-        expectedScreenshotIds: Set<String> = emptySet(),
-        expectedRowIds: List<String>? = null,
-        optionalOverrides: Map<String, Pair<Boolean, String?>> = emptyMap(),
-        insertAsNew: Boolean = false,
-        asReplay: Boolean = false,
-        replayRowIds: Set<String> = emptySet(),
-    ): StoreResult<List<TestStep>> {
-        val (session, target) = synchronized(testStepRecordingLock) {
-            val active = testStepRecordingSession?.takeIf { it.id == sessionId } ?: return StoreResult.Invalid("That recording session is no longer active.")
-            if (sessionId in recordingApplications) return StoreResult.Invalid("This recording is already being applied.")
-            if (sessionId in recordingRewrites) return StoreResult.Invalid("This recording is being rewritten; wait for it to finish or cancel it.")
-            val selectedTarget = testStepRecordingTarget?.takeIf { it.first.isNotBlank() && it.second.isNotBlank() }
-                ?: return StoreResult.Invalid("The recording target is no longer available.")
-            recordingApplications += sessionId
-            active to selectedTarget
-        }
-        val result = try {
-            val options = when (val prepared = recordingApplyOptions(session, target, insertAsNew)) {
-                is StoreResult.Ok -> prepared.value.withReplay(asReplay).withReplayRows(replayRowIds)
-                is StoreResult.Invalid -> return prepared
-                is StoreResult.NotFound -> return prepared
-                is StoreResult.LimitReached -> return prepared
-            }
-            val selections = expectedScreenshotIds.associateWith { rowId ->
-                session.expectedScreenshotSelectionFor(rowId)
-                    ?: return StoreResult.Invalid("Only an eligible settled after image can be selected as an expected screenshot.")
-            }
-            if (!session.updateReviewedSteps(edited, expectedScreenshotIds, expectedRowIds, optionalOverrides,
-                    expectedScreenshotSelections = selections)) {
-                return StoreResult.Invalid("Stop recording and send one edited action/result pair and eligible after-image choices in the original row order.")
-            }
-            session.stopAndDrain()
-            testStepRecordingApplyService.apply(session, target.first, target.second, index, options)
-        } finally {
-            synchronized(testStepRecordingLock) { recordingApplications.remove(sessionId) }
-        }
-        if (result is StoreResult.Ok) clearTestStepRecording(sessionId)
-        return result
-    }
-
-    /** What applying [session] does about its evidence and, for a reopened recording, about the steps it made before. */
-    private fun recordingApplyOptions(
-        session: TestStepRecordingSession,
-        target: Pair<String, String>,
-        insertAsNew: Boolean,
-    ): StoreResult<com.indagium.testing.authoring.RecordingApplyOptions> {
-        val reopened = session.reopened
-        if (reopened == null) {
-            val keep = settings.testing.keepRecordingEvidence
-            val options = if (keep) recordingEvidenceService.optionsForNewRecording(session, target.first, target.second)
-            else com.indagium.testing.authoring.RecordingApplyOptions()
-            return StoreResult.Ok(options)
-        }
-        val case = testLibrary.findCase(target.second)?.case ?: return StoreResult.NotFound("case", target.second)
-        val plan = com.indagium.testing.authoring.planReplacement(case, reopened.producedStepIds)
-        val options = when {
-            plan is com.indagium.testing.authoring.ReplacementPlan.Replace && !insertAsNew ->
-                recordingEvidenceService.optionsForReopened(session, reopened, target.first, plan.stepIds, plan.stepIds)
-            plan is com.indagium.testing.authoring.ReplacementPlan.Ambiguous && !insertAsNew ->
-                return StoreResult.Invalid("${plan.reason} Choose \"Insert as new steps\" to add them as new steps instead; the old ones stay.")
-            else -> recordingEvidenceService.optionsForReopened(
-                session, reopened, target.first, null, reopened.producedStepIds.filter { id -> case.steps.any { it.id == id } },
-            )
-        }
-        return StoreResult.Ok(options)
-    }
-
-    /**
-     * How applying the reopened recording [sessionId] would change the case: which steps it replaces, or why it cannot tell. Null for a
-     * recording made just now. Cheap and lock-free enough for the review panel to ask on every change of the case.
-     */
-    internal fun reopenedReplacementPlan(sessionId: String): com.indagium.testing.authoring.ReplacementPlan? {
-        val session = testStepRecordingSession?.takeIf { it.id == sessionId } ?: return null
-        val reopened = session.reopened ?: return null
-        val case = testStepRecordingTarget?.second?.let { testLibrary.findCase(it)?.case }
-            ?: return com.indagium.testing.authoring.ReplacementPlan.Ambiguous("The case this recording belongs to is no longer available.")
-        return com.indagium.testing.authoring.planReplacement(case, reopened.producedStepIds)
-    }
-
-    /** The stored recordings of [caseId] whose evidence is on disk (blocking: a file check per recording; not for the UI thread). */
-    internal fun storedRecordingIds(caseId: String): List<String> {
-        val location = testLibrary.findCase(caseId) ?: return emptyList()
-        return location.case.recordingRefs().filter { recordingEvidenceService.exists(location.suite.id, it) }
-    }
-
-    /** The stored before / after screenshots of [stepId] in recording [recordingId] of [suiteId] (blocking disk read; not for the UI thread). */
-    internal fun recordedStepScreens(suiteId: String, recordingId: String, stepId: String): com.indagium.testing.authoring.RecordedStepScreens? =
-        recordingEvidenceService.stepScreens(suiteId, recordingId, stepId)
-
-    /**
-     * Reopens the stored recording [recordingId] of [caseId] (the only one when null) as a stopped recording in the review panel; no
-     * device is needed or touched. Refused while another recording exists, for a case that is read-only or locked, and when the files
-     * cannot be read. Blocking disk reads run on the IO dispatcher.
-     */
-    @Suppress("ReturnCount") // Preconditions return typed messages before any file is read.
-    internal suspend fun reopenTestStepRecording(caseId: String, recordingId: String? = null): StoreResult<TestStepRecordingSession> {
-        val location = testLibrary.findCase(caseId) ?: return StoreResult.NotFound("case", caseId)
-        val suiteId = location.suite.id
-        if (testStepRecordingSession != null) return StoreResult.Invalid("Stop or review the current recording before reopening another.")
-        validateTestStepRecordingTarget(suiteId, caseId)?.let { return it }
-        val stored = withContext(Dispatchers.IO) { storedRecordingIds(caseId) }
-        val chosen = when {
-            recordingId != null -> recordingId
-            stored.size == 1 -> stored.single()
-            stored.isEmpty() -> return StoreResult.Invalid(
-                "This case has no stored recording evidence. Turn on \"Keep recording evidence with recorded cases\" (Settings > Test runs) " +
-                    "before applying a recording.",
-            )
-            else -> return StoreResult.Invalid("This case has ${stored.size} stored recordings; choose one of: ${stored.joinToString(", ")}.")
-        }
-        val loaded = withContext(Dispatchers.IO) { recordingEvidenceService.load(suiteId, chosen) }
-        val recording = when (loaded) {
-            is StoreResult.Ok -> loaded.value
-            is StoreResult.NotFound -> return StoreResult.NotFound("stored recording", chosen)
-            is StoreResult.Invalid -> return loaded
-            is StoreResult.LimitReached -> return loaded
-        }
-        if (recording.recording.caseId != caseId) return StoreResult.Invalid("Stored recording '$chosen' belongs to a different case.")
-        val baseline = location.case.steps.filter { it.id in recording.recording.stepIds }
-        val session = withContext(Dispatchers.IO) { com.indagium.testing.authoring.restoreRecordingSession(recording, baseline) }
-        return registerTestStepRecording(session, suiteId, caseId, deviceBound = false)
-    }
-
-    /** How many recordings are stored in the Test suites folder and how much disk they use (blocking; IO thread). */
-    internal fun storedRecordingUsage(): com.indagium.testing.store.RecordingEvidenceUsage = recordingEvidenceService.usage()
-
-    /**
-     * Deletes every stored recording of the Test suites folder and the links of the steps to them ("Delete stored recording evidence").
-     * Refused while a recording is open in the review panel, because a reopened one still reads its video from those files.
-     */
-    internal fun deleteStoredRecordingEvidence(): StoreResult<com.indagium.testing.store.RecordingEvidenceUsage> {
-        if (testStepRecordingSession != null) return StoreResult.Invalid("Finish or discard the open recording first.")
-        return StoreResult.Ok(recordingEvidenceService.deleteAll())
-    }
-
-    internal fun isTestStepRecordingApplying(sessionId: String): Boolean = synchronized(testStepRecordingLock) {
-        sessionId in recordingApplications
-    }
-
-    internal fun isTestStepRecordingRewriting(sessionId: String): Boolean = synchronized(testStepRecordingLock) {
-        sessionId in recordingRewrites
-    }
-
-    /**
-     * Rewrites a stopped recording into readable steps through an AI profile. Refused while the recording is being applied or
-     * rewritten; the AI call itself runs with no lock held, and an apply or edit that arrives meanwhile is refused instead. After an
-     * earlier rewrite, [scope] says whether the steps nobody flagged are kept as they are (needs review; the default) or rewritten too.
-     */
-    internal suspend fun rewriteTestStepRecording(
-        sessionId: String,
-        profileId: String,
-        model: String? = null,
-        reasoningEffort: String? = null,
-        note: String = "",
-        scope: com.indagium.testing.authoring.RewriteScope? = null,
-        onStage: (com.indagium.testing.authoring.RewriteStage) -> Unit = {},
-    ): StoreResult<com.indagium.testing.authoring.RecordingRewrite> {
-        val (session, target) = synchronized(testStepRecordingLock) {
-            val active = testStepRecordingSession?.takeIf { it.id == sessionId }
-                ?: return StoreResult.Invalid("That recording session is no longer active.")
-            if (sessionId in recordingApplications) return StoreResult.Invalid("This recording is already being applied.")
-            if (sessionId in recordingRewrites) return StoreResult.Invalid("This recording is already being rewritten.")
-            val selectedTarget = testStepRecordingTarget?.takeIf { it.first.isNotBlank() && it.second.isNotBlank() }
-                ?: return StoreResult.Invalid("The recording target is no longer available.")
-            recordingRewrites += sessionId
-            active to selectedTarget
-        }
-        try {
-            return testRecordingRewriteService.rewrite(session, target.first, target.second, profileId, model, reasoningEffort, note, scope, onStage)
-        } finally {
-            synchronized(testStepRecordingLock) { recordingRewrites.remove(sessionId) }
-        }
-    }
-
-    /** Puts a rewritten recording's recorded rows back (same ids); refused while it is being applied or rewritten. */
-    internal fun restoreTestStepRecordingRaw(sessionId: String): StoreResult<com.indagium.testing.authoring.TestStepRecordingSnapshot> =
-        synchronized(testStepRecordingLock) {
-            val session = testStepRecordingSession?.takeIf { it.id == sessionId }
-                ?: return@synchronized StoreResult.Invalid("That recording session is no longer active.")
-            when {
-                sessionId in recordingApplications -> StoreResult.Invalid("This recording is already being applied; its reviewed rows are frozen.")
-                sessionId in recordingRewrites -> StoreResult.Invalid("This recording is being rewritten; wait for it to finish or cancel it.")
-                !session.restoreRaw() -> StoreResult.Invalid("This recording has no AI rewrite to undo.")
-                else -> StoreResult.Ok(session.snapshot.value)
-            }
-        }
-
-    internal fun clearTestStepRecording(expectedSessionId: String? = null, force: Boolean = false): Boolean {
-        val old = synchronized(testStepRecordingLock) {
-            val session = testStepRecordingSession
-            if (expectedSessionId != null && session?.id != expectedSessionId) return false
-            if (!force && session?.id?.let { it in recordingApplications || it in recordingRewrites } == true) return false
-            testStepRecordingSession = null
-            testStepRecordingTarget = null
-            session
-        }
-        old?.close()
-        return true
-    }
-
-    private fun recordingTargetPreflight(suiteId: String, caseId: String): StoreResult<Unit> {
-        val library = testLibrary
-        val suite = library.suite(suiteId) ?: return StoreResult.NotFound("suite", suiteId)
-        if (suite.cases.none { it.id == caseId }) return StoreResult.NotFound("case", caseId)
-        if (library.readOnly) return StoreResult.Invalid(LIBRARY_READ_ONLY_MESSAGE)
-        if (suite.readOnly) return StoreResult.Invalid(SUITE_READ_ONLY_MESSAGE)
-        return when (val decision = com.indagium.testing.limits.decide(
-            library,
-            com.indagium.testing.limits.LimitOperation.EditCase(suiteId, caseId),
-            editionService.limits(),
-        )) {
-            is com.indagium.testing.limits.LimitDecision.Refused -> StoreResult.LimitReached(decision)
-            else -> StoreResult.Ok(Unit)
-        }
-    }
-
-    private inline fun <T> testStoreOp(op: TestLibraryStore.() -> StoreResult<T>): StoreResult<T> =
-        testLibraryStore.op().also { syncTestLibrary() }
-
-    fun createTestSuite(name: String, description: String = "", instructions: String = ""): StoreResult<TestSuite> =
-        testStoreOp { createSuite(name, description, instructions) }
-
-    fun updateTestSuite(suiteId: String, transform: (TestSuite) -> TestSuite): StoreResult<TestSuite> =
-        testStoreOp { updateSuite(suiteId, transform) }
-
-    fun deleteTestSuite(suiteId: String): StoreResult<Unit> = testStoreOp { deleteSuite(suiteId) }
-
-    fun duplicateTestSuite(suiteId: String): StoreResult<TestSuite> = testStoreOp { duplicateSuite(suiteId) }
-
-    fun moveTestSuite(suiteId: String, toIndex: Int): StoreResult<Unit> = testStoreOp { moveSuite(suiteId, toIndex) }
-
-    fun importTestSuite(text: String): StoreResult<TestSuite> = testStoreOp { importSuite(text) }
-
-    fun importTestSuiteFromFile(source: File): StoreResult<TestSuite> = testStoreOp { importSuiteFromFile(source) }
-
-    fun exportTestSuite(suiteId: String): StoreResult<String> = testLibraryStore.exportSuite(suiteId)
-
-    fun testSuiteRequiresExternalAssets(suiteId: String): Boolean = testLibraryStore.suiteRequiresExternalAssets(suiteId)
-
-    /** Whether any step of the suite has stored recording evidence, which an export leaves out. */
-    fun testSuiteHasRecordingEvidence(suiteId: String): Boolean = testLibraryStore.suiteHasRecordingEvidence(suiteId)
-
-    fun exportTestSuiteToFile(suiteId: String, destination: File): StoreResult<File> =
-        testLibraryStore.exportSuiteToFile(suiteId, destination)
-
-    fun createTestCase(suiteId: String, case: TestCase, atIndex: Int? = null): StoreResult<TestCase> =
-        testStoreOp { createCase(suiteId, case, atIndex) }
-
-    fun updateTestCase(caseId: String, transform: (TestCase) -> TestCase): StoreResult<TestCase> =
-        testStoreOp { updateCase(caseId, transform) }
-
-    fun deleteTestCase(caseId: String): StoreResult<Unit> = testStoreOp { deleteCase(caseId) }
-
-    fun duplicateTestCase(caseId: String): StoreResult<TestCase> = testStoreOp { duplicateCase(caseId) }
-
-    fun moveTestCase(caseId: String, toIndex: Int, toSuiteId: String? = null): StoreResult<TestCase> =
-        testStoreOp { moveCase(caseId, toIndex, toSuiteId) }
-
-    fun createTestStep(caseId: String, step: TestStep, atIndex: Int? = null): StoreResult<TestStep> =
-        testStoreOp { createStep(caseId, step, atIndex) }
-
-    fun createTestSteps(
-        caseId: String,
-        steps: List<TestStep>,
-        atIndex: Int? = null,
-        creationUsage: com.indagium.model.AiUsageStats? = null,
-    ): StoreResult<List<TestStep>> = testStoreOp { createSteps(caseId, steps, atIndex, creationUsage) }
-
-    /** Resolves every referenced image through the suite asset service before inserting an independent copy. */
-    fun insertSharedSteps(caseId: String, sharedStepId: String, atIndex: Int? = null): StoreResult<List<TestStep>> {
-        val location = testLibrary.findCase(caseId) ?: return StoreResult.NotFound("case", caseId)
-        val shared = testLibrary.sharedStep(sharedStepId) ?: return StoreResult.NotFound("shared step", sharedStepId)
-        val missing = shared.steps.flatMap { it.examples }
-            .filterIsInstance<com.indagium.testing.model.StepExample.GoldenScreenshot>()
-            .firstOrNull { testGoldenImageFile(location.suite.id, it.assetPath)?.isFile != true }
-        if (missing != null) return StoreResult.Invalid(
-            "Shared step '${shared.name}' references missing image '${missing.assetPath}' in suite " +
-                "'${location.suite.name}'. Copy the asset into this suite before inserting.",
-        )
-        return createTestSteps(caseId, shared.steps, atIndex)
-    }
-
-    /** Adds reviewed log checks to the selected step in one validated library update. */
-    fun insertTestChecks(
-        stepId: String,
-        checks: List<com.indagium.testing.model.StepCheck>,
-        atIndex: Int? = null,
-    ): StoreResult<com.indagium.testing.model.TestStep> {
-        if (checks.isEmpty()) return StoreResult.Invalid("At least one check is required.")
-        val found = testLibrary.findStep(stepId) ?: return StoreResult.NotFound("step", stepId)
-        val fresh = checks.map { it.withFreshId(emptyMap()) }
-        val insertion = (atIndex ?: found.step.checks.size).coerceIn(0, found.step.checks.size)
-        return updateTestStep(stepId) { old -> old.copy(checks = old.checks.toMutableList().apply { addAll(insertion, fresh) }) }
-    }
-
-    fun updateTestStep(stepId: String, transform: (TestStep) -> TestStep): StoreResult<TestStep> =
-        testStoreOp { updateStep(stepId, transform) }
-
-    fun deleteTestStep(stepId: String): StoreResult<Unit> = testStoreOp { deleteStep(stepId) }
-
-    fun duplicateTestStep(stepId: String): StoreResult<TestStep> = testStoreOp { duplicateStep(stepId) }
-
-    fun moveTestStep(stepId: String, toIndex: Int): StoreResult<Unit> = testStoreOp { moveStep(stepId, toIndex) }
-
-    fun createTestScript(script: TestScript): StoreResult<TestScript> = testStoreOp { createScript(script) }
-
-    internal fun duplicateTestScript(scriptId: String): StoreResult<TestScript> {
-        val source = testLibrary.script(scriptId) ?: return StoreResult.NotFound("script", scriptId)
-        return runCatching { com.indagium.testing.authoring.duplicateTestScript(source, testLibrary.scripts) }
-            .fold({ createTestScript(it) }, { StoreResult.Invalid(it.message ?: "Could not duplicate script.") })
-    }
-
-    internal fun importTestScriptEnvelope(text: String): StoreResult<TestScript> {
-        if (text.toByteArray(Charsets.UTF_8).size > com.indagium.testing.authoring.MAX_TEST_SCRIPT_FILE_BYTES) {
-            return StoreResult.Invalid("Script JSON is limited to 2 MiB.")
-        }
-        val script = runCatching { com.indagium.testing.authoring.decodeTestScriptEnvelope(text, testLibrary.scripts) }
-            .getOrElse { return StoreResult.Invalid(it.message ?: "Could not import script JSON.") }
-        return createTestScript(script)
-    }
-
-    internal fun exportTestScriptEnvelope(scriptId: String): StoreResult<String> {
-        val script = testLibrary.script(scriptId) ?: return StoreResult.NotFound("script", scriptId)
-        return StoreResult.Ok(com.indagium.testing.authoring.encodeTestScriptEnvelope(script))
-    }
-
-    fun updateTestScript(scriptId: String, transform: (TestScript) -> TestScript): StoreResult<TestScript> =
-        testStoreOp { updateScript(scriptId, transform) }
-
-    fun deleteTestScript(scriptId: String): StoreResult<Unit> = testStoreOp { deleteScript(scriptId) }
-
-    /** Revalidates a script after external approval, then executes the captured snapshot without resolving it by id. */
-    internal suspend fun runApprovedExternalTestScript(
-        approvedScript: TestScript,
-        arguments: Map<String, String>,
-        deviceSerial: String?,
-    ): com.indagium.testing.script.ScriptRunOutcome {
-        if (testLibrary.script(approvedScript.id) != approvedScript) {
-            return com.indagium.testing.script.ScriptRunOutcome.Rejected(
-                "The approved script changed or was deleted while awaiting approval. Request it again for fresh approval.",
-            )
-        }
-        return tryTestScript(approvedScript, arguments.toMap(), deviceSerial)
-    }
-
-    fun moveTestScript(scriptId: String, toIndex: Int): StoreResult<Unit> = testStoreOp { moveScript(scriptId, toIndex) }
-
-    fun createSharedStep(shared: SharedStep): StoreResult<SharedStep> = testStoreOp { createSharedStep(shared) }
-
-    fun updateSharedStep(sharedId: String, transform: (SharedStep) -> SharedStep): StoreResult<SharedStep> =
-        testStoreOp { updateSharedStep(sharedId, transform) }
-
-    fun deleteSharedStep(sharedId: String): StoreResult<Unit> = testStoreOp { deleteSharedStep(sharedId) }
-
-    fun moveSharedStep(sharedId: String, toIndex: Int): StoreResult<Unit> = testStoreOp { moveSharedStep(sharedId, toIndex) }
-
-    /** Copies [source] into the suite's asset folder (inside the Test suites folder); the returned name is the golden-screenshot example's `assetPath`. */
-    internal fun importTestGoldenImage(suiteId: String, source: File): StoreResult<String> {
-        if (testLibrary.suite(suiteId) == null) return StoreResult.NotFound("suite", suiteId)
-        return importGoldenImage(activeTestSuitesDir, suiteId, source)
-    }
-
-    /** The image file a golden-screenshot example points at, or null when its path does not stay inside the asset folder. */
-    internal fun testGoldenImageFile(suiteId: String, assetPath: String): File? = resolveTestAsset(activeTestSuitesDir, suiteId, assetPath)
+    // ── AI test authoring ───────────────────────────────────────────
+    internal val testLibraryManager = TestLibraryManager(this)
+    internal val testRecordingManager = TestRecordingManager(this)
 
     // ── AI test runs ────────────────────────────────────────────────
-    // The run coordinator (testing/run/TestRunCoordinator.kt) owns every run of this launch on its own scope; nothing
-    // in it holds stateLock or touches the UI thread. [testRuns] mirrors its snapshot flow for Compose, refreshed from
-    // the coordinator's change callback INSIDE testRunMirrorLock so the last assignment is the freshest one. The
-    // coordinator is created on first use, after tests had the chance to set [testRunOverrides].
-    internal var testRunOverrides: TestRunOverrides = TestRunOverrides()
-    internal val testStepDraftService by lazy {
-        com.indagium.testing.authoring.TestStepDraftService(
-            library = { testLibrary },
-            preflight = ::recordingTargetPreflight,
-            generate = { profileId, prompt, model, effort -> generateTestStepDraft(profileId, prompt, model, effort) },
-            insert = { caseId, steps, index -> createTestSteps(caseId, steps, index) },
-            assetExists = { suiteId, assetPath -> testGoldenImageFile(suiteId, assetPath)?.isFile == true },
-            generateWithUsage = { profileId, prompt, model, effort, onUsage ->
-                generateTestStepDraft(profileId, prompt, model, effort, onUsage)
-            },
-            insertWithUsage = { caseId, steps, index, usage -> createTestSteps(caseId, steps, index, usage) },
-        )
-    }
-    internal val testScriptDraftService by lazy {
-        com.indagium.testing.authoring.TestScriptDraftService(
-            generate = { profileId, prompt, model, effort, onUsage -> generateTestScriptDraft(profileId, prompt, model, effort, onUsage) },
-        )
-    }
-    internal val testCaseImproveService by lazy {
-        com.indagium.testing.authoring.TestCaseImproveService(
-            library = { testLibrary },
-            preflight = ::recordingTargetPreflight,
-            generate = { request -> generateTestCaseImprove(request) },
-            runs = improveRunSource(),
-            goldenFile = ::testGoldenImageFile,
-            applyChanges = { caseId, changes, usage -> testStoreOp { updateSteps(caseId, changes, usage) } },
-            acceptsImagesUpFront = { profileId ->
-                normalizeAiProviderProfiles(settings.aiProviderProfiles).firstOrNull { it.id == profileId }?.kind?.acceptsImagesUpFront() ?: true
-            },
-        )
-    }
-    private val testRunCoordinatorDelegate = lazy {
-        createTestRunCoordinator(testRunOverrides, { activeTestRunsDir }, ::syncTestRuns)
-    }
-    internal val testRunCoordinator: TestRunCoordinator get() = testRunCoordinatorDelegate.value
-    private val testRunMirrorLock = Any()
-
-    /** Every test run of this launch, newest first; observe this from composables. */
-    var testRuns by mutableStateOf<List<TestRun>>(emptyList())
-        private set
-
-    /**
-     * Deletes the stored run [runId] (its whole folder) and refreshes every screen that lists runs. Refused while the run is queued or
-     * running. Blocking disk work runs on the coordinator's IO dispatcher; safe to call from any coroutine. No lock is held.
-     */
-    internal suspend fun deleteTestRun(runId: String): com.indagium.testing.store.StoreResult<Unit> {
-        val result = testRunCoordinator.deleteRun(runId)
-        testRunsFolderEpoch += 1
-        return result
-    }
-
-    /** Deletes each of [runIds] (see [deleteTestRun]) and tells how many went and the first reason for any that did not. */
-    internal suspend fun deleteTestRuns(runIds: Collection<String>): RunsDeletion {
-        var deleted = 0
-        var failed = 0
-        var firstError: String? = null
-        for (id in runIds) {
-            when (val result = testRunCoordinator.deleteRun(id)) {
-                is com.indagium.testing.store.StoreResult.Ok -> deleted++
-                else -> {
-                    failed++
-                    if (firstError == null) firstError = (result as? com.indagium.testing.store.StoreResult.Invalid)?.reason ?: "Run $id was not found."
-                }
-            }
-        }
-        testRunsFolderEpoch += 1
-        return RunsDeletion(deleted, failed, firstError)
-    }
-
-    /** The size in bytes of every stored run folder, by run id (walks the disk: call off the UI thread). */
-    internal suspend fun testRunSizes(): Map<String, Long> = testRunCoordinator.runSizes()
-
-    private fun syncTestRuns() {
-        if (!testRunCoordinatorDelegate.isInitialized()) return
-        synchronized(testRunMirrorLock) { testRuns = testRunCoordinator.runsFlow.value }
-        if (testStorageSwitchPending) reconcileTestStorage()
-        if (testStorageStatus == TEST_FOLDER_CHANGE_REFUSED_MESSAGE && !isTestRunActive()) testStorageStatus = null
-    }
-
-    // The issues made from failed steps live in their own folders under the Issues folder (testing/store/IssueStore.kt).
-    // The store has its own leaf lock (never held together with stateLock); the notes destination calls the annotation
-    // mutators only after it released it (IssueNotes.kt). It reads the folder on every use, so a folder switch needs no new store.
-    internal val issueStore = IssueStore({ activeTestIssuesDir })
-
-    /** What is known about the issue tracker's stored token (ui/TrackerWiring.kt refreshes it on IO). Never holds the token itself. */
-    internal var trackerStatus by mutableStateOf(TrackerStatus())
-
-    /** The serial of the device the live capture tab records, or null (no live capture, or one that is still starting). */
-    internal fun liveCaptureSerial(): String? =
-        liveCaptureTabId?.let { captureControllerFor(it)?.selectedSession?.value?.device?.serial }
+    internal val testRunManager = TestRunManager(this)
 
     private fun loadCustomAiCommands() {
         customAiCommands = customCommandsDir.listFiles { f -> f.isFile && f.extension.equals("md", ignoreCase = true) }
@@ -3642,7 +2653,7 @@ class AppState(
     }
 
     /** Test-lane captures (see beginLaneCapture). The devices AI test lanes record right now, by serial, and which lane. Guarded by [stateLock]. */
-    private val laneCaptureSerials = HashMap<String, TestLaneTabRef>()
+    internal val laneCaptureSerials = HashMap<String, TestLaneTabRef>()
 
     /** The serial of a manual capture that is still starting (its controller has no session yet). Guarded by [stateLock]. */
     private var manualCaptureStartSerial: String? = null
@@ -3653,9 +2664,6 @@ class AppState(
     /** Test seam: the adb/scrcpy tools a capture start uses. Production resolves them from the capture settings. */
     internal var captureToolsProvider: (com.indagium.capture.CaptureSettings) -> CaptureTools = { captureService.toolsForStart(it) }
 
-    /** Test seam for fresh authoring-device discovery; production performs ADB discovery on the caller's IO dispatcher. */
-    internal var testStepRecordingDeviceDiscovery: () -> List<CaptureDevice> = { captureService.discoverDevicesNow() }
-
     /** Test seam: whether the bundled native media stack can load (see NativeMediaSupport.kt). */
     internal var captureMediaSupportProvider: () -> NativeMediaSupport = { captureService.nativeMediaSupportNow() }
 
@@ -3663,7 +2671,7 @@ class AppState(
     internal var laneControllerFactory: (File) -> TabCaptureController = { root -> TabCaptureController(root) }
 
     /** Embedded mirror handles are presentation resources, separate from recorder ownership. */
-    private val embeddedMirrorsByTab = mutableMapOf<String, EmbeddedMirrorHandle>()
+    internal val embeddedMirrorsByTab = mutableMapOf<String, EmbeddedMirrorHandle>()
     private val embeddedMirrorStartJobsByTab = mutableMapOf<String, Job>()
 
     /** A tab-close's recorder stop that is waiting for that tab's mirror close (see closeTabsById);
@@ -5331,7 +4339,7 @@ class AppState(
     }
 
     /** Bounded wait for the recorder to publish its session — see ensureEmbeddedMirror's doc. */
-    private suspend fun awaitCaptureSession(controller: TabCaptureController): CaptureSession? =
+    internal suspend fun awaitCaptureSession(controller: TabCaptureController): CaptureSession? =
         withTimeoutOrNull(EMBEDDED_MIRROR_SESSION_WAIT_MS) { controller.selectedSession.filterNotNull().first() }
 
     /** Bounded wait for a recordVideo=true capture's embedded device session to appear — see
@@ -7960,7 +6968,7 @@ class AppState(
     /** The lane that records [serial] right now, or null. */
     internal fun laneCaptureOnDevice(serial: String): TestLaneTabRef? = synchronized(stateLock) { laneCaptureSerials[serial] }
 
-    private fun laneHoldsDeviceMessage(serial: String, lane: TestLaneTabRef) =
+    internal fun laneHoldsDeviceMessage(serial: String, lane: TestLaneTabRef) =
         "Device $serial is recording for an AI test run (run ${lane.runId}, lane ${lane.laneId}); wait for it to finish or choose another device."
 
     /**
@@ -7975,7 +6983,7 @@ class AppState(
                         "wait for it to finish or choose another device.",
                 )
             }
-            val activeAuthoring = testStepRecordingSession?.takeIf { it.deviceSerial == serial && it.snapshot.value.active }
+            val activeAuthoring = testRecordingManager.testStepRecordingSession?.takeIf { it.deviceSerial == serial && it.snapshot.value.active }
             check(activeAuthoring == null) {
                 "Device $serial has an active test-step recording. Stop recording steps before starting the AI test run."
             }
@@ -8651,14 +7659,14 @@ class AppState(
         AppLogger.setFailureReporter { reason -> debugLoggingError = reason }
         debugLoggingError = AppLogger.configure(settings.debugLoggingEnabled, settings.debugLogFilePath)
         AppLogger.info("app", "Indagium started (v${BuildInfo.APP_VERSION})")
-        initTestStorage()
+        testLibraryManager.initTestStorage()
     }
 
     // ── Helpers ─────────────────────────────────────────────────────
 
     fun close(forAppDataReset: Boolean = false) {
         if (!closed.compareAndSet(false, true)) return
-        clearTestStepRecording(force = true)
+        testRecordingManager.clearTestStepRecording(force = true)
         if (!forAppDataReset) AppLogger.info("app", "Indagium shutting down")
         heapPressureMonitor.stop()
         autosaveScheduler.cancelPending()
@@ -8669,7 +7677,7 @@ class AppState(
         aiSidebarRuntime.close()
         aiSessions.clear()
         // Cancels every test run and waits a bounded time for its lanes to stop their recorders (on IO).
-        if (testRunCoordinatorDelegate.isInitialized()) testRunCoordinator.close()
+        if (testRunManager.testRunCoordinatorDelegate.isInitialized()) testRunManager.testRunCoordinator.close()
         controlServerManager.stopControlServer()
         synchronized(stateLock) { activeStreamCapture }?.let { capture ->
             capture.plan.stop()
@@ -9627,7 +8635,7 @@ class AppState(
         if (next.theme != prev.theme || next.holiday != prev.holiday) recomputeTidMapColorsForThemeChange()
         // The current rules, not this call's: a later change may already have replaced them.
         if (next.customIssueRules != prev.customIssueRules) recomputeIssueAnalysis(settings.customIssueRules)
-        if (testFolderSettingsChanged(prev, next)) reconcileTestStorage()
+        if (testLibraryManager.testFolderSettingsChanged(prev, next)) testLibraryManager.reconcileTestStorage()
         if (backgroundSave) autosaveInBackground() else autosaveNow()
     }
 
@@ -10372,10 +9380,6 @@ class AppState(
             }
         }
     }
-
-    private fun testFolderSettingsChanged(prev: AppSettings, next: AppSettings): Boolean =
-        prev.saveRootDir != next.saveRootDir || prev.testSuitesDir != next.testSuitesDir ||
-            prev.testRunsDir != next.testRunsDir || prev.testIssuesDir != next.testIssuesDir
 
     /** Rebuilds cached issue anchors off the UI thread after Settings changes. */
     private fun recomputeIssueAnalysis(rules: List<CustomIssueRule>) {
@@ -18363,7 +17367,7 @@ class AppState(
     // comments for what each field means. Nothing here creates a directory; every write site
     // below calls .mkdirs() itself right before it writes, so a folder that's never been written
     // to stays absent on disk regardless of how many times these are read.
-    private fun effectiveSaveRootOrNull(): File? = settings.saveRootDir?.let(::File) ?: platformDefaultSaveRootDir
+    internal fun effectiveSaveRootOrNull(): File? = settings.saveRootDir?.let(::File) ?: platformDefaultSaveRootDir
 
     /** Display-only: the root every unset child folder below resolves under, always non-null —
      *  unlike [effectiveSaveRootOrNull], this reflects the real platform default even when
@@ -18413,121 +17417,7 @@ class AppState(
     internal fun effectiveCaptureZipDirForDisplay(): File =
         effectiveCaptureZipDir(fallback = File(effectiveSaveRootDir, "saved-captures"))
 
-    // ── AI test folders (Settings › Test runs) ──────────────────────────────
-    // Same resolution as the folders above: the explicit setting, else a subfolder of the save root. With no save root known
-    // (a bare test AppState) they fall back to the pre-setting layout under [testingDir], so nothing resolves to a real
-    // user folder. The stores use the resolved folders through reconcileTestStorage() below, not these functions directly.
-    internal fun effectiveTestSuitesDir(): File =
-        settings.testSuitesDir?.let(::File)
-            ?: effectiveSaveRootOrNull()?.let { File(it, DEFAULT_TEST_SUITES_FOLDER_NAME) }
-            ?: testingDir
-
-    internal fun effectiveTestRunsDir(): File =
-        settings.testRunsDir?.let(::File)
-            ?: effectiveSaveRootOrNull()?.let { File(it, DEFAULT_TEST_RUNS_FOLDER_NAME) }
-            ?: File(testingDir, LEGACY_TEST_RUNS_DIR_NAME)
-
-    internal fun effectiveTestIssuesDir(): File =
-        settings.testIssuesDir?.let(::File)
-            ?: effectiveSaveRootOrNull()?.let { File(it, DEFAULT_TEST_ISSUES_FOLDER_NAME) }
-            ?: File(testingDir, ISSUES_DIR_NAME)
-
-    /** Display-only counterparts: what Settings shows, always under [effectiveSaveRootDir]. */
-    internal fun effectiveTestSuitesDirForDisplay(): File =
-        settings.testSuitesDir?.let(::File) ?: File(effectiveSaveRootDir, DEFAULT_TEST_SUITES_FOLDER_NAME)
-
-    internal fun effectiveTestRunsDirForDisplay(): File =
-        settings.testRunsDir?.let(::File) ?: File(effectiveSaveRootDir, DEFAULT_TEST_RUNS_FOLDER_NAME)
-
-    internal fun effectiveTestIssuesDirForDisplay(): File =
-        settings.testIssuesDir?.let(::File) ?: File(effectiveSaveRootDir, DEFAULT_TEST_ISSUES_FOLDER_NAME)
-
-    /** The folders the test stores use right now (they trail the settings only while a run is active). */
-    internal fun activeTestFolders(): Triple<File, File, File> = Triple(activeTestSuitesDir, activeTestRunsDir, activeTestIssuesDir)
-
-    /** True while a test run of this launch is going, including its final write to disk. */
-    internal fun isTestRunActive(): Boolean = testRunCoordinatorDelegate.isInitialized() && testRunCoordinator.hasActiveRun()
-
-    /** Compose-observable "a run is going", for disabling the folder rows; [isTestRunActive] is the exact check. */
-    internal val testRunInProgress: Boolean get() = testRuns.any { !it.isFinished }
-
-    /** Opens the stores at the resolved folders once the saved settings are restored, after moving data an earlier build left behind. */
-    private fun initTestStorage() {
-        val suites = effectiveTestSuitesDir()
-        val runs = effectiveTestRunsDir()
-        val issues = effectiveTestIssuesDir()
-        runCatching { migrateLegacyTestStorage(testingDir, suites, issues, runs) }
-            .onSuccess(::reportTestStorageMigration)
-            .onFailure { AppLogger.warn("test-storage", "Moving the old AI test data failed; it was left in ${testingDir.path}", it) }
-        synchronized(testStorageLock) {
-            activeTestSuitesDir = suites
-            activeTestRunsDir = runs
-            activeTestIssuesDir = issues
-            testLibraryStore = TestLibraryStore(suites, limits = { editionService.limits() })
-        }
-        syncTestLibrary()
-    }
-
-    private fun reportTestStorageMigration(report: TestStorageMigrationReport) {
-        report.moved.forEach { AppLogger.info("test-storage", "Moved $it") }
-        report.kept.forEach { AppLogger.info("test-storage", it) }
-        report.failed.forEach { AppLogger.warn("test-storage", "Could not move $it; it was left in place") }
-        if (report.failed.isNotEmpty()) {
-            testStorageStatus = "${report.failed.size} item(s) of the AI test data could not be moved out of ${testingDir.path} " +
-                "and were left there (details in the debug log)."
-        }
-    }
-
-    /**
-     * Points the test stores at the folders the settings now name, without a restart: the library is reloaded from the new
-     * Test suites folder (and [testLibrary] re-mirrored), the run and issue stores follow their folders. Nothing is moved or
-     * deleted in the old folders. While a test run is active nothing switches (a run writes under its folders until it is
-     * over); the switch is remembered and applied when the run ends.
-     */
-    private fun reconcileTestStorage() {
-        val suites = effectiveTestSuitesDir()
-        val runs = effectiveTestRunsDir()
-        val issues = effectiveTestIssuesDir()
-        var suitesChanged = false
-        var runsChanged = false
-        var issuesChanged = false
-        synchronized(testStorageLock) {
-            suitesChanged = !sameFolder(suites, activeTestSuitesDir)
-            runsChanged = !sameFolder(runs, activeTestRunsDir)
-            issuesChanged = !sameFolder(issues, activeTestIssuesDir)
-            if (!suitesChanged && !runsChanged && !issuesChanged) {
-                testStorageSwitchPending = false
-                if (testStorageStatus == TEST_FOLDER_SWITCH_DEFERRED_MESSAGE) testStorageStatus = null
-                return
-            }
-            if (isTestRunActive()) {
-                testStorageSwitchPending = true
-                testStorageStatus = TEST_FOLDER_SWITCH_DEFERRED_MESSAGE
-                return
-            }
-            testStorageSwitchPending = false
-            if (testStorageStatus == TEST_FOLDER_SWITCH_DEFERRED_MESSAGE) testStorageStatus = null
-            if (suitesChanged) {
-                activeTestSuitesDir = suites
-                testLibraryStore = TestLibraryStore(suites, limits = { editionService.limits() })
-            }
-            if (runsChanged && testRunCoordinatorDelegate.isInitialized()) {
-                // A folder switch also drops this launch's finished run snapshots. Publish that empty list before
-                // exposing the new folder: callers use activeTestFolders() to observe when the switch is complete.
-                testRunCoordinator.forgetFinishedRuns()
-            }
-            if (runsChanged) activeTestRunsDir = runs
-            if (issuesChanged) activeTestIssuesDir = issues
-        }
-        if (suitesChanged) syncTestLibrary()
-        if (runsChanged) {
-            testRunsFolderEpoch += 1
-        }
-        if (issuesChanged) issueStore.folderChanged()
-        AppLogger.info("test-storage", "AI test folders now: suites=${suites.path} runs=${runs.path} issues=${issues.path}")
-    }
-
-    private fun sameFolder(a: File, b: File): Boolean = a.absoluteFile.toPath().normalize() == b.absoluteFile.toPath().normalize()
+    internal fun sameFolder(a: File, b: File): Boolean = a.absoluteFile.toPath().normalize() == b.absoluteFile.toPath().normalize()
 
     /** Where a Save/Export dialog starts: the last place ANY such dialog actually saved to, or the
      *  effective analysis folder the first time — deliberately never [AppSettings.defaultSaveDir]
@@ -19764,12 +18654,12 @@ class AppState(
     }
 
     /**
-     * Sets one save folder, or clears it with null. Returns false (and says why in [testStorageStatus]) when a test run is
+     * Sets one save folder, or clears it with null. Returns false (and says why in [TestLibraryManager.testStorageStatus]) when a test run is
      * active and [kind] would move the test folders.
      */
     internal fun setSaveFolder(kind: SaveFolderKind, value: String?): Boolean {
-        if (kind.affectsTestStorage && isTestRunActive()) {
-            testStorageStatus = TEST_FOLDER_CHANGE_REFUSED_MESSAGE
+        if (kind.affectsTestStorage && testRunManager.isTestRunActive()) {
+            testLibraryManager.refuseTestFolderChange()
             return false
         }
         updateSettings {

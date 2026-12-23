@@ -119,8 +119,8 @@ class TestsCaseScreenUiTest {
     )
 
     private fun seed(case: TestCase = TestCase("", "Search", steps = steps())): Pair<String, String> {
-        val suiteId = (state.createTestSuite("Shop") as StoreResult.Ok).value.id
-        val caseId = (state.createTestCase(suiteId, case) as StoreResult.Ok).value.id
+        val suiteId = (state.testLibraryManager.createTestSuite("Shop") as StoreResult.Ok).value.id
+        val caseId = (state.testLibraryManager.createTestCase(suiteId, case) as StoreResult.Ok).value.id
         return suiteId to caseId
     }
 
@@ -167,9 +167,9 @@ class TestsCaseScreenUiTest {
 
     @Test
     fun aLockedCaseShowsTheNoticeAndCannotBeRunOrDuplicated() {
-        state.createTestSuite("First")
-        val lockedSuiteId = (state.createTestSuite("Second") as StoreResult.Ok).value.id
-        val caseId = (state.createTestCase(lockedSuiteId, TestCase("", "Locked", steps = steps())) as StoreResult.Ok).value.id
+        state.testLibraryManager.createTestSuite("First")
+        val lockedSuiteId = (state.testLibraryManager.createTestSuite("Second") as StoreResult.Ok).value.id
+        val caseId = (state.testLibraryManager.createTestCase(lockedSuiteId, TestCase("", "Locked", steps = steps())) as StoreResult.Ok).value.id
         assertTrue(state.editionService.setForDev(Edition.FREE))
         open(lockedSuiteId, caseId)
 
@@ -180,7 +180,7 @@ class TestsCaseScreenUiTest {
         rule.onNodeWithText("Delete…").assertExists()
         rule.onNodeWithText("Duplicate").performClick()
         rule.waitForIdle()
-        assertEquals(1, state.testLibrary.suite(lockedSuiteId)!!.cases.size, "a locked case cannot be duplicated")
+        assertEquals(1, state.testLibraryManager.testLibrary.suite(lockedSuiteId)!!.cases.size, "a locked case cannot be duplicated")
     }
 
     @Test
@@ -192,7 +192,7 @@ class TestsCaseScreenUiTest {
         rule.onNodeWithText("Duplicate").performClick()
         rule.waitForIdle()
 
-        val cases = state.testLibrary.suite(suiteId)!!.cases
+        val cases = state.testLibraryManager.testLibrary.suite(suiteId)!!.cases
         assertEquals(2, cases.size)
         assertEquals(cases.last().id, state.testsView.selectedCaseId, "the copy opens")
     }
@@ -206,12 +206,12 @@ class TestsCaseScreenUiTest {
         rule.onNodeWithText("Delete…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete case?").assertExists()
-        assertEquals(1, state.testLibrary.suite(suiteId)!!.cases.size, "nothing is deleted before the confirmation")
+        assertEquals(1, state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.size, "nothing is deleted before the confirmation")
 
         rule.onNodeWithText("Delete").performClick()
         rule.waitForIdle()
 
-        assertTrue(state.testLibrary.suite(suiteId)!!.cases.isEmpty())
+        assertTrue(state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.isEmpty())
         assertNull(state.testsView.selectedCaseId)
     }
 
@@ -278,7 +278,7 @@ class TestsCaseScreenUiTest {
     @Test
     fun doneEscAndSelectingAStepEachCloseTheChipEditor() {
         val (suiteId, caseId) = seed()
-        val ids = state.testLibrary.findCase(caseId)!!.case.steps.map { it.id }
+        val ids = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps.map { it.id }
         open(suiteId, caseId)
 
         chip("Hooks").performClick()
@@ -310,7 +310,7 @@ class TestsCaseScreenUiTest {
     @Test
     fun anExampleInTheExamplesEditorSelectsItsStepAndOpensItsExamplesSection() {
         val (suiteId, caseId) = seed()
-        val ids = state.testLibrary.findCase(caseId)!!.case.steps.map { it.id }
+        val ids = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps.map { it.id }
         open(suiteId, caseId)
         state.testsView.selectedStepId = ids[1]
         rule.waitForIdle()
@@ -329,7 +329,7 @@ class TestsCaseScreenUiTest {
     @Test
     fun anotherCaseOpensOnItsStepsNotOnTheLastChipEditor() {
         val (suiteId, caseId) = seed()
-        val other = (state.createTestCase(suiteId, TestCase("", "Checkout", steps = steps())) as StoreResult.Ok).value.id
+        val other = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Checkout", steps = steps())) as StoreResult.Ok).value.id
         open(suiteId, caseId)
         chip("Hooks").performClick()
         rule.waitForIdle()
@@ -348,7 +348,7 @@ class TestsCaseScreenUiTest {
 
         rule.onNodeWithText("+ Add step").performClick()
         rule.waitForIdle()
-        assertEquals(3, state.testLibrary.findCase(caseId)!!.case.steps.size)
+        assertEquals(3, state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps.size)
         rule.onNodeWithText("Steps (3)").assertExists()
 
         // No split-button chevron and no ⋯ menu: the actions are on screen without opening anything.
@@ -375,7 +375,7 @@ class TestsCaseScreenUiTest {
     @Test
     fun aSharedSequenceCanBeInsertedFromItsButton() {
         val sequence = SharedStep(id = "", name = "Log in", steps = listOf(TestStep(newStepId(), "Enter the PIN")))
-        check(state.createSharedStep(sequence) is StoreResult.Ok)
+        check(state.testLibraryManager.createSharedStep(sequence) is StoreResult.Ok)
         val (suiteId, caseId) = seed()
         open(suiteId, caseId)
 
@@ -385,14 +385,14 @@ class TestsCaseScreenUiTest {
         rule.onNodeWithText("Insert").performClick()
         rule.waitForIdle()
 
-        val actions = state.testLibrary.findCase(caseId)!!.case.steps.map { it.action }
+        val actions = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps.map { it.action }
         assertTrue("Enter the PIN" in actions, "the shared sequence's steps were inserted: $actions")
     }
 
     @Test
     fun aCaseWithoutStepsDisablesTheStepDependentButtonsAndKeepsTheirHints() {
-        val suiteId = (state.createTestSuite("Smoke") as StoreResult.Ok).value.id
-        val case = (state.createTestCase(suiteId, TestCase("", "Empty")) as StoreResult.Ok).value
+        val suiteId = (state.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value.id
+        val case = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Empty")) as StoreResult.Ok).value
         open(suiteId, case.id)
 
         // Paste-log and Improve need a step; they stay visible, disabled, and say so in a tooltip.
@@ -404,9 +404,9 @@ class TestsCaseScreenUiTest {
 
     @Test
     fun aReadOnlyCaseDisablesTheStepAuthoringButtons() {
-        state.createTestSuite("First")
-        val lockedSuiteId = (state.createTestSuite("Second") as StoreResult.Ok).value.id
-        val caseId = (state.createTestCase(lockedSuiteId, TestCase("", "Locked", steps = steps())) as StoreResult.Ok).value.id
+        state.testLibraryManager.createTestSuite("First")
+        val lockedSuiteId = (state.testLibraryManager.createTestSuite("Second") as StoreResult.Ok).value.id
+        val caseId = (state.testLibraryManager.createTestCase(lockedSuiteId, TestCase("", "Locked", steps = steps())) as StoreResult.Ok).value.id
         assertTrue(state.editionService.setForDev(Edition.FREE))
         open(lockedSuiteId, caseId)
 
@@ -419,6 +419,6 @@ class TestsCaseScreenUiTest {
         rule.onNodeWithText("Draft steps with AI…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Draft steps with AI").assertDoesNotExist()
-        assertEquals(2, state.testLibrary.findCase(caseId)!!.case.steps.size)
+        assertEquals(2, state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps.size)
     }
 }

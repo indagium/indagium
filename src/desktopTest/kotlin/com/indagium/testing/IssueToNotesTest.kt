@@ -94,7 +94,7 @@ class IssueToNotesTest {
         assertTrue(image.bytes.isNotEmpty())
         assertEquals(2, blocks.size)
 
-        val after = assertNotNull(state.issueStore.load(issue.id))
+        val after = assertNotNull(state.testRunManager.issueStore.load(issue.id))
         assertEquals(IssueStatus.SENT, after.status)
         assertEquals(IssueDestination.NOTES, after.destinationResults.single().destination)
         assertEquals(tabId, after.destinationResults.single().reference)
@@ -130,7 +130,7 @@ class IssueToNotesTest {
         assertTrue(shared.first() is AnnBlock.Note)
         assertTrue(shared[1] is AnnBlock.Image)
         assertTrue(checkNotNull(state.tab(tabId)).annotations.blocks.isEmpty(), "the tab's own note is left alone")
-        assertEquals(host, checkNotNull(state.issueStore.load(issue.id)).destinationResults.single().reference)
+        assertEquals(host, checkNotNull(state.testRunManager.issueStore.load(issue.id)).destinationResults.single().reference)
 
         // An explicit tab id (what an MCP call passes) names its note and is never routed.
         val explicit = assertIs<IssueActionResult.Done>(deliver(issue, tabId = tabId))
@@ -147,14 +147,14 @@ class IssueToNotesTest {
 
         assertEquals(laneLog().canonicalFile, offer.logFile.canonicalFile)
         assertTrue(state.tabs.isEmpty(), "nothing is opened until the caller says so")
-        assertEquals(IssueStatus.DRAFT, state.issueStore.load(issue.id)?.status, "an offer changes nothing")
+        assertEquals(IssueStatus.DRAFT, state.testRunManager.issueStore.load(issue.id)?.status, "an offer changes nothing")
 
         val done = assertIs<IssueActionResult.Done>(deliver(issue, openLaneLog = true))
 
         val tab = checkNotNull(state.tab(checkNotNull(done.tabId)))
         assertEquals(laneLog().canonicalFile, File(checkNotNull(tab.sourcePath)).canonicalFile)
         assertTrue(tab.annotations.blocks.first() is AnnBlock.Note)
-        assertEquals(IssueStatus.SENT, state.issueStore.load(issue.id)?.status)
+        assertEquals(IssueStatus.SENT, state.testRunManager.issueStore.load(issue.id)?.status)
     }
 
     @Test
@@ -180,7 +180,7 @@ class IssueToNotesTest {
         val failed = assertIs<IssueActionResult.Failed>(deliver(issue, openLaneLog = true))
 
         assertTrue(failed.message.contains("lane's log is not available"), failed.message)
-        assertEquals(IssueStatus.DRAFT, state.issueStore.load(issue.id)?.status)
+        assertEquals(IssueStatus.DRAFT, state.testRunManager.issueStore.load(issue.id)?.status)
         assertTrue(state.tabs.isEmpty())
     }
 
@@ -188,7 +188,7 @@ class IssueToNotesTest {
     fun markdownAndLocalDestinationsRecordTheirDeliveryAndTheTrackerIsRefused() {
         val issue = storedIssue()
         val screenshot = issue.draft.attachments.first { it.kind == IssueAttachmentKind.SCREENSHOT }
-        val screenshotPath = checkNotNull(state.issueStore.attachmentFile(issue, screenshot)).absolutePath
+        val screenshotPath = checkNotNull(state.testRunManager.issueStore.attachmentFile(issue, screenshot)).absolutePath
 
         val markdown = assertIs<IssueActionResult.Done>(deliver(issue, IssueDestination.MARKDOWN))
         assertTrue(checkNotNull(markdown.markdown).contains("# ${issue.draft.title}"))
@@ -201,7 +201,7 @@ class IssueToNotesTest {
 
         val tracker = assertIs<IssueActionResult.Failed>(deliver(issue, IssueDestination.TRACKER))
         assertTrue(tracker.message.contains("issue tracker"), tracker.message)
-        assertFalse(state.issueStore.load(issue.id)!!.destinationResults.any { it.destination == IssueDestination.TRACKER })
+        assertFalse(state.testRunManager.issueStore.load(issue.id)!!.destinationResults.any { it.destination == IssueDestination.TRACKER })
     }
 
     @Test

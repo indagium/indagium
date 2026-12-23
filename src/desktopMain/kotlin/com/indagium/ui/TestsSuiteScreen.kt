@@ -179,7 +179,7 @@ private class LoadedSuiteRuns(val suiteId: String, val stored: StoredSuiteRunHis
 @Composable
 private fun rememberSuiteScreenData(suite: TestSuite): SuiteScreenData {
     val ui = LocalTestsUi.current
-    val liveRuns = ui.state.testRuns.filter { it.config.suiteId == suite.id }
+    val liveRuns = ui.state.testRunManager.testRuns.filter { it.config.suiteId == suite.id }
     // The disk is read again only when something it holds can have changed: another suite, a changed or pruned folder, or one of this
     // suite's live runs finishing (it was just saved). Progress updates of a running run change `testRuns` many times a second and
     // must not rescan every run file; they are merged below, in composition.
@@ -187,10 +187,10 @@ private fun rememberSuiteScreenData(suite: TestSuite): SuiteScreenData {
     val loadedRuns by produceState<LoadedSuiteRuns?>(
         initialValue = null,
         key1 = suite.id,
-        key2 = ui.state.testRunsFolderEpoch,
+        key2 = ui.state.testRunManager.testRunsFolderEpoch,
         key3 = finishedLiveIds,
     ) {
-        value = LoadedSuiteRuns(suite.id, ui.state.testRunCoordinator.loadSuiteRunHistory(suite.id))
+        value = LoadedSuiteRuns(suite.id, ui.state.testRunManager.testRunCoordinator.loadSuiteRunHistory(suite.id))
     }
     // A result read for another suite (the screen was reused) does not count: the new suite is loading again.
     val loaded = loadedRuns?.suiteId == suite.id
@@ -208,16 +208,16 @@ private fun rememberSuiteScreenData(suite: TestSuite): SuiteScreenData {
         deriveCaseRunMatrix(suite, mergeFinishedOutcomes(stored.finishedOutcomes, liveRuns))
     }
     val ordinals = remember(summaries) { runOrdinals(summaries) }
-    val issueRevision by ui.state.issueStore.revision.collectAsState()
+    val issueRevision by ui.state.testRunManager.issueStore.revision.collectAsState()
     val issues by produceState<List<IssueRecord>>(emptyList(), issueRevision) {
-        value = withContext(Dispatchers.IO) { ui.state.issueStore.list() }
+        value = withContext(Dispatchers.IO) { ui.state.testRunManager.issueStore.list() }
     }
     return SuiteScreenData(history, issues, loaded, matrix, ordinals)
 }
 
 private fun deleteSuiteAndSelectNext(ui: TestsUi, suite: TestSuite) {
     val next = ui.library.suites.firstOrNull { it.id != suite.id }?.id
-    if (ui.report(ui.state.deleteTestSuite(suite.id)) is StoreResult.Ok) {
+    if (ui.report(ui.state.testLibraryManager.deleteTestSuite(suite.id)) is StoreResult.Ok) {
         ui.view.selectedSuiteId = next
         ui.view.selectedCaseId = null
     }
@@ -237,7 +237,7 @@ private fun SuiteHeader(suite: TestSuite, access: TestsEditAccess, latestFinishe
     val rerunLabel = remember(latestFinishedRun) { latestFinishedRun?.let { rerunButtonLabel(failedCaseIds(it).size, interruptedCaseIds(it).size) } }
     TestsPageHeader(
         title = suite.name,
-        onTitleCommit = { t -> ui.state.updateTestSuite(suite.id) { it.copy(name = t.trim()) } },
+        onTitleCommit = { t -> ui.state.testLibraryManager.updateTestSuite(suite.id) { it.copy(name = t.trim()) } },
         titleEditable = access.editable,
         titleDescription = "Suite name",
         proseTargetId = "test-suite:${suite.id}:title",
@@ -300,7 +300,7 @@ private fun SuiteHeader(suite: TestSuite, access: TestsEditAccess, latestFinishe
 private fun SuiteDetailPanel(suite: TestSuite, editable: Boolean) {
     val tc = tc()
     val ui = LocalTestsUi.current
-    val update: ((TestSuite) -> TestSuite) -> StoreResult<*> = { transform -> ui.state.updateTestSuite(suite.id, transform) }
+    val update: ((TestSuite) -> TestSuite) -> StoreResult<*> = { transform -> ui.state.testLibraryManager.updateTestSuite(suite.id, transform) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         TestsInspectorHeader("Suite details", suite.name.ifBlank { "Untitled suite" }, Modifier.fillMaxWidth())
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -440,7 +440,7 @@ private fun SuiteCasesTab(suite: TestSuite, data: SuiteScreenData) {
                     ReorderableColumn(
                         items = suite.cases,
                         idOf = { it.id },
-                        onMove = { id, to -> ui.report(ui.state.moveTestCase(id, to)) },
+                        onMove = { id, to -> ui.report(ui.state.testLibraryManager.moveTestCase(id, to)) },
                         reorderEnabled = !ui.library.readOnly && !suite.readOnly,
                     ) { case, row ->
                         CaseRow(suite, case, row, data, compact, onDelete = { caseToDelete = case })
@@ -454,7 +454,7 @@ private fun SuiteCasesTab(suite: TestSuite, data: SuiteScreenData) {
             title = "Delete case?",
             message = "\"${case.name}\" and its ${case.steps.size} step(s) will be deleted. This cannot be undone.",
             confirmLabel = "Delete",
-            onConfirm = { ui.report(ui.state.deleteTestCase(case.id)) },
+            onConfirm = { ui.report(ui.state.testLibraryManager.deleteTestCase(case.id)) },
             onDismiss = { caseToDelete = null },
         )
     }
@@ -668,7 +668,7 @@ private fun CaseDetailPanel(suite: TestSuite, case: TestCase, data: SuiteScreenD
             HintedButton(
                 "Duplicate",
                 onClick = {
-                    ui.report(ui.state.duplicateTestCase(case.id))
+                    ui.report(ui.state.testLibraryManager.duplicateTestCase(case.id))
                     ui.reclaimFocus()
                 },
                 enabled = writable && limits.canDuplicateCase(case.id),
@@ -756,7 +756,7 @@ private fun CaseRowMenu(case: TestCase, row: ReorderRowScope, hovered: Boolean, 
                 TestsMenuItem("Move down", onClick = row.moveDown, enabled = row.canMoveDown, disabledHint = if (writable && row.enabled) null else LIBRARY_READ_ONLY_MESSAGE),
                 TestsMenuItem(
                     "Duplicate",
-                    onClick = { ui.report(ui.state.duplicateTestCase(case.id)) },
+                    onClick = { ui.report(ui.state.testLibraryManager.duplicateTestCase(case.id)) },
                     enabled = writable && limits.canDuplicateCase(case.id),
                     disabledHint = if (!writable) LIBRARY_READ_ONLY_MESSAGE else limits.hint,
                 ),
@@ -854,7 +854,7 @@ private fun SuiteRunsTab(data: SuiteScreenData) {
 @Composable
 private fun SuiteSettingsTab(suite: TestSuite, editable: Boolean) {
     val ui = LocalTestsUi.current
-    val update: ((TestSuite) -> TestSuite) -> StoreResult<*> = { transform -> ui.state.updateTestSuite(suite.id, transform) }
+    val update: ((TestSuite) -> TestSuite) -> StoreResult<*> = { transform -> ui.state.testLibraryManager.updateTestSuite(suite.id, transform) }
     Column(Modifier.fillMaxWidth()) {
         TestsSectionTitle("Setup & teardown")
         TestsHint("Suite hooks run once around the selected cases. Case hooks are edited inside each case.")
@@ -877,7 +877,7 @@ private fun SuiteSettingsTab(suite: TestSuite, editable: Boolean) {
         Divider()
         // VariablesEditor draws its own "Variables" heading and + Add button.
         TestsHint("Values in this list are available to suite instructions and script parameters.")
-        VariablesEditor(suite.variables, editable) { variables -> ui.report(ui.state.updateTestSuite(suite.id) { it.copy(variables = variables) }) }
+        VariablesEditor(suite.variables, editable) { variables -> ui.report(ui.state.testLibraryManager.updateTestSuite(suite.id) { it.copy(variables = variables) }) }
     }
 }
 
@@ -888,12 +888,12 @@ internal fun openSuiteRun(ui: TestsUi, runId: String) {
 
 private fun createCaseAndOpen(ui: TestsUi, suite: TestSuite) {
     val name = uniqueName("New case", suite.cases.map { it.name })
-    val result = ui.report(ui.state.createTestCase(suite.id, com.indagium.testing.model.TestCase("", name)))
+    val result = ui.report(ui.state.testLibraryManager.createTestCase(suite.id, com.indagium.testing.model.TestCase("", name)))
     if (result is StoreResult.Ok) ui.view.selectedCaseId = result.value.id
 }
 
 private fun duplicateSuiteAndSelect(ui: TestsUi, suite: TestSuite) {
-    val result = ui.report(ui.state.duplicateTestSuite(suite.id))
+    val result = ui.report(ui.state.testLibraryManager.duplicateTestSuite(suite.id))
     if (result is StoreResult.Ok) {
         ui.view.selectedSuiteId = result.value.id
         ui.view.selectedCaseId = null
@@ -904,14 +904,14 @@ private fun duplicateSuiteAndSelect(ui: TestsUi, suite: TestSuite) {
 private fun exportSuiteToChosenFile(ui: TestsUi, suite: TestSuite) {
     val file = pickSaveFile("Export test suite", suiteExportFileName(suite.name), null) ?: return
     ui.reclaimFocus()
-    val result = ui.report(ui.state.exportTestSuiteToFile(suite.id, file))
+    val result = ui.report(ui.state.testLibraryManager.exportTestSuiteToFile(suite.id, file))
     if (result is StoreResult.Ok) {
-        val assetNote = if (ui.state.testSuiteRequiresExternalAssets(suite.id)) {
+        val assetNote = if (ui.state.testLibraryManager.testSuiteRequiresExternalAssets(suite.id)) {
             " External golden screenshot assets are required and were not included in the JSON file."
         } else {
             ""
         }
-        val evidenceNote = if (ui.state.testSuiteHasRecordingEvidence(suite.id)) {
+        val evidenceNote = if (ui.state.testLibraryManager.testSuiteHasRecordingEvidence(suite.id)) {
             " Stored recording evidence (video, screenshots) is not included."
         } else {
             ""

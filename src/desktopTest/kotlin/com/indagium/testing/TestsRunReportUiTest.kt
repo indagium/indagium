@@ -113,7 +113,7 @@ class TestsRunReportUiTest {
             ),
             status = status, createdAt = createdAt, startedAt = createdAt, finishedAt = createdAt + 50_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
         return run
     }
 

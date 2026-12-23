@@ -82,9 +82,9 @@ class TestsLibraryScreensUiTest {
     @Test
     fun theScriptsScreenListsScriptsAndEditsTheSelectedOneWithItsPanelsInTheInspector() {
         val script = sampleScript()
-        state.createTestScript(script)
-        check(state.importTestSuite(encodeSuiteFile(fullSuite(script, sampleSharedStep()))) is StoreResult.Ok)
-        val uses = testScriptUsageReferences(state.testLibrary, script.id).size
+        state.testLibraryManager.createTestScript(script)
+        check(state.testLibraryManager.importTestSuite(encodeSuiteFile(fullSuite(script, sampleSharedStep()))) is StoreResult.Ok)
+        val uses = testScriptUsageReferences(state.testLibraryManager.testLibrary, script.id).size
         assertTrue(uses > 0, "the suite should use the script")
         open(TestsNav.Scripts)
 
@@ -120,7 +120,7 @@ class TestsLibraryScreensUiTest {
     @Test
     fun theScriptHeaderMenuHoldsDuplicateImportExportAndDeleteWhichAsksFirst() {
         val script = sampleScript()
-        state.createTestScript(script)
+        state.testLibraryManager.createTestScript(script)
         open(TestsNav.Scripts)
 
         rule.onNodeWithContentDescription("More script actions").performClick()
@@ -132,7 +132,7 @@ class TestsLibraryScreensUiTest {
 
         rule.onNodeWithText("Duplicate").performClick()
         rule.waitForIdle()
-        assertEquals(2, state.testLibrary.scripts.size)
+        assertEquals(2, state.testLibraryManager.testLibrary.scripts.size)
         rule.onNodeWithText("Scripts (2)").assertExists()
 
         val selected = state.testsView.selectedScriptId
@@ -142,15 +142,15 @@ class TestsLibraryScreensUiTest {
         rule.onNodeWithText("Delete script?").assertExists()
         rule.onNodeWithText("Cancel").performClick()
         rule.waitForIdle()
-        assertEquals(2, state.testLibrary.scripts.size, "cancelling keeps the script")
+        assertEquals(2, state.testLibraryManager.testLibrary.scripts.size, "cancelling keeps the script")
 
         reopenMenu("More script actions")
         rule.onNodeWithText("Delete…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete").performClick()
         rule.waitForIdle()
-        assertEquals(1, state.testLibrary.scripts.size)
-        assertTrue(state.testLibrary.scripts.none { it.id == selected })
+        assertEquals(1, state.testLibraryManager.testLibrary.scripts.size)
+        assertTrue(state.testLibraryManager.testLibrary.scripts.none { it.id == selected })
     }
 
     @Test
@@ -161,7 +161,7 @@ class TestsLibraryScreensUiTest {
         rule.onNodeWithText("+ New script").performClick()
         rule.waitForIdle()
 
-        val created = state.testLibrary.scripts.single()
+        val created = state.testLibraryManager.testLibrary.scripts.single()
         assertEquals(created.id, state.testsView.selectedScriptId)
         rule.onNodeWithText("Scripts (1)").assertExists()
         rule.onNodeWithContentDescription("Tool name").assertExists()
@@ -173,7 +173,7 @@ class TestsLibraryScreensUiTest {
         open(TestsNav.Scripts)
         rule.onNodeWithText("+ New script").performClick()
         rule.waitForIdle()
-        val created = state.testLibrary.scripts.single()
+        val created = state.testLibraryManager.testLibrary.scripts.single()
         val menu = "${created.toolName} actions"
 
         rule.onNodeWithContentDescription(menu).performClick()
@@ -182,13 +182,13 @@ class TestsLibraryScreensUiTest {
         rule.onNodeWithText("Delete script?").assertExists()
         rule.onNodeWithText("Cancel").performClick()
         rule.waitForIdle()
-        assertEquals(created.id, state.testLibrary.scripts.single().id)
+        assertEquals(created.id, state.testLibraryManager.testLibrary.scripts.single().id)
 
         reopenMenu(menu)
         rule.onNodeWithText("Delete…").performClick()
         rule.onNodeWithText("Delete").performClick()
         rule.waitForIdle()
-        assertTrue(state.testLibrary.scripts.isEmpty())
+        assertTrue(state.testLibraryManager.testLibrary.scripts.isEmpty())
         rule.onNodeWithText("Scripts (0)").assertExists()
     }
 
@@ -196,8 +196,8 @@ class TestsLibraryScreensUiTest {
     fun deletingAnotherRowKeepsTheSelectedScriptAndTargetsTheRequestedRow() {
         val selected = sampleScript("keep_script")
         val target = sampleScript("delete_script")
-        state.createTestScript(selected)
-        state.createTestScript(target)
+        state.testLibraryManager.createTestScript(selected)
+        state.testLibraryManager.createTestScript(target)
         state.testsView.selectedScriptId = selected.id
         open(TestsNav.Scripts)
 
@@ -207,7 +207,7 @@ class TestsLibraryScreensUiTest {
         rule.onNodeWithText("\"delete_script\" will be deleted.").assertExists()
         rule.onNodeWithText("Delete").performClick()
         rule.waitForIdle()
-        assertEquals(selected.id, state.testLibrary.scripts.single().id)
+        assertEquals(selected.id, state.testLibraryManager.testLibrary.scripts.single().id)
         assertEquals(selected.id, state.testsView.selectedScriptId)
     }
 
@@ -235,7 +235,7 @@ class TestsLibraryScreensUiTest {
 
         rule.onNodeWithText("+ New shared step").performClick()
         rule.waitForIdle()
-        assertEquals(1, state.testLibrary.sharedSteps.size)
+        assertEquals(1, state.testLibraryManager.testLibrary.sharedSteps.size)
         rule.onNodeWithText("Shared steps (1)").assertExists()
         rule.onNodeWithContentDescription("Shared step name").assertExists()
     }
@@ -243,7 +243,7 @@ class TestsLibraryScreensUiTest {
     @Test
     fun theSelectedSharedStepsStepIsEditedInTheInspectorAndTheHeaderMenuDeletes() {
         val shared = SharedStep("", "Log in", steps = listOf(TestStep(newStepId(), "Enter the PIN"), TestStep(newStepId(), "Confirm")))
-        val created = (state.createSharedStep(shared) as StoreResult.Ok).value
+        val created = (state.testLibraryManager.createSharedStep(shared) as StoreResult.Ok).value
         open(TestsNav.SharedSteps)
 
         rule.onNodeWithText("Shared steps (1)").assertExists()
@@ -263,7 +263,7 @@ class TestsLibraryScreensUiTest {
         rule.onNodeWithText("Delete shared step?").assertExists()
         rule.onNodeWithText("Delete").performClick()
         rule.waitForIdle()
-        assertTrue(state.testLibrary.sharedSteps.isEmpty())
+        assertTrue(state.testLibraryManager.testLibrary.sharedSteps.isEmpty())
         rule.onNodeWithText("No shared steps yet").assertExists()
     }
 
@@ -272,7 +272,7 @@ class TestsLibraryScreensUiTest {
     private val logLines = (1..12).joinToString("\n") { "line $it of the reference log" }
 
     private fun seedExamples(): Triple<String, String, TestStep> {
-        val suiteId = (state.createTestSuite("Shop") as StoreResult.Ok).value.id
+        val suiteId = (state.testLibraryManager.createTestSuite("Shop") as StoreResult.Ok).value.id
         val first = TestStep(
             newStepId(), "Open the cart",
             examples = listOf(StepExample.ReferenceLog(newExampleId(), logLines, "Cart opened")),
@@ -281,7 +281,7 @@ class TestsLibraryScreensUiTest {
             newStepId(), "Pay",
             examples = listOf(StepExample.ReferenceLog(newExampleId(), "payment accepted", "")),
         )
-        val caseId = (state.createTestCase(suiteId, TestCase("", "Checkout", steps = listOf(first, second))) as StoreResult.Ok).value.id
+        val caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Checkout", steps = listOf(first, second))) as StoreResult.Ok).value.id
         return Triple(suiteId, caseId, first)
     }
 

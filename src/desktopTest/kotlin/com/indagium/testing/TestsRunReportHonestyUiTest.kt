@@ -102,7 +102,7 @@ class TestsRunReportHonestyUiTest {
             lanes = listOf(LaneResult(lane.id, lane, runStatus, listOf(caseResult), startedAt = now)),
             status = runStatus, createdAt = now, startedAt = now, finishedAt = now + 50_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
         return run
     }
 

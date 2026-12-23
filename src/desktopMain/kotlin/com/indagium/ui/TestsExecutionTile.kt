@@ -55,13 +55,13 @@ internal fun TestsExecutionTile() {
     val suiteCaseIds = suite?.cases?.mapTo(HashSet()) { it.id }.orEmpty()
     val selectedCaseId = suite?.let { activeCaseId(ui.view.selectedCaseId, ui.view.previewCaseId, suiteCaseIds) }
     val browsingTarget = selectedTestsOperationTarget(suite?.id, selectedCaseId, suiteCaseIds)
-    val session = ui.state.testStepRecordingSession
-    val liveRuns = ui.state.testRuns.filterNot { it.isFinished }.sortedByDescending { it.createdAt }
+    val session = ui.state.testRecordingManager.testStepRecordingSession
+    val liveRuns = ui.state.testRunManager.testRuns.filterNot { it.isFinished }.sortedByDescending { it.createdAt }
 
     Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (session != null) {
             val snapshot by session.snapshot.collectAsState()
-            val targetPair = ui.state.testStepRecordingTarget
+            val targetPair = ui.state.testRecordingManager.testStepRecordingTarget
             val target = targetPair?.let { TestsOperationTarget(it.first, it.second) }
             val targetCase = targetPair?.second?.let(ui.library::findCase)?.case
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -84,7 +84,7 @@ internal fun TestsExecutionTile() {
                     AppButton(
                         "Stop & review",
                         onClick = {
-                            ui.state.stopTestStepRecording()
+                            ui.state.testRecordingManager.stopTestStepRecording()
                             ui.view.recordingReviewOpen = true
                         },
                         variant = ButtonVariant.Primary,
@@ -99,12 +99,13 @@ internal fun TestsExecutionTile() {
                 AppButton(
                     "Discard",
                     onClick = {
-                        ui.state.clearTestStepRecording(session.id)
+                        ui.state.testRecordingManager.clearTestStepRecording(session.id)
                         ui.view.recordingReviewOpen = false
                         ui.view.recordingSelectedRowId = null
                         ui.view.recordingReplayRowIds = emptySet()
                     },
-                    enabled = !ui.state.isTestStepRecordingApplying(session.id) && !ui.state.isTestStepRecordingRewriting(session.id),
+                    enabled = !ui.state.testRecordingManager.isTestStepRecordingApplying(session.id) &&
+                        !ui.state.testRecordingManager.isTestStepRecordingRewriting(session.id),
                     variant = ButtonVariant.Ghost,
                 )
             }
@@ -145,7 +146,7 @@ internal fun TestsExecutionTile() {
                 val selectedCase = selectedCaseId?.let { id -> selectedSuite.cases.firstOrNull { it.id == id } }
                 val caseAccess = selectedCase?.let { caseEditAccess(ui.library, selectedSuite, it.id, LocalTestsLimits.current) }
                 val storedRecordings by produceState(emptyList<String>(), selectedCase?.id, selectedCase?.steps?.map { it.recordingRef }) {
-                    value = selectedCase?.let { withContext(Dispatchers.IO) { ui.state.storedRecordingIds(it.id) } }.orEmpty()
+                    value = selectedCase?.let { withContext(Dispatchers.IO) { ui.state.testRecordingManager.storedRecordingIds(it.id) } }.orEmpty()
                 }
                 if (storedRecordings.isNotEmpty() && selectedCase != null) {
                     var reopening by remember(selectedCase.id) { mutableStateOf(false) }
@@ -160,7 +161,7 @@ internal fun TestsExecutionTile() {
                                         reopening = true
                                         ui.scope.launch {
                                             try {
-                                                when (val opened = ui.state.reopenTestStepRecording(selectedCase.id, recordingId)) {
+                                                when (val opened = ui.state.testRecordingManager.reopenTestStepRecording(selectedCase.id, recordingId)) {
                                                     is StoreResult.Ok -> {
                                                         reopenError = null
                                                         ui.view.recordingReviewOpen = true
@@ -211,7 +212,7 @@ internal fun TestsOperationDialogs() {
 private fun ActiveRunCard(run: TestRun, browsingTarget: TestsOperationTarget?) {
     val tc = tc()
     val ui = LocalTestsUi.current
-    val coordinator = ui.state.testRunCoordinator
+    val coordinator = ui.state.testRunManager.testRunCoordinator
     var paused by remember(run.id) { mutableStateOf(coordinator.isPaused(run.id)) }
     LaunchedEffect(run.id, run.status) { paused = coordinator.isPaused(run.id) }
     val activeLane = run.lanes.firstOrNull { it.status == RunStatus.RUNNING }
@@ -248,12 +249,12 @@ private fun RecordingDraftReviewTile(session: TestStepRecordingSession, case: Te
     val ui = LocalTestsUi.current
     val tc = tc()
     val snapshot by session.snapshot.collectAsState()
-    val pinnedSuite = ui.state.testStepRecordingTarget?.first?.let(ui.library::suite)
+    val pinnedSuite = ui.state.testRecordingManager.testStepRecordingTarget?.first?.let(ui.library::suite)
     val targetLocked = pinnedSuite == null || !caseEditAccess(ui.library, pinnedSuite, case.id, LocalTestsLimits.current).editable
-    val rewriting = ui.state.isTestStepRecordingRewriting(session.id)
-    val applying = ui.state.isTestStepRecordingApplying(session.id)
+    val rewriting = ui.state.testRecordingManager.isTestStepRecordingRewriting(session.id)
+    val applying = ui.state.testRecordingManager.isTestStepRecordingApplying(session.id)
     val editable = !snapshot.active && snapshot.pendingSnapshots == 0 && !rewriting && !applying && !targetLocked
-    val replacement = remember(case.steps.map { it.id }, session.id) { ui.state.reopenedReplacementPlan(session.id) }
+    val replacement = remember(case.steps.map { it.id }, session.id) { ui.state.testRecordingManager.reopenedReplacementPlan(session.id) }
     val blockedReason = recordingApplyBlockedReason(snapshot)
     val replayable = remember(snapshot.steps, snapshot.active) { if (snapshot.active) emptySet() else session.replayableRowIds() }
     val replayRows = ui.view.recordingReplayRowIds.intersect(replayable)
@@ -277,7 +278,7 @@ private fun RecordingDraftReviewTile(session: TestStepRecordingSession, case: Te
 
     fun addStep(at: Int) {
         val row = RecordedTestStep(action = "")
-        when (val inserted = ui.state.insertTestRecordingRow(session.id, at, row)) {
+        when (val inserted = ui.state.testRecordingManager.insertTestRecordingRow(session.id, at, row)) {
             is StoreResult.Ok -> {
                 ui.view.recordingSelectedRowId = row.id
                 ui.view.recordingReviewOpen = true
@@ -295,7 +296,7 @@ private fun RecordingDraftReviewTile(session: TestStepRecordingSession, case: Te
         ui.scope.launch {
             try {
                 val reviewed = session.snapshot.value.steps
-                when (val result = ui.state.applyTestStepRecording(
+                when (val result = ui.state.testRecordingManager.applyTestStepRecording(
                     session.id,
                     reviewed.map { it.action to it.expected },
                     case.steps.indexOfFirst { it.id == ui.view.selectedStepId }.takeIf { it >= 0 }?.plus(1),
@@ -327,7 +328,7 @@ private fun RecordingDraftReviewTile(session: TestStepRecordingSession, case: Te
             AppButton(
                 "Restore removed inputs",
                 onClick = {
-                    error = ui.state.restoreRemovedTestRecordingInputs(session.id)
+                    error = ui.state.testRecordingManager.restoreRemovedTestRecordingInputs(session.id)
                         .takeIf { it !is StoreResult.Ok }
                         ?.userMessage()
                 },
@@ -350,7 +351,9 @@ private fun RecordingDraftReviewTile(session: TestStepRecordingSession, case: Te
             ReorderableColumn(
                 items = snapshot.steps,
                 idOf = { it.id },
-                onMove = { id, to -> error = ui.state.moveTestRecordingRow(session.id, id, to).takeIf { it !is StoreResult.Ok }?.userMessage() },
+                onMove = { id, to ->
+                    error = ui.state.testRecordingManager.moveTestRecordingRow(session.id, id, to).takeIf { it !is StoreResult.Ok }?.userMessage()
+                },
                 reorderEnabled = editable,
                 rowGap = 3.dp,
             ) { row, reorder ->
@@ -383,12 +386,12 @@ private fun RecordingDraftReviewTile(session: TestStepRecordingSession, case: Te
                     }
                     ReorderMoveButtons(reorder)
                     AppButton("Remove", onClick = {
-                        error = ui.state.removeTestRecordingRows(session.id, setOf(row.id)).takeIf { it !is StoreResult.Ok }?.userMessage()
+                        error = ui.state.testRecordingManager.removeTestRecordingRows(session.id, setOf(row.id)).takeIf { it !is StoreResult.Ok }?.userMessage()
                     }, enabled = editable, variant = ButtonVariant.Ghost)
                 }
             }
         }
-        ui.state.testStepRecordingTarget?.let { target ->
+        ui.state.testRecordingManager.testStepRecordingTarget?.let { target ->
             val suite = ui.library.suite(target.first)
             val pinnedCase = suite?.cases?.firstOrNull { it.id == target.second }
             if (pinnedCase != null) RecordingRewriteSection(session, pinnedCase, snapshot, locked = applying || localApply)
@@ -410,7 +413,7 @@ private fun RecordingDraftReviewTile(session: TestStepRecordingSession, case: Te
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
             AppButton("Close review", onClick = { ui.view.recordingReviewOpen = false; ui.reclaimFocus() }, variant = ButtonVariant.Ghost)
             AppButton("Discard draft", onClick = {
-                ui.state.clearTestStepRecording(session.id)
+                ui.state.testRecordingManager.clearTestStepRecording(session.id)
                 ui.view.recordingReviewOpen = false
                 ui.view.recordingSelectedRowId = null
                 ui.view.recordingReplayRowIds = emptySet()
@@ -443,7 +446,7 @@ private fun TestRecordingSetupDialog(initialTarget: TestsOperationTarget) {
     var error by remember(initialTarget.suiteId) { mutableStateOf<String?>(null) }
     val deviceState by produceState<RecordingDevicesState>(RecordingDevicesState.Loading, initialTarget.suiteId, retryDevices) {
         value = try {
-            RecordingDevicesState.Ready(withContext(Dispatchers.IO) { ui.state.discoverTestStepRecordingDevices() })
+            RecordingDevicesState.Ready(withContext(Dispatchers.IO) { ui.state.testRecordingManager.discoverTestStepRecordingDevices() })
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -465,7 +468,7 @@ private fun TestRecordingSetupDialog(initialTarget: TestsOperationTarget) {
     }
     LaunchedEffect(deviceState) {
         val available = (deviceState as? RecordingDevicesState.Ready)?.devices.orEmpty()
-        val preferred = ui.state.liveCaptureSerial()
+        val preferred = ui.state.testRunManager.liveCaptureSerial()
         selectedSerial = selectedSerial?.takeIf { serial -> available.any { it.serial == serial } }
             ?: available.firstOrNull { it.serial == preferred }?.serial
             ?: available.singleOrNull()?.serial
@@ -477,7 +480,7 @@ private fun TestRecordingSetupDialog(initialTarget: TestsOperationTarget) {
     }
 
     fun targetForCurrentChoice(): TestsOperationTarget? {
-        val suite = ui.state.testLibrary.suite(initialTarget.suiteId) ?: return null
+        val suite = ui.state.testLibraryManager.testLibrary.suite(initialTarget.suiteId) ?: return null
         val currentIds = suite.cases.mapTo(HashSet()) { it.id }
         if (initialTarget.caseId != null) {
             return selectedTestsOperationTarget(suite.id, initialTarget.caseId, currentIds)
@@ -490,7 +493,7 @@ private fun TestRecordingSetupDialog(initialTarget: TestsOperationTarget) {
                 return null
             }
             val name = newCaseName.trim().ifBlank { "Recorded case" }
-            when (val created = ui.report(ui.state.createTestCase(suite.id, TestCase("", uniqueName(name, suite.cases.map { it.name }))))) {
+            when (val created = ui.report(ui.state.testLibraryManager.createTestCase(suite.id, TestCase("", uniqueName(name, suite.cases.map { it.name }))))) {
                 is StoreResult.Ok -> createdCaseId = created.value.id
                 else -> {
                     error = created.userMessage()
@@ -520,7 +523,7 @@ private fun TestRecordingSetupDialog(initialTarget: TestsOperationTarget) {
             if (error == null) error = "Choose a current case in this suite."
             return
         }
-        val suite = ui.state.testLibrary.suite(target.suiteId)
+        val suite = ui.state.testLibraryManager.testLibrary.suite(target.suiteId)
         val case = suite?.cases?.firstOrNull { it.id == target.caseId }
         if (suite == null || case == null) {
             error = "The recording destination is no longer available. Choose another case."
@@ -535,7 +538,7 @@ private fun TestRecordingSetupDialog(initialTarget: TestsOperationTarget) {
         error = null
         ui.scope.launch {
             try {
-                when (val prepared = ui.state.prepareTestStepRecording(serial, target.suiteId, caseId)) {
+                when (val prepared = ui.state.testRecordingManager.prepareTestStepRecording(serial, target.suiteId, caseId)) {
                     is StoreResult.Ok -> {
                         ui.view.recordDialogTarget = null
                         ui.view.recordingReviewOpen = false

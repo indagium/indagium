@@ -85,23 +85,23 @@ class AuthoringCapturePreparationTest {
         try {
             app.captureToolsProvider = { CaptureTools(CaptureExecutable("adb"), null, runner) }
             app.captureMediaSupportProvider = { NativeMediaSupport(available = true) }
-            app.testStepRecordingDeviceDiscovery = { listOf(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel")) }
+            app.testRecordingManager.testStepRecordingDeviceDiscovery = { listOf(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel")) }
             app.embeddedMirrorHandleFactory = { _, _, _, _ -> EmbeddedMirrorHandle.forBackend(backend) }
             app.updateSettings {
                 it.copy(captureSettings = CaptureSettings(recordVideo = false, mirror = false, freeSpaceReserveBytes = 0))
             }
-            val suite = (app.createTestSuite("Authoring fixture") as StoreResult.Ok).value
-            val testCase = (app.createTestCase(suite.id, TestCase("", "Playback")) as StoreResult.Ok).value
+            val suite = (app.testLibraryManager.createTestSuite("Authoring fixture") as StoreResult.Ok).value
+            val testCase = (app.testLibraryManager.createTestCase(suite.id, TestCase("", "Playback")) as StoreResult.Ok).value
             app.openTestsTab()
 
             val preparation = async(Dispatchers.Default) {
-                app.prepareTestStepRecording(AUTHORING_SERIAL, suite.id, testCase.id)
+                app.testRecordingManager.prepareTestStepRecording(AUTHORING_SERIAL, suite.id, testCase.id)
             }
             assertTrue(mirrorStarting.await(5, TimeUnit.SECONDS), "capture should start its selected embedded mirror")
             assertEquals(ActiveSurface.Tests, app.activeSurface, "authoring leaves the Tests workspace in front")
             preparation.cancelAndJoin()
 
-            assertNull(app.testStepRecordingSession, "input observers are installed only after mirror readiness")
+            assertNull(app.testRecordingManager.testStepRecordingSession, "input observers are installed only after mirror readiness")
             assertFalse(preparation.isActive)
 
             // Let the independent mirror-start job finish before teardown; the already-started capture is intentionally reusable.
@@ -111,7 +111,7 @@ class AuthoringCapturePreparationTest {
                     kotlinx.coroutines.delay(20)
                 }
             }
-            assertNull(app.testStepRecordingSession)
+            assertNull(app.testRecordingManager.testStepRecordingSession)
         } finally {
             releaseMirrorStart.countDown()
             app.close()
@@ -137,13 +137,13 @@ class AuthoringCapturePreparationTest {
         try {
             app.captureToolsProvider = { CaptureTools(CaptureExecutable("adb"), null, runner) }
             app.captureMediaSupportProvider = { NativeMediaSupport(available = true) }
-            app.testStepRecordingDeviceDiscovery = { listOf(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel")) }
+            app.testRecordingManager.testStepRecordingDeviceDiscovery = { listOf(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel")) }
             app.embeddedMirrorHandleFactory = { _, _, _, _ -> EmbeddedMirrorHandle.forBackend(backend) }
             app.updateSettings {
                 it.copy(captureSettings = CaptureSettings(recordVideo = false, mirror = false, freeSpaceReserveBytes = 0))
             }
-            val suite = (app.createTestSuite("Authoring fixture") as StoreResult.Ok).value
-            val testCase = (app.createTestCase(suite.id, TestCase("", "Playback")) as StoreResult.Ok).value
+            val suite = (app.testLibraryManager.createTestSuite("Authoring fixture") as StoreResult.Ok).value
+            val testCase = (app.testLibraryManager.createTestCase(suite.id, TestCase("", "Playback")) as StoreResult.Ok).value
             app.openTestsTab()
             val sourceTabId = requireNotNull(app.startCaptureTab(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel"), takeFocus = false))
             val sourceController = requireNotNull(app.captureControllerFor(sourceTabId))
@@ -153,7 +153,7 @@ class AuthoringCapturePreparationTest {
                 }
             }
 
-            val result = app.prepareTestStepRecording(AUTHORING_SERIAL, suite.id, testCase.id)
+            val result = app.testRecordingManager.prepareTestStepRecording(AUTHORING_SERIAL, suite.id, testCase.id)
 
             assertIs<StoreResult.Ok<com.indagium.testing.authoring.TestStepRecordingSession>>(
                 result,
@@ -163,9 +163,9 @@ class AuthoringCapturePreparationTest {
             assertSame(sourceController, app.captureControllerFor(sourceTabId))
             assertEquals(1, app.tabs.count { it.captureSessionId != null && it.testLane == null })
             assertEquals(ActiveSurface.Tests, app.activeSurface)
-            assertNotNull(app.testStepRecordingSession)
-            app.stopTestStepRecording()
-            app.clearTestStepRecording(force = true)
+            assertNotNull(app.testRecordingManager.testStepRecordingSession)
+            app.testRecordingManager.stopTestStepRecording()
+            app.testRecordingManager.clearTestStepRecording(force = true)
         } finally {
             app.close()
             root.deleteRecursively()
@@ -187,8 +187,8 @@ class AuthoringCapturePreparationTest {
         )
         var discovered = false
         try {
-            app.testStepRecordingDeviceDiscovery = { discovered = true; emptyList() }
-            val result = app.prepareTestStepRecording(AUTHORING_SERIAL, "missing-suite", "missing-case")
+            app.testRecordingManager.testStepRecordingDeviceDiscovery = { discovered = true; emptyList() }
+            val result = app.testRecordingManager.prepareTestStepRecording(AUTHORING_SERIAL, "missing-suite", "missing-case")
 
             assertIs<StoreResult.NotFound>(result)
             assertFalse(discovered)
@@ -216,11 +216,11 @@ class AuthoringCapturePreparationTest {
         val app = newApp(root)
         app.captureToolsProvider = { CaptureTools(CaptureExecutable("adb"), null, runner) }
         app.captureMediaSupportProvider = { NativeMediaSupport(available = true) }
-        app.testStepRecordingDeviceDiscovery = { listOf(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel")) }
+        app.testRecordingManager.testStepRecordingDeviceDiscovery = { listOf(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel")) }
         app.embeddedMirrorHandleFactory = { _, _, _, _ -> EmbeddedMirrorHandle.forBackend(FailingMirrorBackend()) }
         app.updateSettings { it.copy(captureSettings = CaptureSettings(recordVideo = false, mirror = false, freeSpaceReserveBytes = 0)) }
-        val suite = (app.createTestSuite("Authoring fixture") as StoreResult.Ok).value
-        val testCase = (app.createTestCase(suite.id, TestCase("", "Playback")) as StoreResult.Ok).value
+        val suite = (app.testLibraryManager.createTestSuite("Authoring fixture") as StoreResult.Ok).value
+        val testCase = (app.testLibraryManager.createTestCase(suite.id, TestCase("", "Playback")) as StoreResult.Ok).value
         app.openTestsTab()
         return app to testCase
     }
@@ -244,8 +244,8 @@ class AuthoringCapturePreparationTest {
         answerDeviceInput(runner, withGetevent = true)
         val (app, testCase) = appWithBrokenMirror(root, runner)
         try {
-            val suiteId = app.testLibrary.suites.single().id
-            val result = withTimeout(20_000) { app.prepareTestStepRecording(AUTHORING_SERIAL, suiteId, testCase.id) }
+            val suiteId = app.testLibraryManager.testLibrary.suites.single().id
+            val result = withTimeout(20_000) { app.testRecordingManager.prepareTestStepRecording(AUTHORING_SERIAL, suiteId, testCase.id) }
 
             val session = assertIs<StoreResult.Ok<com.indagium.testing.authoring.TestStepRecordingSession>>(result, result.userMessage().orEmpty()).value
             assertNull(session.videoTimeline, "no mirror, no video timeline")
@@ -266,7 +266,7 @@ class AuthoringCapturePreparationTest {
             assertTrue(session.snapshot.value.steps.single().action.startsWith("Tap at (50%, 50%)"))
 
             session.stopAndDrain()
-            app.clearTestStepRecording(force = true)
+            app.testRecordingManager.clearTestStepRecording(force = true)
         } finally {
             app.close()
             root.deleteRecursively()
@@ -280,13 +280,13 @@ class AuthoringCapturePreparationTest {
         answerDeviceInput(runner, withGetevent = false)
         val (app, testCase) = appWithBrokenMirror(root, runner)
         try {
-            val suiteId = app.testLibrary.suites.single().id
-            val result = withTimeout(20_000) { app.prepareTestStepRecording(AUTHORING_SERIAL, suiteId, testCase.id) }
+            val suiteId = app.testLibraryManager.testLibrary.suites.single().id
+            val result = withTimeout(20_000) { app.testRecordingManager.prepareTestStepRecording(AUTHORING_SERIAL, suiteId, testCase.id) }
 
             val invalid = assertIs<StoreResult.Invalid>(result)
             assertTrue("Nothing can be recorded" in invalid.reason, invalid.reason)
             assertTrue("getevent" in invalid.reason, invalid.reason)
-            assertNull(app.testStepRecordingSession)
+            assertNull(app.testRecordingManager.testStepRecordingSession)
         } finally {
             app.close()
             root.deleteRecursively()
@@ -302,21 +302,21 @@ class AuthoringCapturePreparationTest {
         try {
             app.captureToolsProvider = { CaptureTools(CaptureExecutable("adb"), null, runner) }
             app.captureMediaSupportProvider = { NativeMediaSupport(available = true) }
-            app.testStepRecordingDeviceDiscovery = { listOf(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel")) }
+            app.testRecordingManager.testStepRecordingDeviceDiscovery = { listOf(CaptureDevice(AUTHORING_SERIAL, "device", "Pixel")) }
             app.embeddedMirrorHandleFactory = { _, _, _, _ -> EmbeddedMirrorHandle.forBackend(ImmediateMirrorBackend()) }
             app.updateSettings { it.copy(captureSettings = CaptureSettings(recordVideo = false, mirror = false, freeSpaceReserveBytes = 0)) }
-            val suite = (app.createTestSuite("Authoring fixture") as StoreResult.Ok).value
-            val testCase = (app.createTestCase(suite.id, TestCase("", "Playback")) as StoreResult.Ok).value
+            val suite = (app.testLibraryManager.createTestSuite("Authoring fixture") as StoreResult.Ok).value
+            val testCase = (app.testLibraryManager.createTestCase(suite.id, TestCase("", "Playback")) as StoreResult.Ok).value
             app.openTestsTab()
 
-            val result = withTimeout(20_000) { app.prepareTestStepRecording(AUTHORING_SERIAL, suite.id, testCase.id) }
+            val result = withTimeout(20_000) { app.testRecordingManager.prepareTestStepRecording(AUTHORING_SERIAL, suite.id, testCase.id) }
 
             val session = assertIs<StoreResult.Ok<com.indagium.testing.authoring.TestStepRecordingSession>>(result, result.userMessage().orEmpty()).value
             assertNotNull(session.videoTimeline, "a live mirror keeps its video timeline")
             assertTrue(session.snapshot.value.warnings.any { "Only input sent through the Indagium mirror" in it })
             assertTrue(runner.specs.none { "getevent" in it.command && "-lt" in it.command }, "no stream is started for a device that cannot report input")
             session.stopAndDrain()
-            app.clearTestStepRecording(force = true)
+            app.testRecordingManager.clearTestStepRecording(force = true)
         } finally {
             app.close()
             root.deleteRecursively()

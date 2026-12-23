@@ -65,7 +65,7 @@ class TestRunReportActionsTest {
             sourceIndexFile = File(dir, "source-index"),
             testingDir = File(dir, "testing"),
         )
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             openDevice = LaneDeviceOpener { _, laneDir, _ -> openFixtureSession(adb, laneDir) },
             deviceProblem = { serial -> if (serial == FIXTURE_SERIAL) null else "Device $serial is not connected." },
             tuning = EngineTuning(persistDebounceMs = 50L),
@@ -97,10 +97,10 @@ class TestRunReportActionsTest {
     private class Library(val suiteId: String, val caseId: String, val steps: List<TestStep>)
 
     private fun createSuite(name: String): Library {
-        val suite = (state.createTestSuite(name) as StoreResult.Ok).value
-        val case = (state.createTestCase(suite.id, TestCase("", "Sign in")) as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite(name) as StoreResult.Ok).value
+        val case = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Sign in")) as StoreResult.Ok).value
         val steps = listOf("Open the app", "Sign in", "Look at the home screen").map { action ->
-            (state.createTestStep(case.id, TestStep("", action, "It works", retries = 0)) as StoreResult.Ok).value
+            (state.testLibraryManager.createTestStep(case.id, TestStep("", action, "It works", retries = 0)) as StoreResult.Ok).value
         }
         return Library(suite.id, case.id, steps)
     }
@@ -110,7 +110,7 @@ class TestRunReportActionsTest {
 
     /** A finished run of an earlier launch, written to disk: the library's suite with a judged result for [stepIndex] and one comparison. */
     private fun storeRun(library: Library, stepIndex: Int, fix: StepFix?, comparisonFix: StepFix? = null): Triple<String, String, String> {
-        val suite = checkNotNull(state.testLibrary.suite(library.suiteId))
+        val suite = checkNotNull(state.testLibraryManager.testLibrary.suite(library.suiteId))
         val step = library.steps[stepIndex]
         val lane = LaneConfig(kind = LaneKind.EXTERNAL, deviceSerial = FIXTURE_SERIAL)
         val judged = judgement(fix)
@@ -134,7 +134,7 @@ class TestRunReportActionsTest {
 
     private fun stored(runId: String): TestRun = decodeRunFile(File(dir, "testing/runs/$runId/run.json").readText()).getOrThrow()
 
-    private fun libraryStep(stepId: String): TestStep = checkNotNull(state.testLibrary.findStep(stepId)).step
+    private fun libraryStep(stepId: String): TestStep = checkNotNull(state.testLibraryManager.testLibrary.findStep(stepId)).step
 
     // ── apply_step_fix ──────────────────────────────────────────────
 
@@ -242,7 +242,7 @@ class TestRunReportActionsTest {
         val started = rerun(originalId, original.lanes.single().laneId, library.caseId, library.steps[1].id)
         assertEquals(null, started["error"], started.toString())
         val newId = started["runId"] as String
-        val run = assertNotNull(state.testRunCoordinator.run(newId))
+        val run = assertNotNull(state.testRunManager.testRunCoordinator.run(newId))
         assertTrue(newId != originalId)
         assertEquals(originalId, run.config.rerunOf)
         assertEquals(library.steps[1].id, run.config.stopAfterStepId)
@@ -250,15 +250,15 @@ class TestRunReportActionsTest {
         assertEquals(listOf("Open the app", "Sign in"), run.suite.cases.single().steps.map { it.action }, "the steps after the chosen one are not run")
         assertEquals(FIXTURE_SERIAL, run.lanes.single().config.deviceSerial)
         assertTrue(run.lanes.single().laneId != original.lanes.single().laneId, "a new lane id")
-        assertEquals(3, state.testLibrary.findCase(library.caseId)!!.case.steps.size, "the library still has all steps")
+        assertEquals(3, state.testLibraryManager.testLibrary.findCase(library.caseId)!!.case.steps.size, "the library still has all steps")
 
         runBlocking {
-            withTimeout(AWAIT_MS) { while (state.testRunCoordinator.run(newId)?.lanes?.single()?.currentStepNumber != 1) delay(POLL_MS) }
+            withTimeout(AWAIT_MS) { while (state.testRunManager.testRunCoordinator.run(newId)?.lanes?.single()?.currentStepNumber != 1) delay(POLL_MS) }
         }
         val busy = rerun(originalId, original.lanes.single().laneId, library.caseId, library.steps[0].id)
         assertTrue(busy["error"].toString().contains("already used"), "the device is busy: $busy")
         call("cancel_test_run", "runId" to newId)
-        runBlocking { withTimeout(AWAIT_MS) { assertNotNull(state.testRunCoordinator.awaitFinished(newId)) } }
+        runBlocking { withTimeout(AWAIT_MS) { assertNotNull(state.testRunManager.testRunCoordinator.awaitFinished(newId)) } }
     }
 
     @Test
@@ -271,10 +271,10 @@ class TestRunReportActionsTest {
         assertTrue(rerun(runId, laneId, "case-x", library.steps[0].id)["error"].toString().contains("no case"))
         assertTrue(rerun(runId, laneId, library.caseId, "step-x")["error"].toString().contains("no step"))
 
-        state.deleteTestStep(library.steps[2].id)
+        state.testLibraryManager.deleteTestStep(library.steps[2].id)
         val gone = rerun(runId, laneId, library.caseId, library.steps[2].id)
         assertTrue(gone["error"].toString().isNotBlank(), "a step deleted since the run cannot be re-run: $gone")
-        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty())
+        assertTrue(state.testRunManager.testRunCoordinator.runsFlow.value.isEmpty())
     }
 
     // ── Policy ──────────────────────────────────────────────────────

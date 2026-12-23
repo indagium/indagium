@@ -74,9 +74,9 @@ class TestsSuiteHealthUiTest {
     }
 
     private fun suiteWithCases(vararg names: String): TestSuite {
-        val suite = (state.createTestSuite("Smoke") as StoreResult.Ok).value
-        names.forEach { state.createTestCase(suite.id, TestCase("", it, steps = listOf(TestStep(newStepId(), "Do it")))) }
-        return state.testLibrary.suite(suite.id)!!
+        val suite = (state.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value
+        names.forEach { state.testLibraryManager.createTestCase(suite.id, TestCase("", it, steps = listOf(TestStep(newStepId(), "Do it")))) }
+        return state.testLibraryManager.testLibrary.suite(suite.id)!!
     }
 
     /** Saves a finished run of [suite]; [failing] names the case ids that failed (the observation says why). */
@@ -105,7 +105,7 @@ class TestsSuiteHealthUiTest {
             ),
             status = runStatus, createdAt = createdAt, finishedAt = createdAt + 50_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
         return run
     }
 

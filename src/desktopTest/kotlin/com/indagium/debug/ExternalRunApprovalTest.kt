@@ -78,21 +78,21 @@ class ExternalRunApprovalTest {
             sourceIndexFile = File(dir, "source-index"),
             testingDir = File(dir, "testing"),
         )
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             openDevice = LaneDeviceOpener { _, laneDir, _ -> openFixtureSession(adb, laneDir) },
             deviceProblem = { null },
             scriptRunner = TestScriptRunner(hostShell = listOf("/bin/sh", "-c")),
             tuning = EngineTuning(persistDebounceMs = 50L),
         )
-        script = (state.createTestScript(
+        script = (state.testLibraryManager.createTestScript(
             TestScript(
                 id = "", toolName = "mark_it", commandTemplate = "printf ran > '${File(dir, "ran.txt").absolutePath}'",
                 permission = ScriptPermission.AUTO,
             ),
         ) as StoreResult.Ok).value
-        val suite = (state.createTestSuite("Approval suite") as StoreResult.Ok).value
-        val case = (state.createTestCase(suite.id, TestCase("", "Only case")) as StoreResult.Ok).value
-        state.createTestStep(case.id, TestStep("", "Look around", "Nothing odd"))
+        val suite = (state.testLibraryManager.createTestSuite("Approval suite") as StoreResult.Ok).value
+        val case = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Only case")) as StoreResult.Ok).value
+        state.testLibraryManager.createTestStep(case.id, TestStep("", "Look around", "Nothing odd"))
         suiteId = suite.id
         server = ControlServer(state, 0)
         server.start()
@@ -142,7 +142,7 @@ class ExternalRunApprovalTest {
         val approval = state.awaitExternalApproval()
         Thread.sleep(HOLD_MS)
         assertFalse(response.isDone, "the call waits for the user")
-        assertTrue(state.testRuns.isEmpty(), "nothing started before approval")
+        assertTrue(state.testRunManager.testRuns.isEmpty(), "nothing started before approval")
         val action = assertNotNull(approval.action)
         assertEquals("Start a test run?", action.title)
         assertTrue(action.summary.contains("Developer Claude") && action.summary.contains("Approval suite"), action.summary)
@@ -155,8 +155,8 @@ class ExternalRunApprovalTest {
         state.resolveExternalDeviceAiApproval(approval.requestId, true)
         val body = response.get().body()
         assertTrue(body.contains("runId"), body)
-        assertEquals(1, state.testRunCoordinator.runsFlow.value.size)
-        state.testRunCoordinator.runsFlow.value.forEach { state.testRunCoordinator.cancel(it.id) }
+        assertEquals(1, state.testRunManager.testRunCoordinator.runsFlow.value.size)
+        state.testRunManager.testRunCoordinator.runsFlow.value.forEach { state.testRunManager.testRunCoordinator.cancel(it.id) }
     }
 
     @Test
@@ -169,7 +169,7 @@ class ExternalRunApprovalTest {
         assertTrue(state.externalDeviceAiApprovals.isEmpty())
         val responseFailure = response.handle { _, failure -> failure }.get(AWAIT_MS, TimeUnit.MILLISECONDS)
         assertFalse(responseFailure is TimeoutException, "server shutdown must close the pending response")
-        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty())
+        assertTrue(state.testRunManager.testRunCoordinator.runsFlow.value.isEmpty())
     }
 
     @Test
@@ -179,7 +179,7 @@ class ExternalRunApprovalTest {
 
         val body = response.get().body()
         assertTrue(body.contains("declined"), body)
-        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty())
+        assertTrue(state.testRunManager.testRunCoordinator.runsFlow.value.isEmpty())
     }
 
     @Test
@@ -201,7 +201,7 @@ class ExternalRunApprovalTest {
         val laneId = Regex("""lane-[A-Za-z0-9-]+""").find(body)?.value ?: error("no lane id in $body")
         runBlocking {
             withTimeout(AWAIT_MS) {
-                while (state.testRunCoordinator.run(runId)?.lanes?.single()?.currentStepNumber != 1) delay(POLL_MS)
+                while (state.testRunManager.testRunCoordinator.run(runId)?.lanes?.single()?.currentStepNumber != 1) delay(POLL_MS)
             }
         }
 
@@ -221,7 +221,7 @@ class ExternalRunApprovalTest {
         val result = scriptCall.get().body()
         assertTrue(result.contains("exitCode"), result)
         assertEquals("ran", File(dir, "ran.txt").readText())
-        state.testRunCoordinator.cancel(runId)
+        state.testRunManager.testRunCoordinator.cancel(runId)
     }
 
     @Test
@@ -240,12 +240,12 @@ class ExternalRunApprovalTest {
 
         val body = response.get().body()
         assertTrue(body.contains(STREAM_SCRIPTS_CHANGED_SINCE_APPROVAL), body)
-        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty(), "nothing started")
+        assertTrue(state.testRunManager.testRunCoordinator.runsFlow.value.isEmpty(), "nothing started")
     }
 
     @Test
     fun anAndroidLaneScriptNamedResetTargetIsApprovedAsTheScriptItIs() {
-        (state.createTestScript(
+        (state.testLibraryManager.createTestScript(
             TestScript(
                 id = "", toolName = "reset_target", commandTemplate = "printf reset > '${File(dir, "reset.txt").absolutePath}'",
                 permission = ScriptPermission.AUTO,
@@ -259,7 +259,7 @@ class ExternalRunApprovalTest {
         val laneId = Regex("""lane-[A-Za-z0-9-]+""").find(body)?.value ?: error("no lane id in $body")
         runBlocking {
             withTimeout(AWAIT_MS) {
-                while (state.testRunCoordinator.run(runId)?.lanes?.single()?.currentStepNumber != 1) delay(POLL_MS)
+                while (state.testRunManager.testRunCoordinator.run(runId)?.lanes?.single()?.currentStepNumber != 1) delay(POLL_MS)
             }
         }
 
@@ -270,7 +270,7 @@ class ExternalRunApprovalTest {
         state.resolveExternalDeviceAiApproval(approval.requestId, true)
         assertTrue(call.get().body().contains("exitCode"))
         assertEquals("reset", File(dir, "reset.txt").readText())
-        state.testRunCoordinator.cancel(runId)
+        state.testRunManager.testRunCoordinator.cancel(runId)
     }
 
     private fun androidRun(caseIds: List<String>?, laneId: String = "lane-a") =
@@ -280,30 +280,30 @@ class ExternalRunApprovalTest {
     fun aRunStartThatHadNoCardNeverStartsEvenWhenItBecamePossible() {
         // A re-run refused while its card was prepared (no failed case yet) goes to the tool unapproved: it must not start a run.
         val result = runBlocking {
-            withContext(ApprovedStreamScripts(emptyMap(), startRefused = true)) { state.testRunCoordinator.start(androidRun(null)) }
+            withContext(ApprovedStreamScripts(emptyMap(), startRefused = true)) { state.testRunManager.testRunCoordinator.start(androidRun(null)) }
         }
         val rejected = result as? StartRunResult.Rejected ?: error("started without approval: $result")
         assertTrue(rejected.errors.contains(RUN_NOT_SHOWN_FOR_APPROVAL), rejected.errors.toString())
-        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty())
+        assertTrue(state.testRunManager.testRunCoordinator.runsFlow.value.isEmpty())
     }
 
     @Test
     fun aReRunIsBoundToTheCasesItsCardShowed() {
-        val caseId = state.testLibrary.suite(suiteId)!!.cases.single().id
+        val caseId = state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.single().id
         val shown = androidRun(listOf("case-shown"))
         val changed = runBlocking {
-            withContext(ApprovedStreamScripts(emptyMap(), shown)) { state.testRunCoordinator.start(androidRun(listOf(caseId))) }
+            withContext(ApprovedStreamScripts(emptyMap(), shown)) { state.testRunManager.testRunCoordinator.start(androidRun(listOf(caseId))) }
         }
         assertTrue((changed as StartRunResult.Rejected).errors.contains(RUN_CHANGED_SINCE_APPROVAL), changed.errors.toString())
 
         // The same run with new lane ids (every re-run makes them) is the run the card showed.
         val same = runBlocking {
             withContext(ApprovedStreamScripts(emptyMap(), androidRun(listOf(caseId), "lane-old"))) {
-                state.testRunCoordinator.start(androidRun(listOf(caseId), "lane-new"))
+                state.testRunManager.testRunCoordinator.start(androidRun(listOf(caseId), "lane-new"))
             }
         }
         val started = same as? StartRunResult.Started ?: error("refused: $same")
-        state.testRunCoordinator.cancel(started.runId)
+        state.testRunManager.testRunCoordinator.cancel(started.runId)
     }
 
     @Test

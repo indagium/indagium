@@ -99,7 +99,7 @@ internal fun TestsWorkspace(state: AppState) {
     val scope = rememberCoroutineScope()
     val ui = remember(state) { TestsUi(state, view, rootFocus, scope) }
     val edition by state.editionService.current.collectAsState()
-    val library = state.testLibrary
+    val library = state.testLibraryManager.testLibrary
     val limits = remember(library, edition) { testsLimitsUiState(library, edition.limits) }
     LaunchedEffect(Unit) { ui.reclaimFocus() }
     // Draft-row selection has its own state. Selecting any ordinary item returns the context tiles to that item,
@@ -137,11 +137,11 @@ internal fun TestsWorkspace(state: AppState) {
         ) {
             ui.banner?.let { TestsBannerView(it) { ui.banner = null } }
             if (library.readOnly) TestsLockedNotice(LIBRARY_READ_ONLY_MESSAGE, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-            state.testLibraryLoadIssues.forEach { issue ->
+            state.testLibraryManager.testLibraryLoadIssues.forEach { issue ->
                 TestsBannerView(TestsBanner(issue, isError = true), dismissible = false) { }
             }
-            state.testLibraryPersistError?.let { TestsBannerView(TestsBanner(it, isError = true), dismissible = false) { } }
-            state.testStorageStatus?.let { TestsBannerView(TestsBanner(it, isError = false), dismissible = false) { } }
+            state.testLibraryManager.testLibraryPersistError?.let { TestsBannerView(TestsBanner(it, isError = true), dismissible = false) { } }
+            state.testLibraryManager.testStorageStatus?.let { TestsBannerView(TestsBanner(it, isError = false), dismissible = false) { } }
             TestsOperationDialogs()
             view.issueDialog?.let { target -> IssueDraftDialog(target) { view.issueDialog = null } }
             var workspaceWidthPx by remember { mutableStateOf(0) }
@@ -388,7 +388,7 @@ private fun SuiteSearchAndTree(onNavigate: () -> Unit = {}, header: @Composable 
     ReorderableColumn(
         items = tree,
         idOf = { it.suite.id },
-        onMove = { id, to -> ui.report(ui.state.moveTestSuite(id, to)) },
+        onMove = { id, to -> ui.report(ui.state.testLibraryManager.moveTestSuite(id, to)) },
         // A filtered list is not the stored order, so moving inside it would be ambiguous.
         reorderEnabled = !searching && !library.readOnly,
     ) { entry, row ->
@@ -419,7 +419,7 @@ private fun SuiteSearchAndTree(onNavigate: () -> Unit = {}, header: @Composable 
                 ReorderableColumn(
                     items = entry.cases,
                     idOf = { it.id },
-                    onMove = { id, to -> ui.report(ui.state.moveTestCase(id, to)) },
+                    onMove = { id, to -> ui.report(ui.state.testLibraryManager.moveTestCase(id, to)) },
                     reorderEnabled = !searching && !library.readOnly && !suite.readOnly,
                 ) { case, caseRow ->
                     CaseNavRow(
@@ -467,9 +467,9 @@ private fun LibraryNavItems(onNavigate: () -> Unit = {}) {
 @Composable
 private fun ActivityNavItems(onNavigate: () -> Unit = {}) {
     val ui = LocalTestsUi.current
-    val issueRevision by ui.state.issueStore.revision.collectAsState()
-    val issueCount by produceState<Int?>(null, issueRevision) { value = withContext(Dispatchers.IO) { ui.state.issueStore.list().size } }
-    val runCount = ui.state.testRuns.size
+    val issueRevision by ui.state.testRunManager.issueStore.revision.collectAsState()
+    val issueCount by produceState<Int?>(null, issueRevision) { value = withContext(Dispatchers.IO) { ui.state.testRunManager.issueStore.list().size } }
+    val runCount = ui.state.testRunManager.testRuns.size
 
     fun go(nav: TestsNav) {
         openNavDestination(ui, nav)
@@ -648,7 +648,7 @@ private fun NavItem(title: String, count: String?, selected: Boolean, onClick: (
 
 /** Creates a suite named "New suite" (or "New suite 2", ...) in [AppState]'s library; shared by the Tests workspace and the New tab. */
 internal fun AppState.createNewTestSuite(): StoreResult<TestSuite> =
-    createTestSuite(uniqueName(NEW_SUITE_NAME, testLibrary.suites.map { it.name }))
+    testLibraryManager.createTestSuite(uniqueName(NEW_SUITE_NAME, testLibraryManager.testLibrary.suites.map { it.name }))
 
 internal fun createSuiteAndSelect(ui: TestsUi) {
     ui.view.recordingReviewOpen = false
@@ -665,7 +665,7 @@ internal fun importSuiteFromChosenFile(ui: TestsUi) {
     val file = pickOpenFile("Import test suite") ?: return
     ui.reclaimFocus()
     ui.scope.launch(Dispatchers.IO) {
-        val result = ui.report(ui.state.importTestSuiteFromFile(file))
+        val result = ui.report(ui.state.testLibraryManager.importTestSuiteFromFile(file))
         if (result is StoreResult.Ok) {
             ui.view.recordingReviewOpen = false
             ui.view.selectedSuiteId = result.value.id

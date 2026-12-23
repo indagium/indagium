@@ -60,16 +60,16 @@ class TestsRecordingReviewUiTest {
     @Test
     fun reviewAndApplyStayPinnedAfterBrowsingAnotherCaseAndScripts() {
         rule.setTestsViewport(1600, 900)
-        val suite = (state.createTestSuite("Pinned suite") as StoreResult.Ok).value
-        val original = (state.createTestCase(suite.id, TestCase("", "Original case")) as StoreResult.Ok).value
-        val elsewhere = (state.createTestCase(suite.id, TestCase("", "Other case")) as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("Pinned suite") as StoreResult.Ok).value
+        val original = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Original case")) as StoreResult.Ok).value
+        val elsewhere = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Other case")) as StoreResult.Ok).value
         val session = TestStepRecordingSession("fixture-device")
         session.accept(touchCommand(MirrorTouchAction.DOWN, 540, 1200), null, 960, InputSource.DEVICE)
         session.accept(touchCommand(MirrorTouchAction.UP, 540, 1200), null, 1_000, InputSource.DEVICE)
         runBlocking { session.stopAndDrain() }
         val reviewed = session.snapshot.value.steps.map { it.copy(action = "Tap the saved control", expected = "The control responds") }
         assertTrue(session.replaceSteps(reviewed))
-        assertTrue(state.registerTestStepRecording(session, suite.id, original.id) is StoreResult.Ok)
+        assertTrue(state.testRecordingManager.registerTestStepRecording(session, suite.id, original.id) is StoreResult.Ok)
 
         state.testsView.selectedSuiteId = suite.id
         state.testsView.selectedCaseId = original.id
@@ -101,19 +101,19 @@ class TestsRecordingReviewUiTest {
         }
         rule.waitForIdle()
         assertTrue(!state.testsView.recordingReviewOpen, "normal selection restores contextual Details and Evidence")
-        assertEquals(session.id, state.testStepRecordingSession?.id)
-        assertEquals(suite.id to original.id, state.testStepRecordingTarget)
+        assertEquals(session.id, state.testRecordingManager.testStepRecordingSession?.id)
+        assertEquals(suite.id to original.id, state.testRecordingManager.testStepRecordingTarget)
         rule.runOnIdle { state.testsView.nav = TestsNav.Scripts }
         rule.waitForIdle()
         rule.onNodeWithText("Review draft").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         rule.onNodeWithText("Apply to original case").performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitUntil(10_000) { state.testStepRecordingSession == null }
+        rule.waitUntil(10_000) { state.testRecordingManager.testStepRecordingSession == null }
 
-        val updatedSuite = state.testLibrary.suite(suite.id)!!
+        val updatedSuite = state.testLibraryManager.testLibrary.suite(suite.id)!!
         assertEquals("Tap the saved control", updatedSuite.cases.first { it.id == original.id }.steps.single().action)
         assertTrue(updatedSuite.cases.first { it.id == elsewhere.id }.steps.isEmpty(), "the browsed case must not receive the recording")
         assertEquals(TestsNav.Scripts, state.testsView.nav, "applying the recording must leave the current workspace selection alone")
-        assertNull(state.testStepRecordingTarget)
+        assertNull(state.testRecordingManager.testStepRecordingTarget)
     }
 }

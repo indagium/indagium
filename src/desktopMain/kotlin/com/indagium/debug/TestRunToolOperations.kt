@@ -48,7 +48,7 @@ private const val MAX_MANUAL_NOTE_CHARS = 500
 private val RUN_JSON_DROPPED_KEYS = setOf("suite", "scripts", "sharedSteps")
 
 internal class TestRunToolOperations(private val appState: AppState) {
-    private val coordinator get() = appState.testRunCoordinator
+    private val coordinator get() = appState.testRunManager.testRunCoordinator
 
     val handlers: Map<String, (Map<String, Any?>) -> Any?> = mapOf(
         "cancel_test_run" to tool { a -> cancelRun(a.requiredString("runId")) },

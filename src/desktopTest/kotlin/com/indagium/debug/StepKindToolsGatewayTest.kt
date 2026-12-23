@@ -48,7 +48,7 @@ class StepKindToolsGatewayTest {
             sourceIndexFile = File(dir, "source-index"),
             testingDir = File(dir, "testing"),
         )
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             openDevice = LaneDeviceOpener { _, laneDir, _ -> openFixtureSession(adb, laneDir) },
             deviceProblem = { serial -> if (serial == FIXTURE_SERIAL) null else "Device $serial is not connected." },
             tuning = EngineTuning(persistDebounceMs = 50L, manualPollMs = 30L),
@@ -75,12 +75,12 @@ class StepKindToolsGatewayTest {
     private fun Map<String, Any?>.map(key: String): Map<String, Any?> = this[key] as Map<String, Any?>
 
     private fun newCase(): String {
-        val suite = (state.createTestSuite("Kinds") as StoreResult.Ok).value
-        return (state.createTestCase(suite.id, TestCase("", "Hub")) as StoreResult.Ok).value.id
+        val suite = (state.testLibraryManager.createTestSuite("Kinds") as StoreResult.Ok).value
+        return (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Hub")) as StoreResult.Ok).value.id
     }
 
     private fun newScript(toolName: String = "hub_on", permission: ScriptPermission = ScriptPermission.AUTO): TestScript =
-        (state.createTestScript(TestScript("", toolName, commandTemplate = "true", permission = permission)) as StoreResult.Ok).value
+        (state.testLibraryManager.createTestScript(TestScript("", toolName, commandTemplate = "true", permission = permission)) as StoreResult.Ok).value
 
     private val usbCheck = mapOf("type" to "deviceState", "key" to "usb.devices", "expectedRegex" to "0781:5581", "withinMs" to 3000)
 
@@ -192,7 +192,7 @@ class StepKindToolsGatewayTest {
             "create_test_step", "caseId" to caseId, "action" to "Plug the USB stick into the phone", "kind" to "MANUAL", "manualCompletion" to completion,
         )
         assertEquals(null, created["error"], created.toString())
-        return state.testLibrary.findCase(caseId)!!.suite.id
+        return state.testLibraryManager.testLibrary.findCase(caseId)!!.suite.id
     }
 
     @Test
@@ -237,7 +237,7 @@ class StepKindToolsGatewayTest {
             "create_test_step", "caseId" to caseId, "action" to "Plug it in", "kind" to "MANUAL", "manualCompletion" to "CHECKS_ONLY",
             "checks" to listOf(usbCheck),
         )
-        val started = startExternal(state.testLibrary.findCase(caseId)!!.suite.id)
+        val started = startExternal(state.testLibraryManager.testLibrary.findCase(caseId)!!.suite.id)
         val runId = started["runId"] as String
         val laneId = (started["laneIds"] as List<*>).single() as String
         awaitWaiting(runId)

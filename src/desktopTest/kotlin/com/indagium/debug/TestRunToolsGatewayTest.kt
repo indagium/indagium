@@ -58,7 +58,7 @@ class TestRunToolsGatewayTest {
             sourceIndexFile = File(dir, "source-index"),
             testingDir = File(dir, "testing"),
         )
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             openDevice = LaneDeviceOpener { _, laneDir, _ -> openFixtureSession(adb, laneDir) },
             deviceProblem = { serial -> if (serial == FIXTURE_SERIAL) null else "Device $serial is not connected." },
             tuning = EngineTuning(persistDebounceMs = 50L),
@@ -85,11 +85,12 @@ class TestRunToolsGatewayTest {
         call("test_lane_tool_call", "runId" to runId, "laneId" to laneId, "tool" to tool, "arguments" to mapOf(*args))
 
     private fun createSuite(vararg stepActions: String, checks: List<StepCheck> = emptyList(), onFailure: OnFailure = OnFailure.STOP_CASE): String {
-        val suite = (state.createTestSuite("External suite") as StoreResult.Ok).value
-        state.updateTestSuite(suite.id) { it.copy(targetPackage = "com.example.app") }
-        val case = (state.createTestCase(suite.id, TestCase("", "Sign in")) as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("External suite") as StoreResult.Ok).value
+        state.testLibraryManager.updateTestSuite(suite.id) { it.copy(targetPackage = "com.example.app") }
+        val case = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Sign in")) as StoreResult.Ok).value
         stepActions.forEachIndexed { index, action ->
-            state.createTestStep(case.id, TestStep("", action, "It works", if (index == 0) checks else emptyList(), onFailure = onFailure, retries = 0))
+            state.testLibraryManager.createTestStep(
+                case.id, TestStep("", action, "It works", if (index == 0) checks else emptyList(), onFailure = onFailure, retries = 0))
         }
         return suite.id
     }
@@ -201,7 +202,7 @@ class TestRunToolsGatewayTest {
             ),
         )
         assertEquals(null, started["error"], started.toString())
-        val config = state.testRunCoordinator.run(started["runId"] as String)!!.config
+        val config = state.testRunManager.testRunCoordinator.run(started["runId"] as String)!!.config
         val capture = assertNotNull(config.capture)
         assertEquals(false, config.openLaneTabs)
         assertEquals(false, capture.recordVideo)
@@ -219,7 +220,7 @@ class TestRunToolsGatewayTest {
     fun withoutACaptureArgumentTheSavedCaptureSettingsAndALaneTabPerLaneApply() {
         val suiteId = createSuite("A")
         val (runId, _) = startExternal(suiteId)
-        val config = state.testRunCoordinator.run(runId)!!.config
+        val config = state.testRunManager.testRunCoordinator.run(runId)!!.config
         assertEquals(state.settings.captureSettings, config.capture)
         assertEquals(true, config.openLaneTabs)
         call("cancel_test_run", "runId" to runId)
@@ -230,7 +231,7 @@ class TestRunToolsGatewayTest {
         val suiteId = createSuite("A")
         val lanes = listOf(mapOf("profileId" to "external", "deviceSerial" to FIXTURE_SERIAL))
         val viaEvidence = call("run_test_suite", "suiteId" to suiteId, "lanes" to lanes, "evidence" to mapOf("video" to false))
-        val first = state.testRunCoordinator.run(viaEvidence["runId"] as String)!!.config
+        val first = state.testRunManager.testRunCoordinator.run(viaEvidence["runId"] as String)!!.config
         assertEquals(false, first.capture?.recordVideo)
         assertEquals(false, first.evidence.video)
         call("cancel_test_run", "runId" to viaEvidence["runId"])
@@ -240,7 +241,7 @@ class TestRunToolsGatewayTest {
             "run_test_suite", "suiteId" to suiteId, "lanes" to lanes,
             "evidence" to mapOf("video" to false), "capture" to mapOf("recordVideo" to true),
         )
-        val second = state.testRunCoordinator.run(explicit["runId"] as String)!!.config
+        val second = state.testRunManager.testRunCoordinator.run(explicit["runId"] as String)!!.config
         assertEquals(true, second.capture?.recordVideo, "capture decides when it says so")
         assertEquals(true, second.evidence.video)
         call("cancel_test_run", "runId" to explicit["runId"])
@@ -414,7 +415,7 @@ class TestRunToolsGatewayTest {
     @Test
     fun remoteDraftingRequiresArgumentAwareDisclosureButLoopbackDoesNot() {
         val suiteId = createSuite("Draftable step")
-        val targetCase = state.testLibrary.suite(suiteId)!!.cases.single()
+        val targetCase = state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.single()
         val args = mapOf("suiteId" to suiteId, "caseId" to targetCase.id, "instruction" to "Add an onboarding check", "profileId" to "draft-profile")
 
         fun profile(kind: AiProviderKind, baseUrl: String) = AiProviderProfile(
@@ -442,8 +443,10 @@ class TestRunToolsGatewayTest {
 
     @Test
     fun scriptFileOperationsAndRecorderMutationsHaveExternalPerCallPolicies() {
-        val script = (state.createTestScript(TestScript("", toolName = "fixture_script", commandTemplate = "echo fixture")) as StoreResult.Ok).value
-        val envelope = (state.exportTestScriptEnvelope(script.id) as StoreResult.Ok).value
+        val script = (state.testLibraryManager.createTestScript(
+            TestScript("", toolName = "fixture_script", commandTemplate = "echo fixture"))
+            as StoreResult.Ok).value
+        val envelope = (state.testLibraryManager.exportTestScriptEnvelope(script.id) as StoreResult.Ok).value
         val importApproval = runBlocking {
             describePerCallApproval(state, "import_test_script", mapOf("text" to envelope), "Fixture client")
         }

@@ -106,7 +106,7 @@ class TrackerSendTest {
     }
 
     private fun install() {
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(model, chosen) },
             tuning = EngineTuning(agentCancelWaitMs = 2_000L),
             trackerClients = TrackerMcpClientFactory { connection ->
@@ -129,7 +129,7 @@ class TrackerSendTest {
     )
 
     private fun issue(): IssueRecord = (
-        state.issueStore.create(
+        state.testRunManager.issueStore.create(
             IssueDraft("Settings crash", IssueSeverity.HIGH, listOf("smoke"), listOf("Open the app"), "Opens", "Crashes"),
             IssueSource("run-1", "lane-1", "suite-1", "case-1", "step-1", caseName = "Login", stepNumber = 2),
         ) as StoreResult.Ok
@@ -148,7 +148,7 @@ class TrackerSendTest {
 
         assertTrue(failed.message.contains("issue tracker"), failed.message)
         assertEquals(0, secrets.reads.get(), "no keychain read until a tracker is configured")
-        assertTrue(state.issueStore.load(record.id)!!.destinationResults.isEmpty())
+        assertTrue(state.testRunManager.issueStore.load(record.id)!!.destinationResults.isEmpty())
         assertTrue(connections.isEmpty())
     }
 
@@ -187,7 +187,7 @@ class TrackerSendTest {
         assertEquals(ISSUE_URL, done.trackerUrl)
         assertEquals("ABC-17", done.trackerKey)
         assertEquals("Created ABC-17 in Jira", done.message)
-        val stored = assertNotNull(state.issueStore.load(record.id))
+        val stored = assertNotNull(state.testRunManager.issueStore.load(record.id))
         assertEquals(IssueStatus.SENT, stored.status)
         val entry = stored.destinationResults.single()
         assertEquals(IssueDestination.TRACKER, entry.destination)
@@ -244,7 +244,7 @@ class TrackerSendTest {
         model = reportingModel()
         val again = assertIs<IssueActionResult.Done>(send(record, resend = true))
         assertEquals("ABC-17", again.trackerKey)
-        assertEquals(2, state.issueStore.load(record.id)!!.destinationResults.count { it.destination == IssueDestination.TRACKER })
+        assertEquals(2, state.testRunManager.issueStore.load(record.id)!!.destinationResults.count { it.destination == IssueDestination.TRACKER })
     }
 
     @Test
@@ -257,7 +257,7 @@ class TrackerSendTest {
         val failed = assertIs<IssueActionResult.Failed>(send(record))
 
         assertTrue(failed.message.contains("without reporting"), failed.message)
-        val stored = state.issueStore.load(record.id)!!
+        val stored = state.testRunManager.issueStore.load(record.id)!!
         assertEquals(IssueStatus.DRAFT, stored.status)
         val entry = stored.destinationResults.single()
         assertFalse(entry.ok)
@@ -283,13 +283,13 @@ class TrackerSendTest {
         configure()
         assertNull(state.saveTrackerToken("  $TOKEN  "), "surrounding spaces are trimmed")
 
-        assertEquals(true, state.trackerStatus.tokenPresent)
-        assertEquals("Stored in Test keychain", state.trackerStatus.tokenLine())
+        assertEquals(true, state.testRunManager.trackerStatus.tokenPresent)
+        assertEquals("Stored in Test keychain", state.testRunManager.trackerStatus.tokenLine())
         assertEquals(TOKEN, secrets.values[SecretKey("tracker.default")])
 
         assertNull(state.removeTrackerToken())
-        assertEquals(false, state.trackerStatus.tokenPresent)
-        assertEquals("No token saved.", state.trackerStatus.tokenLine())
+        assertEquals(false, state.testRunManager.trackerStatus.tokenPresent)
+        assertEquals("No token saved.", state.testRunManager.trackerStatus.tokenLine())
         assertTrue(secrets.values.isEmpty())
     }
 
@@ -313,7 +313,7 @@ class TrackerSendTest {
 
         state.saveTrackerToken(TOKEN)
 
-        assertEquals("Kept for this session only: the keyring is locked", state.trackerStatus.tokenLine())
+        assertEquals("Kept for this session only: the keyring is locked", state.testRunManager.trackerStatus.tokenLine())
     }
 
     // ── Test connection ──────────────────────────────────────────────

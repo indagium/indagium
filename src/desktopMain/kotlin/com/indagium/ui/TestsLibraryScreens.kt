@@ -226,7 +226,7 @@ internal fun TestsScriptsScreen() {
         ReorderableColumn(
             items = library.scripts,
             idOf = { it.id },
-            onMove = { id, to -> ui.report(ui.state.moveTestScript(id, to)) },
+            onMove = { id, to -> ui.report(ui.state.testLibraryManager.moveTestScript(id, to)) },
             fixedRowHeight = LIBRARY_ROW_HEIGHT,
             reorderEnabled = access.editable,
         ) { script, row ->
@@ -286,7 +286,7 @@ private fun ScriptDeleteDialog(script: TestScript, onDismiss: () -> Unit) {
             if (uses > 0) " $uses step(s), hook(s) and check(s) that use it will keep pointing at it until you change them." else "",
         confirmLabel = "Delete",
         onConfirm = {
-            if (ui.report(ui.state.deleteTestScript(script.id)) is StoreResult.Ok && ui.view.selectedScriptId == script.id) {
+            if (ui.report(ui.state.testLibraryManager.deleteTestScript(script.id)) is StoreResult.Ok && ui.view.selectedScriptId == script.id) {
                 ui.view.selectedScriptId = null
             }
         },
@@ -301,7 +301,7 @@ private fun createScriptAndSelect(ui: TestsUi) {
 /** A new library script with a placeholder command for the user to edit; null when the library refused it (the banner says why). */
 internal fun createPlaceholderScript(ui: TestsUi): TestScript? {
     val name = uniqueIdentifier(NEW_SCRIPT_BASE, ui.library.scripts.map { it.toolName })
-    val result = ui.report(ui.state.createTestScript(TestScript(id = "", toolName = name, commandTemplate = NEW_SCRIPT_COMMAND)))
+    val result = ui.report(ui.state.testLibraryManager.createTestScript(TestScript(id = "", toolName = name, commandTemplate = NEW_SCRIPT_COMMAND)))
     return (result as? StoreResult.Ok)?.value
 }
 
@@ -311,7 +311,7 @@ private fun importTestScriptJson(ui: TestsUi, onImported: (TestScript) -> Unit, 
     ui.scope.launch(Dispatchers.IO) {
         runCatching { readTestScriptEnvelope(selected) }.fold(
             { source ->
-                when (val imported = ui.state.importTestScriptEnvelope(source)) {
+                when (val imported = ui.state.testLibraryManager.importTestScriptEnvelope(source)) {
                     is StoreResult.Ok -> { onImported(imported.value); ui.report(imported) }
                     else -> ui.report(imported)
                 }
@@ -340,7 +340,7 @@ private fun ScriptReturnBar(ui: TestsUi) {
 private fun ScriptEditor(script: TestScript, editable: Boolean, onDelete: () -> Unit, onRegenerate: () -> Unit) {
     val ui = LocalTestsUi.current
     var actionError by remember { mutableStateOf<String?>(null) }
-    val update: ((TestScript) -> TestScript) -> StoreResult<*> = { transform -> ui.state.updateTestScript(script.id, transform) }
+    val update: ((TestScript) -> TestScript) -> StoreResult<*> = { transform -> ui.state.testLibraryManager.updateTestScript(script.id, transform) }
     TestsPageHeader(
         title = script.toolName,
         onTitleCommit = { t -> update { it.copy(toolName = t.trim()) } },
@@ -351,7 +351,7 @@ private fun ScriptEditor(script: TestScript, editable: Boolean, onDelete: () -> 
         overflowItems = listOf(
             TestsMenuItem(
                 "Duplicate",
-                onClick = { ui.report(ui.state.duplicateTestScript(script.id).also { result -> if (result is StoreResult.Ok) ui.view.selectedScriptId = result.value.id }) },
+                onClick = { ui.report(ui.state.testLibraryManager.duplicateTestScript(script.id).also { result -> if (result is StoreResult.Ok) ui.view.selectedScriptId = result.value.id }) },
                 enabled = editable, disabledHint = LIBRARY_READ_ONLY_MESSAGE,
             ),
             TestsMenuItem(
@@ -376,7 +376,7 @@ private fun exportScriptJson(ui: TestsUi, script: TestScript, onError: (String) 
     val destination = pickSaveScriptFile(suiteExportFileName(script.toolName.replace(' ', '_'))) ?: return
     ui.reclaimFocus()
     ui.scope.launch(Dispatchers.IO) {
-        when (val source = ui.state.exportTestScriptEnvelope(script.id)) {
+        when (val source = ui.state.testLibraryManager.exportTestScriptEnvelope(script.id)) {
             is StoreResult.Ok -> runCatching { writeTestScriptEnvelope(destination, source.value, overwrite = destination.exists()) }
                 .fold({ ui.info("Exported ${script.toolName} to ${destination.name}.") }, { onError(it.message ?: "Could not write script JSON.") })
             else -> ui.report(source)
@@ -591,7 +591,7 @@ internal fun TestsSharedStepsScreen() {
         }
         return
     }
-    val update: ((SharedStep) -> SharedStep) -> StoreResult<*> = { transform -> ui.state.updateSharedStep(selected.id, transform) }
+    val update: ((SharedStep) -> SharedStep) -> StoreResult<*> = { transform -> ui.state.testLibraryManager.updateSharedStep(selected.id, transform) }
     val stepOps = sharedStepOps(selected, access.editable, update)
     var confirmDelete by remember(selected.id) { mutableStateOf(false) }
     TestsScreenScaffold(
@@ -635,7 +635,7 @@ internal fun TestsSharedStepsScreen() {
         ReorderableColumn(
             items = library.sharedSteps,
             idOf = { it.id },
-            onMove = { id, to -> ui.report(ui.state.moveSharedStep(id, to)) },
+            onMove = { id, to -> ui.report(ui.state.testLibraryManager.moveSharedStep(id, to)) },
             fixedRowHeight = LIBRARY_ROW_HEIGHT,
             reorderEnabled = access.editable,
         ) { shared, row ->
@@ -653,7 +653,7 @@ internal fun TestsSharedStepsScreen() {
 
 private fun createSharedStepAndSelect(ui: TestsUi) {
     val name = uniqueName(NEW_SHARED_STEP_BASE, ui.library.sharedSteps.map { it.name })
-    val result = ui.report(ui.state.createSharedStep(SharedStep(id = "", name = name)))
+    val result = ui.report(ui.state.testLibraryManager.createSharedStep(SharedStep(id = "", name = name)))
     if (result is StoreResult.Ok) ui.view.selectedSharedStepId = result.value.id
 }
 
@@ -688,7 +688,7 @@ private fun SharedStepEditor(
                 if (uses > 0) " $uses hook(s) that run it will keep pointing at it until you change them." else "",
             confirmLabel = "Delete",
             onConfirm = {
-                if (ui.report(ui.state.deleteSharedStep(shared.id)) is StoreResult.Ok) ui.view.selectedSharedStepId = null
+                if (ui.report(ui.state.testLibraryManager.deleteSharedStep(shared.id)) is StoreResult.Ok) ui.view.selectedSharedStepId = null
             },
             onDismiss = { onConfirmDelete(false) },
         )

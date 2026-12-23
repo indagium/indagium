@@ -74,7 +74,7 @@ class IssuesUiTest {
     private val runUuid = "7c0f2f3e-5a4b-4d36-9a21-0d5b7e1c9a44"
 
     private fun storeIssue(title: String, runId: String = runUuid) = (
-        state.issueStore.create(
+        state.testRunManager.issueStore.create(
             IssueDraft(title, IssueSeverity.HIGH, listOf("smoke"), listOf("Open the app"), "Home", "Crash"),
             com.indagium.testing.model.IssueSource(runId, "lane-1", "suite-1", "case-1", "step-1", caseName = "Login", stepNumber = 2),
         ) as StoreResult.Ok
@@ -201,12 +201,12 @@ class IssuesUiTest {
         rule.onNodeWithText("Delete this issue?").assertExists()
         rule.onNodeWithText("Cancel").performClick()
         rule.waitForIdle()
-        assertTrue(state.issueStore.load(doomed.id) != null, "nothing is deleted before the confirmation")
+        assertTrue(state.testRunManager.issueStore.load(doomed.id) != null, "nothing is deleted before the confirmation")
 
         rule.onNodeWithText("Delete…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete").performClick()
-        rule.waitUntil(WAIT_MS) { state.issueStore.load(doomed.id) == null }
+        rule.waitUntil(WAIT_MS) { state.testRunManager.issueStore.load(doomed.id) == null }
         rule.waitUntil(WAIT_MS) { state.testsView.selectedIssueId == keep.id }
         rule.waitUntilAtLeastOneExists(hasText("Edit…"), WAIT_MS)
     }
@@ -250,11 +250,11 @@ class IssuesUiTest {
         rule.onNode(hasText("Delete…") and hasAnyAncestor(isPopup())).performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete this issue?").assertExists()
-        assertTrue(state.issueStore.load(doomed.id) != null, "nothing is deleted before the confirmation")
+        assertTrue(state.testRunManager.issueStore.load(doomed.id) != null, "nothing is deleted before the confirmation")
         rule.onNodeWithText("Delete").performClick()
 
-        rule.waitUntil(WAIT_MS) { state.issueStore.load(doomed.id) == null }
-        assertTrue(state.issueStore.load(keep.id) != null, "the other issue stays")
+        rule.waitUntil(WAIT_MS) { state.testRunManager.issueStore.load(doomed.id) == null }
+        assertTrue(state.testRunManager.issueStore.load(keep.id) != null, "the other issue stays")
     }
 
     @Test
@@ -275,11 +275,14 @@ class IssuesUiTest {
         rule.onNodeWithText("Delete 2 shown issues…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete 2 issues?").assertExists()
-        assertTrue(state.issueStore.load(a.id) != null && state.issueStore.load(b.id) != null, "nothing is deleted before the confirmation")
+        assertTrue(
+            state.testRunManager.issueStore.load(a.id) != null && state.testRunManager.issueStore.load(b.id) != null,
+            "nothing is deleted before the confirmation"
+        )
         rule.onNodeWithText("Delete 2 issues").performClick()
 
-        rule.waitUntil(WAIT_MS) { state.issueStore.load(a.id) == null && state.issueStore.load(b.id) == null }
-        assertTrue(state.issueStore.load(other.id) != null, "an issue the search did not show stays")
+        rule.waitUntil(WAIT_MS) { state.testRunManager.issueStore.load(a.id) == null && state.testRunManager.issueStore.load(b.id) == null }
+        assertTrue(state.testRunManager.issueStore.load(other.id) != null, "an issue the search did not show stays")
     }
 
     @Test

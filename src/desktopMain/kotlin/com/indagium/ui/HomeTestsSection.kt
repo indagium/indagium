@@ -126,18 +126,18 @@ internal fun HomeTestsSection(
     modifier: Modifier = Modifier,
     launcherTabId: String? = null,
 ) {
-    val library = state.testLibrary
+    val library = state.testLibraryManager.testLibrary
     val edition by state.editionService.current.collectAsState()
     val limits = remember(library, edition) { testsLimitsUiState(library, edition.limits) }
     val suiteIds = library.suites.map { it.id }
-    val finishedRunIds = state.testRuns.filter { it.isFinished }.map { it.id }
+    val finishedRunIds = state.testRunManager.testRuns.filter { it.isFinished }.map { it.id }
     // The produced state survives key changes, so a reload keeps showing the previous result instead of flashing "…".
-    val loaded by produceState<LoadedLatestRuns?>(null, suiteIds, finishedRunIds, state.testRunsFolderEpoch) {
+    val loaded by produceState<LoadedLatestRuns?>(null, suiteIds, finishedRunIds, state.testRunManager.testRunsFolderEpoch) {
         value = LoadedLatestRuns(suiteIds.toSet(), state.latestTestRunSummaries(suiteIds.toSet()))
     }
-    val issueRevision by state.issueStore.revision.collectAsState()
+    val issueRevision by state.testRunManager.issueStore.revision.collectAsState()
     val issues by produceState<List<IssueRecord>>(emptyList(), issueRevision) {
-        value = withContext(Dispatchers.IO) { runCatching { state.issueStore.list() }.getOrDefault(emptyList()) }
+        value = withContext(Dispatchers.IO) { runCatching { state.testRunManager.issueStore.list() }.getOrDefault(emptyList()) }
     }
     val usageLine = remember(library, edition) { testsEditionUsage(library, edition.limits)?.let { editionUsageLine(edition.label, it) } }
     val suitesColumn: @Composable () -> Unit = { HomeTestsSuites(state, limits, edition.label, loaded, launcherTabId, onReclaimFocus) }
@@ -172,7 +172,7 @@ private fun HomeTestsSuites(
     onReclaimFocus: () -> Unit,
 ) {
     val tc = tc()
-    val library = state.testLibrary
+    val library = state.testLibraryManager.testLibrary
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             HomeTestsHeading("Suites · ${library.suites.size}", Modifier.weight(1f))

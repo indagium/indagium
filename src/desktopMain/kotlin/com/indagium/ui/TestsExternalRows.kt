@@ -92,7 +92,7 @@ internal fun createScriptForEvent(ui: TestsUi, event: EnvironmentEvent, rowId: S
     val suggestion = event.scriptSuggestion()
     val name = uniqueIdentifier(suggestion.toolName, ui.library.scripts.map { it.toolName })
     val draft = TestScript(id = "", toolName = name, description = suggestion.description, commandTemplate = EVENT_SCRIPT_PLACEHOLDER_COMMAND)
-    val script = (ui.report(ui.state.createTestScript(draft)) as? StoreResult.Ok)?.value ?: return null
+    val script = (ui.report(ui.state.testLibraryManager.createTestScript(draft)) as? StoreResult.Ok)?.value ?: return null
     ui.view.openScriptEditorFor(script.id, rowId)
     return script
 }

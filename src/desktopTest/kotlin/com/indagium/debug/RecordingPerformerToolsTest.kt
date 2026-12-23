@@ -47,10 +47,10 @@ class RecordingPerformerToolsTest {
             sourceIndexFile = File(dir, "source-index"),
             testingDir = File(dir, "testing"),
         )
-        suiteId = (state.createTestSuite("Hub suite") as StoreResult.Ok).value.id
-        caseId = (state.createTestCase(suiteId, TestCase("", "Plug in a stick")) as StoreResult.Ok).value.id
+        suiteId = (state.testLibraryManager.createTestSuite("Hub suite") as StoreResult.Ok).value.id
+        caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Plug in a stick")) as StoreResult.Ok).value.id
         hubId = (
-            state.createTestScript(
+            state.testLibraryManager.createTestScript(
                 TestScript(
                     "", "usb_hub_on", params = listOf(ScriptParam("port", ScriptParamType.INT)), commandTemplate = "hub on \$port",
                     permission = ScriptPermission.AUTO,
@@ -79,7 +79,7 @@ class RecordingPerformerToolsTest {
             ),
         )
         runBlocking { recorded.stopAndDrain() }
-        check(state.registerTestStepRecording(recorded, suiteId, caseId) is StoreResult.Ok)
+        check(state.testRecordingManager.registerTestStepRecording(recorded, suiteId, caseId) is StoreResult.Ok)
         return recorded
     }
 
@@ -236,7 +236,7 @@ class RecordingPerformerToolsTest {
         )
 
         assertNull(applied["error"], applied.toString())
-        val steps = state.testLibrary.findCase(caseId)!!.case.steps
+        val steps = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps
         assertEquals(listOf(StepKind.AGENT, StepKind.SCRIPT), steps.map { it.kind })
         assertEquals(hubId, steps[1].script?.scriptId)
         assertEquals("usb.devices", (steps[1].checks.single() as StepCheck.DeviceState).key, "the check verifies the script's effect")

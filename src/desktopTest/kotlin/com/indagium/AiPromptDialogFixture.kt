@@ -78,10 +78,10 @@ internal class AiPromptDialogFixture : AutoCloseable {
         runtime = VoiceInputRuntime(controller, VoiceModelInstaller(File(dir, "voice-model")), VoiceRecognitionEngine.WHISPER)
         val profile = AiProviderProfile("fixture-profile", "Fixture model", "http://127.0.0.1:1/v1", "base-model", kind = AiProviderKind.OPENAI_COMPATIBLE)
         state.updateSettings { it.copy(aiProviderProfiles = listOf(profile)) }
-        val suite = (state.createTestSuite("Shop suite") as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("Shop suite") as StoreResult.Ok).value
         suiteId = suite.id
-        val created = (state.createTestCase(suite.id, TestCase("", "Login")) as StoreResult.Ok).value
-        state.createTestStep(created.id, TestStep("", "Open the app", "The home screen shows"))
+        val created = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Login")) as StoreResult.Ok).value
+        state.testLibraryManager.createTestStep(created.id, TestStep("", "Open the app", "The home screen shows"))
         case = created
     }
 

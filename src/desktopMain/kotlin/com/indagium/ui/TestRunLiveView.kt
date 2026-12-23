@@ -56,7 +56,7 @@ private const val DETAIL_ALPHA = .75f
 internal fun TestRunLiveView(run: TestRun, runDir: File, tick: Int) {
     val tc = tc()
     val ui = LocalTestsUi.current
-    val coordinator = ui.state.testRunCoordinator
+    val coordinator = ui.state.testRunManager.testRunCoordinator
     val profiles = ui.state.settings.aiProviderProfiles
     val paused = coordinator.isPaused(run.id)
     val columns = remember(run, tick) {
@@ -205,7 +205,7 @@ private fun Thumbnail(relativePath: String?, runDir: File) {
 private fun ConfirmationCard(runId: String, card: PendingTestConfirmation) {
     val tc = tc()
     val ui = LocalTestsUi.current
-    val coordinator = ui.state.testRunCoordinator
+    val coordinator = ui.state.testRunManager.testRunCoordinator
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).background(tc.warnBg, CORNER_MD).padding(8.dp)) {
         AppText("The agent wants to: ${card.description}", color = tc.tx, fontSize = 11.sp, maxLines = 3)
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,7 +249,7 @@ private val WAIT_BAR_HEIGHT = 4.dp
 private fun WaitingCard(runId: String, info: WaitingLaneInfo, tick: Int) {
     val tc = tc()
     val ui = LocalTestsUi.current
-    val coordinator = ui.state.testRunCoordinator
+    val coordinator = ui.state.testRunManager.testRunCoordinator
     val wait = info.wait
     // The lane's target as a person reads it (the serial of an Android device, "DLT · host:port" or a script capture's name).
     val where = coordinator.run(runId)?.lane(info.laneId)?.config?.target?.label()?.takeIf { it.isNotBlank() } ?: wait.deviceSerial
@@ -283,7 +283,7 @@ private fun WaitingCard(runId: String, info: WaitingLaneInfo, tick: Int) {
 private fun PauseCard(runId: String, paused: PausedStepInfo) {
     val tc = tc()
     val ui = LocalTestsUi.current
-    val coordinator = ui.state.testRunCoordinator
+    val coordinator = ui.state.testRunManager.testRunCoordinator
 
     fun decide(decision: PauseDecision) {
         coordinator.resumePausedStep(runId, paused.laneId, decision)

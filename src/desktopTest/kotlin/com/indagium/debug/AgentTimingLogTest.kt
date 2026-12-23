@@ -44,7 +44,7 @@ class AgentTimingLogTest {
                 }
             },
         )
-        state.testRunOverrides = TestRunOverrides(agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(provider, chosen) })
+        state.testRunManager.testRunOverrides = TestRunOverrides(agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(provider, chosen) })
     }
 
     @AfterTest

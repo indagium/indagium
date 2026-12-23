@@ -347,7 +347,7 @@ internal fun SelectedStepEvidence(ops: StepListOps) {
                 }
             }
             screenshots.forEachIndexed { index, shot ->
-                val file = ops.assetSuiteId?.let { suiteId -> ui.state.testGoldenImageFile(suiteId, shot.assetPath) }
+                val file = ops.assetSuiteId?.let { suiteId -> ui.state.testLibraryManager.testGoldenImageFile(suiteId, shot.assetPath) }
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     TestsPanelTitle(shot.caption.ifBlank { "Screenshot ${index + 1}" })
                     GoldenThumbnail(
@@ -392,7 +392,7 @@ private fun RecordedScreensPanel(step: TestStep, ops: StepListOps) {
     if (suiteId == null || recordingId == null) return
     val images by produceState<List<RecordedScreenImage>>(emptyList(), suiteId, recordingId, step.id) {
         value = withContext(Dispatchers.IO) {
-            val screens = ui.state.recordedStepScreens(suiteId, recordingId, step.id) ?: return@withContext emptyList()
+            val screens = ui.state.testRecordingManager.recordedStepScreens(suiteId, recordingId, step.id) ?: return@withContext emptyList()
             buildList {
                 screens.before?.let { add(RecordedScreenImage("Before", decodeBoundedPreviewImage(it))) }
                 screens.after?.let { add(RecordedScreenImage("After", decodeBoundedPreviewImage(it))) }
@@ -936,7 +936,7 @@ private fun ExampleBody(example: StepExample, ops: StepListOps, update: ((TestSt
 private fun GoldenScreenshotBody(example: StepExample.GoldenScreenshot, ops: StepListOps, update: ((TestStep) -> TestStep) -> StoreResult<*>) {
     val ui = LocalTestsUi.current
     val tc = tc()
-    val file = ops.assetSuiteId?.let { ui.state.testGoldenImageFile(it, example.assetPath) }
+    val file = ops.assetSuiteId?.let { ui.state.testLibraryManager.testGoldenImageFile(it, example.assetPath) }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         TestsBadge(when (example.role) {
             com.indagium.testing.model.ScreenshotRole.EXPECTED -> "Golden screenshot"
@@ -969,7 +969,7 @@ private fun GoldenScreenshotBody(example: StepExample.GoldenScreenshot, ops: Ste
 private fun chooseGoldenImage(ui: TestsUi, suiteId: String): String? {
     val source = pickOpenFile("Choose a reference screenshot") ?: return null
     ui.reclaimFocus()
-    val result = ui.report(ui.state.importTestGoldenImage(suiteId, source))
+    val result = ui.report(ui.state.testLibraryManager.importTestGoldenImage(suiteId, source))
     return (result as? StoreResult.Ok)?.value
 }
 

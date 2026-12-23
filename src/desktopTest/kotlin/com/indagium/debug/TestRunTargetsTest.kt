@@ -149,8 +149,8 @@ class TestRunTargetsTest {
 
     @Test
     fun theApprovalNamesTheTargetAndItsScriptsByTheirSavedNames() {
-        val suite = (state.createTestSuite("Suite") as StoreResult.Ok).value
-        (state.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok)
+        val suite = (state.testLibraryManager.createTestSuite("Suite") as StoreResult.Ok).value
+        (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok)
         val lane = mapOf(
             "profileId" to "external",
             "target" to mapOf(
@@ -166,8 +166,8 @@ class TestRunTargetsTest {
 
     @Test
     fun theApprovalShowsTheAndroidRecordingSettingsOnlyForAndroidLanes() {
-        val suite = (state.createTestSuite("Suite") as StoreResult.Ok).value
-        (state.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok)
+        val suite = (state.testLibraryManager.createTestSuite("Suite") as StoreResult.Ok).value
+        (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok)
         val stream = mapOf("profileId" to "external", "target" to mapOf("kind" to "script", "configurationId" to "script-1"))
         val android = mapOf("profileId" to "external", "deviceSerial" to "SER-A")
 
@@ -190,8 +190,8 @@ class TestRunTargetsTest {
 
     @Test
     fun theApprovalListsTheCaptureScriptsAStreamLaneLaunchesByName() {
-        val suite = (state.createTestSuite("Suite") as StoreResult.Ok).value
-        (state.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok)
+        val suite = (state.testLibraryManager.createTestSuite("Suite") as StoreResult.Ok).value
+        (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Case")) as StoreResult.Ok)
         state.updateSettings { it.copy(dltResetScript = CaptureScript("/opt/dlt/reset.sh")) }
         val stream = mapOf(
             "profileId" to "external",

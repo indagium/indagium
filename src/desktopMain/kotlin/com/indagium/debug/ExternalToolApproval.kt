@@ -117,7 +117,7 @@ private fun draftStepApproval(appState: AppState, a: ToolArgs, clientName: Strin
     val instruction = a.requiredString("instruction")
     val model = a.string("model")?.takeIf(String::isNotBlank)
     val profile = providerProfile(appState, profileId) ?: return refusedCall(UNKNOWN_PROFILE_MESSAGE)
-    val suite = appState.testLibrary.suite(suiteId) ?: return notFound("suite", suiteId)
+    val suite = appState.testLibraryManager.testLibrary.suite(suiteId) ?: return notFound("suite", suiteId)
     val testCase = suite.cases.firstOrNull { it.id == caseId } ?: return notFound("case", caseId)
     val endpointHost = remoteDestination(profile) ?: return PerCallApproval.NotNeeded
     return PerCallApproval.Ask(
@@ -148,7 +148,7 @@ private fun improveCaseApproval(appState: AppState, a: ToolArgs, clientName: Str
     val model = a.string("model")?.takeIf(String::isNotBlank)
     val runId = a.string("runId")?.takeIf(String::isNotBlank)
     val profile = providerProfile(appState, profileId) ?: return refusedCall(UNKNOWN_PROFILE_MESSAGE)
-    val location = appState.testLibrary.findCase(caseId) ?: return notFound("case", caseId)
+    val location = appState.testLibraryManager.testLibrary.findCase(caseId) ?: return notFound("case", caseId)
     val destination = remoteDestination(profile) ?: return PerCallApproval.NotNeeded
     return PerCallApproval.Ask(
         ExternalActionDetails(
@@ -190,11 +190,11 @@ private fun rewriteRecordingApproval(appState: AppState, a: ToolArgs, clientName
     val profileId = a.requiredString("profileId")
     val requestedModel = a.string("model")?.takeIf(String::isNotBlank)
     val profile = providerProfile(appState, profileId) ?: return refusedCall(UNKNOWN_PROFILE_MESSAGE)
-    val snapshot = (appState.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value ?: return refusedCall(NO_SESSION_MESSAGE)
+    val snapshot = (appState.testRecordingManager.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value ?: return refusedCall(NO_SESSION_MESSAGE)
     if (snapshot.active || snapshot.pendingSnapshots != 0) return refusedCall("Stop the recording and wait for its screen snapshots before rewriting it.")
-    if (appState.isTestStepRecordingApplying(sessionId)) return refusedCall("This recording is already being applied.")
-    val target = appState.testStepRecordingTarget ?: return refusedCall(NO_TARGET_MESSAGE)
-    val suite = appState.testLibrary.suite(target.first) ?: return notFound("suite", target.first)
+    if (appState.testRecordingManager.isTestStepRecordingApplying(sessionId)) return refusedCall("This recording is already being applied.")
+    val target = appState.testRecordingManager.testStepRecordingTarget ?: return refusedCall(NO_TARGET_MESSAGE)
+    val suite = appState.testLibraryManager.testLibrary.suite(target.first) ?: return notFound("suite", target.first)
     val testCase = suite.cases.firstOrNull { it.id == target.second } ?: return notFound("case", target.second)
     val destination = remoteDestination(profile) ?: return PerCallApproval.NotNeeded
     val recorded = (snapshot.rawSteps ?: snapshot.steps).filterNot { it.id in snapshot.excludedSourceInputIds }
@@ -262,7 +262,7 @@ private suspend fun resolvedPathField(file: File): Pair<String, String>? = withC
 @Suppress("ReturnCount") // Each refusal names its own reason.
 private suspend fun scriptExportApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
     val id = a.requiredString("scriptId")
-    val script = appState.testLibrary.script(id) ?: return notFound("script", id)
+    val script = appState.testLibraryManager.testLibrary.script(id) ?: return notFound("script", id)
     // Without a path the tool writes nothing and returns the JSON.
     val path = a.string("path") ?: return PerCallApproval.NotNeeded
     val destination = absoluteToolFile(path)
@@ -287,7 +287,7 @@ private suspend fun scriptExportApproval(appState: AppState, a: ToolArgs, client
 /** Why the case [caseId] of suite [suiteId] cannot be edited, or null when it can. */
 @Suppress("ReturnCount") // Each refusal names its own reason.
 private fun caseEditRefusal(appState: AppState, suiteId: String, caseId: String): PerCallApproval? {
-    val library = appState.testLibrary
+    val library = appState.testLibraryManager.testLibrary
     val suite = library.suite(suiteId) ?: return notFound("suite", suiteId)
     if (suite.cases.none { it.id == caseId }) return notFound("case", caseId)
     if (library.readOnly) return refusedCall(LIBRARY_READ_ONLY_MESSAGE)
@@ -301,7 +301,7 @@ private fun recordingStartApproval(appState: AppState, a: ToolArgs, clientName: 
     val caseId = a.requiredString("caseId")
     val serial = a.requiredString("deviceSerial")
     caseEditRefusal(appState, suiteId, caseId)?.let { return it }
-    val suite = appState.testLibrary.suite(suiteId) ?: return notFound("suite", suiteId)
+    val suite = appState.testLibraryManager.testLibrary.suite(suiteId) ?: return notFound("suite", suiteId)
     val targetCase = suite.cases.firstOrNull { it.id == caseId } ?: return notFound("case", caseId)
     return PerCallApproval.Ask(
         ExternalActionDetails(
@@ -324,7 +324,7 @@ private fun recordingStartApproval(appState: AppState, a: ToolArgs, clientName: 
 private fun recordingReopenApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
     val caseId = a.requiredString("caseId")
     val recordingId = a.string("recordingId")
-    val location = appState.testLibrary.findCase(caseId) ?: return notFound("case", caseId)
+    val location = appState.testLibraryManager.testLibrary.findCase(caseId) ?: return notFound("case", caseId)
     caseEditRefusal(appState, location.suite.id, caseId)?.let { return it }
     return PerCallApproval.Ask(
         ExternalActionDetails(
@@ -347,13 +347,13 @@ private fun recordingReopenApproval(appState: AppState, a: ToolArgs, clientName:
 private fun recordingApplyApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
     val request = recordingApplyArguments(a)
     val sessionId = request.sessionId
-    val snapshot = (appState.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value ?: return refusedCall(NO_SESSION_MESSAGE)
+    val snapshot = (appState.testRecordingManager.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value ?: return refusedCall(NO_SESSION_MESSAGE)
     if (snapshot.active) return refusedCall("Stop recording before applying its draft.")
     if (snapshot.pendingSnapshots != 0) return refusedCall("Wait for captured screen snapshots to finish before applying.")
-    val target = appState.testStepRecordingTarget ?: return refusedCall(NO_TARGET_MESSAGE)
-    if (appState.isTestStepRecordingApplying(sessionId)) return refusedCall("This recording is already being applied.")
+    val target = appState.testRecordingManager.testStepRecordingTarget ?: return refusedCall(NO_TARGET_MESSAGE)
+    if (appState.testRecordingManager.isTestStepRecordingApplying(sessionId)) return refusedCall("This recording is already being applied.")
     caseEditRefusal(appState, target.first, target.second)?.let { return it }
-    val suite = appState.testLibrary.suite(target.first) ?: return notFound("suite", target.first)
+    val suite = appState.testLibraryManager.testLibrary.suite(target.first) ?: return notFound("suite", target.first)
     val targetCase = suite.cases.firstOrNull { it.id == target.second } ?: return notFound("case", target.second)
     val rows = request.rows
     if (rows.size != snapshot.steps.size || (request.rowIds != null && request.rowIds != snapshot.steps.map { it.id })) {
@@ -419,7 +419,7 @@ private const val READ_ONLY_ISSUE_MESSAGE = "This issue was saved by a newer ver
 @Suppress("ReturnCount") // Each refusal names its own reason.
 private suspend fun bugreportApproval(appState: AppState, a: ToolArgs, clientName: String): PerCallApproval {
     val issueId = a.requiredString("issueId")
-    val issue = withContext(Dispatchers.IO) { appState.issueStore.load(issueId) } ?: return refusedCall("Issue '$issueId' was not found.")
+    val issue = withContext(Dispatchers.IO) { appState.testRunManager.issueStore.load(issueId) } ?: return refusedCall("Issue '$issueId' was not found.")
     if (issue.readOnly) return refusedCall(READ_ONLY_ISSUE_MESSAGE)
     if (issue.draft.environment.target.isNotBlank()) return refusedCall("Bug reports need an Android device.")
     val serial = issue.draft.environment.deviceSerial.takeIf(String::isNotBlank)
@@ -440,9 +440,9 @@ private suspend fun issueClipApproval(appState: AppState, a: ToolArgs, clientNam
     val issueId = a.requiredString("issueId")
     val startMs = a.long("startMs")
     val endMs = a.long("endMs")
-    val issue = withContext(Dispatchers.IO) { appState.issueStore.load(issueId) } ?: return refusedCall("Issue '$issueId' was not found.")
+    val issue = withContext(Dispatchers.IO) { appState.testRunManager.issueStore.load(issueId) } ?: return refusedCall("Issue '$issueId' was not found.")
     if (issue.readOnly) return refusedCall(READ_ONLY_ISSUE_MESSAGE)
-    val run = appState.testRunCoordinator.loadRun(issue.source.runId) ?: return refusedCall("Run '${issue.source.runId}' was not found.")
+    val run = appState.testRunManager.testRunCoordinator.loadRun(issue.source.runId) ?: return refusedCall("Run '${issue.source.runId}' was not found.")
     val step = run.stepResult(issue.source.laneId, issue.source.caseId, issue.source.iteration, issue.source.stepId)
         ?: return refusedCall("The issue's step has no saved run result.")
     val requested = listOfNotNull(
@@ -485,7 +485,7 @@ internal fun prepareTryScriptCall(appState: AppState, arguments: Map<String, Any
     return try {
         val toolArgs = ToolArgs(arguments)
         val id = toolArgs.requiredString("scriptId")
-        val current = requireNotNull(appState.testLibrary.script(id)) { "Script '$id' not found." }
+        val current = requireNotNull(appState.testLibraryManager.testLibrary.script(id)) { "Script '$id' not found." }
         val script = current.copy(params = Collections.unmodifiableList(current.params.map { it.copy() }))
         val rawArgs = if (toolArgs.has("args")) toolArgs.map["args"].asObject("args") else emptyMap()
         val converted = scriptArgsFromToolValues(rawArgs)

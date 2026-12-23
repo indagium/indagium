@@ -133,7 +133,7 @@ class NoteRewriteUiTest {
     private fun configureProvider(provider: TurnProvider) {
         val profile = AiProviderProfile("rewrite-profile", "Rewrite profile", "http://127.0.0.1:1/v1", "rewrite-model", kind = AiProviderKind.OPENAI_COMPATIBLE)
         state.updateSettings { it.copy(aiProviderProfiles = listOf(profile)) }
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(provider, chosen) },
         )
     }

@@ -55,9 +55,9 @@ class TestCaseImproveUiTest {
     private fun seed(): String {
         val profile = AiProviderProfile(IMPROVE_PROFILE_ID, "Improve model", "http://127.0.0.1:1/v1", "base-model", kind = AiProviderKind.OPENAI_COMPATIBLE)
         state.updateSettings { it.copy(aiProviderProfiles = listOf(profile)) }
-        check(state.createTestScript(improveScript()) is StoreResult.Ok)
-        val suiteId = (state.createTestSuite("Shop suite") as StoreResult.Ok).value.id
-        check(state.createTestCase(suiteId, improveSuite().cases.single()) is StoreResult.Ok)
+        check(state.testLibraryManager.createTestScript(improveScript()) is StoreResult.Ok)
+        val suiteId = (state.testLibraryManager.createTestSuite("Shop suite") as StoreResult.Ok).value.id
+        check(state.testLibraryManager.createTestCase(suiteId, improveSuite().cases.single()) is StoreResult.Ok)
         return suiteId
     }
 
@@ -70,7 +70,7 @@ class TestCaseImproveUiTest {
                 },
             ),
         )
-        state.testRunOverrides = TestRunOverrides(agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(provider, chosen) })
+        state.testRunManager.testRunOverrides = TestRunOverrides(agentFactory = LaneAgentFactory { chosen, _ -> ProviderLaneAgent(provider, chosen) })
     }
 
     private fun entry(stepId: String, action: String, expected: String, reason: String) =
@@ -79,7 +79,7 @@ class TestCaseImproveUiTest {
     @Test
     fun theCaseScreenOpensTheDialogWhichGeneratesAPreviewAndAppliesTheSelectedSteps() {
         val suiteId = seed()
-        val steps = state.testLibrary.findCase(IMPROVE_CASE_ID)!!.case.steps
+        val steps = state.testLibraryManager.testLibrary.findCase(IMPROVE_CASE_ID)!!.case.steps
         answerWith(
             entry(steps[0].id, "Launch the shop app", steps[0].expected, "More precise"),
             entry(steps[1].id, steps[1].action, "A list of search results is shown", "An ad is not stable"),
@@ -100,18 +100,20 @@ class TestCaseImproveUiTest {
         rule.waitUntilAtLeastOneExists(hasText("Apply 2 selected steps"), WAIT_MS)
         rule.onNodeWithText("2 of 4 step(s) would change. Untick a step to keep it as it is; edit the new text if needed.").assertExists()
         rule.onNodeWithText("Why: More precise").assertExists()
-        assertEquals("Open the app", state.testLibrary.findCase(IMPROVE_CASE_ID)!!.case.steps[0].action, "the preview changes nothing")
+        assertEquals("Open the app", state.testLibraryManager.testLibrary.findCase(IMPROVE_CASE_ID)!!.case.steps[0].action, "the preview changes nothing")
 
         rule.onNodeWithText("Apply 2 selected steps").performClick()
-        rule.waitUntil(timeoutMillis = WAIT_MS) { state.testLibrary.findCase(IMPROVE_CASE_ID)!!.case.steps[0].action == "Launch the shop app" }
+        rule.waitUntil(timeoutMillis = WAIT_MS) {
+            state.testLibraryManager.testLibrary.findCase(IMPROVE_CASE_ID)!!.case.steps[0].action == "Launch the shop app"
+        }
         rule.waitUntil(timeoutMillis = WAIT_MS) { state.testsView.improveDialog == null }
-        assertEquals("A list of search results is shown", state.testLibrary.findCase(IMPROVE_CASE_ID)!!.case.steps[1].expected)
+        assertEquals("A list of search results is shown", state.testLibraryManager.testLibrary.findCase(IMPROVE_CASE_ID)!!.case.steps[1].expected)
     }
 
     @Test
     fun theButtonIsDisabledForACaseWithoutSteps() {
-        val suiteId = (state.createTestSuite("Empty suite") as StoreResult.Ok).value.id
-        val case = (state.createTestCase(suiteId, TestCase("", "No steps yet")) as StoreResult.Ok).value
+        val suiteId = (state.testLibraryManager.createTestSuite("Empty suite") as StoreResult.Ok).value.id
+        val case = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "No steps yet")) as StoreResult.Ok).value
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suiteId
         state.testsView.selectedCaseId = case.id
@@ -121,6 +123,6 @@ class TestCaseImproveUiTest {
         rule.waitForIdle()
 
         assertNull(state.testsView.improveDialog, "a disabled button opens nothing")
-        assertTrue(state.testLibrary.findCase(case.id)!!.case.steps.isEmpty())
+        assertTrue(state.testLibraryManager.testLibrary.findCase(case.id)!!.case.steps.isEmpty())
     }
 }

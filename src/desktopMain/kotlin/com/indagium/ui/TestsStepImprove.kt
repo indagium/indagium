@@ -47,7 +47,7 @@ private val NOTE_MAX_HEIGHT = 140.dp
 internal fun TestStepImproveDialog(target: ImproveStepsTarget, onDismiss: () -> Unit) {
     val ui = LocalTestsUi.current
     val tc = tc()
-    val service = ui.state.testCaseImproveService
+    val service = ui.state.testRunManager.testCaseImproveService
     val case = ui.library.findCase(target.caseId)?.case
     val profiles = normalizeAiProviderProfiles(ui.state.settings.aiProviderProfiles)
     val selectionState = rememberWorkflowAiSelection(AiWorkflow.TEST_CASE_IMPROVE, profiles)

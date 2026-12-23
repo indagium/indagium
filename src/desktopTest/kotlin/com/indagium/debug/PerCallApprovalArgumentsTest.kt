@@ -69,7 +69,7 @@ class PerCallApprovalArgumentsTest {
     }
 
     private fun script(): TestScript =
-        (state.createTestScript(TestScript("", toolName = "fixture_script", commandTemplate = "echo fixture")) as StoreResult.Ok).value
+        (state.testLibraryManager.createTestScript(TestScript("", toolName = "fixture_script", commandTemplate = "echo fixture")) as StoreResult.Ok).value
 
     private fun details(tool: String, arguments: Map<String, Any?>) = runBlocking { describePerCallApproval(state, tool, arguments, "c") }
 
@@ -110,7 +110,7 @@ class PerCallApprovalArgumentsTest {
 
     @Test
     fun theRunCardShowsAQuotedRepeatCountAsTheRunWillUseIt() {
-        val suite = (state.createTestSuite("Suite") as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("Suite") as StoreResult.Ok).value
         val lane = mapOf("profileId" to "external", "deviceSerial" to "SER-A")
 
         val dialog = assertNotNull(details("run_test_suite", mapOf("suiteId" to suite.id, "lanes" to listOf(lane), "repeat" to "3")))

@@ -581,7 +581,7 @@ class ControlServer(
             return when (val prepared = prepareTryScriptCall(appState, arguments, client)) {
                 is TryScriptPreparation.Invalid -> mapOf("error" to prepared.message)
                 is TryScriptPreparation.Ready -> appState.executeExternalApprovedAction(sessionId, client, prepared.details) {
-                    when (val outcome = appState.runApprovedExternalTestScript(prepared.script, prepared.arguments, prepared.deviceSerial)) {
+                    when (val outcome = appState.testLibraryManager.runApprovedExternalTestScript(prepared.script, prepared.arguments, prepared.deviceSerial)) {
                         is ScriptRunOutcome.Rejected -> mapOf("error" to outcome.message)
                         is ScriptRunOutcome.Finished -> mapOf(
                             "scriptId" to prepared.script.id,

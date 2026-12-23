@@ -240,7 +240,7 @@ internal fun TestRunsSettingsSection(state: AppState, reclaimFocus: () -> Unit) 
     }
     SettingsGroup("Folders") {
         TEST_FOLDER_KINDS.forEach { kind -> SaveFolderSetting(state, kind, asRow = true) }
-        state.testStorageStatus?.let { message -> SettingsNoteRow(message, error = true) }
+        state.testLibraryManager.testStorageStatus?.let { message -> SettingsNoteRow(message, error = true) }
     }
 }
 
@@ -267,12 +267,14 @@ private fun ConfirmationTimeoutRow(state: AppState, testing: TestingSettings) {
 @Composable
 private fun StoredRecordingEvidenceRow(state: AppState) {
     val scope = rememberCoroutineScope()
-    val folder = state.activeTestFolders().first
+    val folder = state.testLibraryManager.activeTestFolders().first
     var usage by remember { mutableStateOf<RecordingEvidenceUsage?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var confirming by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(folder.path, refresh, state.testLibrary) { usage = withContext(Dispatchers.IO) { state.storedRecordingUsage() } }
+    LaunchedEffect(folder.path, refresh, state.testLibraryManager.testLibrary) {
+        usage = withContext(Dispatchers.IO) { state.testRecordingManager.storedRecordingUsage() }
+    }
     val current = usage
     SettingsRow(
         "Stored evidence",
@@ -309,7 +311,7 @@ private fun StoredRecordingEvidenceRow(state: AppState) {
             SettingsDialogButton("Delete", primary = true, danger = true) {
                 confirming = false
                 scope.launch {
-                    val result = withContext(Dispatchers.IO) { state.deleteStoredRecordingEvidence() }
+                    val result = withContext(Dispatchers.IO) { state.testRecordingManager.deleteStoredRecordingEvidence() }
                     status = when (result) {
                         is StoreResult.Ok -> "Deleted ${result.value.recordings} stored recording(s) (${megabytesText(result.value.bytes)})."
                         else -> result.userMessage()
@@ -460,14 +462,14 @@ private fun AccessTokenRow(state: AppState, tokenText: String, onTokenText: (Str
                     modifier = Modifier.testTag(TestingPageTags.TRACKER_SAVE_TOKEN),
                 )
                 SettingsButton(
-                    "Remove token", enabled = state.trackerStatus.tokenPresent == true, variant = ButtonVariant.Secondary, isDanger = true,
+                    "Remove token", enabled = state.testRunManager.trackerStatus.tokenPresent == true, variant = ButtonVariant.Secondary, isDanger = true,
                     onClick = { scope.launch { tokenMessage = state.removeTrackerToken() } },
                     modifier = Modifier.testTag(TestingPageTags.TRACKER_REMOVE_TOKEN),
                 )
             }
         }
         // What is stored is a status, so it is a note row and not an empty-list box.
-        SettingsNoteRow(state.trackerStatus.tokenLine())
+        SettingsNoteRow(state.testRunManager.trackerStatus.tokenLine())
         tokenMessage?.let { SettingsNoteRow(it, error = true) }
     }
 }

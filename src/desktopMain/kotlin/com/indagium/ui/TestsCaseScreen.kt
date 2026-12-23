@@ -78,7 +78,7 @@ internal fun TestsCaseScreen(suiteId: String, caseId: String) {
             message = "\"${case.name}\" and its ${case.steps.size} step(s) will be deleted. This cannot be undone.",
             confirmLabel = "Delete",
             onConfirm = {
-                if (ui.report(ui.state.deleteTestCase(case.id)) is StoreResult.Ok) ui.view.selectedCaseId = null
+                if (ui.report(ui.state.testLibraryManager.deleteTestCase(case.id)) is StoreResult.Ok) ui.view.selectedCaseId = null
             },
             onDismiss = { confirmDelete = false },
         )
@@ -93,7 +93,7 @@ private fun CaseHeader(suite: TestSuite, case: TestCase, editable: Boolean, onDe
     val writable = !ui.library.readOnly
     TestsPageHeader(
         title = case.name,
-        onTitleCommit = { t -> ui.state.updateTestCase(case.id) { it.copy(name = t.trim()) } },
+        onTitleCommit = { t -> ui.state.testLibraryManager.updateTestCase(case.id) { it.copy(name = t.trim()) } },
         titleEditable = editable,
         titleDescription = "Case name",
         proseTargetId = "test-case:${case.id}:title",
@@ -128,7 +128,7 @@ private fun CaseHeader(suite: TestSuite, case: TestCase, editable: Boolean, onDe
             TestsMenuItem(
                 "Duplicate",
                 onClick = {
-                    val result = ui.report(ui.state.duplicateTestCase(case.id))
+                    val result = ui.report(ui.state.testLibraryManager.duplicateTestCase(case.id))
                     if (result is StoreResult.Ok) ui.view.selectedCaseId = result.value.id
                 },
                 enabled = writable && limits.canDuplicateCase(case.id),
@@ -155,7 +155,7 @@ private fun CaseGoal(case: TestCase, editable: Boolean) {
             AppText("Goal", color = tc.td, fontSize = 11.sp, modifier = Modifier.width(GOAL_LABEL_WIDTH).padding(top = 6.dp))
             Column(Modifier.weight(1f)) {
                 CommitTextField(
-                    case.description, { t -> ui.state.updateTestCase(case.id) { it.copy(description = t) } },
+                    case.description, { t -> ui.state.testLibraryManager.updateTestCase(case.id) { it.copy(description = t) } },
                     enabled = editable, multiline = true, minHeight = GOAL_MIN_HEIGHT, maxHeight = GOAL_MAX_HEIGHT,
                     proseTargetId = "test-case:${case.id}:goal",
                     placeholder = "What should this case prove?",
@@ -199,7 +199,7 @@ private fun CaseSummaryChips(case: TestCase) {
 @Composable
 private fun CaseFieldInspector(case: TestCase, field: CaseField, editable: Boolean) {
     val ui = LocalTestsUi.current
-    val update: ((TestCase) -> TestCase) -> StoreResult<*> = { transform -> ui.state.updateTestCase(case.id, transform) }
+    val update: ((TestCase) -> TestCase) -> StoreResult<*> = { transform -> ui.state.testLibraryManager.updateTestCase(case.id, transform) }
     // Keyed by field so a draft typed into one editor can never be committed to another.
     key(case.id, field) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -242,7 +242,9 @@ private fun CaseToolsEditor(case: TestCase, editable: Boolean) {
     val ui = LocalTestsUi.current
     val tc = tc()
     val scriptNames = ui.library.scripts.filter { script -> case.allowedTools == null || script.toolName in case.allowedTools }
-    AllowedToolsEditor(case.allowedTools, editable) { tools -> ui.report(ui.state.updateTestCase(case.id) { it.copy(allowedTools = tools) }) }
+    AllowedToolsEditor(case.allowedTools, editable) { tools ->
+        ui.report(ui.state.testLibraryManager.updateTestCase(case.id) { it.copy(allowedTools = tools) })
+    }
     AppText(
         if (case.allowedTools == null) {
             "This case may use the default device tools and permitted library scripts."
@@ -297,9 +299,9 @@ private fun caseStepOps(ui: TestsUi, suite: TestSuite, case: TestCase, editable:
     steps = case.steps,
     editable = editable,
     assetSuiteId = suite.id,
-    update = { stepId, transform -> ui.state.updateTestStep(stepId, transform) },
-    add = { step -> ui.state.createTestStep(case.id, step) },
-    delete = { stepId -> ui.state.deleteTestStep(stepId) },
-    duplicate = { stepId -> ui.state.duplicateTestStep(stepId) },
-    move = { stepId, to -> ui.state.moveTestStep(stepId, to) },
+    update = { stepId, transform -> ui.state.testLibraryManager.updateTestStep(stepId, transform) },
+    add = { step -> ui.state.testLibraryManager.createTestStep(case.id, step) },
+    delete = { stepId -> ui.state.testLibraryManager.deleteTestStep(stepId) },
+    duplicate = { stepId -> ui.state.testLibraryManager.duplicateTestStep(stepId) },
+    move = { stepId, to -> ui.state.testLibraryManager.moveTestStep(stepId, to) },
 )

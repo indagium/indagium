@@ -68,25 +68,25 @@ class ExternalRerunApprovalTest {
             sourceIndexFile = File(dir, "source-index"),
             testingDir = File(dir, "testing"),
         )
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             openDevice = LaneDeviceOpener { _, laneDir, _ -> openFixtureSession(adb, laneDir) },
             deviceProblem = { null },
             scriptRunner = TestScriptRunner(hostShell = listOf("/bin/sh", "-c")),
             tuning = EngineTuning(persistDebounceMs = 50L),
         )
-        state.createTestScript(
+        state.testLibraryManager.createTestScript(
             TestScript(
                 id = "", toolName = "mark_it", commandTemplate = "printf ran > '${File(dir, "ran.txt").absolutePath}'",
                 permission = ScriptPermission.AUTO,
             ),
         )
-        val suite = (state.createTestSuite("Rerun suite") as StoreResult.Ok).value
-        val case = (state.createTestCase(suite.id, TestCase("", "Only case")) as StoreResult.Ok).value
-        val first = (state.createTestStep(case.id, TestStep("", "Look around", "Nothing odd")) as StoreResult.Ok).value
-        state.createTestStep(case.id, TestStep("", "Look again", "Still nothing odd"))
+        val suite = (state.testLibraryManager.createTestSuite("Rerun suite") as StoreResult.Ok).value
+        val case = (state.testLibraryManager.createTestCase(suite.id, TestCase("", "Only case")) as StoreResult.Ok).value
+        val first = (state.testLibraryManager.createTestStep(case.id, TestStep("", "Look around", "Nothing odd")) as StoreResult.Ok).value
+        state.testLibraryManager.createTestStep(case.id, TestStep("", "Look again", "Still nothing odd"))
         val lane = LaneConfig(kind = LaneKind.EXTERNAL, deviceSerial = FIXTURE_SERIAL)
         val run = TestRun(
-            id = newRunId(), suite = checkNotNull(state.testLibrary.suite(suite.id)), scripts = emptyList(), sharedSteps = emptyList(),
+            id = newRunId(), suite = checkNotNull(state.testLibraryManager.testLibrary.suite(suite.id)), scripts = emptyList(), sharedSteps = emptyList(),
             config = RunConfig(suite.id, null, listOf(lane)),
             lanes = listOf(LaneResult(lane.id, lane, RunStatus.FAILED, listOf(CaseResult(case.id, case.name, 1, CaseStatus.FAIL)))),
             status = RunStatus.FAILED, createdAt = 1L, finishedAt = 2L,
@@ -134,7 +134,7 @@ class ExternalRerunApprovalTest {
         val approval = state.awaitExternalApproval()
         Thread.sleep(HOLD_MS)
         assertFalse(response.isDone, "the call waits for the user")
-        assertTrue(state.testRuns.isEmpty(), "nothing started before approval")
+        assertTrue(state.testRunManager.testRuns.isEmpty(), "nothing started before approval")
         val action = assertNotNull(approval.action)
         assertEquals("Run a step again?", action.title)
         assertTrue(action.summary.contains("Developer Claude") && action.summary.contains("step 1"), action.summary)
@@ -147,10 +147,10 @@ class ExternalRerunApprovalTest {
         state.resolveExternalDeviceAiApproval(approval.requestId, true)
         val body = response.get().body()
         assertTrue(body.contains("runId"), body)
-        val runs = state.testRunCoordinator.runsFlow.value
+        val runs = state.testRunManager.testRunCoordinator.runsFlow.value
         assertEquals(1, runs.size)
         assertEquals(listOf("Look around"), runs.single().suite.cases.single().steps.map { it.action })
-        runs.forEach { state.testRunCoordinator.cancel(it.id) }
+        runs.forEach { state.testRunManager.testRunCoordinator.cancel(it.id) }
     }
 
     @Test
@@ -159,7 +159,7 @@ class ExternalRerunApprovalTest {
         val response = callTool(sessionId, "rerun_test_step", arguments)
         state.resolveExternalDeviceAiApproval(state.awaitExternalApproval().requestId, false)
         assertTrue(response.get().body().contains("declined"))
-        assertTrue(state.testRunCoordinator.runsFlow.value.isEmpty())
+        assertTrue(state.testRunManager.testRunCoordinator.runsFlow.value.isEmpty())
 
         val refused = callTool(sessionId, "rerun_test_step", """{"runId":"run-missing","laneId":"lane-x","caseId":"case-x","stepId":"step-x"}""").get().body()
         assertTrue(refused.contains("not found"), refused)

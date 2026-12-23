@@ -80,20 +80,20 @@ class TestsWorkspaceUiTest {
         rule.onNodeWithContentDescription("New suite").performClick()
         rule.waitForIdle()
 
-        assertEquals(listOf("New suite"), state.testLibrary.suites.map { it.name })
+        assertEquals(listOf("New suite"), state.testLibraryManager.testLibrary.suites.map { it.name })
         rule.onNodeWithContentDescription("Suite name").assertExists()
         rule.onNodeWithText("Cases (0)").assertExists()
     }
 
     @Test
     fun aSuiteScreenCreatesACaseOpensItAndAddsAStep() {
-        val suite = (state.createTestSuite("Smoke") as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suite.id
 
         rule.onAllNodesWithText("+ New case")[0].performClick()
         rule.waitForIdle()
-        val case = state.testLibrary.suite(suite.id)!!.cases.single()
+        val case = state.testLibraryManager.testLibrary.suite(suite.id)!!.cases.single()
         assertEquals(case.id, state.testsView.selectedCaseId)
         rule.onNodeWithContentDescription("Case name").assertExists()
         rule.onNodeWithText("Steps (0)").assertExists()
@@ -101,7 +101,7 @@ class TestsWorkspaceUiTest {
         rule.onNodeWithText("+ Add step").performClick()
         rule.waitForIdle()
 
-        assertEquals(1, state.testLibrary.findCase(case.id)!!.case.steps.size)
+        assertEquals(1, state.testLibraryManager.testLibrary.findCase(case.id)!!.case.steps.size)
         rule.onNodeWithText("Steps (1)").assertExists()
         rule.onNodeWithText("Expected result").assertExists()
         // Adding a step puts the cursor in its Action field, which may scroll the page (the inspector stacks under the list here).
@@ -112,7 +112,7 @@ class TestsWorkspaceUiTest {
 
     @Test
     fun theLibrarySectionsAndPlaceholdersAreReachableFromTheNavigation() {
-        state.createTestScript(TestScript("", "reset_app", commandTemplate = "echo hi"))
+        state.testLibraryManager.createTestScript(TestScript("", "reset_app", commandTemplate = "echo hi"))
         rule.setContent { TestsWorkspace(state) }
 
         clickNav("Scripts")
@@ -151,9 +151,9 @@ class TestsWorkspaceUiTest {
     fun aFullSuiteComposesTheSuiteCaseStepAndLibraryEditorsWithoutErrors() {
         val script = sampleScript()
         val shared = sampleSharedStep()
-        state.createTestScript(script)
-        state.createSharedStep(shared)
-        val suite = (state.importTestSuite(encodeSuiteFile(fullSuite(script, shared))) as StoreResult.Ok).value
+        state.testLibraryManager.createTestScript(script)
+        state.testLibraryManager.createSharedStep(shared)
+        val suite = (state.testLibraryManager.importTestSuite(encodeSuiteFile(fullSuite(script, shared))) as StoreResult.Ok).value
         val case = suite.cases.first()
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suite.id
@@ -207,23 +207,23 @@ class TestsWorkspaceUiTest {
 
     @Test
     fun editingAFieldCommitsAfterTheDebounceAndAStoreRefusalShowsUnderTheField() {
-        val suite = (state.createTestSuite("Smoke") as StoreResult.Ok).value
+        val suite = (state.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value
         rule.setContent { TestsWorkspace(state) }
         state.testsView.selectedSuiteId = suite.id
         rule.waitForIdle()
 
         rule.onAllNodes(hasSetTextAction() and hasText("Smoke"))[0].performTextReplacement("Renamed")
-        rule.waitUntil(timeoutMillis = 5_000) { state.testLibrary.suite(suite.id)!!.name == "Renamed" }
+        rule.waitUntil(timeoutMillis = 5_000) { state.testLibraryManager.testLibrary.suite(suite.id)!!.name == "Renamed" }
 
         rule.onAllNodes(hasSetTextAction() and hasText("Renamed"))[0].performTextReplacement("")
         rule.waitUntilAtLeastOneExists(hasText("Suite name must not be blank."), timeoutMillis = 5_000)
-        assertEquals("Renamed", state.testLibrary.suite(suite.id)!!.name, "a refused edit leaves the stored value alone")
+        assertEquals("Renamed", state.testLibraryManager.testLibrary.suite(suite.id)!!.name, "a refused edit leaves the stored value alone")
     }
 
     @Test
     fun underTheFreeEditionALockedSuiteIsReadOnlyButStillDeletableAndNewCaseIsDisabled() {
-        state.createTestSuite("First")
-        val second = (state.createTestSuite("Second") as StoreResult.Ok).value
+        state.testLibraryManager.createTestSuite("First")
+        val second = (state.testLibraryManager.createTestSuite("Second") as StoreResult.Ok).value
         assertTrue(state.editionService.setForDev(Edition.FREE))
         rule.setContent { TestsWorkspace(state) }
 
@@ -241,12 +241,12 @@ class TestsWorkspaceUiTest {
         rule.onNodeWithText("Export…").assertExists()
         rule.onNodeWithText("Duplicate").performClick()
         rule.waitForIdle()
-        assertEquals(2, state.testLibrary.suites.size, "Duplicate is refused for a locked suite")
+        assertEquals(2, state.testLibraryManager.testLibrary.suites.size, "Duplicate is refused for a locked suite")
         rule.onNodeWithText("Delete…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete suite?").assertExists()
         rule.onNodeWithText("Delete").performClick()
-        rule.waitUntil(timeoutMillis = 5_000) { state.testLibrary.suite(second.id) == null }
+        rule.waitUntil(timeoutMillis = 5_000) { state.testLibraryManager.testLibrary.suite(second.id) == null }
     }
 
     /** The nodes with [text] inside the nav column (the centre screen can show the same names, e.g. a suite's case table). */
@@ -291,11 +291,11 @@ class TestsWorkspaceUiTest {
     }
 
     private fun libraryWithTwoSuites(): Triple<String, String, String> {
-        val alpha = (state.createTestSuite("Alpha") as StoreResult.Ok).value
-        val beta = (state.createTestSuite("Beta") as StoreResult.Ok).value
-        state.createTestCase(alpha.id, TestCase("", "Login flow"))
-        state.createTestCase(alpha.id, TestCase("", "Checkout"))
-        val tour = (state.createTestCase(beta.id, TestCase("", "Settings tour")) as StoreResult.Ok).value
+        val alpha = (state.testLibraryManager.createTestSuite("Alpha") as StoreResult.Ok).value
+        val beta = (state.testLibraryManager.createTestSuite("Beta") as StoreResult.Ok).value
+        state.testLibraryManager.createTestCase(alpha.id, TestCase("", "Login flow"))
+        state.testLibraryManager.createTestCase(alpha.id, TestCase("", "Checkout"))
+        val tour = (state.testLibraryManager.createTestCase(beta.id, TestCase("", "Settings tour")) as StoreResult.Ok).value
         return Triple(alpha.id, beta.id, tour.id)
     }
 
@@ -359,7 +359,7 @@ class TestsWorkspaceUiTest {
         rule.onNodeWithContentDescription("New suite").assertIsEnabled().performClick()
         rule.waitForIdle()
 
-        val created = state.testLibrary.suites.last()
+        val created = state.testLibraryManager.testLibrary.suites.last()
         assertEquals("New suite", created.name)
         assertEquals(created.id, state.testsView.selectedSuiteId)
         assertEquals(TestsNav.Suites, state.testsView.nav)
@@ -407,13 +407,13 @@ class TestsWorkspaceUiTest {
     private val navGripFromEnd = 17f
 
     private fun threeCaseSuite(): String {
-        val suite = (state.createTestSuite("Alpha") as StoreResult.Ok).value
-        listOf("Login flow", "Checkout", "Profile").forEach { state.createTestCase(suite.id, TestCase("", it)) }
+        val suite = (state.testLibraryManager.createTestSuite("Alpha") as StoreResult.Ok).value
+        listOf("Login flow", "Checkout", "Profile").forEach { state.testLibraryManager.createTestCase(suite.id, TestCase("", it)) }
         state.testsView.selectedSuiteId = suite.id
         return suite.id
     }
 
-    private fun caseNames(suiteId: String) = state.testLibrary.suite(suiteId)!!.cases.map { it.name }
+    private fun caseNames(suiteId: String) = state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.map { it.name }
 
     /** The reorder grips in the nav column, top to bottom (the suite's own grip comes first, then one per listed case). */
     private fun navGrips(description: String = "Drag to reorder") = rule.onAllNodesWithContentDescription(description).let { all ->
@@ -448,13 +448,13 @@ class TestsWorkspaceUiTest {
         rule.waitForIdle()
 
         assertEquals(listOf("Profile", "Login flow", "Checkout"), caseNames(suiteId))
-        assertEquals(1, state.testLibrary.suites.size)
+        assertEquals(1, state.testLibraryManager.testLibrary.suites.size)
     }
 
     @Test
     fun altArrowOnAFocusedNavCaseRowMovesTheCaseNotTheSuite() {
         val suiteId = threeCaseSuite()
-        val second = state.createTestSuite("Beta")
+        val second = state.testLibraryManager.createTestSuite("Beta")
         check(second is StoreResult.Ok)
         rule.setContent { TestsWorkspace(state) }
         rule.waitForIdle()
@@ -471,7 +471,7 @@ class TestsWorkspaceUiTest {
         rule.waitForIdle()
 
         assertEquals(listOf("Checkout", "Login flow", "Profile"), caseNames(suiteId))
-        assertEquals(listOf("Alpha", "Beta"), state.testLibrary.suites.map { it.name }, "the suites keep their order")
+        assertEquals(listOf("Alpha", "Beta"), state.testLibraryManager.testLibrary.suites.map { it.name }, "the suites keep their order")
     }
 
     @Test

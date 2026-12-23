@@ -234,7 +234,7 @@ class IssueToolsGatewayTest {
     @Test
     fun deleteIssueRemovesItsFolderIsConfirmationGatedAndIsAnErrorTheSecondTime() {
         val issueId = create()["issueId"] as String
-        val folder = state.issueStore.issueDir(issueId)
+        val folder = state.testRunManager.issueStore.issueDir(issueId)
         assertTrue(folder.isDirectory)
         assertEquals(IndagiumToolActionPolicy.CONFIRMATION_REQUIRED, operations.toolGateway.actionPolicy("delete_issue"))
         assertEquals(IndagiumToolActionPolicy.AUTOMATIC, operations.toolGateway.actionPolicy("create_issue_from_step"))

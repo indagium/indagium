@@ -409,7 +409,7 @@ private fun ExpectedVersusActual(run: TestRun, row: MatrixRow.Step, step: StepRe
     val ui = LocalTestsUi.current
     val libraryStep = run.suite.cases.firstOrNull { it.id == row.caseId }?.steps?.firstOrNull { it.id == row.stepId }
     val golden = goldenExampleFor(libraryStep)
-    val goldenFile = golden?.let { ui.state.testGoldenImageFile(run.suite.id, it.assetPath) }?.takeIf { it.isFile }
+    val goldenFile = golden?.let { ui.state.testLibraryManager.testGoldenImageFile(run.suite.id, it.assetPath) }?.takeIf { it.isFile }
     val expected = rememberBitmap(goldenFile)
     val actual = rememberBitmap(step.screenshotFile(runDir))
     if (golden == null && actual == null) return

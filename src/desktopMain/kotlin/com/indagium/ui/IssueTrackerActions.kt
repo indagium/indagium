@@ -63,14 +63,14 @@ private suspend fun AppState.sendThroughAgent(record: IssueRecord): IssueActionR
     profileProblems("The issue agent", profile, ::aiProviderApiKey).firstOrNull()?.let { return IssueActionResult.Failed(it) }
     val connection = trackerConnection(tracker, if (tracker.needsToken) storedTrackerToken() else "")
     val agent = try {
-        productionAgentFactory(testRunOverrides).create(profile, aiProviderApiKey(profile.id))
+        productionAgentFactory(testRunManager.testRunOverrides).create(profile, aiProviderApiKey(profile.id))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
         return IssueActionResult.Failed("The AI profile could not start: ${failure.message ?: failure::class.simpleName}")
     }
-    val creator = TrackerIssueCreator(connection, trackerClientFactory(), agent, testRunOverrides.tuning)
-    val request = TrackerSendRequest(record, tracker.displayName, tracker.prompt) { attachment -> issueStore.attachmentFile(record, attachment) }
+    val creator = TrackerIssueCreator(connection, trackerClientFactory(), agent, testRunManager.testRunOverrides.tuning)
+    val request = TrackerSendRequest(record, tracker.displayName, tracker.prompt) { attachment -> testRunManager.issueStore.attachmentFile(record, attachment) }
     return when (val result = creator.create(request)) {
         is TrackerSendResult.Created -> {
             val message = "Created ${result.key.ifBlank { "the issue" }} in ${tracker.displayName}"
@@ -86,6 +86,6 @@ private suspend fun AppState.sendThroughAgent(record: IssueRecord): IssueActionR
 /** Notes a failed attempt on the issue without changing its status. */
 private suspend fun AppState.recordTrackerFailure(record: IssueRecord, message: String) = withContext(Dispatchers.IO) {
     val entry = IssueDestinationResult(IssueDestination.TRACKER, ok = false, message = message, at = System.currentTimeMillis())
-    val result = issueStore.update(record.id) { it.copy(destinationResults = (it.destinationResults + entry).takeLast(MAX_DESTINATION_RESULTS)) }
+    val result = testRunManager.issueStore.update(record.id) { it.copy(destinationResults = (it.destinationResults + entry).takeLast(MAX_DESTINATION_RESULTS)) }
     result is StoreResult.Ok
 }

@@ -166,7 +166,7 @@ internal fun TestRunDialog(target: RunDialogTarget, onDismiss: () -> Unit) {
         problem = null
         starting = true
         ui.scope.launch {
-            when (val started = ui.state.testRunCoordinator.start(config)) {
+            when (val started = ui.state.testRunManager.testRunCoordinator.start(config)) {
                 is StartRunResult.Started -> {
                     ui.view.selectedRunId = started.runId
                     if (started.warnings.isNotEmpty()) ui.info(started.warnings.joinToString(" "))
@@ -276,7 +276,7 @@ private sealed interface DevicesState {
 private suspend fun loadDevices(state: AppState): DevicesState = withContext(Dispatchers.IO) {
     try {
         val devices: List<CaptureDevice> = state.aiCaptureDevices()
-        DevicesState.Ready(deviceChoices(devices, state.liveCaptureSerial()))
+        DevicesState.Ready(deviceChoices(devices, state.testRunManager.liveCaptureSerial()))
     } catch (failure: Exception) {
         DevicesState.Failed(failure.message ?: "Could not list the connected devices.")
     }
@@ -646,7 +646,7 @@ private fun RecordingRow(model: RunDialogModel, onModel: (RunDialogModel) -> Uni
                     if (streamLanes) " DLT and script lanes record in their capture tab, so each still opens one." else ""
             },
         )
-        val liveSerial = ui.state.liveCaptureSerial()
+        val liveSerial = ui.state.testRunManager.liveCaptureSerial()
         if (liveSerial != null && model.allLanes().any { it.deviceSerial == liveSerial }) {
             TestsHint(
                 "A lane on $liveSerial will borrow the active manual capture. It keeps running after the lane finishes; its current capture settings apply, " +

@@ -139,7 +139,7 @@ internal class TestsUi(
     /** The screen that currently handles the workspace's bare keys (↑/↓, ⌥↑/⌥↓, Esc), set by [TestsKeyTargetEffect]. */
     var keyTarget: TestsKeyTarget? by mutableStateOf(null)
 
-    val library: TestLibrary get() = state.testLibrary
+    val library: TestLibrary get() = state.testLibraryManager.testLibrary
 
     /**
      * Offers a key press to the current [keyTarget]. Only key-down events are routed, and never while a text input has

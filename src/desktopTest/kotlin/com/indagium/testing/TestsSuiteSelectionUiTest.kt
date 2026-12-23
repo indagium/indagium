@@ -72,9 +72,9 @@ class TestsSuiteSelectionUiTest {
     }
 
     private fun suiteWithNamedCases(vararg names: String): TestSuite {
-        val suite = (state.createTestSuite("Smoke") as StoreResult.Ok).value
-        names.forEach { state.createTestCase(suite.id, TestCase("", it)) }
-        return state.testLibrary.suite(suite.id)!!
+        val suite = (state.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value
+        names.forEach { state.testLibraryManager.createTestCase(suite.id, TestCase("", it)) }
+        return state.testLibraryManager.testLibrary.suite(suite.id)!!
     }
 
     private fun open(suite: TestSuite, width: Dp = 1500.dp) {
@@ -114,7 +114,7 @@ class TestsSuiteSelectionUiTest {
             ),
             status = runStatus, createdAt = createdAt, finishedAt = createdAt + 50_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
     }
 
     @Test

@@ -79,9 +79,9 @@ class TestsSuiteScreenUiTest {
     }
 
     private fun suiteWithCases(vararg names: String, goal: String = ""): TestSuite {
-        val suite = (state.createTestSuite("Smoke") as StoreResult.Ok).value
-        names.forEach { state.createTestCase(suite.id, TestCase("", it, description = goal)) }
-        return state.testLibrary.suite(suite.id)!!
+        val suite = (state.testLibraryManager.createTestSuite("Smoke") as StoreResult.Ok).value
+        names.forEach { state.testLibraryManager.createTestCase(suite.id, TestCase("", it, description = goal)) }
+        return state.testLibraryManager.testLibrary.suite(suite.id)!!
     }
 
     private fun external(id: String, serial: String) = LaneConfig(id, LaneKind.EXTERNAL, deviceSerial = serial)
@@ -111,7 +111,7 @@ class TestsSuiteScreenUiTest {
             },
             status = status, createdAt = createdAt, finishedAt = createdAt + 50_000L,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
         return run
     }
 
@@ -163,16 +163,16 @@ class TestsSuiteScreenUiTest {
         rule.onNodeWithText("Delete…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete suite?").assertExists()
-        assertEquals(1, state.testLibrary.suites.size, "nothing is deleted before the confirmation")
+        assertEquals(1, state.testLibraryManager.testLibrary.suites.size, "nothing is deleted before the confirmation")
         rule.onNodeWithText("Cancel").performClick()
         rule.waitForIdle()
-        assertEquals(1, state.testLibrary.suites.size)
+        assertEquals(1, state.testLibraryManager.testLibrary.suites.size)
 
         openMenu("Suite actions")
         rule.onNodeWithText("Delete…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete").performClick()
-        rule.waitUntil(timeoutMillis = 5_000) { state.testLibrary.suite(suite.id) == null }
+        rule.waitUntil(timeoutMillis = 5_000) { state.testLibraryManager.testLibrary.suite(suite.id) == null }
     }
 
     @Test
@@ -184,7 +184,7 @@ class TestsSuiteScreenUiTest {
         rule.onNodeWithText("Duplicate").performClick()
         rule.waitForIdle()
 
-        assertEquals(2, state.testLibrary.suites.size)
+        assertEquals(2, state.testLibraryManager.testLibrary.suites.size)
         assertTrue(state.testsView.selectedSuiteId != suite.id)
     }
 
@@ -306,7 +306,7 @@ class TestsSuiteScreenUiTest {
         val suite = suiteWithCases("Login")
         val case = suite.cases.single()
         val issue = (
-            state.issueStore.create(
+            state.testRunManager.issueStore.create(
                 IssueDraft("Login crashes"),
                 IssueSource("run-1", "lane-1", suite.id, case.id, "step-1", caseName = "Login", stepNumber = 2),
             ) as StoreResult.Ok
@@ -329,20 +329,20 @@ class TestsSuiteScreenUiTest {
         openMenu("Actions for Checkout")
         rule.onNodeWithText("Move up").performClick()
         rule.waitForIdle()
-        assertEquals(listOf("Checkout", "Login"), state.testLibrary.suite(suite.id)!!.cases.map { it.name })
+        assertEquals(listOf("Checkout", "Login"), state.testLibraryManager.testLibrary.suite(suite.id)!!.cases.map { it.name })
 
         openMenu("Actions for Login")
         rule.onNodeWithText("Duplicate").performClick()
         rule.waitForIdle()
-        assertEquals(3, state.testLibrary.suite(suite.id)!!.cases.size)
+        assertEquals(3, state.testLibraryManager.testLibrary.suite(suite.id)!!.cases.size)
 
         openMenu("Actions for Checkout")
         rule.onNodeWithText("Delete…").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Delete case?").assertExists()
-        assertEquals(3, state.testLibrary.suite(suite.id)!!.cases.size)
+        assertEquals(3, state.testLibraryManager.testLibrary.suite(suite.id)!!.cases.size)
         rule.onNodeWithText("Delete").performClick()
-        rule.waitUntil(timeoutMillis = 5_000) { state.testLibrary.suite(suite.id)!!.cases.size == 2 }
+        rule.waitUntil(timeoutMillis = 5_000) { state.testLibraryManager.testLibrary.suite(suite.id)!!.cases.size == 2 }
     }
 
     @Test
@@ -373,7 +373,7 @@ class TestsSuiteScreenUiTest {
         clickRow()
         assertEquals(caseId, state.testsView.selectedCaseId, "a second click on the selected row opens the case")
 
-        val empty = (state.createTestSuite("Empty") as StoreResult.Ok).value
+        val empty = (state.testLibraryManager.createTestSuite("Empty") as StoreResult.Ok).value
         state.testsView.selectedCaseId = null
         state.testsView.selectedSuiteId = empty.id
         rule.waitForIdle()
@@ -430,15 +430,15 @@ class TestsSuiteScreenUiTest {
             nodes[index].performClick()
         }
         rule.waitForIdle()
-        assertEquals(3, state.testLibrary.suite(suite.id)!!.cases.size)
+        assertEquals(3, state.testLibraryManager.testLibrary.suite(suite.id)!!.cases.size)
     }
 
     @Test
     fun theHeaderNewCaseButtonIsDisabledWithItsHintForALockedSuiteAndWhenTheLibraryIsReadOnly() {
-        state.createTestSuite("First")
-        val locked = (state.createTestSuite("Second") as StoreResult.Ok).value
+        state.testLibraryManager.createTestSuite("First")
+        val locked = (state.testLibraryManager.createTestSuite("Second") as StoreResult.Ok).value
         assertTrue(state.editionService.setForDev(com.indagium.edition.Edition.FREE))
-        open(state.testLibrary.suite(locked.id)!!)
+        open(state.testLibraryManager.testLibrary.suite(locked.id)!!)
 
         assertTrue(
             rule.onAllNodes(androidx.compose.ui.test.isNotEnabled() and androidx.compose.ui.test.hasAnyDescendant(hasText("+ New case")))

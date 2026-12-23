@@ -79,14 +79,14 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         "start_test_recording" to suspendTool { a ->
             val suiteId = a.requiredString("suiteId")
             val caseId = a.requiredString("caseId")
-            appState.prepareTestStepRecording(a.requiredString("deviceSerial"), suiteId, caseId).toResult {
+            appState.testRecordingManager.prepareTestStepRecording(a.requiredString("deviceSerial"), suiteId, caseId).toResult {
                 mapOf("sessionId" to it.id, "suiteId" to suiteId, "caseId" to caseId, "deviceSerial" to it.deviceSerial, "active" to true)
             }
         },
         "reopen_test_recording" to suspendTool { a ->
             val caseId = a.requiredString("caseId")
-            appState.reopenTestStepRecording(caseId, a.string("recordingId")).toResult { session ->
-                val suiteId = appState.testStepRecordingTarget?.first
+            appState.testRecordingManager.reopenTestStepRecording(caseId, a.string("recordingId")).toResult { session ->
+                val suiteId = appState.testRecordingManager.testStepRecordingTarget?.first
                 mapOf("sessionId" to session.id, "suiteId" to suiteId, "caseId" to caseId, "active" to false, "reopened" to true) +
                     recordingMap(session.id, session.snapshot.value)
             }
@@ -98,17 +98,19 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         "import_test_script" to suspendTool { a -> importScript(a) },
         "export_test_script" to suspendTool { a -> exportScript(a) },
         "stop_test_recording" to suspendTool { a ->
-            appState.stopTestStepRecordingAndDrain(a.requiredString("sessionId")).toResult { snapshot -> recordingMap(a.requiredString("sessionId"), snapshot) }
+            appState.testRecordingManager.stopTestStepRecordingAndDrain(a.requiredString("sessionId")).toResult { snapshot ->
+                recordingMap(a.requiredString("sessionId"), snapshot)
+            }
         },
         "get_test_recording" to suspendTool { a ->
             val id = a.requiredString("sessionId")
             val rowId = a.string("rowId")
-            when (val result = appState.testStepRecordingSnapshot(id)) {
+            when (val result = appState.testRecordingManager.testStepRecordingSnapshot(id)) {
                 is StoreResult.Ok -> {
                     if (rowId != null && result.value.steps.none { it.id == rowId }) {
                         errorMap("No recording row '$rowId' is available.")
                     } else {
-                        val preview = rowId?.let { appState.testStepRecordingPreview(id, it) as? StoreResult.Ok }
+                        val preview = rowId?.let { appState.testRecordingManager.testStepRecordingPreview(id, it) as? StoreResult.Ok }
                         withContext(Dispatchers.IO) { recordingMap(id, result.value, rowId, preview?.value) }
                     }
                 }
@@ -117,7 +119,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         },
         "apply_test_recording" to suspendTool { a ->
             val request = recordingApplyArguments(a)
-            appState.applyTestStepRecording(
+            appState.testRecordingManager.applyTestStepRecording(
                 request.sessionId,
                 request.rows,
                 request.index,
@@ -137,7 +139,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         },
     )
 
-    private val library: TestLibrary get() = appState.testLibrary
+    private val library: TestLibrary get() = appState.testLibraryManager.testLibrary
 
     // ── Suites ───────────────────────────────────────────────────────
 
@@ -148,12 +150,12 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         "update_test_suite" to tool { a -> updateSuite(a) },
         "delete_test_suite" to tool { a ->
             val id = a.requiredString("suiteId")
-            appState.deleteTestSuite(id).toResult { mapOf("deleted" to true, "suiteId" to id) }
+            appState.testLibraryManager.deleteTestSuite(id).toResult { mapOf("deleted" to true, "suiteId" to id) }
         },
-        "duplicate_test_suite" to tool { a -> appState.duplicateTestSuite(a.requiredString("suiteId")).toResult { suiteResult(it) } },
+        "duplicate_test_suite" to tool { a -> appState.testLibraryManager.duplicateTestSuite(a.requiredString("suiteId")).toResult { suiteResult(it) } },
         "move_test_suite" to tool { a ->
             val id = a.requiredString("suiteId")
-            appState.moveTestSuite(id, a.requiredInt("toIndex")).toResult {
+            appState.testLibraryManager.moveTestSuite(id, a.requiredInt("toIndex")).toResult {
                 mapOf("suiteId" to id, "index" to library.suites.indexOfFirst { it.id == id }, "suiteIds" to library.suites.map { it.id })
             }
         },
@@ -190,7 +192,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             put("scriptCount", lib.scripts.size)
             put("sharedStepCount", lib.sharedSteps.size)
             if (lib.readOnly) put("readOnly", true)
-            appState.testLibraryLoadIssues.takeIf { it.isNotEmpty() }?.let { put("loadIssues", it) }
+            appState.testLibraryManager.testLibraryLoadIssues.takeIf { it.isNotEmpty() }?.let { put("loadIssues", it) }
         }
     }
 
@@ -202,20 +204,20 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
 
     private fun createSuite(a: ToolArgs): Map<String, Any?> {
         val parsed = applySuiteFields(a, TestSuite("", a.requiredString("name")))
-        val created = appState.createTestSuite(parsed.name, parsed.description, parsed.instructions)
+        val created = appState.testLibraryManager.createTestSuite(parsed.name, parsed.description, parsed.instructions)
         if (created !is StoreResult.Ok) return created.toResult { emptyMap() }
         val suiteId = created.value.id
         val hasContent = parsed.setup.isNotEmpty() || parsed.teardown.isNotEmpty() || parsed.variables.isNotEmpty() ||
             parsed.targetPackage.isNotBlank() || parsed.deviceProfileHint.isNotBlank() || parsed.tags.isNotEmpty()
         if (!hasContent) return created.toResult { suiteResult(it) }
-        val updated = appState.updateTestSuite(suiteId) {
+        val updated = appState.testLibraryManager.updateTestSuite(suiteId) {
             it.copy(
                 targetPackage = parsed.targetPackage, deviceProfileHint = parsed.deviceProfileHint, tags = parsed.tags,
                 setup = parsed.setup, teardown = parsed.teardown, variables = parsed.variables,
             )
         }
         if (updated !is StoreResult.Ok) {
-            appState.deleteTestSuite(suiteId)
+            appState.testLibraryManager.deleteTestSuite(suiteId)
             return updated.toResult { emptyMap() }
         }
         return updated.toResult(referenceWarnings(library, parsed.setup + parsed.teardown, emptyList())) { suiteResult(it) }
@@ -226,14 +228,16 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val old = library.suite(id) ?: return notFoundMap("suite", id)
         val updated = applySuiteFields(a, old)
         val warnings = referenceWarnings(library, updated.setup + updated.teardown, emptyList())
-        return appState.updateTestSuite(id) { updated }.toResult(warnings) { suiteResult(it) }
+        return appState.testLibraryManager.updateTestSuite(id) { updated }.toResult(warnings) { suiteResult(it) }
     }
 
     private fun importSuite(a: ToolArgs): Map<String, Any?> {
         val path = a.string("path")
         val text = a.string("text")
         if ((path == null) == (text == null)) toolArgError("Send exactly one of path or text.")
-        val result = if (path != null) appState.importTestSuiteFromFile(absoluteToolFile(path)) else appState.importTestSuite(text.orEmpty())
+        val result =
+            if (path != null) appState.testLibraryManager.importTestSuiteFromFile(absoluteToolFile(path))
+            else appState.testLibraryManager.importTestSuite(text.orEmpty())
         return result.toResult { suiteResult(it) }
     }
 
@@ -241,15 +245,15 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val id = a.requiredString("suiteId")
         val path = a.string("path")
         if (path == null) {
-            return appState.exportTestSuite(id).toResult {
+            return appState.testLibraryManager.exportTestSuite(id).toResult {
                 buildMap {
                     put("suiteId", id)
                     put("format", TEST_SUITE_FILE_FORMAT)
                     put("text", it)
-                    if (appState.testSuiteRequiresExternalAssets(id)) {
+                    if (appState.testLibraryManager.testSuiteRequiresExternalAssets(id)) {
                         put("warning", "This metadata-only export requires the suite's external golden screenshot files; the image files are not embedded.")
                     }
-                    if (appState.testSuiteHasRecordingEvidence(id)) {
+                    if (appState.testLibraryManager.testSuiteHasRecordingEvidence(id)) {
                         put("recordingEvidence", "Stored recording evidence (video, screenshots) is not part of the export.")
                     }
                 }
@@ -260,16 +264,16 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         if (destination.exists() && a.bool("overwrite") != true) {
             return errorMap("$path already exists; send overwrite=true to replace it.")
         }
-        return appState.exportTestSuiteToFile(id, destination)
+        return appState.testLibraryManager.exportTestSuiteToFile(id, destination)
             .toResult {
                 buildMap {
                     put("suiteId", id)
                     put("path", it.absolutePath)
                     put("bytes", it.length())
-                    if (appState.testSuiteRequiresExternalAssets(id)) {
+                    if (appState.testLibraryManager.testSuiteRequiresExternalAssets(id)) {
                         put("warning", "This export requires the suite's external golden screenshot files; the image files are not embedded.")
                     }
-                    if (appState.testSuiteHasRecordingEvidence(id)) {
+                    if (appState.testLibraryManager.testSuiteHasRecordingEvidence(id)) {
                         put("recordingEvidence", "Stored recording evidence (video, screenshots) is not part of the export.")
                     }
                 }
@@ -283,11 +287,11 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         "update_test_case" to tool { a -> updateCase(a) },
         "delete_test_case" to tool { a ->
             val id = a.requiredString("caseId")
-            appState.deleteTestCase(id).toResult { mapOf("deleted" to true, "caseId" to id) }
+            appState.testLibraryManager.deleteTestCase(id).toResult { mapOf("deleted" to true, "caseId" to id) }
         },
-        "duplicate_test_case" to tool { a -> appState.duplicateTestCase(a.requiredString("caseId")).toResult { caseResult(it) } },
+        "duplicate_test_case" to tool { a -> appState.testLibraryManager.duplicateTestCase(a.requiredString("caseId")).toResult { caseResult(it) } },
         "move_test_case" to tool { a ->
-            appState.moveTestCase(a.requiredString("caseId"), a.requiredInt("toIndex"), a.string("toSuiteId")).toResult { caseResult(it) }
+            appState.testLibraryManager.moveTestCase(a.requiredString("caseId"), a.requiredInt("toIndex"), a.string("toSuiteId")).toResult { caseResult(it) }
         },
     )
 
@@ -296,7 +300,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val steps = parseNewSteps(a, "steps").orEmpty()
         val case = applyCaseFields(a, TestCase("", a.requiredString("name"))).copy(steps = steps)
         val warnings = referenceWarnings(library, case.setup + case.teardown, steps.flatMap { it.checks })
-        return appState.createTestCase(suiteId, case, a.int("index")).toResult(warnings) { caseResult(it) }
+        return appState.testLibraryManager.createTestCase(suiteId, case, a.int("index")).toResult(warnings) { caseResult(it) }
     }
 
     private fun updateCase(a: ToolArgs): Map<String, Any?> {
@@ -305,7 +309,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val old = library.findCase(id)?.case ?: return notFoundMap("case", id)
         val updated = applyCaseFields(a, old)
         val warnings = referenceWarnings(library, updated.setup + updated.teardown, emptyList())
-        return appState.updateTestCase(id) { updated }.toResult(warnings) { caseResult(it) }
+        return appState.testLibraryManager.updateTestCase(id) { updated }.toResult(warnings) { caseResult(it) }
     }
 
     // ── Steps ────────────────────────────────────────────────────────
@@ -315,16 +319,16 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         "update_test_step" to tool { a -> updateStep(a) },
         "delete_test_step" to tool { a ->
             val id = a.requiredString("stepId")
-            appState.deleteTestStep(id).toResult { mapOf("deleted" to true, "stepId" to id) }
+            appState.testLibraryManager.deleteTestStep(id).toResult { mapOf("deleted" to true, "stepId" to id) }
         },
-        "duplicate_test_step" to tool { a -> appState.duplicateTestStep(a.requiredString("stepId")).toResult { stepResult(it) } },
+        "duplicate_test_step" to tool { a -> appState.testLibraryManager.duplicateTestStep(a.requiredString("stepId")).toResult { stepResult(it) } },
         "move_test_step" to tool { a ->
             val id = a.requiredString("stepId")
-            appState.moveTestStep(id, a.requiredInt("toIndex")).toResult { stepOrderResult(id) }
+            appState.testLibraryManager.moveTestStep(id, a.requiredInt("toIndex")).toResult { stepOrderResult(id) }
         },
         "insert_shared_steps" to tool { a ->
             val caseId = a.requiredString("caseId")
-            appState.insertSharedSteps(caseId, a.requiredString("sharedStepId"), a.int("index")).toResult { steps ->
+            appState.testLibraryManager.insertSharedSteps(caseId, a.requiredString("sharedStepId"), a.int("index")).toResult { steps ->
                 mapOf("caseId" to caseId, "steps" to steps.map(::stepResult), "stepIds" to steps.map { it.id })
             }
         },
@@ -355,7 +359,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             val id = a.requiredString("sessionId")
             val optionalOverrides = recordingOptionalOverrides(rows)
             val performerEdits = recordingPerformerEdits(id, rows, pairs)
-            appState.updateReviewedTestRecording(id, pairs, expectedScreens, rowIds, optionalOverrides, performerEdits)
+            appState.testRecordingManager.updateReviewedTestRecording(id, pairs, expectedScreens, rowIds, optionalOverrides, performerEdits)
                 .toResult { recordingMap(id, it) }
         },
         "insert_test_recording_row" to tool { a ->
@@ -367,25 +371,25 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
                 toolArgError("action and expected are limited to $MAX_FIXED_STEP_CHARS characters.")
             }
             val row = insertedRecordingRow(a, action, expected)
-            appState.insertTestRecordingRow(id, index, row).toResult { recordingMap(id, it) + ("rowId" to row.id) + ("index" to index) }
+            appState.testRecordingManager.insertTestRecordingRow(id, index, row).toResult { recordingMap(id, it) + ("rowId" to row.id) + ("index" to index) }
         },
         "remove_test_recording_steps" to tool { a ->
             val ids = a.strings("rowIds")?.toSet() ?: toolArgError("rowIds must be an array of recording row ids.")
             if (ids.isEmpty()) toolArgError("rowIds must name at least one current recording row.")
             val id = a.requiredString("sessionId")
-            appState.removeTestRecordingRows(id, ids).toResult { recordingMap(id, it) }
+            appState.testRecordingManager.removeTestRecordingRows(id, ids).toResult { recordingMap(id, it) }
         },
         "restore_test_recording_inputs" to tool { a ->
             val id = a.requiredString("sessionId")
-            appState.restoreRemovedTestRecordingInputs(id).toResult { recordingMap(id, it) }
+            appState.testRecordingManager.restoreRemovedTestRecordingInputs(id).toResult { recordingMap(id, it) }
         },
         "restore_test_recording_raw" to tool { a ->
             val id = a.requiredString("sessionId")
-            appState.restoreTestStepRecordingRaw(id).toResult { recordingMap(id, it) }
+            appState.testRecordingManager.restoreTestStepRecordingRaw(id).toResult { recordingMap(id, it) }
         },
         "discard_test_recording" to tool { a ->
             val id = a.requiredString("sessionId")
-            if (!appState.clearTestStepRecording(id)) errorMap("This recording is being applied and cannot be discarded yet.")
+            if (!appState.testRecordingManager.clearTestStepRecording(id)) errorMap("This recording is being applied and cannot be discarded yet.")
             else mapOf("discarded" to true, "sessionId" to id)
         },
     )
@@ -395,7 +399,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         a.requiredString("action")
         val step = applyStepFields(a, TestStep("", action = ""))
         val warnings = referenceWarnings(library, emptyList(), step.checks)
-        return appState.createTestStep(caseId, step, a.int("index")).toResult(warnings) { stepResult(it) }
+        return appState.testLibraryManager.createTestStep(caseId, step, a.int("index")).toResult(warnings) { stepResult(it) }
     }
 
     private fun updateStep(a: ToolArgs): Map<String, Any?> {
@@ -403,7 +407,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val old = library.findStep(id)?.step ?: return notFoundMap("step", id)
         val updated = applyStepFields(a, old)
         val warnings = referenceWarnings(library, emptyList(), updated.checks)
-        return appState.updateTestStep(id) { updated }.toResult(warnings) { stepResult(it) }
+        return appState.testLibraryManager.updateTestStep(id) { updated }.toResult(warnings) { stepResult(it) }
     }
 
     // ── Scripts ──────────────────────────────────────────────────────
@@ -412,25 +416,25 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         "list_test_scripts" to tool { mapOf("scripts" to library.scripts.map { scriptMap(it) }) },
         "create_test_script" to tool { a ->
             val script = applyScriptFields(a, TestScript("", a.requiredString("toolName")))
-            appState.createTestScript(script).toResult { scriptMap(it) }
+            appState.testLibraryManager.createTestScript(script).toResult { scriptMap(it) }
         },
         "update_test_script" to tool { a ->
             val id = a.requiredString("scriptId")
             val old = library.script(id) ?: return@tool notFoundMap("script", id)
             val updated = applyScriptFields(a, old)
-            appState.updateTestScript(id) { updated }.toResult { scriptMap(it) }
+            appState.testLibraryManager.updateTestScript(id) { updated }.toResult { scriptMap(it) }
         },
         "delete_test_script" to tool { a ->
             val id = a.requiredString("scriptId")
-            appState.deleteTestScript(id).toResult { mapOf("deleted" to true, "scriptId" to id) }
+            appState.testLibraryManager.deleteTestScript(id).toResult { mapOf("deleted" to true, "scriptId" to id) }
         },
         "move_test_script" to tool { a ->
             val id = a.requiredString("scriptId")
-            appState.moveTestScript(id, a.requiredInt("toIndex")).toResult {
+            appState.testLibraryManager.moveTestScript(id, a.requiredInt("toIndex")).toResult {
                 mapOf("scriptId" to id, "index" to library.scripts.indexOfFirst { it.id == id }, "scriptIds" to library.scripts.map { it.id })
             }
         },
-        "duplicate_test_script" to tool { a -> appState.duplicateTestScript(a.requiredString("scriptId")).toResult { scriptMap(it) } },
+        "duplicate_test_script" to tool { a -> appState.testLibraryManager.duplicateTestScript(a.requiredString("scriptId")).toResult { scriptMap(it) } },
         "get_test_script_schema" to tool { a ->
             val script = library.script(a.requiredString("scriptId")) ?: return@tool notFoundMap("script", a.requiredString("scriptId"))
             testScriptSchemaPreview(script)
@@ -472,7 +476,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
     }
 
     private suspend fun draftSteps(a: ToolArgs): Map<String, Any?> {
-        val result = appState.testStepDraftService.create(
+        val result = appState.testRunManager.testStepDraftService.create(
             suiteId = a.requiredString("suiteId"),
             caseId = a.requiredString("caseId"),
             profileId = a.requiredString("profileId"),
@@ -495,7 +499,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
     }
 
     private suspend fun improveCase(a: ToolArgs): Map<String, Any?> {
-        val result = appState.testCaseImproveService.create(
+        val result = appState.testRunManager.testCaseImproveService.create(
             caseId = a.requiredString("caseId"),
             profileId = a.requiredString("profileId"),
             note = a.string("note").orEmpty(),
@@ -563,7 +567,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
 
     private fun applyCaseImprovement(a: ToolArgs): Map<String, Any?> {
         val proposalId = a.requiredString("proposalId")
-        val proposal = appState.testCaseImproveService.peek(proposalId)
+        val proposal = appState.testRunManager.testCaseImproveService.peek(proposalId)
             ?: return errorMap("This improvement expired or was already applied. Generate a new one.")
         val rows = a.objects("steps") ?: toolArgError("steps is required; send the reviewed preview.")
         val edits = rows.mapIndexed { index, row ->
@@ -590,7 +594,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             )
         }
         val accept = a.strings("accept")?.toSet()
-        return appState.testCaseImproveService.apply(proposalId, edits, accept).toResult { updated ->
+        return appState.testRunManager.testCaseImproveService.apply(proposalId, edits, accept).toResult { updated ->
             mapOf("proposalId" to proposalId, "caseId" to proposal.caseId, "steps" to updated.map(::stepResult), "stepIds" to updated.map { it.id })
         }
     }
@@ -604,7 +608,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
 
     private suspend fun rewriteRecording(a: ToolArgs): Map<String, Any?> {
         val id = a.requiredString("sessionId")
-        val rewrite = appState.rewriteTestStepRecording(
+        val rewrite = appState.testRecordingManager.rewriteTestStepRecording(
             sessionId = id,
             profileId = a.requiredString("profileId"),
             model = a.string("model"),
@@ -613,7 +617,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             scope = parseRewriteScope(a.string("scope")),
         )
         return rewrite.toResult { done ->
-            val snapshot = (appState.testStepRecordingSnapshot(id) as? StoreResult.Ok)?.value
+            val snapshot = (appState.testRecordingManager.testStepRecordingSnapshot(id) as? StoreResult.Ok)?.value
             snapshot?.let { recordingMap(id, it) + ("notes" to done.notes) } ?: mapOf("sessionId" to id, "notes" to done.notes)
         }
     }
@@ -621,7 +625,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
     private fun applyStepDraft(a: ToolArgs): Map<String, Any?> {
         val steps = parseNewSteps(a, "steps") ?: toolArgError("steps is required; send the reviewed, edited preview.")
         val draftId = a.requiredString("draftId")
-        return appState.testStepDraftService.apply(draftId, steps, a.int("index")).toResult { inserted ->
+        return appState.testRunManager.testStepDraftService.apply(draftId, steps, a.int("index")).toResult { inserted ->
             mapOf("draftId" to draftId, "steps" to inserted.map(::stepResult), "stepIds" to inserted.map { it.id })
         }
     }
@@ -661,8 +665,8 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             put(
                 "steps",
                 snapshot.steps.map { row ->
-                    val hints = (appState.testStepRecordingGestureHints(id, row.id) as? StoreResult.Ok)?.value.orEmpty()
-                    val tappedElement = (appState.testStepRecordingTappedElement(id, row.id) as? StoreResult.Ok)?.value
+                    val hints = (appState.testRecordingManager.testStepRecordingGestureHints(id, row.id) as? StoreResult.Ok)?.value.orEmpty()
+                    val tappedElement = (appState.testRecordingManager.testStepRecordingTappedElement(id, row.id) as? StoreResult.Ok)?.value
                     recordingStepMap(row, hints, tappedElement)
                 },
             )
@@ -796,7 +800,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         edited: List<Pair<String, String>>,
     ): Map<String, RecordedPerformerEdit> {
         if (rows.none { row -> performerKeys.any(row::containsKey) }) return emptyMap()
-        val current = (appState.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value?.steps.orEmpty().associateBy { it.id }
+        val current = (appState.testRecordingManager.testStepRecordingSnapshot(sessionId) as? StoreResult.Ok)?.value?.steps.orEmpty().associateBy { it.id }
         return rows.mapIndexedNotNull { index, row ->
             if (performerKeys.none(row::containsKey)) return@mapIndexedNotNull null
             val label = "steps[$index]"
@@ -875,7 +879,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             else -> toolArgError("Send edited checks or pasted log text.")
         }
         val stepId = a.requiredString("stepId")
-        return appState.insertTestChecks(stepId, checks, a.int("index")).toResult { step -> stepResult(step) }
+        return appState.testLibraryManager.insertTestChecks(stepId, checks, a.int("index")).toResult { step -> stepResult(step) }
     }
 
     private suspend fun importScript(a: ToolArgs): Map<String, Any?> {
@@ -886,12 +890,12 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             runCatching { readTestScriptEnvelope(absoluteToolFile(path)) }
         } else Result.success(text.orEmpty())
         val payload = source.getOrElse { return errorMap("Could not read script JSON: ${it.message}") }
-        return appState.importTestScriptEnvelope(payload).toResult { scriptMap(it) }
+        return appState.testLibraryManager.importTestScriptEnvelope(payload).toResult { scriptMap(it) }
     }
 
     private suspend fun exportScript(a: ToolArgs): Map<String, Any?> {
         val id = a.requiredString("scriptId")
-        val text = when (val exported = appState.exportTestScriptEnvelope(id)) {
+        val text = when (val exported = appState.testLibraryManager.exportTestScriptEnvelope(id)) {
             is StoreResult.Ok -> exported.value
             else -> return exported.toResult { mapOf("text" to it) }
         }
@@ -918,7 +922,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         "list_shared_steps" to tool { mapOf("sharedSteps" to library.sharedSteps.map { sharedMap(it) }) },
         "create_shared_step" to tool { a ->
             val shared = applySharedStepFields(a, SharedStep("", a.requiredString("name")))
-            appState.createSharedStep(shared).toResult(referenceWarnings(library, emptyList(), shared.steps.flatMap { it.checks })) {
+            appState.testLibraryManager.createSharedStep(shared).toResult(referenceWarnings(library, emptyList(), shared.steps.flatMap { it.checks })) {
                 sharedMap(it)
             }
         },
@@ -926,17 +930,19 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
             val id = a.requiredString("sharedStepId")
             val old = library.sharedStep(id) ?: return@tool notFoundMap("shared step", id)
             val updated = applySharedStepFields(a, old)
-            appState.updateSharedStep(id) { updated }.toResult(referenceWarnings(library, emptyList(), updated.steps.flatMap { it.checks })) {
+            appState.testLibraryManager.updateSharedStep(id) { updated }.toResult(
+                referenceWarnings(library, emptyList(), updated.steps.flatMap { it.checks })
+            ) {
                 sharedMap(it)
             }
         },
         "delete_shared_step" to tool { a ->
             val id = a.requiredString("sharedStepId")
-            appState.deleteSharedStep(id).toResult { mapOf("deleted" to true, "sharedStepId" to id) }
+            appState.testLibraryManager.deleteSharedStep(id).toResult { mapOf("deleted" to true, "sharedStepId" to id) }
         },
         "move_shared_step" to tool { a ->
             val id = a.requiredString("sharedStepId")
-            appState.moveSharedStep(id, a.requiredInt("toIndex")).toResult {
+            appState.testLibraryManager.moveSharedStep(id, a.requiredInt("toIndex")).toResult {
                 mapOf(
                     "sharedStepId" to id,
                     "index" to library.sharedSteps.indexOfFirst { it.id == id },
@@ -1025,7 +1031,7 @@ internal class TestSuiteToolOperations(private val appState: AppState) {
         val map = caseToJson(case).toPlainMap()
         // Recording evidence kept with the case (reopen_test_recording); listed only when the files are really there.
         if (suiteId != null) {
-            val stored = case.recordingRefs().filter { appState.recordingEvidenceService.exists(suiteId, it) }
+            val stored = case.recordingRefs().filter { appState.testRecordingManager.recordingEvidenceService.exists(suiteId, it) }
             if (stored.isNotEmpty()) {
                 map["recordings"] = stored.map { id ->
                     mapOf("recordingId" to id, "stepCount" to case.steps.count { it.recordingRef == id })

@@ -79,7 +79,7 @@ class AiToolArgumentTypesTest {
         val coordinator = AiToolExecutionCoordinator(IndagiumToolOperations(state).toolGateway)
 
         val created = coordinator.execute(AiRun(tabId = "a"), LlmToolCall("call-1", "create_test_suite", """{"name":"404"}"""))
-        assertEquals("404", state.testLibrary.suites.singleOrNull()?.name, created.content)
+        assertEquals("404", state.testLibraryManager.testLibrary.suites.singleOrNull()?.name, created.content)
 
         // `highlighters` items have no declared shape, so the handler itself reads the quoted booleans.
         val highlighted = coordinator.execute(

@@ -66,12 +66,12 @@ class StepListInspectorUiTest {
 
     /** A suite "Shop" with one case holding [steps]; returns the suite and case ids. */
     private fun seed(steps: List<TestStep> = threeSteps()): Pair<String, String> {
-        val suiteId = (state.createTestSuite("Shop") as StoreResult.Ok).value.id
-        val caseId = (state.createTestCase(suiteId, TestCase("", "Search", steps = steps)) as StoreResult.Ok).value.id
+        val suiteId = (state.testLibraryManager.createTestSuite("Shop") as StoreResult.Ok).value.id
+        val caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Search", steps = steps)) as StoreResult.Ok).value.id
         return suiteId to caseId
     }
 
-    private fun stepIds(caseId: String) = state.testLibrary.findCase(caseId)!!.case.steps.map { it.id }
+    private fun stepIds(caseId: String) = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps.map { it.id }
 
     private fun openCase(suiteId: String, caseId: String) {
         rule.setContent { TestsWorkspace(state) }
@@ -174,9 +174,9 @@ class StepListInspectorUiTest {
 
     @Test
     fun aLockedCaseStillSelectsWithTheArrowsButAltDoesNotMove() {
-        state.createTestSuite("First")
-        val lockedSuiteId = (state.createTestSuite("Second") as StoreResult.Ok).value.id
-        val caseId = (state.createTestCase(lockedSuiteId, TestCase("", "Locked", steps = threeSteps())) as StoreResult.Ok).value.id
+        state.testLibraryManager.createTestSuite("First")
+        val lockedSuiteId = (state.testLibraryManager.createTestSuite("Second") as StoreResult.Ok).value.id
+        val caseId = (state.testLibraryManager.createTestCase(lockedSuiteId, TestCase("", "Locked", steps = threeSteps())) as StoreResult.Ok).value.id
         assertTrue(state.editionService.setForDev(Edition.FREE))
         val ids = stepIds(caseId)
         openCase(lockedSuiteId, caseId)
@@ -217,7 +217,7 @@ class StepListInspectorUiTest {
         rule.waitForIdle()
         clickMenuItem("Duplicate")
 
-        val steps = state.testLibrary.findCase(caseId)!!.case.steps
+        val steps = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps
         assertEquals(listOf("Open the app", "Open the app", "Tap search", "Type shoes"), steps.map { it.action })
     }
 
@@ -258,7 +258,7 @@ class StepListInspectorUiTest {
     fun advancedIsCollapsedWithASummaryUntilItIsOpened() {
         val (suiteId, caseId) = seed()
         openCase(suiteId, caseId)
-        val step = state.testLibrary.findCase(caseId)!!.case.steps.first()
+        val step = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps.first()
 
         rule.onNodeWithText("Advanced").assertExists()
         rule.onNodeWithText(stepAdvancedSummary(step)).assertExists()
@@ -279,7 +279,7 @@ class StepListInspectorUiTest {
         openCase(suiteId, caseId)
 
         rule.onAllNodes(hasSetTextAction() and hasText("Open the app"))[0].performTextReplacement("Launch the app")
-        rule.waitUntil(timeoutMillis = 5_000) { state.testLibrary.findCase(caseId)!!.case.steps[0].action == "Launch the app" }
+        rule.waitUntil(timeoutMillis = 5_000) { state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps[0].action == "Launch the app" }
         rule.waitForIdle()
 
         rule.onNode(hasText("Launch the app", substring = true) and hasClickAction() and !hasSetTextAction()).assertExists()
@@ -288,7 +288,7 @@ class StepListInspectorUiTest {
     @Test
     fun sharedStepsShowTheSameRowsWithTheSelectedStepsEditorInTheInspector() {
         val shared = SharedStep(id = "", name = "Log in", steps = listOf(TestStep(newStepId(), "Enter the PIN"), TestStep(newStepId(), "Confirm")))
-        val created = (state.createSharedStep(shared) as StoreResult.Ok).value
+        val created = (state.testLibraryManager.createSharedStep(shared) as StoreResult.Ok).value
         rule.setContent { TestsWorkspace(state) }
         state.testsView.nav = TestsNav.SharedSteps
         state.testsView.selectedSharedStepId = created.id
@@ -303,11 +303,11 @@ class StepListInspectorUiTest {
         rule.onNodeWithText("Step 2 of 2").assertExists()
 
         rule.onAllNodes(hasSetTextAction() and hasText("Confirm"))[0].performTextReplacement("Confirm with OK")
-        rule.waitUntil(timeoutMillis = 5_000) { state.testLibrary.sharedSteps.single().steps[1].action == "Confirm with OK" }
+        rule.waitUntil(timeoutMillis = 5_000) { state.testLibraryManager.testLibrary.sharedSteps.single().steps[1].action == "Confirm with OK" }
 
         // Typing left the cursor in the field, which owns the arrow keys; clicking the row hands them back.
         rule.onNode(hasText("Confirm with OK", substring = true) and hasClickAction() and !hasSetTextAction()).performScrollTo().performClick()
         pressAlt(Key.DirectionUp)
-        assertEquals(listOf("Confirm with OK", "Enter the PIN"), state.testLibrary.sharedSteps.single().steps.map { it.action })
+        assertEquals(listOf("Confirm with OK", "Enter the PIN"), state.testLibraryManager.testLibrary.sharedSteps.single().steps.map { it.action })
     }
 }

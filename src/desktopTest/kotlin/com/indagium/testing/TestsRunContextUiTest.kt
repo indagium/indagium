@@ -81,7 +81,7 @@ class TestsRunContextUiTest {
             startedAt = now,
             finishedAt = now,
         )
-        TestRunStore { state.activeTestFolders().second }.save(run).getOrThrow()
+        TestRunStore { state.testLibraryManager.activeTestFolders().second }.save(run).getOrThrow()
 
         state.testsView.nav = TestsNav.Runs
         state.testsView.selectedRunId = run.id

@@ -61,12 +61,12 @@ class TestsStepScreenshotsUiTest {
 
     private fun golden(suiteId: String, name: String): String {
         val source = File(dir, "src").apply { mkdirs() }.let { File(it, name).apply { writeBytes(ByteArray(16)) } }
-        return (state.importTestGoldenImage(suiteId, source) as StoreResult.Ok).value
+        return (state.testLibraryManager.importTestGoldenImage(suiteId, source) as StoreResult.Ok).value
     }
 
     /** A case with a step holding one golden screenshot, a second one holding one too, and a third without examples. */
     private fun seed(): Triple<String, String, List<TestStep>> {
-        val suiteId = (state.createTestSuite("Shop") as StoreResult.Ok).value.id
+        val suiteId = (state.testLibraryManager.createTestSuite("Shop") as StoreResult.Ok).value.id
         val shot1 = StepExample.GoldenScreenshot(newExampleId(), golden(suiteId, "home.png"), "Home")
         val shot2 = StepExample.GoldenScreenshot(newExampleId(), golden(suiteId, "cart.png"), "Cart")
         val steps = listOf(
@@ -74,8 +74,8 @@ class TestsStepScreenshotsUiTest {
             TestStep(newStepId(), "Open the cart", examples = listOf(shot2)),
             TestStep(newStepId(), "Pay"),
         )
-        val caseId = (state.createTestCase(suiteId, TestCase("", "Checkout", steps = steps)) as StoreResult.Ok).value.id
-        return Triple(suiteId, caseId, state.testLibrary.findCase(caseId)!!.case.steps)
+        val caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Checkout", steps = steps)) as StoreResult.Ok).value.id
+        return Triple(suiteId, caseId, state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps)
     }
 
     private fun open(suiteId: String, caseId: String) {
@@ -153,19 +153,19 @@ class TestsStepScreenshotsUiTest {
     @Test
     fun aRecordedStepShowsItsStoredBeforeAndAfterScreens() {
         state.updateSettings { it.copy(testing = it.testing.copy(keepRecordingEvidence = true)) }
-        val suiteId = (state.createTestSuite("Shop") as StoreResult.Ok).value.id
-        val caseId = (state.createTestCase(suiteId, TestCase("", "Search")) as StoreResult.Ok).value.id
+        val suiteId = (state.testLibraryManager.createTestSuite("Shop") as StoreResult.Ok).value.id
+        val caseId = (state.testLibraryManager.createTestCase(suiteId, TestCase("", "Search")) as StoreResult.Ok).value.id
         val session = recordedShopSession("lofi")
-        check(state.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
+        check(state.testRecordingManager.registerTestStepRecording(session, suiteId, caseId) is StoreResult.Ok)
         val rows = session.snapshot.value.steps
-        val made = (kotlinx.coroutines.runBlocking { state.applyTestStepRecording(session.id, rows.map { it.action to "It works" }, null, emptySet(), rows.map { it.id }) } as StoreResult.Ok).value
+        val made = (kotlinx.coroutines.runBlocking { state.testRecordingManager.applyTestStepRecording(session.id, rows.map { it.action to "It works" }, null, emptySet(), rows.map { it.id }) } as StoreResult.Ok).value
 
-        val screens = assertNotNull(state.recordedStepScreens(suiteId, made[0].recordingRef!!, made[0].id), "the first step has stored screens")
+        val screens = assertNotNull(state.testRecordingManager.recordedStepScreens(suiteId, made[0].recordingRef!!, made[0].id), "the first step has stored screens")
         assertTrue(screens.before!!.contentEquals(SHOP_BEFORE_IMAGE), "its 'before' is the start screen reading's image")
         assertTrue(made[0].examples.filterIsInstance<StepExample.GoldenScreenshot>().any { it.role == ScreenshotRole.RECORDED_BEFORE })
 
         // At least one recorded step also kept the reading taken after it; it shows both.
-        val withAfter = made.first { state.recordedStepScreens(suiteId, it.recordingRef!!, it.id)?.after != null }
+        val withAfter = made.first { state.testRecordingManager.recordedStepScreens(suiteId, it.recordingRef!!, it.id)?.after != null }
         state.testsView.selectedStepId = withAfter.id
         open(suiteId, caseId)
         assertTrue(withAfter.examples.filterIsInstance<StepExample.GoldenScreenshot>().any { it.role == ScreenshotRole.RECORDED_AFTER })

@@ -74,10 +74,10 @@ class TestCaseImproveToolsTest {
             testingDir = File(dir, "testing"),
         )
         useProfile(AiProviderKind.OPENAI_COMPATIBLE, "http://127.0.0.1:1234/v1")
-        check(state.createTestScript(improveScript()) is StoreResult.Ok)
-        suiteId = (state.createTestSuite("Shop suite") as StoreResult.Ok).value.id
-        state.updateTestSuite(suiteId) { it.copy(targetPackage = "com.example.shop") }
-        check(state.createTestCase(suiteId, improveSuite().cases.single()) is StoreResult.Ok)
+        check(state.testLibraryManager.createTestScript(improveScript()) is StoreResult.Ok)
+        suiteId = (state.testLibraryManager.createTestSuite("Shop suite") as StoreResult.Ok).value.id
+        state.testLibraryManager.updateTestSuite(suiteId) { it.copy(targetPackage = "com.example.shop") }
+        check(state.testLibraryManager.createTestCase(suiteId, improveSuite().cases.single()) is StoreResult.Ok)
         operations = IndagiumToolOperations(state)
         AppLogger.configure(enabled = true, path = logFile.absolutePath)
     }
@@ -95,7 +95,7 @@ class TestCaseImproveToolsTest {
     }
 
     private fun scripted(vararg turns: Turn, acceptsImages: Boolean = true): TurnProvider = TurnProvider(turns.toList()).also { provider ->
-        state.testRunOverrides = TestRunOverrides(
+        state.testRunManager.testRunOverrides = TestRunOverrides(
             agentFactory = LaneAgentFactory { chosen, _ ->
                 val inner = ProviderLaneAgent(provider, chosen)
                 if (acceptsImages) inner else object : LaneAgent by inner { override val acceptsImagesUpFront: Boolean get() = false }
@@ -108,7 +108,7 @@ class TestCaseImproveToolsTest {
         emit(LlmStreamEvent.Completed)
     }
 
-    private fun steps(): List<TestStep> = state.testLibrary.findCase(caseId)!!.case.steps
+    private fun steps(): List<TestStep> = state.testLibraryManager.testLibrary.findCase(caseId)!!.case.steps
 
     private fun entry(step: TestStep, action: String = step.action, expected: String = step.expected, reason: String = "unchanged") =
         """{"stepId":"${step.id}","action":"$action","expected":"$expected","reason":"$reason"}"""
@@ -122,9 +122,9 @@ class TestCaseImproveToolsTest {
 
     /** Saves a finished run of the case in the app's runs folder, with an end screenshot per step and the judge's view of the failing one. */
     private fun saveRun(id: String = "run-saved", createdAt: Long = 9_000L): String {
-        val store = TestRunStore { state.activeTestFolders().second }
+        val store = TestRunStore { state.testLibraryManager.activeTestFolders().second }
         val folder = store.runDir(id)
-        val library = state.testLibrary
+        val library = state.testLibraryManager.testLibrary
         val suite = library.suite(suiteId)!!
         val results = steps().take(2).mapIndexed { index, step ->
             improveResult(
@@ -210,7 +210,7 @@ class TestCaseImproveToolsTest {
             ),
             clickableTargets = listOf(RecordedGestureTarget(text = "Wi-Fi tile", resourceId = "com.android.systemui:id/qs_tile_toggle_target")),
         )
-        assertTrue(state.updateTestStep(STEP_OPEN) { step -> step.copy(gestureHints = listOf(hint)) } is StoreResult.Ok)
+        assertTrue(state.testLibraryManager.updateTestStep(STEP_OPEN) { step -> step.copy(gestureHints = listOf(hint)) } is StoreResult.Ok)
         saveRun()
         val provider = scripted(answer(improvedAnswer()))
 
@@ -283,7 +283,7 @@ class TestCaseImproveToolsTest {
         assertTrue("exactly one entry" in bad["error"].toString(), bad.toString())
 
         val proposal = call("improve_test_case", "caseId" to caseId, "profileId" to IMPROVE_PROFILE_ID)
-        state.updateTestStep(STEP_OPEN) { it.copy(expected = "Edited by the person") }
+        state.testLibraryManager.updateTestStep(STEP_OPEN) { it.copy(expected = "Edited by the person") }
         val rows = proposal.rows("steps").map { mapOf("stepId" to it["stepId"], "action" to it["action"], "expected" to it["expected"]) }
         val stale = call("apply_test_case_improvement", "proposalId" to proposal["proposalId"], "steps" to rows)
         assertTrue("changed since" in stale["error"].toString(), stale.toString())
@@ -295,9 +295,11 @@ class TestCaseImproveToolsTest {
         saveRun()
         val provider = scripted(answer(improvedAnswer()))
         // The Free edition locks every case past the fifth of the suite.
-        repeat(6) { check(state.createTestCase(suiteId, TestCase("", "Extra $it", steps = listOf(TestStep("", "Do it", "Done")))) is StoreResult.Ok) }
+        repeat(6) {
+            check(state.testLibraryManager.createTestCase(suiteId, TestCase("", "Extra $it", steps = listOf(TestStep("", "Do it", "Done")))) is StoreResult.Ok)
+        }
         check(state.editionService.setForDev(Edition.FREE))
-        val lockedCase = state.testLibrary.suite(suiteId)!!.cases.last()
+        val lockedCase = state.testLibraryManager.testLibrary.suite(suiteId)!!.cases.last()
 
         val locked = call("improve_test_case", "caseId" to lockedCase.id, "profileId" to IMPROVE_PROFILE_ID)
 

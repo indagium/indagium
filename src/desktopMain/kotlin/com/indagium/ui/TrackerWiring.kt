@@ -37,10 +37,10 @@ internal fun TrackerStatus.tokenLine(): String = when {
     else -> "No token saved."
 }
 
-/** Asks the secret store (on IO) whether a token is saved and publishes the answer in [AppState.trackerStatus]. */
+/** Asks the secret store (on IO) whether a token is saved and publishes the answer in [TestRunManager.trackerStatus]. */
 internal suspend fun AppState.refreshTrackerStatus() {
     val outcome = withContext(Dispatchers.IO) { secretStore.read(TRACKER_TOKEN_KEY) }
-    trackerStatus = when (outcome) {
+    testRunManager.trackerStatus = when (outcome) {
         is SecretResult.Ok -> TrackerStatus(outcome.value != null, secretStore.statusLine(), null)
         is SecretResult.Failed -> TrackerStatus(false, secretStore.statusLine(), outcome.reason)
     }
@@ -68,9 +68,9 @@ internal suspend fun AppState.storedTrackerToken(): String =
 
 /** What still has to be set before an issue can go to the tracker, or null when it can. */
 internal fun AppState.trackerSendProblem(): String? =
-    trackerProblem(settings.tracker, normalizeAiProviderProfiles(settings.aiProviderProfiles), trackerStatus.tokenPresent)
+    trackerProblem(settings.tracker, normalizeAiProviderProfiles(settings.aiProviderProfiles), testRunManager.trackerStatus.tokenPresent)
 
-internal fun AppState.trackerClientFactory(): TrackerMcpClientFactory = testRunOverrides.trackerClients ?: sdkTrackerMcpClientFactory
+internal fun AppState.trackerClientFactory(): TrackerMcpClientFactory = testRunManager.testRunOverrides.trackerClients ?: sdkTrackerMcpClientFactory
 
 internal sealed interface TrackerTestResult {
     data class Connected(val toolNames: List<String>) : TrackerTestResult

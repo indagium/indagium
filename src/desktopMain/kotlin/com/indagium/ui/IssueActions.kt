@@ -92,7 +92,7 @@ private fun <T> StoreResult<T>.failure(): IssueActionResult.Failed = IssueAction
 
 /** The issue's Markdown with the absolute paths of its stored evidence. */
 internal fun AppState.issueMarkdown(record: IssueRecord): String =
-    record.draft.toMarkdown(record.source) { attachment -> issueStore.attachmentFile(record, attachment)?.absolutePath }
+    record.draft.toMarkdown(record.source) { attachment -> testRunManager.issueStore.attachmentFile(record, attachment)?.absolutePath }
 
 // ── Building and saving ──────────────────────────────────────────────
 
@@ -101,20 +101,22 @@ internal class IssueDraftSeed(val draft: IssueDraft, val source: IssueSource)
 
 /** The draft for a step of a run, built off the UI thread, or why there is none. */
 internal suspend fun AppState.buildIssueSeed(runId: String, laneId: String, caseId: String, iteration: Int, stepId: String): Result<IssueDraftSeed> {
-    val run = testRunCoordinator.loadRun(runId) ?: return Result.failure(IllegalArgumentException("Run '$runId' was not found."))
+    val run = testRunManager.testRunCoordinator.loadRun(runId) ?: return Result.failure(IllegalArgumentException("Run '$runId' was not found."))
     val step = run.stepResult(laneId, caseId, iteration, stepId)
         ?: return Result.failure(
             IllegalArgumentException("Run '$runId' has no result for step '$stepId' of case '$caseId' (run $iteration) on lane '$laneId'."),
         )
     return withContext(Dispatchers.IO) {
-        val context = IssueDraftContext(run, testRunCoordinator.runDir(runId)) { suiteId, assetPath -> testGoldenImageFile(suiteId, assetPath) }
+        val context = IssueDraftContext(run, testRunManager.testRunCoordinator.runDir(runId)) { suiteId, assetPath ->
+            testLibraryManager.testGoldenImageFile(suiteId, assetPath)
+        }
         buildIssueDraft(context, laneId, caseId, iteration, step).map { IssueDraftSeed(it.draft, it.source) }
     }
 }
 
 /** Explicit, shared UI/MCP bugreport action. The host adb process is interruptible and the service owns staging cleanup. */
 internal suspend fun AppState.collectIssueBugreport(issueId: String, progress: (String) -> Unit = {}): Result<IssueRecord> =
-    collectAndroidBugreport(issueStore, issueId, AndroidBugreportCollector { serial, destination, report ->
+    collectAndroidBugreport(testRunManager.issueStore, issueId, AndroidBugreportCollector { serial, destination, report ->
         val tools = withContext(Dispatchers.IO) { captureService.toolsForStart(settings.captureSettings) }
         report("Running adb bugreport on $serial (five-minute limit)…")
         val result = withContext(Dispatchers.IO) {
@@ -135,15 +137,15 @@ internal suspend fun AppState.collectIssueBugreport(issueId: String, progress: (
  * delivery. A lane that is still recording is exported like a live Save ZIP, a finished one from its run folder.
  */
 internal suspend fun AppState.attachIssueCaptureArchive(issueId: String, progress: (String) -> Unit = {}): Result<IssueRecord> {
-    val issue = withContext(Dispatchers.IO) { issueStore.load(issueId) }
+    val issue = withContext(Dispatchers.IO) { testRunManager.issueStore.load(issueId) }
         ?: return Result.failure(IllegalArgumentException("Issue '$issueId' was not found."))
-    val run = testRunCoordinator.loadRun(issue.source.runId)
+    val run = testRunManager.testRunCoordinator.loadRun(issue.source.runId)
         ?: return Result.failure(IllegalArgumentException("Run '${issue.source.runId}' was not found."))
-    val runDir = testRunCoordinator.runDir(run.id)
-    val live = testRunCoordinator.liveLaneArchiveExporter(run.id, issue.source.laneId)
+    val runDir = testRunManager.testRunCoordinator.runDir(run.id)
+    val live = testRunManager.testRunCoordinator.liveLaneArchiveExporter(run.id, issue.source.laneId)
     val laneDir = File(runDir, "lanes/${issue.source.laneId}")
     return exportIssueCaptureArchive(
-        store = issueStore, issueId = issueId, run = run, runDir = runDir, liveExport = live,
+        store = testRunManager.issueStore, issueId = issueId, run = run, runDir = runDir, liveExport = live,
         notes = { laneNotesOf(run.id, issue.source.laneId, laneDir) },
         // A DLT or script lane's finished recording: the stream archive (log, video, the lane's notes with every marker).
         // A lane that just stopped may still be finalizing its video: wait for it, so the archive never holds an unplayable copy.
@@ -162,19 +164,21 @@ internal suspend fun AppState.exportIssueStepClip(
     endMs: Long? = null,
     progress: (String) -> Unit = {},
 ): Result<IssueStepClipExport> {
-    val issue = withContext(Dispatchers.IO) { issueStore.load(issueId) }
+    val issue = withContext(Dispatchers.IO) { testRunManager.issueStore.load(issueId) }
         ?: return Result.failure(IllegalArgumentException("Issue '$issueId' was not found."))
-    val run = testRunCoordinator.loadRun(issue.source.runId)
+    val run = testRunManager.testRunCoordinator.loadRun(issue.source.runId)
         ?: return Result.failure(IllegalArgumentException("Run '${issue.source.runId}' was not found."))
     return withContext(Dispatchers.IO) {
-        exportIssueStepClipService(issueStore, issueId, run, testRunCoordinator.runDir(run.id), startMs, endMs, progress = progress)
+        exportIssueStepClipService(
+            testRunManager.issueStore, issueId, run, testRunManager.testRunCoordinator.runDir(run.id), startMs, endMs, progress = progress
+        )
     }
 }
 
 internal suspend fun AppState.defaultIssueStepClipWindow(source: IssueSource): Result<IssueStepClipRequest> {
-    val run = testRunCoordinator.loadRun(source.runId)
+    val run = testRunManager.testRunCoordinator.loadRun(source.runId)
         ?: return Result.failure(IllegalArgumentException("Run '${source.runId}' was not found."))
-    return withContext(Dispatchers.IO) { defaultIssueStepClipWindow(run, testRunCoordinator.runDir(run.id), source) }
+    return withContext(Dispatchers.IO) { defaultIssueStepClipWindow(run, testRunManager.testRunCoordinator.runDir(run.id), source) }
 }
 
 /**
@@ -184,13 +188,13 @@ internal suspend fun AppState.defaultIssueStepClipWindow(source: IssueSource): R
 internal suspend fun AppState.saveIssue(existingId: String?, source: IssueSource?, draft: IssueDraft, linkToCase: Boolean): IssueActionResult =
     withContext(Dispatchers.IO) {
         if (existingId != null) {
-            return@withContext when (val result = issueStore.update(existingId) { it.copy(draft = draft, linkToCase = linkToCase) }) {
+            return@withContext when (val result = testRunManager.issueStore.update(existingId) { it.copy(draft = draft, linkToCase = linkToCase) }) {
                 is StoreResult.Ok -> IssueActionResult.Done(result.value, "Draft saved.", warnings = result.warnings)
                 else -> result.failure()
             }
         }
         val where = source ?: return@withContext IssueActionResult.Failed("An issue needs a step to be about.")
-        when (val result = issueStore.create(draft, where, IssueStatus.DRAFT, linkToCase)) {
+        when (val result = testRunManager.issueStore.create(draft, where, IssueStatus.DRAFT, linkToCase)) {
             is StoreResult.Ok -> {
                 noteIssueOnStep(where, result.value.id)
                 IssueActionResult.Done(result.value, "Draft saved.", warnings = result.warnings)
@@ -200,7 +204,7 @@ internal suspend fun AppState.saveIssue(existingId: String?, source: IssueSource
     }
 
 private suspend fun AppState.noteIssueOnStep(source: IssueSource, issueId: String) {
-    testRunCoordinator.updateRun(source.runId) { it.withIssueId(source.laneId, source.caseId, source.iteration, source.stepId, issueId) }
+    testRunManager.testRunCoordinator.updateRun(source.runId) { it.withIssueId(source.laneId, source.caseId, source.iteration, source.stepId, issueId) }
 }
 
 /**
@@ -223,8 +227,8 @@ internal suspend fun AppState.createIssueFromStep(
 ): IssueActionResult {
     // Nothing is created for a tracker that is not set up (the token itself is checked when the issue is sent).
     if (destination == IssueDestination.TRACKER) trackerPreflightProblem()?.let { return IssueActionResult.Failed(it) }
-    val run = testRunCoordinator.loadRun(runId) ?: return IssueActionResult.Failed("Run '$runId' was not found.")
-    val existing = run.stepResult(laneId, caseId, iteration, stepId)?.issueId?.let { withContext(Dispatchers.IO) { issueStore.load(it) } }
+    val run = testRunManager.testRunCoordinator.loadRun(runId) ?: return IssueActionResult.Failed("Run '$runId' was not found.")
+    val existing = run.stepResult(laneId, caseId, iteration, stepId)?.issueId?.let { withContext(Dispatchers.IO) { testRunManager.issueStore.load(it) } }
     val saved = if (existing != null) {
         saveIssue(existing.id, null, existing.draft.withOverrides(overrides), overrides.linkToCase ?: existing.linkToCase)
     } else {
@@ -252,7 +256,7 @@ internal suspend fun AppState.deliverIssue(
     resendToTracker: Boolean = false,
     progress: (String) -> Unit = {},
 ): IssueActionResult {
-    var record = withContext(Dispatchers.IO) { issueStore.load(issueId) } ?: return IssueActionResult.Failed("Issue '$issueId' was not found.")
+    var record = withContext(Dispatchers.IO) { testRunManager.issueStore.load(issueId) } ?: return IssueActionResult.Failed("Issue '$issueId' was not found.")
     // The ticked capture archive is part of the evidence every destination hands on, so it is exported before anything is delivered.
     if (record.draft.attachments.any { it.isPendingCaptureArchive && it.include }) {
         record = attachIssueCaptureArchive(issueId, progress).getOrElse { failure ->
@@ -285,7 +289,7 @@ internal suspend fun AppState.recordDelivery(
 ): IssueActionResult = withContext(Dispatchers.IO) {
     val entry = IssueDestinationResult(destination, ok = true, message = message, at = System.currentTimeMillis(), reference = reference)
     val reached = if (destination == IssueDestination.LOCAL) IssueStatus.SAVED else IssueStatus.SENT
-    val result = issueStore.update(record.id) {
+    val result = testRunManager.issueStore.update(record.id) {
         it.copy(status = maxOf(it.status, reached), destinationResults = (it.destinationResults + entry).takeLast(MAX_DESTINATION_RESULTS))
     }
     when (result) {
@@ -301,19 +305,21 @@ internal suspend fun AppState.recordDelivery(
 // ── Editing and deleting ─────────────────────────────────────────────
 
 internal suspend fun AppState.updateIssueFields(issueId: String, overrides: IssueOverrides): IssueActionResult = withContext(Dispatchers.IO) {
-    when (val result = issueStore.update(issueId) { it.copy(draft = it.draft.withOverrides(overrides), linkToCase = overrides.linkToCase ?: it.linkToCase) }) {
+    when (val result = testRunManager.issueStore.update(issueId) {
+        it.copy(draft = it.draft.withOverrides(overrides), linkToCase = overrides.linkToCase ?: it.linkToCase)
+    }) {
         is StoreResult.Ok -> IssueActionResult.Done(result.value, "Issue updated.")
         else -> result.failure()
     }
 }
 
 internal suspend fun AppState.deleteIssue(issueId: String): IssueActionResult = withContext(Dispatchers.IO) {
-    val record = issueStore.load(issueId) ?: return@withContext IssueActionResult.Failed("Issue '$issueId' was not found.")
-    when (val result = issueStore.delete(issueId)) {
+    val record = testRunManager.issueStore.load(issueId) ?: return@withContext IssueActionResult.Failed("Issue '$issueId' was not found.")
+    when (val result = testRunManager.issueStore.delete(issueId)) {
         is StoreResult.Ok -> IssueActionResult.Done(record, "Issue deleted.")
         else -> result.failure()
     }
 }
 
 /** The run behind an issue, or null when it is gone. */
-internal suspend fun AppState.runOfIssue(record: IssueRecord): TestRun? = testRunCoordinator.loadRun(record.source.runId)
+internal suspend fun AppState.runOfIssue(record: IssueRecord): TestRun? = testRunManager.testRunCoordinator.loadRun(record.source.runId)
