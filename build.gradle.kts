@@ -9,6 +9,8 @@ import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.io.File
+import java.nio.file.FileSystems
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -22,9 +24,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.0"
     id("io.gitlab.arturbosch.detekt") version "1.23.7"
     id("org.jlleitschuh.gradle.ktlint") version "12.1.2"
-    // Kover 0.7.6 references KotlinJvmCompilation.compileKotlinTask, removed in the Kotlin 2.4.0
-    // Gradle plugin — bumped to 0.9.8, which also uses the 0.8.0+ `kover { reports { ... } }` DSL.
-    id("org.jetbrains.kotlinx.kover") version "0.9.8"
     id("org.gradle.test-retry") version "1.6.6"
 }
 
@@ -495,6 +494,12 @@ val testDistributionLicensing by tasks.registering(Exec::class) {
     commandLine(pythonExecutable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_distribution_licensing.py")
 }
 
+val testDebMetadataPatch by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Tests the fixes packageDeb makes to jpackage's .desktop entry, MIME file and postinst script."
+    commandLine(pythonExecutable, file("scripts/test_patch_deb_metadata.py").absolutePath)
+}
+
 val validateMediaRuntimeArtifacts by tasks.registering(Exec::class) {
     group = "verification"
     description = "Checks the resolved FFmpeg and zstd-jni classifier JARs against the inspected native artifacts."
@@ -699,6 +704,40 @@ val generateLicenseResources by tasks.registering {
     }
 }
 
+// The extended icon set is a 38 MB jar with every Material icon in five styles; the app draws about 110 of them. Its classes are
+// independent of each other, so the runtime gets a jar with just the icons the sources import. MaterialIconsPackagingTest checks
+// that every icon the compiled app refers to is there.
+val materialIconsVersion = "1.7.3"
+val materialIconsCore = "org.jetbrains.compose.material:material-icons-core:$materialIconsVersion"
+val materialIconsExtendedJar by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+dependencies {
+    materialIconsExtendedJar("org.jetbrains.compose.material:material-icons-extended-desktop:$materialIconsVersion")
+}
+
+val usedMaterialIcons by tasks.registering(Jar::class) {
+    description = "Packs the Material icons the sources import into the jar the app ships."
+    archiveFileName = "material-icons-used.jar"
+    destinationDirectory = layout.buildDirectory.dir("generated/material-icons")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    val sources = fileTree("src") { include("*/kotlin/**/*.kt") }
+    val iconSet = files(materialIconsExtendedJar)
+    inputs.files(sources).withPathSensitivity(PathSensitivity.NONE)
+    inputs.files(iconSet)
+    from({ zipTree(iconSet.singleFile) }) {
+        val importLine = Regex("""^import (androidx\.compose\.material\.icons\.[a-z.]+\.[A-Z0-9_]\w*)""", RegexOption.MULTILINE)
+        val wanted by lazy {
+            sources.flatMap { file -> importLine.findAll(file.readText()).map { it.groupValues[1].replace('.', '/') + "Kt.class" } }.toSet()
+        }
+        include { it.isDirectory || it.path in wanted }
+        includeEmptyDirs = false
+    }
+}
+
 kotlin {
     // com.mikepenz:multiplatform-markdown-renderer (used for AI sidebar replies) ships class
     // files compiled for Java 21 (class file major version 65). Packaging with an older JDK
@@ -723,8 +762,10 @@ kotlin {
             dependencies {
                 implementation(compose.desktop.currentOs)
                 implementation(compose.material3)
-                implementation(compose.materialIconsExtended)
-                implementation(compose.components.resources)
+                // Compile against the whole icon set, ship only the icons the sources import (usedMaterialIcons).
+                compileOnly(compose.materialIconsExtended)
+                implementation(materialIconsCore)
+                runtimeOnly(files(usedMaterialIcons))
                 implementation("org.apache.commons:commons-compress:1.28.0")
                 // Backs commons-compress' ZIP method 93 (zstd) reader/writer (compact capture archives).
                 // 1.6.0-2 (libzstd 1.6.0) is newer than the 1.5.7-4 commons-compress 1.28.0 declares as optional; same API.
@@ -761,6 +802,12 @@ kotlin {
                     // here. Its JAR carries native libhunspell (MPL/GPL/LGPL tri-licence), so leave
                     // it out rather than ship unused copyleft natives without their source.
                     exclude(group = "com.gitlab.dumonts", module = "hunspell")
+                    // Only LanguageTool's remote rules, remote result cache and n-gram models need these (about 18 MB),
+                    // and none of them is used here. grpc-stub stays: it brings grpc-api, which JLanguageTool.check loads.
+                    exclude(group = "io.grpc", module = "grpc-netty-shaded")
+                    exclude(group = "io.grpc", module = "grpc-protobuf")
+                    exclude(group = "com.google.protobuf", module = "protobuf-java")
+                    exclude(group = "org.apache.lucene")
                 }
                 // Streaming AI answers are Markdown. This Compose Multiplatform renderer supports
                 // the app's Material 3 stack without adding a web view or a second UI toolkit.
@@ -805,6 +852,7 @@ kotlin {
         }
         val desktopTest by getting
         desktopTest.dependencies {
+            compileOnly(compose.materialIconsExtended)
             implementation(kotlin("test"))
             implementation(compose.desktop.uiTestJUnit4)
             implementation(compose.desktop.currentOs)
@@ -899,16 +947,10 @@ compose.desktop {
             if (org.gradle.internal.os.OperatingSystem.current().isLinux) {
                 fileAssociation("text/x-log", "log", "Log file")
             }
-            // Packaged builds ship a jlink-trimmed JVM, sized from jdeps' static analysis of our
-            // jars. jdeps doesn't detect com.sun.net.httpserver.* (used by ControlServer.kt) as
-            // a real dependency — it's a JDK-internal-looking package, not a public java.* API —
-            // so without this the module (and the whole class) is silently missing at runtime:
-            // NoClassDefFoundError: com/sun/net/httpserver/HttpServer the moment anyone enables
-            // the MCP control server in a packaged .dmg/.deb/.msi. desktopRun never surfaces
-            // this because it runs on your full local JDK, not the trimmed runtime image.
-            modules("jdk.httpserver")
-            // HeapPressureMonitor reads GC notifications via com.sun.management.* (jdk.management);
-            // declared explicitly so the trimmed runtime never lacks it, same jdeps caveat as above.
+            // Packaged builds ship a jlink-trimmed JVM, sized from jdeps' static analysis of our jars.
+            // HeapPressureMonitor reads GC notifications via com.sun.management.* (jdk.management), a
+            // JDK package jdeps does not report as a dependency, so without this line the class is
+            // missing only in a packaged app: desktopRun uses the full local JDK.
             modules("jdk.management")
             // Windows-ROOT is implemented by the SunMSCAPI provider. It is dynamically chosen
             // from the JVM trust-store properties above, so jdeps cannot discover it on its own.
@@ -1009,6 +1051,14 @@ if (!isMacHost) {
         }
 }
 
+/** Skiko's Apple silicon runtime jar also carries the 22 MB Intel library, which this app image can never load. */
+fun removeIntelSkiko(appDirectory: File) {
+    val jar = appDirectory.listFiles().orEmpty().single { it.name.startsWith("skiko-awt-runtime-macos-arm64-") && it.extension == "jar" }
+    FileSystems.newFileSystem(jar.toPath()).use { zip ->
+        listOf("libskiko-macos-x64.dylib", "libskiko-macos-x64.dylib.sha256").forEach { Files.deleteIfExists(zip.getPath(it)) }
+    }
+}
+
 tasks.matching { it.name == "createDistributable" }.configureEach {
     dependsOn(validateMediaRuntimeArtifacts)
     finalizedBy(validatePackagedMediaResources)
@@ -1019,6 +1069,7 @@ tasks.matching { it.name == "createDistributable" }.configureEach {
         val source = generatedLicenseResourcesDir.get().dir("licenses").asFile
         source.copyRecursively(destination, overwrite = true)
         source.resolve("indagium-license-agreement.md").copyTo(destination.resolve("indagium-license-agreement.txt"), overwrite = true)
+        if (mediaPlatform == "macos-arm64") removeIntelSkiko(mediaPackageRoot.get().asFile)
         if (distributionLicenseKind == "eula") {
             val process = ProcessBuilder(
                 pythonExecutable, file("scripts/prepare_application_sources.py").absolutePath,
@@ -1036,12 +1087,14 @@ tasks.matching { it.name == "createDistributable" }.configureEach {
 // over the image's lib/Indagium.png, the file the .desktop entry's Icon= names. v1.9.0 and v1.9.1
 // shipped that, and KDE showed Duke for the menu entry and every running window. Compose clears its
 // jpackage resource folder before each run, so the icon cannot be handed in up front: put the app
-// icon back into the finished .deb instead. Doing it here keeps local and CI .debs identical; CI
-// compares the packaged icon with icons/indagium.png.
+// icon back into the finished .deb instead, and let scripts/patch_deb_metadata.py fix the .desktop entry,
+// the MIME file and the postinst script. Doing it here keeps local and CI .debs identical; CI validates the result.
 if (isLinuxHost) {
     tasks.matching { it.name == "packageDeb" }.configureEach {
         val debDir = layout.buildDirectory.dir("compose/binaries/main/deb")
         val appIcon = file("icons/indagium.png")
+        val metadataScript = file("scripts/patch_deb_metadata.py")
+        inputs.files(appIcon, metadataScript, "packaging/linux/indagium-mimeinfo.xml")
         doLast {
             fun run(vararg command: String) {
                 val process = ProcessBuilder(*command).inheritIO().start()
@@ -1050,13 +1103,14 @@ if (isLinuxHost) {
             val deb = debDir.get().asFile.listFiles { candidate -> candidate.extension == "deb" }
                 ?.maxByOrNull { it.lastModified() }
                 ?: error("packageDeb left no .deb in ${debDir.get().asFile}")
-            val work = temporaryDir.resolve("deb-icon").apply { deleteRecursively() }
+            val work = temporaryDir.resolve("deb-contents").apply { deleteRecursively() }
             run("dpkg-deb", "-R", deb.absolutePath, work.absolutePath)
             val desktopFile = work.resolve("opt").walkTopDown().single { it.isFile && it.extension == "desktop" }
             val iconPath = desktopFile.readLines().single { it.startsWith("Icon=") }.removePrefix("Icon=")
             val packagedIcon = work.resolve(iconPath.removePrefix("/"))
             check(packagedIcon.isFile) { "The .desktop entry's Icon=$iconPath is not in ${deb.name}" }
             appIcon.copyTo(packagedIcon, overwrite = true)
+            run(pythonExecutable, metadataScript.absolutePath, work.absolutePath)
             // jpackage builds the .deb under fakeroot, so its files are root-owned; keep them so.
             run("dpkg-deb", "--root-owner-group", "-b", work.absolutePath, deb.absolutePath)
             work.deleteRecursively()
@@ -1065,8 +1119,10 @@ if (isLinuxHost) {
 }
 
 tasks.matching { it.name == "check" }.configureEach {
+    if (isMacHost) dependsOn("testMacMirrorNative")
     dependsOn(testMediaSourceGenerator)
     dependsOn(testDistributionLicensing)
+    dependsOn(testDebMetadataPatch)
 }
 
 // Linux portable packages.  Both scripts deliberately run outside Gradle's configuration phase:
@@ -1370,30 +1426,4 @@ tasks.matching {
 
 tasks.matching { it.name == "desktopProcessResources" || it.name == "desktopTest" }.configureEach {
     dependsOn(validateScrcpyServerAsset)
-}
-
-// ── Kover ───────────────────────────────────────────────────────────
-// Run: ./gradlew koverHtmlReport
-kover {
-    reports {
-        filters {
-            excludes {
-                // Exclude pure Compose UI files — these are rendering-only projections of
-                // AppState and cannot be meaningfully unit-tested without a Compose harness.
-                annotatedBy("androidx.compose.runtime.Composable")
-                classes(
-                    "com.indagium.ui.App*",
-                    "com.indagium.ui.LogViewer*",
-                    "com.indagium.ui.FilterPanel*",
-                    "com.indagium.ui.AnnotationPanel*",
-                    "com.indagium.ui.Components*",
-                    "com.indagium.ui.Theme*",
-                )
-            }
-        }
-        total {
-            html { onCheck = false }
-            xml { onCheck = false }
-        }
-    }
 }

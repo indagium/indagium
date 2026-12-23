@@ -34,7 +34,7 @@ Read the versions from the build, never from memory:
 | scrcpy server (pushed to the Android device by the embedded mirror) | `src/desktopMain/resources/scrcpy/scrcpy-server.properties` | yes, runs on the device |
 | zstd (zstd-jni native), xz | `gradle.lockfile` | yes |
 | Every Maven library, direct and transitive | `gradle.lockfile`; `desktopRuntimeClasspath` means it ships | see the lockfile |
-| Build, lint and test tools (detekt, ktlint, kover, PlantUML in tests) | `build.gradle.kts`, `gradle.lockfile` | no; only a supply-chain risk to CI |
+| Build, lint and test tools (detekt, ktlint, PlantUML in tests) | `build.gradle.kts`, `gradle.lockfile` | no; only a supply-chain risk to CI |
 | adb, user capture scripts, Codex and Claude Code CLIs | installed by the user | no; Indagium only starts them |
 
 Also note how each is built: the per-OS natives (SAAD §20.2), the macOS app being unsigned, and pinned checksums (scrcpy, whisper.cpp).
@@ -70,7 +70,7 @@ For each finding, in this order:
 3. **Is the vulnerable code reached?** Name the class, function, demuxer, decoder, protocol or JDK module the advisory names, then search for it in `src/desktopMain`:
    - **Libraries:** does Indagium call the vulnerable API, directly or through a dependency? Jackson databind polymorphic typing, for example, matters only if something deserializes untrusted JSON with default typing on.
    - **FFmpeg:** which demuxers, decoders and protocols a file can reach. `video/FfmpegDecoderGuard.kt` sets `codec_whitelist` (every decoder except the blocked ones); check whether a format or protocol whitelist exists too.
-   - **The JDK:** is the affected module in the jlinked runtime, and is it used (TLS and HTTPS to LLM providers and GitHub, ImageIO for PNG screenshots, `jdk.httpserver`, and so on)?
+   - **The JDK:** is the affected module in the jlinked runtime, and is it used (TLS and HTTPS to LLM providers and GitHub, ImageIO for PNG screenshots, and so on)?
 4. **Who controls the input?** Rank the attack surfaces, most exposed first:
    - **Untrusted files the user opens:** log files of any format, bug-report archives (zip, 7z, tar, gz, xz, zstd), videos and anything inside archives, DLT binaries, `.ind` capture archives, JSON. These are the most exposed, because users open what other people send them.
    - **Network:**

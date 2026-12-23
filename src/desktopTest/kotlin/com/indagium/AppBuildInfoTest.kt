@@ -38,16 +38,4 @@ class AppBuildInfoTest {
         val gradleFile = File("build.gradle.kts").readText()
         assertContains(gradleFile, """fileAssociation("text/x-log", "log"""")
     }
-
-    @Test
-    fun linuxDebPatchStepAppendsExecFieldCodeAndReplacesMimeInfo() {
-        // Guards the CI post-build patch (.github/workflows/build.yml) that fixes the two
-        // Linux-only defects source-level fixes can't reach: jpackage's Exec= has no %f/%F field
-        // code (so a MimeType-declaring .desktop entry can never receive a file, per the Desktop
-        // Entry Spec), and jpackage's generated MimeInfo XML re-declares text/plain five times.
-        val workflowFile = File(".github/workflows/build.yml").readText()
-
-        assertContains(workflowFile, """sed -i 's|^\(Exec=.*\)$|\1 %F|' "${'$'}desktop_file"""")
-        assertContains(workflowFile, """cp packaging/linux/indagium-mimeinfo.xml "${'$'}mimeinfo_file"""")
-    }
 }

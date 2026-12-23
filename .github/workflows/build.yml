@@ -82,16 +82,6 @@ jobs:
           java-version: '21.0.13+100000002.0.LTS'
           distribution: 'temurin'
 
-      - name: Restore Gradle cache
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
-
       - name: Make gradlew executable
         run: chmod +x gradlew
 
@@ -195,30 +185,7 @@ jobs:
           java-version: '21.0.13+100000002.0.LTS'
           distribution: 'temurin'
 
-      # Restore-only: this workflow triggers on tag pushes, and GitHub scopes a *saved* cache to
-      # its creating ref — tags aren't branches, so a cache saved under refs/tags/v1.1.x can only
-      # ever be restored by that exact tag again, which never happens (each tag runs once). Every
-      # prior release was therefore writing a full, permanent, never-reused ~1GB-per-OS cache that
-      # just accumulated (18 of them ate ~9.4GB of the account's 500MB Actions storage quota).
-      # actions/cache/restore@v4 only reads — falling back to whatever's cached under the default
-      # branch (master) if present, or a clean cache-miss otherwise — so tag builds stop writing
-      # new dead caches. Restore-keys prefix is unversioned so any master-branch Gradle cache still
-      # gives a useful partial hit even when the exact dependency hash has since moved on.
-      #
-      # runner.arch is folded into the key too: this matrix now runs two Linux jobs (amd64 and
-      # arm64) that would otherwise both report runner.os == 'Linux' and share one cache — the
-      # arm64 job restoring x86_64 native jars (bytedeco/FFmpeg) from the amd64 job and failing to
-      # link against them.
-      - name: Restore Gradle cache
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-${{ runner.arch }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-gradle-
-
+      # No Gradle cache: a cache saved on a tag can only be restored by that same tag, and nothing saves one on master.
       - name: Make gradlew executable
         run: chmod +x gradlew
 
@@ -379,68 +346,6 @@ jobs:
           app_version=$(sed -n 's/^app.version=//p' gradle.properties)
           python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.6.0-2 --validate-package --license-kind eula --platform macos-arm64 --package-root "$app" --ffmpeg-jar "$ffmpeg_jar" --zstd-jar "$zstd_jar"
 
-      # jpackage doesn't emit StartupWMClass in the .desktop file it generates (no Gradle DSL
-      # hook for it either), so docks/taskbars can't match the running window (WM_CLASS set to
-      # "Indagium" via sun.java.command in Main.kt) back to this launcher entry — falls back to
-      # a generic icon and the raw class name. Patch it in post-build since the .deb is just an
-      # archive. The .desktop file ships at opt/<packageName>/lib/, not usr/share/applications —
-      # postinst runs `xdg-desktop-menu install` on it at install time to put it there.
-      #
-      # Also defensively ensure postinst rebuilds the desktop/MIME cache after that install: the
-      # fileAssociation() entries in build.gradle.kts land as MimeType= in the generated .desktop
-      # file, but file managers resolve "Open With" candidates from the cached
-      # /usr/share/applications/mimeinfo.cache, which is only rebuilt by update-desktop-database.
-      # xdg-desktop-menu install may already trigger this internally on most distros, but jpackage
-      # gives no guarantee of it (same class of gap as StartupWMClass above), so append an
-      # idempotent call as a safety net rather than relying on unverified distro behavior.
-      #
-      # Three further defects in the same generated artifacts, per the Desktop Entry Spec
-      # (https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html): an
-      # entry that declares MimeType must carry a field code in Exec or it can never receive a
-      # file at all — jpackage emits Exec with none, so "Open With Indagium" silently no-ops.
-      # Append %F (not %f: Main.kt/AppState.openPaths takes a List<File>, and the single-instance
-      # handoff wants to forward every path from one launch in one shot). Second, jpackage repeats
-      # MimeType=text/plain once per fileAssociation() call — dedupe preserving first-seen order.
-      # Third, replace the generated MimeInfo XML (duplicate text/plain blocks, each overriding
-      # the system's own <comment>) with the hand-authored packaging/linux/indagium-mimeinfo.xml,
-      # which only declares globs for extensions the system doesn't already type.
-      - name: Add StartupWMClass and desktop-database refresh to Linux .desktop/postinst
-        if: matrix.linux && matrix.include_deb
-        run: |
-          set -euo pipefail
-          deb=$(find build/compose/binaries/main/deb -name '*.deb')
-          workdir=$(mktemp -d)
-          dpkg-deb -R "$deb" "$workdir"
-          desktop_file=$(find "$workdir/opt" -maxdepth 3 -type f -name '*.desktop')
-          if ! grep -q '^StartupWMClass=' "$desktop_file"; then
-            echo "StartupWMClass=Indagium" >> "$desktop_file"
-          fi
-          postinst="$workdir/DEBIAN/postinst"
-          if [ -f "$postinst" ] && ! grep -q 'update-desktop-database' "$postinst"; then
-            echo 'update-desktop-database -q /usr/share/applications 2>/dev/null || true' >> "$postinst"
-          fi
-          if ! grep -q '^Exec=.* %F$' "$desktop_file"; then
-            sed -i 's|^\(Exec=.*\)$|\1 %F|' "$desktop_file"
-          fi
-          mime_line=$(grep '^MimeType=' "$desktop_file" || true)
-          if [ -n "$mime_line" ]; then
-            deduped=$(echo "${mime_line#MimeType=}" | tr ';' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ';')
-            sed -i "s|^MimeType=.*|MimeType=${deduped}|" "$desktop_file"
-          fi
-          # jpackage renders Categories= from menuGroup with no trailing separator, but the spec
-          # types it as a list, and desktop-file-validate rejects a list key without one — that
-          # would fail the gate below on an otherwise correct entry.
-          if grep -q '^Categories=[^;]*$' "$desktop_file"; then
-            sed -i 's|^\(Categories=.*\)$|\1;|' "$desktop_file"
-          fi
-          mimeinfo_file=$(find "$workdir/opt" -name '*-MimeInfo.xml')
-          if [ -n "$mimeinfo_file" ]; then
-            cp packaging/linux/indagium-mimeinfo.xml "$mimeinfo_file"
-          fi
-          # Without the flag the unpacked files keep the CI user's uid and are installed owned by it.
-          dpkg-deb --root-owner-group -b "$workdir" "$deb"
-          rm -rf "$workdir"
-
       # desktop-file-validate is exactly the tool that flags "declares MimeType but Exec takes no
       # arguments" — this gate would have caught the original %F-less Exec regressing silently.
       - name: Validate generated .desktop entry
@@ -454,8 +359,10 @@ jobs:
           desktop_file=$(find "$workdir/opt" -maxdepth 3 -type f -name '*.desktop')
           desktop-file-validate "$desktop_file"
           grep -q '^Exec=.* %F$' "$desktop_file"
-          # The menu/taskbar icon must be ours, not jpackage's default Duke (see packageDeb in
-          # build.gradle.kts).
+          grep -q '^StartupWMClass=Indagium$' "$desktop_file"
+          grep -q 'update-desktop-database ' "$workdir/DEBIAN/postinst"
+          # The menu/taskbar icon must be ours, not jpackage's default Duke. packageDeb in build.gradle.kts
+          # patches the icon, this entry and the postinst script.
           cmp icons/indagium.png "$workdir$(sed -n 's/^Icon=//p' "$desktop_file")"
           bash scripts/validate-native-mirror-package.sh "$workdir" native/linux/libindagium_mirror.so
           app_version=$(sed -n 's/^app.version=//p' gradle.properties)

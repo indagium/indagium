@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 class HolidayPaintingAssetTest {
     @Test fun psdExportsRetainAuthoredTransparencyAndTheWholeCanvasAtDisplaySize() {
         for (theme in listOf("bear", "tulips")) {
-            val bytes = requireNotNull(javaClass.getResourceAsStream("/holiday/$theme/painting.png")).use { it.readBytes() }
+            val bytes = requireNotNull(javaClass.getResourceAsStream("/holiday/$theme/painting.webp")).use { it.readBytes() }
             val bitmap = Image.makeFromEncoded(bytes).toComposeImageBitmap()
             // A smaller export of the full 1668 x 2388 canvas: big enough for the largest placement at 2x, a third of the memory.
             assertEquals(1000, bitmap.width)

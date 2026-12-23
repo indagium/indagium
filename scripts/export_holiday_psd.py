@@ -34,8 +34,8 @@ def main():
         height = round(image.height * WIDTH / image.width)
         # Resample with premultiplied alpha so translucent edges keep their colour.
         image = image.convert('RGBa').resize((WIDTH, height), Image.LANCZOS).convert('RGBA')
-        target = root / 'src/desktopMain/resources/holiday' / theme / 'painting.png'
-        image.save(target, optimize=True)
+        target = root / 'src/desktopMain/resources/holiday' / theme / 'painting.webp'
+        image.save(target, 'WEBP', quality=95, alpha_quality=100, method=6, use_sharp_yuv=True)
         print(json.dumps({'theme': theme, 'source': source.name,
                           'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
                           'canvas': list(psd.size), 'size': list(image.size), 'layers': len(psd),

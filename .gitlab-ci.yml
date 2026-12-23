@@ -84,45 +84,6 @@ media-sources:
     - ./gradlew -Pindagium.license=eula packageDeb
     - python3 scripts/verify_lgpl_replacement.py --image build/compose/binaries/main/app/Indagium --jdk-home "$JAVA_HOME"
     - deb=$(find build/compose/binaries/main/deb -name '*.deb')
-    - workdir=$(mktemp -d)
-    - dpkg-deb -R "$deb" "$workdir"
-    - desktop_file=$(find "$workdir/opt" -maxdepth 3 -type f -name '*.desktop')
-    # StartupWMClass: jpackage never emits it, so docks/taskbars can't match the running
-    # window (WM_CLASS "Indagium", set in Main.kt) back to this launcher entry.
-    - |
-      if ! grep -q '^StartupWMClass=' "$desktop_file"; then
-        echo "StartupWMClass=Indagium" >> "$desktop_file"
-      fi
-    # Rebuild the desktop/MIME cache post-install as a safety net alongside xdg-desktop-menu.
-    - |
-      postinst="$workdir/DEBIAN/postinst"
-      if [ -f "$postinst" ] && ! grep -q 'update-desktop-database' "$postinst"; then
-        echo 'update-desktop-database -q /usr/share/applications 2>/dev/null || true' >> "$postinst"
-      fi
-    # Desktop Entry Spec: a MimeType entry needs a field code in Exec or "Open With" no-ops.
-    - |
-      if ! grep -q '^Exec=.* %F$' "$desktop_file"; then
-        sed -i 's|^\(Exec=.*\)$|\1 %F|' "$desktop_file"
-      fi
-    # jpackage repeats MimeType=text/plain once per fileAssociation() call - dedupe.
-    - |
-      mime_line=$(grep '^MimeType=' "$desktop_file" || true)
-      if [ -n "$mime_line" ]; then
-        deduped=$(echo "${mime_line#MimeType=}" | tr ';' '\n' | awk 'NF && !seen[$0]++' | tr '\n' ';')
-        sed -i "s|^MimeType=.*|MimeType=${deduped}|" "$desktop_file"
-      fi
-    # desktop-file-validate rejects a Categories list with no trailing separator.
-    - |
-      if grep -q '^Categories=[^;]*$' "$desktop_file"; then
-        sed -i 's|^\(Categories=.*\)$|\1;|' "$desktop_file"
-      fi
-    - |
-      mimeinfo_file=$(find "$workdir/opt" -name '*-MimeInfo.xml')
-      if [ -n "$mimeinfo_file" ]; then
-        cp packaging/linux/indagium-mimeinfo.xml "$mimeinfo_file"
-      fi
-    # Without the flag the unpacked files keep the CI user's uid and are installed owned by it.
-    - dpkg-deb --root-owner-group -b "$workdir" "$deb"
     - finaldir=$(mktemp -d)
     - dpkg-deb -R "$deb" "$finaldir"
     - final_desktop_file=$(find "$finaldir/opt" -maxdepth 3 -type f -name '*.desktop')
@@ -130,9 +91,11 @@ media-sources:
     - app_version=$(sed -n 's/^app.version=//p' gradle.properties)
     - python3 scripts/prepare_media_sources.py --app-version "$app_version" --ffmpeg-version 8.1.2-1.5.14 --javacv-version 1.5.14 --javacpp-version 1.5.14 --zstd-jni-version 1.6.0-2 --validate-package --license-kind eula --platform "$MEDIA_PLATFORM" --package-root "$finaldir"
     - grep -q '^Exec=.* %F$' "$final_desktop_file"
-    # The menu/taskbar icon must be ours, not jpackage's default Duke (see packageDeb in build.gradle.kts).
+    - grep -q '^StartupWMClass=Indagium$' "$final_desktop_file"
+    - grep -q 'update-desktop-database ' "$finaldir/DEBIAN/postinst"
+    # The menu/taskbar icon must be ours, not jpackage's default Duke. packageDeb in build.gradle.kts patches the icon,
+    # this entry and the postinst script.
     - cmp icons/indagium.png "$finaldir$(sed -n 's/^Icon=//p' "$final_desktop_file")"
-    - rm -rf "$workdir"
     - rm -rf "$finaldir"
   artifacts:
     paths:

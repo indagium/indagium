@@ -26,7 +26,7 @@ import kotlin.math.sin
 
 /** Original user-supplied painting, shared by both placements. */
 private val painting by lazy {
-    val bytes = requireNotNull(TulipsTheme::class.java.getResourceAsStream("/holiday/tulips/painting.png")).use { it.readBytes() }
+    val bytes = requireNotNull(TulipsTheme::class.java.getResourceAsStream("/holiday/tulips/painting.webp")).use { it.readBytes() }
     Image.makeFromEncoded(bytes).toComposeImageBitmap()
 }
 

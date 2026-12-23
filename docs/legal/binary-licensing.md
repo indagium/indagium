@@ -20,7 +20,7 @@ The current macOS resolution contains 185 runtime artifacts. Their embedded noti
 - MPL: SRT retains MPL-covered source availability and notices. The EULA does not restrict source rights. Sources are in the media archive.
 - CDDL: keep the explicit CDDL-1.1 choice for legacy Java EE APIs, full texts, matching source JARs and POMs. Do not silently change that selection to bare GPL. Differing application obligations are undertaken by Roman Arnaut alone, not upstream contributors.
 - JVM/GCC: the Classpath Exception and GCC Runtime Library Exception permit applicable combinations with differently licensed application code; they do not eliminate upstream source/notices obligations. The media archive includes the relevant GCC source/recipe evidence. The application archive includes the complete OpenJDK tree, native HotSpot/build inputs, exact Temurin recipe revision and platform build metadata, not merely `src.zip`.
-- Apache/MIT/BSD/FTL/Zlib/public-domain components retain their full notices and selected licences. FreeType stays under the FTL choice, not GPL. Preserve shaded R8 notices, the BoringSSL/OpenSSL/Tomcat Native notices of grpc-netty-shaded, dictionary/WordNet/Moby notices, scrcpy Apache notices and JVM module-specific legal files.
+- Apache/MIT/BSD/FTL/Zlib/public-domain components retain their full notices and selected licences. FreeType stays under the FTL choice, not GPL. Preserve shaded R8 notices, dictionary/WordNet/Moby notices, scrcpy Apache notices and JVM module-specific legal files.
 - Codec patent grants/notices are retained verbatim. The inventory does not establish worldwide patent clearance. No codec-patent guarantee or upstream indemnity is created by the EULA.
 
 ## Native graphics audit findings
@@ -61,8 +61,6 @@ Run `python3 scripts/verify_lgpl_replacement.py --image <extracted-image> --jdk-
 | Application | `xz-java` | `0BSD` |
 | Application | `r8` | `BSD-3-Clause AND Apache-2.0 AND MIT` |
 | Application | `google-libraries` | `Apache-2.0` |
-| Application | `grpc-netty-native` | `Apache-2.0 AND OpenSSL AND ISC AND MIT` |
-| Application | `protobuf-java` | `BSD-3-Clause` |
 | Application | `languagetool` | `LGPL-2.1-or-later` |
 | Application | `languagetool-apache-deps` | `Apache-2.0` |
 | Application | `morfologik` | `BSD-3-Clause` |

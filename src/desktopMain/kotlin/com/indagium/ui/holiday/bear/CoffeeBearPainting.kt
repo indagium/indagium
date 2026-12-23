@@ -23,7 +23,7 @@ import kotlin.math.cos
 import kotlin.math.floor
 
 private val painting by lazy {
-    val bytes = requireNotNull(CoffeeBearTheme::class.java.getResourceAsStream("/holiday/bear/painting.png")).use { it.readBytes() }
+    val bytes = requireNotNull(CoffeeBearTheme::class.java.getResourceAsStream("/holiday/bear/painting.webp")).use { it.readBytes() }
     Image.makeFromEncoded(bytes).toComposeImageBitmap()
 }
 private val steam1 = parsePath("M172 168c-5 -7 5 -11 0 -18s5 -11 0 -16")

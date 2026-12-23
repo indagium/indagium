@@ -21,11 +21,9 @@ Paths in the application table are relative to `licenses/` in the repository and
 | ZXing | 3.5.3 | QR code for the wireless-debugging pairing dialog | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | XZ for Java | 1.10 | XZ/7z decompression | `0BSD` | `application/texts/xz-java-0bsd.txt` |
 | R8 | 9.4.17 | Retrace API for deobfuscating stack traces | `BSD-3-Clause AND Apache-2.0 AND MIT` | `application/texts/r8-license.txt` |
-| Guava, Gson, gRPC, OpenTelemetry and annotation libraries | Guava 33.5.0, gRPC 1.75.0, OpenTelemetry 1.42.1 | Transitive dependencies of LanguageTool and the MCP SDK | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
-| Netty tcnative and BoringSSL (in grpc-netty-shaded) | As shaded by gRPC 1.75.0 | Native TLS support in a LanguageTool transitive JAR | `Apache-2.0 AND OpenSSL AND ISC AND MIT` | `application/texts/grpc-netty-NOTICE.txt`, `application/texts/grpc-netty-boringssl-license.txt`, `application/texts/grpc-netty-aix-netbsd-license.txt` |
-| Protocol Buffers for Java | 3.25.8 | Transitive dependency of LanguageTool (gRPC) | `BSD-3-Clause` | `application/texts/protobuf-license.txt` |
+| Guava, gRPC, OpenTelemetry and annotation libraries | Guava 33.5.0, gRPC 1.75.0, OpenTelemetry 1.42.1 | Transitive dependencies of LanguageTool and the MCP SDK | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | LanguageTool | 6.8 (english-pos-dict 0.6) | Offline English proofreading | `LGPL-2.1-or-later` | `languagetool-LGPL-2.1.txt` |
-| LanguageTool Apache-licensed dependencies | Lucene 5.5.5, OpenNLP 1.9.4, Jackson 2.21.10 and others | Transitive dependencies of LanguageTool | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
+| LanguageTool Apache-licensed dependencies | OpenNLP 1.9.4, Jackson 2.21.10 and others | Transitive dependencies of LanguageTool | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | Morfologik | 2.1.9 | Spelling dictionaries for LanguageTool | `BSD-3-Clause` | `application/texts/morfologik-license.txt` |
 | Units of Measurement (unit-api, Indriya, uom-lib) | unit-api 1.0, Indriya 1.3, uom-lib-common 1.1 | Transitive dependency of LanguageTool | `BSD-3-Clause` | `application/texts/unit-api-license.txt`, `application/texts/indriya-license.txt`, `application/texts/uom-lib-license.txt` |
 | Segment | 2.0.3 | Sentence segmentation for LanguageTool | `MIT` | `application/texts/segment-license.txt` |
