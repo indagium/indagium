@@ -158,7 +158,7 @@ private fun rememberStreamClock(running: Boolean): Long {
 private fun rememberStreamDiskStats(tab: LogTab, recording: Boolean, manifest: StreamCaptureManifest?): StreamDiskStats {
     val stats by produceState(StreamDiskStats(), tab.sourcePath, recording, manifest?.videoFileName) {
         while (true) {
-            value = withContext(Dispatchers.IO) { streamDiskStats(tab.sourcePath, manifest?.videoFileName) }
+            value = withContext(Dispatchers.IO) { streamDiskStats(tab.plainFilePath(), manifest?.videoFileName) }
             if (!recording) break
             delay(STREAM_CLOCK_TICK_MS)
         }

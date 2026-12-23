@@ -3166,7 +3166,7 @@ class AppState(
         // Off the UI thread, so unlike the quit path this can afford to wait for a video's finalization and a completed DLT file's parse.
         val finished = kotlinx.coroutines.runInterruptible { capture.stopped.await(STREAM_CAPTURE_AI_STOP_WAIT_SECONDS, TimeUnit.SECONDS) }
         check(finished) { "The capture did not finish finalizing within $STREAM_CAPTURE_AI_STOP_WAIT_SECONDS seconds" }
-        val recording = tab(tabId)?.sourcePath?.takeIf { '!' !in it }?.let(::File)
+        val recording = tab(tabId)?.plainFilePath()?.let(::File)
         val retained = recording?.let { StreamCaptureManifest.read(StreamCaptureManifest.fileFor(it))?.state } == StreamCaptureState.STOPPED
         return mapOf("tabId" to tabId, "status" to "stopped", "retained" to retained)
     }
@@ -3209,7 +3209,7 @@ class AppState(
     internal fun streamCaptureApproval(tabId: String): StreamCaptureApproval? {
         if (!isStreamCaptureTab(tabId)) return null
         val tab = tab(tabId)
-        val path = tab?.sourcePath?.takeIf { '!' !in it }
+        val path = tab?.plainFilePath()
         val recording = path?.let(::File)
         val manifest = tab?.let { streamCaptureManifestFor(it) }
         val details = listOfNotNull(recording?.name, manifest?.endpoint).joinToString(", ")
@@ -6203,7 +6203,7 @@ class AppState(
      * does not change again, so the tab would stay without its saves.
      */
     internal fun streamCaptureManifestFor(tab: LogTab): StreamCaptureManifest? {
-        val path = tab.sourcePath?.takeIf { '!' !in it } ?: return null
+        val path = tab.plainFilePath() ?: return null
         val file = StreamCaptureManifest.fileFor(File(path))
         val key = file.absolutePath
         val lastModified = file.lastModified()
@@ -7981,7 +7981,7 @@ class AppState(
     private fun loadingSourceKind(tab: LogTab?): String = when {
         tab == null -> "unpublished"
         tab.captureArchivePath != null || tab.attachedVideo?.captureSourcePath != null -> "capture"
-        tab.sourcePath?.contains('!') == true -> "archive"
+        tab.archiveCandidate != null || tab.archiveSource() != null -> "archive"
         tab.sourcePath != null -> "file"
         else -> "other"
     }

@@ -93,7 +93,7 @@ internal data class StreamDiskStats(val bytes: Long = 0L, val lastWriteEpochMs: 
 
 /** Reads file sizes and times: run it off the UI thread. */
 internal fun streamDiskStats(recordingPath: String?, videoFileName: String?): StreamDiskStats {
-    val recording = recordingPath?.takeIf { '!' !in it }?.let(::File) ?: return StreamDiskStats()
+    val recording = recordingPath?.let(::File) ?: return StreamDiskStats()
     val video = videoFileName?.takeIf { File(it).name == it }?.let { File(recording.absoluteFile.parentFile, it) }
     return StreamDiskStats(recording.length() + (video?.length() ?: 0L), recording.lastModified().takeIf { it > 0L })
 }

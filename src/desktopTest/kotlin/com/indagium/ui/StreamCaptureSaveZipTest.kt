@@ -2,6 +2,7 @@ package com.indagium.ui
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -133,6 +134,34 @@ class StreamCaptureSaveZipTest {
             assertContentEquals(bytes, zip.readBytes())
             assertEquals(modified, zip.lastModified())
             assertEquals(listOf(zip.name), zip.parentFile.list().orEmpty().toList(), "no staging folder is left")
+        } finally {
+            state.close()
+        }
+    }
+
+    /** A "!" in a path also separates an archive from its entry; in a folder's name it is just a letter. */
+    @Test
+    fun aRecordingInAFolderWithABangInItsNameIsSavedLikeAnyOther() {
+        assumeTrue(File("/bin/sh").canExecute())
+        val directory = File(files.newFolder(), "new!").apply { mkdirs() }
+        val state = appFor(directory)
+        try {
+            val tabId = recordPlainScript(state, directory, "bang")
+            val source = requireNotNull(state.tab(tabId))
+            val recording = File(requireNotNull(source.sourcePath))
+            assertTrue(recording.isFile && "new!" in recording.path)
+            assertNotNull(state.streamCaptureManifestFor(source))
+            assertTrue(requireNotNull(state.streamCaptureApproval(tabId)).key.endsWith(recording.canonicalPath), "approved as this recording")
+            assertEquals(recording.length(), streamDiskStats(source.plainFilePath(), null).bytes)
+
+            rule.setContent { state.tab(tabId)?.let { StreamCaptureStrip(state, it, {}) } }
+            rule.waitUntil(BUTTON_WAIT_MS) { rule.onAllNodesWithTag("stream-snapshot-open").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithTag("stream-snapshot-open").performClick()
+            rule.waitUntil(BUTTON_WAIT_MS) { runCatching { rule.onNodeWithTag("stream-snapshot-range-all").assertIsEnabled() }.isSuccess }
+            rule.onNodeWithTag("stream-snapshot-open").performClick()
+
+            val opened = openAndWait(state, saveFromStrip(state))
+            assertEquals(source.logData.map { it.msg }, opened.logData.map { it.msg })
         } finally {
             state.close()
         }

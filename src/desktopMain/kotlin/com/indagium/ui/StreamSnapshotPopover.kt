@@ -108,7 +108,7 @@ private fun readStreamSnapshotOptions(state: AppState, tab: LogTab, clockScan: D
 
 /** Reads [StreamSnapshotOptions] for [tab]; null for a tab without a readable manifest or profile. Blocks on disk: run it on IO. */
 private fun loadStreamSnapshotOptions(state: AppState, tab: LogTab, clockScan: DltRecordScanner.ClockScan): StreamSnapshotOptions? {
-    val recording = tab.sourcePath?.takeIf { '!' !in it }?.let(::File) ?: return null
+    val recording = tab.plainFilePath()?.let(::File) ?: return null
     val live = streamCaptureIsLive(state, tab)
     // Before the manifest: a video that starts between the two looks is then named by the manifest, or still to come. Read after it,
     // a manifest read before the start would be taken with a capture already past it (named nowhere, never polled for).

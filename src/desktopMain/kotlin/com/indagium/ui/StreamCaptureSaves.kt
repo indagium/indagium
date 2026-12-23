@@ -97,7 +97,7 @@ internal class StreamCaptureSaves(
         if (manifest == null) null else ownerFor(tab)
 
     /** Like [exportOwnerFor] without reading the manifest: a recording that is still being written may not have one yet. */
-    fun ownerFor(tab: LogTab): String? = tab.sourcePath?.takeIf { '!' !in it }?.let { OWNER_PREFIX + File(it).absolutePath }
+    fun ownerFor(tab: LogTab): String? = tab.plainFilePath()?.let { OWNER_PREFIX + File(it).absolutePath }
 
     /**
      * True when the tab has a manifest and is not the capture being recorded. A STOPPED recording can always be saved; one still
