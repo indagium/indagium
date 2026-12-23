@@ -98,7 +98,8 @@ class NotesHeaderPopupScrollUiTest {
                 onSave = {},
                 onNewAnalysis = {},
                 onToggleRecentNotes = { recentMenuOpen = !recentMenuOpen },
-                onOpenNote = { openedNotes += it },
+                onOpenNote = {},
+                onOpenRecentNote = { openedNotes += it },
                 onLocateLog = {},
                 onReclaimFocus = { notesFocus.requestFocus() },
             )

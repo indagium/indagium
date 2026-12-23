@@ -581,6 +581,8 @@ internal fun AnnotationPanel(
     onNewAnalysis: () -> Unit,
     onToggleRecentNotes: () -> Unit,
     onOpenNote: (File) -> Unit,
+    // A pick from the recent notes list rather than from the file dialog; see AppState.openRecentNoteAsync.
+    onOpenRecentNote: (File) -> Unit = onOpenNote,
     // "Locate log…" (Change 2b/2c) — only ever shown/wired up when this tab has no log
     // (tab.logData.isEmpty()). Opens the picked file as a brand-new tab and verifies it against
     // this tab's own notes before attaching them; see AppState.locateLogForTab.
@@ -1115,6 +1117,7 @@ internal fun AnnotationPanel(
                 onNewAnalysis = onNewAnalysis,
                 onToggleRecentNotes = onToggleRecentNotes,
                 onOpenNote = onOpenNote,
+                onOpenRecentNote = onOpenRecentNote,
                 onLocateLog = onLocateLog,
                 onReclaimFocus = ::reclaimFocus,
                 shared = shared,
@@ -1166,6 +1169,7 @@ internal fun AnnotationPanel(
                 copyFeedback = copyFeedback,
                 onExportFrames = onExportFrames,
                 onDismiss = onToggleMd,
+                sourcePaths = rewriteState?.citedSourcePaths(tab).orEmpty(),
             )
         }
 
@@ -2175,6 +2179,7 @@ private fun MdPreviewDialog(
     copyFeedback: CopyFeedbackState,
     onExportFrames: () -> Unit,
     onDismiss: () -> Unit,
+    sourcePaths: Map<String, String>,
 ) {
     val tc = tc()
     var framesExported by remember { mutableStateOf(false) }
@@ -2226,7 +2231,7 @@ private fun MdPreviewDialog(
                 // whole dialog per the b/372053402 note at CaseLibraryDialog.kt:342-352 — is safe and
                 // needs no extra sizing modifier on SelectionContainer itself.
                 Box(Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp)) {
-                    SelectionContainer { RenderedMarkdownPreview(tab, settings, mono, tc) }
+                    SelectionContainer { RenderedMarkdownPreview(tab, settings, mono, tc, sourcePaths) }
                 }
                 ThinVerticalScrollbar(scroll, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(vertical = 4.dp))
             }
@@ -2235,10 +2240,16 @@ private fun MdPreviewDialog(
 }
 
 @Composable
-internal fun RenderedMarkdownPreview(tab: LogTab, settings: AppSettings, mono: FontFamily, tc: ThemeColors) {
+internal fun RenderedMarkdownPreview(
+    tab: LogTab,
+    settings: AppSettings,
+    mono: FontFamily,
+    tc: ThemeColors,
+    sourcePaths: Map<String, String> = emptyMap(),
+) {
     val label = settings.annotationPrefixLabel.trim().ifBlank { "From" }
     var blockNumber = 1
-    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines)
+    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines, sourcePaths)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (tab.annotations.prefix.isNotBlank()) {
             AnnotationMarkdownText(tab.annotations.prefix, tc)

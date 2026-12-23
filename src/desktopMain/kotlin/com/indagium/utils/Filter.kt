@@ -1662,6 +1662,7 @@ fun buildMd(
     tab: LogTab,
     settings: AppSettings = AppSettings(),
     lineContext: Lazy<LogLinePresentationContext> = sharedLogLineContext(tab, settings),
+    sourcePaths: Map<String, String> = emptyMap(),
 ): String = buildString {
     if (tab.annotations.prefix.isNotBlank()) {
         appendLine(tab.annotations.prefix); appendLine()
@@ -1676,7 +1677,7 @@ fun buildMd(
     // Counts diagram notes only, on its own sequence — see annotationDiagramFileName's doc for why
     // diagrams and screenshots don't share one ordinal.
     var diagramOrdinal = 0
-    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines)
+    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines, sourcePaths)
     for (block in tab.annotations.blocks) {
         when (block) {
             is AnnBlock.Note -> {

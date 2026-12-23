@@ -15733,6 +15733,7 @@ class AppState(
         val t = noteTab(tabId) ?: return null
         val currentSettings = settings
         val lineContext = sharedLogLineContext(t, currentSettings)
+        val sourcePaths = citedSourcePaths(t)
         val html = if (format == AnnotationCopyFormat.JIRA_CLOUD || format == AnnotationCopyFormat.HTML || format == AnnotationCopyFormat.TEAMS) {
             buildAnnotationsHtml(
                 t,
@@ -15740,6 +15741,7 @@ class AppState(
                 maskText = { maskWordForCopy(it, currentSettings) },
                 lineContext = lineContext,
                 embedImages = format != AnnotationCopyFormat.TEAMS,
+                sourcePaths = sourcePaths,
             ) { document ->
                 Seq3RenderCache.brandedPngBytes(
                     Seq3RenderCache.layout(document),
@@ -15749,7 +15751,7 @@ class AppState(
         } else {
             ""
         }
-        return annotationClipboardTransferable(t, currentSettings, format, html, lineContext)
+        return annotationClipboardTransferable(t, currentSettings, format, html, lineContext, sourcePaths)
     }
 
     /**
@@ -15820,7 +15822,7 @@ class AppState(
         return withPinnedRows(t) {
             runCatching {
                 file.parentFile?.mkdirs()
-                file.writeText(buildMd(t, settings))
+                file.writeText(buildMd(t, settings, sourcePaths = citedSourcePaths(t)))
                 writeAnnotationFrameImages(t, file)
             }.isSuccess
         }
@@ -16084,7 +16086,7 @@ class AppState(
                 writer.mutex.withLock {
                     if (revision != writer.revision.get()) return@withLock
                     runCatching {
-                        saved.writeText(buildMd(t, settings))
+                        saved.writeText(buildMd(t, settings, sourcePaths = citedSourcePaths(t)))
                         File(saved.parent, saved.nameWithoutExtension + ".ann")
                             .writeText(t.annotations.preparedForSave(t).annotationsToken(
                                 t.sourcePath, t.filter, noteSourcesForExport(t), t.noteOwnerSourceForExport(),
@@ -16302,6 +16304,27 @@ class AppState(
         ioScope.launch { openNoteFile(tabId, file) }
     }
 
+    /**
+     * Opens a note the user picked from the recent notes of [noteTabId]. That list can be a moment behind the disk
+     * ([NoteOwnerCache]), so the note's owner is read again here: a file that has become another log's note is not opened,
+     * since opening it would also make it the file this tab's notes are saved to. The file picker does not come through
+     * here; what the user picks there is opened whoever owns it.
+     */
+    fun openRecentNoteAsync(noteTabId: String, file: File) {
+        ioScope.launch {
+            val sourcePath = noteTab(noteTabId)?.sourcePath
+            if (sourcePath != null && file.exists() && readSourceFingerprint(file) != SourceFingerprint.Recorded(sourcePath)) {
+                recentNotesMenuOpen = false
+                pendingDiagramNotice = DiagramNotice(
+                    "Note not opened",
+                    "${file.name} was changed and is no longer a note of this log. To open it anyway, choose the file with Open.",
+                )
+            } else {
+                openNoteFile(noteTabId, file)
+            }
+        }
+    }
+
     /** The home tab's "Open notes (.ann)" tile. Modelled on [openCaseNotesOnly]: opens the picked
      *  notes file in a brand-new, log-less tab ([emptyWorkspaceTab] already renders correctly with
      *  no rows) rather than on the home tab itself — the home tab never hosts notes, so a fresh id
@@ -16402,6 +16425,7 @@ class AppState(
         if (!shouldExportStoppedSharedNote(host, recipient)) return
         val name = recipient.noteTargetName ?: return
         val sources = noteSourcesForExport(recipient)
+        val sourcePaths = citedSourcePaths(recipient)
         val directory = activeNotesDir()
         val target = reserveExportTarget(File(directory, name))
         val reserved = reservedNoteTargetNames(exceptNoteId = recipient.id)
@@ -16412,7 +16436,7 @@ class AppState(
             try {
                 reportTransferredNoteFailure(target.mdFile) {
                     target.writer.mutex.withLock {
-                        if (target.revision == target.writer.revision.get()) writeNoteExport(recipient, target.mdFile, sources)
+                        if (target.revision == target.writer.revision.get()) writeNoteExport(recipient, target.mdFile, sources, sourcePaths)
                     }
                     if (retiring != null) retireNoteSourceAssociation(retiring)
                     // A recipient reopened while the export was queued may have missed the new file.
@@ -16933,21 +16957,27 @@ class AppState(
         // Queued on the write lane and reads `tab`'s rows later (buildMd, preparedForSave): an edit
         // right before closing a capture tab must not lose its export to the row release.
         val sources = noteSourcesForExport(tab)
+        val sourcePaths = citedSourcePaths(tab)
         launchPinned(pinRows(tab)) {
             writer.mutex.withLock {
                 // A newer mutation was already queued while this coroutine waited for the file's
                 // write lane. Only the latest snapshot may be written; otherwise an old annotation
                 // state could finish after and clobber the newer one.
                 if (revision != writer.revision.get()) return@withLock
-                runCatching { writeNoteExport(tab, mdFile, sources) }
+                runCatching { writeNoteExport(tab, mdFile, sources, sourcePaths) }
             }
         }
     }
 
-    private fun writeNoteExport(tab: LogTab, mdFile: File, sources: List<SharedNoteClosedSource>) {
+    private fun writeNoteExport(
+        tab: LogTab,
+        mdFile: File,
+        sources: List<SharedNoteClosedSource>,
+        sourcePaths: Map<String, String>,
+    ) {
         val directory = mdFile.parentFile
         directory.mkdirs()
-        mdFile.writeText(buildMd(tab, settings))
+        mdFile.writeText(buildMd(tab, settings, sourcePaths = sourcePaths))
         File(directory, "${mdFile.nameWithoutExtension}.ann")
             .writeText(tab.annotations.preparedForSave(tab).annotationsToken(
                 tab.sourcePath, tab.filter, sources, tab.noteOwnerSourceForExport(),

@@ -48,6 +48,7 @@ internal fun BoundAnnotationPanel(
         onNewAnalysis = { state.newPrivateNote(tab.id) },
         onToggleRecentNotes = { state.toggleRecentNotesMenu() },
         onOpenNote = { state.openNoteFileAsync(noteId, it) },
+        onOpenRecentNote = { state.openRecentNoteAsync(noteId, it) },
         onLocateLog = { state.locateLogForTab(tab.id, it) },
         showUnverifiedRelinkNotice = ownNote && state.logRelinkUnverifiedTabId == tab.id,
         onDismissUnverifiedRelinkNotice = { state.dismissLogRelinkUnverifiedNotice() },

@@ -64,7 +64,10 @@ internal class NotesActionModel(
     val onSave: () -> Unit,
     val onNewAnalysis: () -> Unit,
     val onToggleRecentNotes: () -> Unit,
+    /** Opens the note file the user picked in the file dialog. */
     val onOpenNote: (File) -> Unit,
+    /** Opens a note of the recent notes list, which must still be a note of this log. */
+    val onOpenRecentNote: (File) -> Unit,
     val onLocateLog: (File) -> Unit,
     val onReclaimFocus: () -> Unit,
     /** The shared-note items of New ▾ and Open ▾; null keeps New a plain button and Open ▾ a plain recent-notes list. */
@@ -201,7 +204,7 @@ private fun RecentNotes(model: NotesActionModel, tc: ThemeColors) {
     RecentNotesPopup(
         recentNotes = model.recentNotes,
         activeNotePath = model.activeNotePath,
-        onOpenNote = { file -> model.tap { model.mutate { model.onOpenNote(file) } } },
+        onOpenNote = { file -> model.tap { model.mutate { model.onOpenRecentNote(file) } } },
         onDismiss = { model.tap(model.onToggleRecentNotes) },
         tc = tc,
         sections = model.shared?.takeIf { it.hasNoteSections },

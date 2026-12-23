@@ -16,8 +16,10 @@ internal fun logRefSectionTitle(sectionId: String, sections: List<LogFileSection
  * rows were captured from a section. Null when the reference has no source file (rows of the note's own tab), as before.
  * [sections] are the source tab's log sections when the caller has them; without them the title is the id's last segment.
  */
-internal fun logRefSourceLabel(block: AnnBlock.LogRef, sections: List<LogFileSection> = emptyList()): String? {
-    val file = block.sourceFilename ?: return null
+internal fun logRefSourceLabel(block: AnnBlock.LogRef, sections: List<LogFileSection> = emptyList()): String? =
+    block.sourceFilename?.let { labelFor(it, block, sections) }
+
+private fun labelFor(file: String, block: AnnBlock.LogRef, sections: List<LogFileSection>): String {
     val section = block.sourceSectionId ?: return file
     return file + LOG_REF_SOURCE_SEPARATOR + logRefSectionTitle(section, sections)
 }
@@ -26,16 +28,49 @@ internal fun logRefSourceLabel(block: AnnBlock.LogRef, sections: List<LogFileSec
  * The source line each row reference of [blocks] prints, by block id; a reference missing from the map prints none. With [grouped],
  * a run of references from the same source prints it once, on the first, and a reference that asks for it (`sourceLine`) prints
  * it too. Text notes and images between them do not end a run; a reference to another source, or to the note's own rows, does.
+ *
+ * [sourcePaths] are the paths of the cited logs by source tab id, as far as they are known. Two logs of one name are two sources, and
+ * their lines name as many parent folders as it takes to tell them apart; one whose path is not known keeps its plain name.
  */
-internal fun logRefSourceLines(blocks: List<AnnBlock>, sections: List<LogFileSection>, grouped: Boolean): Map<String, String> {
+internal fun logRefSourceLines(
+    blocks: List<AnnBlock>,
+    sections: List<LogFileSection>,
+    grouped: Boolean,
+    sourcePaths: Map<String, String> = emptyMap(),
+): Map<String, String> {
+    val names = distinctSourceNames(blocks, sourcePaths)
     val lines = HashMap<String, String>()
-    var previous: String? = null
+    var previous: SourceKey? = null
     for (block in blocks) {
         if (block !is AnnBlock.LogRef) continue
-        val label = logRefSourceLabel(block, sections)
+        val label = block.sourceFilename?.let { labelFor(names[block.sourceTabId] ?: it, block, sections) }
+        // The label is part of the key: it is what the reader sees, and a reference without one starts nothing.
+        val key = label?.let { SourceKey(it, sourcePaths[block.sourceTabId] ?: block.sourceTabId, block.sourceSectionId) }
         val asked = block.presentation?.options?.sourceLine == true
-        if (label != null && (!grouped || asked || label != previous)) lines[block.id] = label
-        previous = label
+        if (label != null && (!grouped || asked || key != previous)) lines[block.id] = label
+        previous = key
     }
     return lines
 }
+
+/** One source of rows: [log] is its path when known (one file open in two tabs is one source), else its tab id. */
+private data class SourceKey(val label: String, val log: String?, val sectionId: String?)
+
+/** "folder/file" by source tab id, for the cited logs that share their file name with another cited log. */
+private fun distinctSourceNames(blocks: List<AnnBlock>, sourcePaths: Map<String, String>): Map<String, String> {
+    val names = HashMap<String, String>()
+    val cited = blocks.filterIsInstance<AnnBlock.LogRef>().filter { it.sourceTabId != null && it.sourceFilename != null }
+    for ((file, refs) in cited.groupBy { it.sourceFilename.orEmpty() }) {
+        val ids = refs.mapNotNullTo(LinkedHashSet()) { it.sourceTabId }
+        if (ids.distinctBy { sourcePaths[it] ?: it }.size < 2) continue
+        val folders = ids.mapNotNull { id -> sourcePaths[id]?.let { id to parentFolders(it) } }.toMap()
+        val distinct = folders.values.toSet()
+        val depth = (1..(distinct.maxOfOrNull { it.size } ?: 0))
+            .firstOrNull { depth -> distinct.distinctBy { it.takeLast(depth) }.size == distinct.size } ?: 1
+        folders.forEach { (id, folder) -> names[id] = (folder.takeLast(depth) + file).joinToString("/") }
+    }
+    return names
+}
+
+/** The folders of [path], outermost first. Both separators count: a note may come from another system. */
+private fun parentFolders(path: String): List<String> = path.split('/', '\\').filter { it.isNotEmpty() }.dropLast(1)

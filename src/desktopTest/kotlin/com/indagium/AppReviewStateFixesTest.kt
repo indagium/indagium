@@ -248,6 +248,66 @@ class AppReviewStateFixesTest {
     }
 
     @Test
+    fun anExportedNoteNamesLogsOfOneNameByTheirFolders() {
+        val dir = tempDir()
+        val state = newState(dir, QueueDispatcher())
+        val logs = listOf("device-A", "device-B").map { device ->
+            mkTab(device, "logcat.txt", listOf(row(1))).copy(sourcePath = File(dir, "$device/logcat.txt").absolutePath)
+        }
+        val refs = logs.map { log ->
+            AnnBlock.LogRef("ref-${log.id}", listOf(1), "", sourceTabId = log.id, sourceFilename = log.filename, sourceEntries = log.logData)
+        }
+        val owner = mkTab("note", "own.log", listOf(row(1))).copy(annotations = Annotations(blocks = refs))
+        state.tabs = logs + owner
+
+        val exported = File(dir, "exported.md")
+        assertTrue(state.exportAnalysisTo("note", exported))
+
+        val text = exported.readText()
+        assertTrue("From device-A/logcat.txt" in text && "From device-B/logcat.txt" in text, text)
+    }
+
+    @Test
+    fun aRecentNoteThatBecameAnotherLogsIsNotOpened() {
+        val dir = tempDir()
+        val dispatcher = QueueDispatcher()
+        val state = newState(dir, dispatcher)
+        dispatcher.runAll()
+        val sourcePath = File(dir, "sample.log").absolutePath
+        val note = File(dir, "notes/sample_analysis.md").apply { writeText("# note") }
+        val sidecar = File(dir, "notes/sample_analysis.ann")
+        sidecar.writeText(Annotations().annotationsToken(sourcePath))
+        state.recentNotes = listOf(note.absolutePath)
+        val tab = mkTab("log", "sample.log", listOf(row(1))).copy(sourcePath = sourcePath)
+        state.tabs = listOf(tab)
+        state.recentNotesForTabInUi(tab)
+        dispatcher.runAll()
+
+        // Replaced on disk; the list still offers it because its re-read has not run yet.
+        sidecar.writeText(Annotations(prefix = "device B").annotationsToken(File(dir, "other.log").absolutePath))
+        assertEquals(listOf(note.absolutePath), state.recentNotesForTabInUi(tab))
+        state.openRecentNoteAsync("log", note)
+        dispatcher.runAll()
+
+        val kept = state.tabs.single()
+        assertEquals(tab.annotations, kept.annotations)
+        assertEquals(null, kept.noteTargetName)
+        assertEquals("Note not opened", state.pendingDiagramNotice?.title)
+
+        // The file dialog opens any note, and a note that is this log's opens from the list.
+        state.pendingDiagramNotice = null
+        state.openNoteFileAsync("log", note)
+        dispatcher.runAll()
+        assertEquals("device B", state.tabs.single().annotations.prefix)
+        sidecar.writeText(Annotations(prefix = "device A").annotationsToken(sourcePath))
+        state.openRecentNoteAsync("log", note)
+        dispatcher.runAll()
+        assertEquals("device A", state.tabs.single().annotations.prefix)
+        assertEquals("sample_analysis.md", state.tabs.single().noteTargetName)
+        assertEquals(null, state.pendingDiagramNotice)
+    }
+
+    @Test
     fun noteCandidatesAreMatchedAgainstOneListing() {
         val dir = tempDir()
         File(dir, "sample_analysis_7.md").writeText("# note")

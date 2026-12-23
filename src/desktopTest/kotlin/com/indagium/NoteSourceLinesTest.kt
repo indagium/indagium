@@ -85,6 +85,48 @@ class NoteSourceLinesTest {
         assertEquals(mapOf("1" to "logcat.txt", "3" to "logcat.txt"), logRefSourceLines(blocks, emptyList(), grouped = true))
     }
 
+    private fun refTo(id: String, tabId: String, section: String? = null) =
+        ref(id, "logcat.txt").copy(sourceTabId = tabId, sourceSectionId = section)
+
+    @Test
+    fun twoLogsOfOneNameAreTwoSourcesNamedByTheirFolders() {
+        val shared = note(refTo("1", "a"), refTo("2", "a"), refTo("3", "b"), refTo("4", "c"))
+        val blocks = shared.annotations.blocks
+        assertEquals(
+            mapOf("1" to "logcat.txt", "3" to "logcat.txt", "4" to "logcat.txt"),
+            logRefSourceLines(blocks, emptyList(), grouped = true),
+            "without their paths they still are three sources",
+        )
+
+        val paths = mapOf("a" to "/logs/device-A/logcat.txt", "b" to "/logs/device-B/logcat.txt")
+        val expected = mapOf("1" to "device-A/logcat.txt", "3" to "device-B/logcat.txt", "4" to "logcat.txt")
+        assertEquals(expected, logRefSourceLines(blocks, emptyList(), grouped = true, sourcePaths = paths))
+        for (text in listOf(buildMd(shared, AppSettings(), sourcePaths = paths), buildAnnotationsHtml(shared, AppSettings(), sourcePaths = paths))) {
+            assertEquals(1, Regex("From device-A/logcat\\.txt").findAll(text).count(), text)
+            assertEquals(1, Regex("From device-B/logcat\\.txt").findAll(text).count(), text)
+        }
+        rule.setContent { RenderedMarkdownPreview(shared, AppSettings(), FontFamily.Monospace, tc(), paths) }
+        rule.onAllNodesWithText("From device-B/logcat.txt").assertCountEquals(1)
+    }
+
+    @Test
+    fun foldersOfOneNameAreToldApartByTheFoldersAboveThem() {
+        val blocks = note(refTo("1", "a"), refTo("2", "b")).annotations.blocks
+
+        fun lines(a: String, b: String) = logRefSourceLines(blocks, emptyList(), grouped = true, sourcePaths = mapOf("a" to a, "b" to b))
+
+        assertEquals(mapOf("1" to "mon/logs/logcat.txt", "2" to "tue/logs/logcat.txt"), lines("/x/mon/logs/logcat.txt", "/x/tue/logs/logcat.txt"))
+        assertEquals(mapOf("1" to "a.zip!/logcat.txt", "2" to "b.zip!/logcat.txt"), lines("/x/a.zip!/logcat.txt", "/x/b.zip!/logcat.txt"))
+        assertEquals(mapOf("1" to "a/logcat.txt", "2" to "b/logcat.txt"), lines("C:\\a\\logcat.txt", "C:\\b\\logcat.txt"))
+        assertEquals(mapOf("1" to "logcat.txt"), lines("/x/logcat.txt", "/x/logcat.txt"), "one file open in two tabs is one source")
+    }
+
+    @Test
+    fun sectionsOfOneTitleAreTwoSources() {
+        val blocks = note(refTo("1", "a", "left / HCI"), refTo("2", "a", "left / HCI"), refTo("3", "a", "right / HCI")).annotations.blocks
+        assertEquals(setOf("1", "3"), logRefSourceLines(blocks, emptyList(), grouped = true).keys)
+    }
+
     @Test
     fun aNoteThatAsksForItsSourceLineAlwaysHasOne() {
         val blocks = note(ref("1", "logcat.txt"), ref("2", "logcat.txt", sourceLine = true), ref("3", "logcat.txt")).annotations.blocks

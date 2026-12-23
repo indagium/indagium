@@ -686,7 +686,8 @@ all of them.
   **Show** in the note editor, when you add the lines or later with **Edit**. The note, its preview and its exports
   then leave out the nested part. Turn it on again to bring it back.
 - Notes in a row from the same file share one "From <file>" line, above the first of them; a note from another
-  file starts a new one, and text notes between them do not. To give one note its own line anyway, turn on
+  file starts a new one, and text notes between them do not. Files with the same name are shown with their folder,
+  such as "From device-A/logcat.txt". To give one note its own line anyway, turn on
   **Source** next to **Show** in its editor. To have the line on every note again, turn off **One source line per
   run** in Settings › Copy & export.
 - Closing a member tab keeps the note; reopening the file brings the tab back into it. Shared notes are

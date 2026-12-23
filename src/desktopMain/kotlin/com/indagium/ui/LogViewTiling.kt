@@ -487,6 +487,7 @@ internal fun TileScope<LogViewSectionId>.NotesTile(
         onNewAnalysis = { state.newPrivateNote(tab.id) },
         onToggleRecentNotes = { state.toggleRecentNotesMenu() },
         onOpenNote = { state.openNoteFileAsync(noteId, it) },
+        onOpenRecentNote = { state.openRecentNoteAsync(noteId, it) },
         onLocateLog = { state.locateLogForTab(tab.id, it) },
         onReclaimFocus = reclaimNotesFocus,
         shared = state.notesSharedActionsFor(tab, reclaimNotesFocus),

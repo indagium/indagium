@@ -34,6 +34,7 @@ fun buildAnnotationsHtml(
     maskText: (String) -> String = { it },
     lineContext: Lazy<LogLinePresentationContext> = sharedLogLineContext(tab, settings),
     embedImages: Boolean = true,
+    sourcePaths: Map<String, String> = emptyMap(),
     renderDiagramPng: (com.indagium.diagram3.Seq3Document) -> ByteArray? = { null },
 ): String = buildString {
     append("<div>")
@@ -43,7 +44,7 @@ fun buildAnnotationsHtml(
     var blockNumber = 1
     var imageOrdinal = 0
     var diagramOrdinal = 0
-    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines)
+    val sourceLines = logRefSourceLines(tab.annotations.blocks, tab.logSections, settings.groupNoteSourceLines, sourcePaths)
     for (block in tab.annotations.blocks) {
         blockNumber = when (block) {
             is AnnBlock.Note -> {

@@ -219,6 +219,21 @@ internal fun AppState.noteSourcesForExport(owner: LogTab): List<SharedNoteClosed
     return stored.withClosedSources(open)
 }
 
+/**
+ * Where the logs that [owner]'s note cites are, by source tab id, to tell logs of one name apart in what the note prints. An open tab
+ * answers for itself (an archive entry too); a closed one has the path the note recorded, if any.
+ */
+internal fun AppState.citedSourcePaths(owner: LogTab): Map<String, String> {
+    val cited = owner.annotations.blocks.citedSourceTabIds()
+    if (cited.isEmpty()) return emptyMap()
+    val closed = (owner.sharedNote?.let { it.closedMembers + it.closedReferenceSources } ?: owner.noteClosedSources).associateBy { it.tabId }
+    return cited.mapNotNull { id ->
+        val source = closed[id]
+        val path = if (source != null) source.sourcePath else tab(id)?.sourcePath
+        path?.takeIf { it.isNotBlank() }?.let { id to it }
+    }.toMap()
+}
+
 private fun LogTab.citationSource(): SharedNoteClosedSource =
     asClosedSource() ?: SharedNoteClosedSource(id, filename, null, logFormatProfileSnapshot, sourceInstanceId)
 

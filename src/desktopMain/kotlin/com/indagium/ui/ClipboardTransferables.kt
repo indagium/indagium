@@ -113,9 +113,10 @@ internal fun annotationClipboardTransferable(
     format: AnnotationCopyFormat,
     html: String = "",
     lineContext: Lazy<LogLinePresentationContext> = sharedLogLineContext(tab, settings),
+    sourcePaths: Map<String, String> = emptyMap(),
 ): Transferable {
     fun markdown(style: AnnotationLogBlockStyle): String =
-        buildMd(tab, settings.copy(annotationLogBlockStyle = style), lineContext)
+        buildMd(tab, settings.copy(annotationLogBlockStyle = style), lineContext, sourcePaths)
     return when (format) {
         AnnotationCopyFormat.JIRA_CLOUD -> HtmlTransferable(
             html = html,
@@ -133,7 +134,7 @@ internal fun annotationClipboardTransferable(
         AnnotationCopyFormat.HTML -> StringSelection(html)
         AnnotationCopyFormat.TEAMS -> HtmlTransferable(
             html = html,
-            plainText = teamsAnnotationFallback(tab, settings, lineContext),
+            plainText = teamsAnnotationFallback(tab, settings, lineContext, sourcePaths),
         )
     }
 }
@@ -142,9 +143,10 @@ private fun teamsAnnotationFallback(
     tab: LogTab,
     settings: AppSettings,
     lineContext: Lazy<LogLinePresentationContext>,
+    sourcePaths: Map<String, String>,
 ): String {
     val plainSettings = settings.copy(annotationLogBlockStyle = AnnotationLogBlockStyle.INDENTED)
-    val markdown = buildMd(tab, plainSettings, lineContext)
+    val markdown = buildMd(tab, plainSettings, lineContext, sourcePaths)
     var imageOrdinal = 0
     return markdown.lineSequence().joinToString("\n") { line ->
         when {
