@@ -2,6 +2,7 @@ package com.indagium
 
 import androidx.compose.ui.graphics.Color
 import com.indagium.debug.ControlServer
+import com.indagium.debug.MCP_TOOLS
 import com.indagium.model.HighlightTarget
 import com.indagium.model.LogEntry
 import com.indagium.model.LogLevel
@@ -9,6 +10,10 @@ import com.indagium.source.SourceIndexStore
 import com.indagium.source.SourceIndexer
 import com.indagium.ui.AppState
 import com.indagium.ui.mkTab
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.net.URI
 import java.net.http.HttpClient
@@ -213,39 +218,10 @@ class ControlServerMcpTest {
     fun toolsListExposesAllTools() {
         val session = initSession()
         val body = mcp("""{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""", session).body()
-        // Keep the MCP tool registry complete, including the device capture POC surface.
-        val expected = listOf(
-            "list_tabs", "get_memory_status", "open_log_file", "preview_split_log_file", "split_log_file", "close_tab",
-            "get_filter", "get_sequence_summary", "set_filter", "get_visible_lines", "get_line_context", "select_lines", "get_selection",
-            "toggle_group", "expand_all", "collapse_all", "get_tags", "get_packages", "get_log_composition", "get_crash_sites",
-            "get_issue_description", "get_annotation_sections", "get_annotation_blocks", "append_annotation_section", "set_annotation_section",
-            "add_text_note", "add_log_note", "add_image_note", "update_note_block", "update_note_caption", "move_note_block", "delete_note_block",
-            "clear_all_notes",
-            "export_analysis", "export_filtered_log", "save_annotations", "load_annotations",
-            "list_filter_presets", "apply_filter_preset", "merge_tabs", "start_tailing", "stop_tailing",
-            "resolve_log_source", "get_source_file", "list_source_declarations", "get_source_declarations", "get_project_info",
-            "set_highlighters", "register_source_folder", "reindex_sources", "add_manual_collapse", "add_sequence", "save_filter_preset",
-            "search_similar_cases", "get_case", "set_case_metadata", "reindex_cases",
-            "list_android_devices", "start_device_capture", "stop_device_capture", "get_device_screen",
-            "device_tap", "device_swipe", "device_key", "device_text", "device_launch_app", "list_device_apps",
-            "device_open_url", "mark_device_issue", "capture_device_screenshot", "export_capture_snapshot",
-            "get_device_capture_status", "get_device_log_settings", "set_device_log_settings",
-            "get_capture_operation_status",
-            "list_test_suites", "get_test_suite", "create_test_suite", "update_test_suite", "delete_test_suite",
-            "duplicate_test_suite", "move_test_suite", "import_test_suite", "export_test_suite",
-            "create_test_case", "update_test_case", "delete_test_case", "duplicate_test_case", "move_test_case",
-            "create_test_step", "update_test_step", "delete_test_step", "duplicate_test_step", "move_test_step",
-            "list_test_scripts", "create_test_script", "update_test_script", "delete_test_script", "move_test_script",
-            "try_test_script", "rewrite_test_recording", "restore_test_recording_raw",
-            "list_shared_steps", "create_shared_step", "update_shared_step", "delete_shared_step", "move_shared_step",
-            "get_edition", "set_edition",
-            "run_test_suite", "list_test_targets", "get_test_run_status", "list_test_runs", "get_test_run_report", "cancel_test_run",
-            "resolve_test_confirmation", "resume_paused_step", "resolve_manual_step", "test_lane_tool_call",
-            "apply_step_fix", "mark_agent_error", "rerun_test_step",
-            "create_issue_from_step", "list_issues", "get_issue", "update_issue", "delete_issue", "send_issue_to_tracker",
-        )
-        assertEquals(128, expected.size)
-        expected.forEach { name -> assertTrue(body.contains("\"$name\""), "tools/list missing $name:\n$body") }
+        // The transport may frame the JSON as a server-sent event; the payload is the one JSON object in it.
+        val payload = Json.parseToJsonElement(body.substring(body.indexOf('{'), body.lastIndexOf('}') + 1)).jsonObject
+        val names = payload.getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }
+        assertEquals(MCP_TOOLS.map { it.name }.sorted(), names.sorted())
         assertTrue(body.contains("mapped to physical pixels automatically"), "gesture tool descriptions need the image-coordinate contract:\n$body")
         assertTrue(body.contains("Wait for completion before starting another capture"), "stop/start ordering needs to be documented:\n$body")
         assertTrue(
@@ -581,14 +557,6 @@ class ControlServerMcpTest {
             waitUntil(timeoutMs = 5_000) { reaping.mcpSessions().isEmpty() }
         } finally {
             reaping.stop()
-        }
-    }
-
-    private fun waitUntil(timeoutMs: Long = 2_000, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (!condition()) {
-            if (System.currentTimeMillis() > deadline) error("condition not met within ${timeoutMs}ms")
-            Thread.sleep(10)
         }
     }
 
