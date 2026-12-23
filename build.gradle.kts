@@ -1,6 +1,5 @@
 @file:OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
 
-import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
@@ -11,8 +10,6 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.io.File
 import java.nio.file.FileSystems
 import java.nio.file.Files
-import java.security.MessageDigest
-import java.util.zip.ZipFile
 
 plugins {
     // Kotlin/Compose bumped 2.1.0 -> 2.4.0 so the app can consume the official Kotlin MCP SDK
@@ -84,26 +81,11 @@ val appAuthor = "Roman Arnaut"
 val distributionLicenseKind = providers.gradleProperty("indagium.license").getOrElse("polyform").also {
     require(it in setOf("polyform", "eula")) { "indagium.license must be polyform or eula (was $it)" }
 }
-val licenseDocument = if (distributionLicenseKind == "eula") "EULA.md" else "LICENSE"
-val licenseDocumentVersion = if (distributionLicenseKind == "eula") "1.0.0" else "2026-07-19"
-val licenseTitle = if (distributionLicenseKind == "eula") "Indagium End User License Agreement" else "Indagium Source License Agreement"
-val licenseBody = file(licenseDocument).readText().replace("\r\n", "\n").trimEnd() +
-    if (distributionLicenseKind == "polyform") "\n\n---\n\n" + file("NOTICE").readText().replace("\r\n", "\n").trimEnd() else ""
-val licenseDocumentDigest = MessageDigest.getInstance("SHA-256").digest(licenseBody.toByteArray(Charsets.UTF_8))
-    .joinToString("") { "%02x".format(it) }
-val licenseVersion = "$distributionLicenseKind-$licenseDocumentVersion:$licenseDocumentDigest"
-val renderedLicenseAgreement = "# $licenseTitle\n\nTerms version: $licenseVersion\n\n---\n\n$licenseBody\n"
 val generatedBuildInfoDir = layout.buildDirectory.dir("generated/indagiumBuildInfo/desktopMain/kotlin")
 val generatedLicenseResourcesDir = layout.buildDirectory.dir("generated/indagiumLicenseResources/desktopMain/resources")
 val generatedNativeResourcesDir = layout.buildDirectory.dir("generated/indagiumNativeResources/desktopMain/resources")
 val generatedReleaseResourcesDir = layout.buildDirectory.dir("generated/indagiumReleaseResources/desktopMain/resources")
-val mediaLegalDirectory = file("licenses/third-party")
-val mediaSourceScript = file("scripts/prepare_media_sources.py")
 val pythonExecutable = if (org.gradle.internal.os.OperatingSystem.current().isWindows) "python" else "python3"
-val mediaLicenseInventory = file("licenses/third-party/media-components.json")
-val applicationLegalDirectory = file("licenses/application")
-val applicationLicenseInventory = file("licenses/application/application-components.json")
-val mediaSourceLock = file("licenses/third-party/media-source-lock.json")
 val mediaPlatform = when (bytedecoPlatform) {
     "macosx-arm64" -> "macos-arm64"
     "windows-x86_64" -> "windows-x64"
@@ -111,42 +93,10 @@ val mediaPlatform = when (bytedecoPlatform) {
     "linux-arm64" -> "linux-arm64"
     else -> "unsupported"
 }
-val scrcpyServerResource = layout.projectDirectory.file("src/desktopMain/resources/scrcpy/scrcpy-server-v4.1")
-val scrcpyServerMetadata = layout.projectDirectory.file("src/desktopMain/resources/scrcpy/scrcpy-server.properties")
 val isMacHost = org.gradle.internal.os.OperatingSystem.current().isMacOsX
 val isWindowsHost = org.gradle.internal.os.OperatingSystem.current().isWindows
 val isLinuxHost = org.gradle.internal.os.OperatingSystem.current().isLinux
 
-// The embedded mirror is deliberately offline-only: this exact, independently verified scrcpy
-// server asset is packaged when present, but Gradle never downloads it. A source checkout with
-// the asset removed remains buildable and the runtime reports an actionable message.
-val validateScrcpyServerAsset by tasks.registering {
-    inputs.file(scrcpyServerMetadata)
-    doLast {
-        if (!scrcpyServerResource.asFile.isFile) {
-            logger.lifecycle("Embedded scrcpy mirror disabled: ${scrcpyServerResource.asFile} is absent")
-            return@doLast
-        }
-        val expected = "deacb991ed2509715160ffdc7907e47b4160eb30d1566217e9047fd5b8850cae"
-        val actual = MessageDigest.getInstance("SHA-256")
-            .digest(scrcpyServerResource.asFile.readBytes())
-            .joinToString("") { byte -> "%02x".format(byte) }
-        check(actual == expected) {
-            "Embedded scrcpy server checksum mismatch: expected $expected, got $actual"
-        }
-    }
-}
-
-// Compose Desktop's native distribution plugin delegates Linux installers to jpackage, which
-// supports .deb but not portable AppImage or sandboxed Flatpak bundles.  These wrappers both use
-// the same createDistributable output as jpackage, so all three Linux formats ship the identical
-// app jars and jlink runtime.  AppImage/Flatpak architecture spellings follow their respective
-// ecosystems (x86_64/aarch64 rather than Debian's amd64/arm64).
-val linuxBundleArchitecture = when (System.getProperty("os.arch").lowercase()) {
-    "amd64", "x86_64" -> "x86_64"
-    "aarch64", "arm64" -> "aarch64"
-    else -> "unsupported"
-}
 val composeAppDirectory = layout.buildDirectory.dir("compose/binaries/main/app/Indagium")
 // The readable legal/ folder goes inside the image's app directory on every OS, next to the jars,
 // which every installer type carries.
@@ -160,257 +110,26 @@ val distributionImageRoot = if (isMacHost) {
 } else {
     composeAppDirectory
 }
-val appImageOutput = layout.buildDirectory.file(
-    "compose/binaries/main/appimage/Indagium-$appVersion-$linuxBundleArchitecture.AppImage",
-)
-val flatpakOutput = layout.buildDirectory.file(
-    "compose/binaries/main/flatpak/Indagium-$appVersion-$linuxBundleArchitecture.flatpak",
-)
 
-// Apple Speech is called inside the JVM process through a very small Objective-C JNI bridge.
-// Keeping it generated rather than committed as a binary makes the native code reviewable and
-// lets macOS code-signing/notarization sign the exact dylib produced for the release.
-val compileAppleSpeechNative by tasks.registering(Exec::class) {
-    onlyIf { isMacHost }
-    val output = generatedNativeResourcesDir.get().file("native/macos/libindagium_speech.dylib").asFile
-    inputs.file("native/macos/indagium_speech.m")
-    outputs.file(output)
-    doFirst {
-        output.parentFile.mkdirs()
-        val javaHome = javaToolchains.launcherFor {
-            languageVersion.set(JavaLanguageVersion.of(21))
-        }.get().metadata.installationPath.asFile
-        commandLine(
-            "clang", "-dynamiclib", "-fobjc-arc", "-fblocks",
-            "-I$javaHome/include", "-I$javaHome/include/darwin",
-            "-framework", "Foundation", "-framework", "Speech", "-framework", "AVFoundation",
-            "native/macos/indagium_speech.m", "-o", output.absolutePath,
-        )
-    }
-}
-
-// Mirror-only macOS acceleration is a deliberately small JNI dylib: VideoToolbox decodes H.264
-// into CVPixelBuffers and Metal presents them in a JAWT SurfaceLayers-hosted CAMetalLayer. It is
-// generated during packaging just like the existing Apple Speech bridge, so a signed app contains
-// one reviewable, host-native binary and no JOGL/VLC/GStreamer runtime.
-val compileMacMirrorNative by tasks.registering(Exec::class) {
-    onlyIf { isMacHost }
-    val output = generatedNativeResourcesDir.get().file("native/macos/libindagium_mirror.dylib").asFile
-    inputs.file("native/macos/indagium_mirror.mm")
-    outputs.file(output)
-    doFirst {
-        output.parentFile.mkdirs()
-        val javaHome = javaToolchains.launcherFor {
-            languageVersion.set(JavaLanguageVersion.of(21))
-        }.get().metadata.installationPath.asFile
-        commandLine(
-            "clang++", "-dynamiclib", "-std=c++17", "-fobjc-arc",
-            "-I$javaHome/include", "-I$javaHome/include/darwin",
-            "-L$javaHome/lib", "-ljawt",
-            "-framework", "Foundation", "-framework", "AppKit", "-framework", "QuartzCore",
-            "-framework", "VideoToolbox", "-framework", "CoreMedia", "-framework", "CoreVideo", "-framework", "Metal",
-            "native/macos/indagium_mirror.mm", "-o", output.absolutePath,
-        )
-    }
-}
-
-// Linux mirror decode stays in the FFmpeg version already bundled by JavaCPP. The JNI bridge does
-// not link to FFmpeg; it imports AVVAAPIDeviceContext from the vendored public FFmpeg header (the
-// struct is the same in 8.0.1 and 8.1.2), exports the VA surface as DRM PRIME, and presents it
-// through EGL without a CPU pixel transfer.
-val compileLinuxMirrorNative by tasks.registering(Exec::class) {
-    onlyIf { isLinuxHost }
-    val output = generatedNativeResourcesDir.get().file("native/linux/libindagium_mirror.so").asFile
-    inputs.files("native/linux/indagium_mirror.cpp", "native/linux/include/libavutil/hwcontext_vaapi.h")
-    outputs.file(output)
-    doFirst {
-        output.parentFile.mkdirs()
-        val javaHome = javaToolchains.launcherFor {
-            languageVersion.set(JavaLanguageVersion.of(21))
-        }.get().metadata.installationPath.asFile
-        commandLine(
-            "c++", "-std=c++17", "-fPIC", "-shared",
-            "-I${file("native/linux/include").absolutePath}",
-            "-I$javaHome/include", "-I$javaHome/include/linux",
-            "-L$javaHome/lib", "-L$javaHome/lib/server", "-Wl,-rpath,$javaHome/lib",
-            "native/linux/indagium_mirror.cpp", "-o", output.absolutePath,
-            "-ljawt", "-lEGL", "-lGLESv2", "-lX11", "-lva",
-        )
-    }
-}
-
-// The speech recognizer is a small app-owned JNI adapter around pinned whisper.cpp. FetchContent
-// downloads and verifies the release source into build/native/whisper/_deps; no JNI/native binary
-// is committed or fetched as a Maven runtime dependency. The release link statically includes
-// Whisper and GGML so installers do not depend on a separately installed native runtime.
-val whisperNativeBuildDir = layout.buildDirectory.dir("native/whisper")
-val whisperSourceLicense = whisperNativeBuildDir.map { it.file("_deps/whispercpp-src/LICENSE") }
-val whisperNativeResourceFile = when {
-    isMacHost -> generatedNativeResourcesDir.get().file("native/macos/libindagium_whisper.dylib")
-    isWindowsHost -> generatedNativeResourcesDir.get().file("native/windows/indagium_whisper.dll")
-    isLinuxHost -> generatedNativeResourcesDir.get().file("native/linux/libindagium_whisper.so")
-    else -> error("Local Whisper native bridge does not support this OS")
-}
-val java21Home = javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) }
-val configureWhisperNative by tasks.registering(Exec::class) {
-    group = "build"
-    description = "Configures the pinned whisper.cpp and app-owned JNI bridge for this host."
-    inputs.file("native/whisper/CMakeLists.txt")
-    inputs.file("native/whisper/indagium_whisper.cpp")
-    inputs.file("scripts/configure-windows-whisper.cmd")
-    outputs.file(whisperNativeBuildDir.map { it.file("CMakeCache.txt") })
-    doFirst {
-        val jdkPath = java21Home.get().metadata.installationPath.asFile.absolutePath
-        if (isWindowsHost) {
-            // Git Bash does not inherit Visual Studio's C++ toolchain environment on hosted
-            // Windows runners. Configure through the same VsDevCmd bootstrap used by the
-            // D3D11 mirror bridge, so CMake can discover the VS generator reliably.
-            val script = file("scripts/configure-windows-whisper.cmd")
-            val configureCommand = listOf(
-                "call",
-                "\"${script.absolutePath}\"",
-                "\"$jdkPath\"",
-                "\"${file("native/whisper").absolutePath}\"",
-                "\"${whisperNativeBuildDir.get().asFile.absolutePath}\"",
-                "\"${whisperNativeResourceFile.asFile.parentFile.absolutePath}\"",
-            ).joinToString(" ")
-            commandLine(
-                "cmd.exe", "/d", "/c",
-                configureCommand,
-            )
-        } else {
-            commandLine(
-                "cmake", "-S", file("native/whisper").absolutePath,
-                "-B", whisperNativeBuildDir.get().asFile.absolutePath,
-                "-DCMAKE_BUILD_TYPE=Release",
-                "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
-                "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${whisperNativeResourceFile.asFile.parentFile.absolutePath}",
-                "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=${whisperNativeResourceFile.asFile.parentFile.absolutePath}",
-                "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY_RELEASE=${whisperNativeResourceFile.asFile.parentFile.absolutePath}",
-                "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE=${whisperNativeResourceFile.asFile.parentFile.absolutePath}",
-                "-DJAVA_HOME=$jdkPath",
-                "-G", "Unix Makefiles",
-            )
-        }
-    }
-}
-val compileWhisperNative by tasks.registering(Exec::class) {
-    group = "build"
-    description = "Builds the app-owned local Whisper bridge and statically linked whisper.cpp."
-    dependsOn(configureWhisperNative)
-    inputs.file("native/whisper/CMakeLists.txt")
-    inputs.file("native/whisper/indagium_whisper.cpp")
-    outputs.file(whisperNativeResourceFile)
-    doFirst { whisperNativeResourceFile.asFile.parentFile.mkdirs() }
-    commandLine(
-        "cmake", "--build", whisperNativeBuildDir.get().asFile.absolutePath,
-        "--config", "Release", "--target", "indagium_whisper", "--parallel",
-    )
-}
-
-// Windows uses the bundled FFmpeg D3D11VA decoder and a small D3D11 video-processor swapchain
-// presenter. The Visual Studio C++ tools and Windows SDK on windows-latest provide the headers and
-// import libraries; no native runtime dependency is added to the MSI.
-val compileWindowsMirrorNative by tasks.registering(Exec::class) {
-    onlyIf { isWindowsHost }
-    val output = generatedNativeResourcesDir.get().file("native/windows/indagium_mirror.dll").asFile
-    inputs.files("native/windows/indagium_mirror.cpp", "scripts/compile-windows-mirror.cmd")
-    outputs.file(output)
-    doFirst {
-        val javaHome = javaToolchains.launcherFor {
-            languageVersion.set(JavaLanguageVersion.of(21))
-        }.get().metadata.installationPath.asFile
-        val script = file("scripts/compile-windows-mirror.cmd")
-        val source = file("native/windows/indagium_mirror.cpp")
-        commandLine(
-            "cmd.exe", "/d", "/c",
-            "call \"${script.absolutePath}\" \"${javaHome.absolutePath}\" \"${source.absolutePath}\" \"${output.absolutePath}\"",
-        )
-    }
-}
-
-val compileWindowsCaptureJob by tasks.registering(Exec::class) {
-    onlyIf { isWindowsHost }
-    val script = file("scripts/compile-windows-capture-job.cmd")
-    val source = file("native/windows/indagium_capture_job.cpp")
-    val output = generatedNativeResourcesDir.get().file("native/windows/indagium_capture_job.exe").asFile
-    inputs.files(script, source)
-    outputs.file(output)
-    doFirst {
-        commandLine(
-            "cmd.exe", "/d", "/c",
-            "call \"${script.absolutePath}\" \"${source.absolutePath}\" \"${output.absolutePath}\"",
-        )
-    }
-}
-
-// Focused host-native checks for the custom Annex-B parser and VideoToolbox session lifecycle.
-// These exercise the exact implementation compiled into the packaged dylib, including parameter
-// set reconfiguration and teardown, rather than a Kotlin model of that code.
-val macMirrorNativeTestExecutable = layout.buildDirectory.file("native-tests/indagium_mirror_native_test")
-val compileMacMirrorNativeTests by tasks.registering(Exec::class) {
-    onlyIf { isMacHost }
-    inputs.file("native/macos/indagium_mirror.mm")
-    inputs.file("native/macos/indagium_mirror_native_test.mm")
-    outputs.file(macMirrorNativeTestExecutable)
-    doFirst {
-        val output = macMirrorNativeTestExecutable.get().asFile
-        output.parentFile.mkdirs()
-        val javaHome = javaToolchains.launcherFor {
-            languageVersion.set(JavaLanguageVersion.of(21))
-        }.get().metadata.installationPath.asFile
-        commandLine(
-            "clang++", "-std=c++17", "-fobjc-arc", "-fblocks",
-            "-I$javaHome/include", "-I$javaHome/include/darwin",
-            "-L$javaHome/lib", "-L$javaHome/lib/server",
-            "-Wl,-rpath,$javaHome/lib", "-Wl,-rpath,$javaHome/lib/server", "-ljawt", "-ljvm",
-            "-framework", "Foundation", "-framework", "AppKit", "-framework", "QuartzCore",
-            "-framework", "VideoToolbox", "-framework", "CoreMedia", "-framework", "CoreVideo",
-            "-framework", "Metal",
-            "native/macos/indagium_mirror_native_test.mm", "-o", output.absolutePath,
-        )
-    }
-}
-
-tasks.register<Exec>("testMacMirrorNative") {
-    group = "verification"
-    description = "Runs focused macOS native mirror parser, VideoToolbox reconfiguration, and teardown checks."
-    onlyIf { isMacHost }
-    dependsOn(compileMacMirrorNativeTests)
-    commandLine(macMirrorNativeTestExecutable.get().asFile.absolutePath)
-}
-
-val generateBuildInfo by tasks.registering {
-    inputs.property("appVersion", appVersion)
-    inputs.files(fileTree("docs/releases") { include("*.md") })
-    inputs.property("appAuthor", appAuthor)
-    inputs.property("licenseVersion", licenseVersion)
-    inputs.property("licenseKind", distributionLicenseKind)
-    outputs.dir(generatedBuildInfoDir)
-    doLast {
-        val releaseVersions = file("docs/releases").listFiles().orEmpty().mapNotNull { file ->
-            file.name.removeSuffix(".md").takeIf { file.extension == "md" && it.matches(Regex("[0-9]+(\\.[0-9]+)*")) }
-        }.plus(appVersion).distinct().sorted().joinToString(",")
-        val outputFile = generatedBuildInfoDir.get().file("com/indagium/generated/BuildInfo.kt").asFile
-        outputFile.parentFile.mkdirs()
-        outputFile.writeText(
-            """
-            package com.indagium.generated
-
-            object BuildInfo {
-                const val APP_VERSION: String = "$appVersion"
-                const val RELEASE_VERSIONS: String = "$releaseVersions"
-                const val APP_AUTHOR: String = "$appAuthor"
-                const val LICENSE_VERSION: String = "$licenseVersion"
-                const val LICENSE_KIND: String = "$distributionLicenseKind"
-                const val LICENSE_TITLE: String = "$licenseTitle"
-                const val LICENSE_DOCUMENT_VERSION: String = "$licenseDocumentVersion"
-                const val LICENSE_AGREEMENT_SHA256: String = "${MessageDigest.getInstance("SHA-256").digest(renderedLicenseAgreement.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }}"
-            }
-            """.trimIndent() + "\n"
-        )
-    }
-}
+// What the applied scripts below read with `by extra`.
+extra["appVersion"] = appVersion
+extra["appAuthor"] = appAuthor
+extra["ffmpegVersion"] = ffmpegVersion
+extra["javacvVersion"] = javacvVersion
+extra["javacppVersion"] = javacppVersion
+extra["bytedecoPlatform"] = bytedecoPlatform
+extra["zstdJniPlatform"] = zstdJniPlatform
+extra["mediaPlatform"] = mediaPlatform
+extra["pythonExecutable"] = pythonExecutable
+extra["distributionLicenseKind"] = distributionLicenseKind
+extra["generatedBuildInfoDir"] = generatedBuildInfoDir
+extra["generatedLicenseResourcesDir"] = generatedLicenseResourcesDir
+extra["generatedNativeResourcesDir"] = generatedNativeResourcesDir
+extra["composeAppDirectory"] = composeAppDirectory
+extra["distributionImageRoot"] = distributionImageRoot
+apply(from = "gradle/native.gradle.kts")
+apply(from = "gradle/licensing.gradle.kts")
+apply(from = "gradle/linux-packages.gradle.kts")
 
 // Bundle only this build's eligible notes, not historical release documents. Sync removes stale notes when the version changes.
 val prepareReleaseAnnouncementResources by tasks.registering(Sync::class) {
@@ -432,276 +151,6 @@ val prepareReleaseAnnouncementResources by tasks.registering(Sync::class) {
         }
     }
     into(generatedReleaseResourcesDir)
-}
-
-val validateMediaLicenseInventory by tasks.registering(Exec::class) {
-    group = "verification"
-    description = "Validates the pinned media licence inventory, source closure, and native build evidence offline."
-    inputs.files(mediaSourceScript, mediaLicenseInventory, mediaSourceLock)
-    inputs.dir(mediaLegalDirectory)
-    commandLine(
-        pythonExecutable, mediaSourceScript.absolutePath,
-        "--app-version", appVersion,
-        "--ffmpeg-version", ffmpegVersion,
-        "--javacv-version", javacvVersion,
-        "--javacpp-version", javacppVersion,
-        "--zstd-jni-version", "1.6.0-2",
-        "--inventory-only",
-    )
-}
-
-val prepareMediaSources by tasks.registering(Exec::class) {
-    group = "distribution"
-    description = "Builds the SHA-256-verified native media source archive and manifest under build/."
-    dependsOn(validateMediaLicenseInventory)
-    inputs.files(mediaSourceScript, mediaLicenseInventory, mediaSourceLock, "NOTICE", "THIRD_PARTY_NOTICES.md")
-    inputs.dir(mediaLegalDirectory)
-    // Always re-check the ignored source cache. Otherwise Gradle can reuse an earlier archive
-    // without noticing a changed or corrupt cached source input.
-    outputs.upToDateWhen { false }
-    outputs.files(
-        layout.buildDirectory.file("Indagium-$appVersion-media-sources.tar.gz"),
-        layout.buildDirectory.file("Indagium-$appVersion-media-sources.tar.gz.sha256"),
-        layout.buildDirectory.file("Indagium-$appVersion-media-sources.tar.gz.manifest.json"),
-    )
-    commandLine(
-        pythonExecutable, mediaSourceScript.absolutePath,
-        "--app-version", appVersion,
-        "--ffmpeg-version", ffmpegVersion,
-        "--javacv-version", javacvVersion,
-        "--javacpp-version", javacppVersion,
-        "--zstd-jni-version", "1.6.0-2",
-        "--fetch-missing",
-    )
-}
-
-val validateApplicationSourceInventory by tasks.registering(Exec::class) {
-    group = "verification"
-    inputs.files("scripts/prepare_application_sources.py", "licenses/application/application-source-lock.json", applicationLicenseInventory, "gradle.lockfile")
-    commandLine(pythonExecutable, "scripts/prepare_application_sources.py", "--inventory-only")
-}
-
-tasks.register<Exec>("prepareApplicationSources") {
-    group = "distribution"
-    description = "Builds the pinned Java-library and complete JVM source/build-material archive."
-    dependsOn(validateApplicationSourceInventory)
-    outputs.upToDateWhen { false }
-    commandLine(pythonExecutable, "scripts/prepare_application_sources.py", "--app-version", appVersion, "--fetch-missing")
-}
-
-val testDistributionLicensing by tasks.registering(Exec::class) {
-    group = "verification"
-    commandLine(pythonExecutable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_distribution_licensing.py")
-}
-
-val testDebMetadataPatch by tasks.registering(Exec::class) {
-    group = "verification"
-    description = "Tests the fixes packageDeb makes to jpackage's .desktop entry, MIME file and postinst script."
-    commandLine(pythonExecutable, file("scripts/test_patch_deb_metadata.py").absolutePath)
-}
-
-val validateMediaRuntimeArtifacts by tasks.registering(Exec::class) {
-    group = "verification"
-    description = "Checks the resolved FFmpeg and zstd-jni classifier JARs against the inspected native artifacts."
-    dependsOn(validateMediaLicenseInventory)
-    inputs.files(mediaSourceScript, mediaLicenseInventory, mediaSourceLock)
-    inputs.dir(mediaLegalDirectory)
-    doFirst {
-        val runtimeJars = configurations.getByName("desktopRuntimeClasspath").files
-        val ffmpegPrefix = "ffmpeg-$ffmpegVersion-$bytedecoPlatform"
-        val zstdPrefix = "zstd-jni-1.6.0-2-$zstdJniPlatform"
-        val ffmpegJar = runtimeJars.singleOrNull { it.name.startsWith(ffmpegPrefix) }
-            ?: error("Could not resolve exactly one FFmpeg classifier JAR for $bytedecoPlatform")
-        val zstdJar = runtimeJars.singleOrNull { it.name.startsWith(zstdPrefix) }
-            ?: error("Could not resolve exactly one zstd-jni classifier JAR for $zstdJniPlatform")
-        commandLine(
-            pythonExecutable, mediaSourceScript.absolutePath,
-            "--app-version", appVersion,
-            "--ffmpeg-version", ffmpegVersion,
-            "--javacv-version", javacvVersion,
-            "--javacpp-version", javacppVersion,
-            "--zstd-jni-version", "1.6.0-2",
-            "--validate-runtime-artifacts",
-            "--platform", mediaPlatform,
-            "--ffmpeg-jar", ffmpegJar.absolutePath,
-            "--zstd-jar", zstdJar.absolutePath,
-        )
-    }
-}
-
-val validatePackagedMediaResources by tasks.registering(Exec::class) {
-    group = "verification"
-    description = "Checks the staged app image contains the inspected native classifiers and all pinned legal resources."
-    inputs.files(mediaSourceScript, mediaLicenseInventory, mediaSourceLock)
-    inputs.dir(mediaLegalDirectory)
-    doFirst {
-        val arguments = mutableListOf(
-            pythonExecutable, mediaSourceScript.absolutePath,
-            "--app-version", appVersion,
-            "--ffmpeg-version", ffmpegVersion,
-            "--javacv-version", javacvVersion,
-            "--javacpp-version", javacppVersion,
-            "--zstd-jni-version", "1.6.0-2",
-            "--validate-package",
-            "--platform", mediaPlatform,
-            "--package-root", distributionImageRoot.get().asFile.absolutePath,
-            "--license-kind", distributionLicenseKind,
-        )
-        if (mediaPlatform == "macos-arm64") {
-            val runtimeJars = configurations.getByName("desktopRuntimeClasspath").files
-            val ffmpegPrefix = "ffmpeg-$ffmpegVersion-$bytedecoPlatform"
-            val zstdPrefix = "zstd-jni-1.6.0-2-$zstdJniPlatform"
-            val ffmpegJar = runtimeJars.singleOrNull { it.name.startsWith(ffmpegPrefix) }
-                ?: error("Could not resolve exactly one original FFmpeg classifier JAR for $bytedecoPlatform")
-            val zstdJar = runtimeJars.singleOrNull { it.name.startsWith(zstdPrefix) }
-                ?: error("Could not resolve exactly one original zstd-jni classifier JAR for $zstdJniPlatform")
-            arguments += listOf("--ffmpeg-jar", ffmpegJar.absolutePath, "--zstd-jar", zstdJar.absolutePath)
-        }
-        commandLine(arguments)
-    }
-}
-
-val testMediaSourceGenerator by tasks.registering(Exec::class) {
-    group = "verification"
-    description = "Runs fail-closed tests for missing, corrupt, or unsupported media-source inputs."
-    inputs.files(mediaSourceScript, "scripts/test_prepare_media_sources.py", mediaLicenseInventory, mediaSourceLock)
-    commandLine(pythonExecutable, file("scripts/test_prepare_media_sources.py").absolutePath)
-}
-
-// Every module that ships on the runtime classpath must be attributed in the application inventory
-// (or, for the media closure, in media-components.json). A new or renamed dependency fails here
-// until its licence has been reviewed, instead of silently shipping without its notices.
-val validateApplicationLicenseInventory by tasks.registering {
-    group = "verification"
-    description = "Checks every runtime-classpath module is covered by licenses/application/application-components.json."
-    val runtimeClasspath = configurations.named("desktopRuntimeClasspath")
-    inputs.dir(applicationLegalDirectory)
-    doLast {
-        val inventory = groovy.json.JsonSlurper().parse(applicationLicenseInventory) as Map<*, *>
-        val components = (inventory["components"] as List<*>).map { it as Map<*, *> }
-        val graphicsProvenance = groovy.json.JsonSlurper().parse(file("licenses/application/graphics-notice-provenance.json")) as Map<*, *>
-        (graphicsProvenance["packagedTextHashes"] as Map<*, *>).forEach { (path, expected) ->
-            val digest = MessageDigest.getInstance("SHA-256").digest(file("licenses/$path").readBytes()).joinToString("") { "%02x".format(it) }
-            check(digest == expected) { "Pinned native graphics/support notice changed: $path" }
-        }
-        val missingTexts = components.flatMap { component ->
-            // Paths are resource paths under licenses/: third-party/ and application/ are copied
-            // from the repository's licenses/ tree, anything else is a checked-in resource.
-            (component["licenseFiles"] as List<*>).map { it as String }.filterNot { relative ->
-                val source = if (relative.startsWith("third-party/") || relative.startsWith("application/")) {
-                    file("licenses/$relative")
-                } else {
-                    file("src/desktopMain/resources/licenses/$relative")
-                }
-                source.isFile
-            }.map { "${component["id"]}: $it" }
-        }
-        check(missingTexts.isEmpty()) { "Licence texts referenced by the application inventory are missing: $missingTexts" }
-        val patterns = components.flatMap { component ->
-            (component["modules"] as List<*>).map { it as String }.map { pattern ->
-                Regex(pattern.split("*").joinToString(".*") { Regex.escape(it) })
-            }
-        }
-        val modules = runtimeClasspath.get().incoming.resolutionResult.allComponents
-            .filter { it.id is org.gradle.api.artifacts.component.ModuleComponentIdentifier }
-            .mapNotNull { it.moduleVersion }
-            .map { "${it.group}:${it.name}" }
-            .toSortedSet()
-        val uncovered = modules.filter { module -> patterns.none { it.matches(module) } }
-        check(uncovered.isEmpty()) {
-            "Runtime modules without a licence entry in licenses/application/application-components.json " +
-                "(review each licence, add its notices, then list it): $uncovered"
-        }
-        val sourceLock = groovy.json.JsonSlurper().parse(file("licenses/application/application-source-lock.json")) as Map<*, *>
-        val reviewed = groovy.json.JsonSlurper().parse(file("licenses/application/reviewed-runtime-modules.json")) as Map<*, *>
-        val reviewedModules = (reviewed["modules"] as List<*>).map { it.toString() }.toSet()
-        val sourceEvidence = (sourceLock["sourceArchives"] as List<*>).map { it as Map<*, *> }
-            .filter { it["kind"] == "binary-evidence" }.associateBy { it["coordinate"].toString() }
-        val artifacts = runtimeClasspath.get().resolvedConfiguration.resolvedArtifacts.map { artifact ->
-            check(artifact.moduleVersion.id.toString() in reviewedModules) {
-                "Runtime artifact ${artifact.moduleVersion.id} requires a licence review in reviewed-runtime-modules.json"
-            }
-            val module = "${artifact.moduleVersion.id.group}:${artifact.name}"
-            val matched = components.filter { component ->
-                (component["modules"] as List<*>).any { pattern ->
-                    Regex((pattern as String).split("*").joinToString(".*") { Regex.escape(it) }).matches(module)
-                }
-            }
-            val notices = ZipFile(artifact.file).use { jar ->
-                jar.entries().asSequence().map { it.name }.filter {
-                    it.substringAfterLast('/').contains(Regex("(?i)license|licence|notice|copying|copyright|readme"))
-                }.sorted().toList()
-            }
-            val checksum = MessageDigest.getInstance("SHA-256").digest(artifact.file.readBytes()).joinToString("") { "%02x".format(it) }
-            sourceEvidence[artifact.moduleVersion.id.toString()]?.let { evidence ->
-                check(checksum == evidence["sha256"]) { "Resolved ${artifact.file.name} differs from its application source evidence" }
-            }
-            mapOf(
-                "coordinate" to artifact.moduleVersion.id.toString(), "file" to artifact.file.name,
-                "sha256" to checksum,
-                "componentIds" to matched.map { it["id"] }, "licenseExpressions" to matched.map { it["licenseExpression"] },
-                "embeddedNoticePaths" to notices,
-            )
-        }.sortedBy { it["file"].toString() }
-        val report = layout.buildDirectory.file("reports/licenses/runtime-artifacts-$mediaPlatform.json").get().asFile
-        report.parentFile.mkdirs()
-        report.writeText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(artifacts)) + "\n")
-    }
-}
-
-// Keep the in-app agreement derived from the repository's canonical legal documents. This avoids
-// displaying one set of terms in packaged builds while publishing different terms at the project root.
-val generateLicenseResources by tasks.registering {
-    val licenseDocuments = listOf(licenseDocument, "NOTICE")
-    inputs.files(licenseDocuments.map(::file))
-    inputs.file("THIRD_PARTY_NOTICES.md")
-    inputs.file(whisperSourceLicense)
-    inputs.dir(mediaLegalDirectory)
-    inputs.dir(applicationLegalDirectory)
-    inputs.property("licenseKind", distributionLicenseKind)
-    inputs.property("licenseVersion", licenseVersion)
-    outputs.dir(generatedLicenseResourcesDir)
-    dependsOn(configureWhisperNative)
-    dependsOn(validateMediaLicenseInventory)
-    dependsOn(validateApplicationLicenseInventory)
-    dependsOn(validateApplicationSourceInventory)
-    doLast {
-        val licenseDirectory = generatedLicenseResourcesDir.get().dir("licenses").asFile
-        // Remove stale documents when switching between source and official distribution modes.
-        licenseDirectory.deleteRecursively()
-        licenseDirectory.mkdirs()
-        val outputFile = File(licenseDirectory, "indagium-license-agreement.md")
-        outputFile.writeText(renderedLicenseAgreement, Charsets.UTF_8)
-        File(licenseDirectory, "indagium-license-agreement.txt").writeText(renderedLicenseAgreement, Charsets.UTF_8)
-        file(licenseDocument).copyTo(File(licenseDirectory, licenseDocument), overwrite = true)
-        val metadata = mapOf(
-            "schemaVersion" to 1, "kind" to distributionLicenseKind, "document" to licenseDocument,
-            "documentVersion" to licenseDocumentVersion, "documentSha256" to licenseDocumentDigest,
-            "identity" to licenseVersion,
-            "agreementSha256" to MessageDigest.getInstance("SHA-256").digest(outputFile.readBytes()).joinToString("") { "%02x".format(it) },
-        )
-        File(licenseDirectory, "distribution-license.json").writeText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(metadata)) + "\n")
-        val releaseUrl = "https://github.com/indagium/indagium/releases"
-        val sourceAcquisition = mapOf(
-            "schemaVersion" to 1, "applicationVersion" to appVersion,
-            "releaseUrl" to "$releaseUrl/tag/v$appVersion",
-            "archives" to listOf("media", "application").map { kind ->
-                val name = "Indagium-$appVersion-$kind-sources.tar.gz"
-                val url = "$releaseUrl/download/v$appVersion/$name"
-                mapOf("name" to name, "url" to url, "checksumUrl" to "$url.sha256", "manifestUrl" to "$url.manifest.json")
-            },
-        )
-        File(licenseDirectory, "source-acquisition.json").writeText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(sourceAcquisition)) + "\n")
-        whisperSourceLicense.get().asFile.copyTo(File(licenseDirectory, "whisper.cpp-LICENSE.txt"), overwrite = true)
-        file("THIRD_PARTY_NOTICES.md").copyTo(File(licenseDirectory, "THIRD_PARTY_NOTICES.md"), overwrite = true)
-        file("NOTICE").copyTo(File(licenseDirectory, "NOTICE"), overwrite = true)
-        val thirdPartyDestination = File(licenseDirectory, "third-party")
-        thirdPartyDestination.deleteRecursively()
-        mediaLegalDirectory.copyRecursively(thirdPartyDestination, overwrite = true)
-        val applicationDestination = File(licenseDirectory, "application")
-        applicationDestination.deleteRecursively()
-        applicationLegalDirectory.copyRecursively(applicationDestination, overwrite = true)
-    }
 }
 
 // The extended icon set is a 38 MB jar with every Material icon in five styles; the app draws about 110 of them. Its classes are
@@ -988,22 +437,22 @@ compose.desktop {
 }
 
 tasks.named("compileKotlinDesktop") {
-    dependsOn(generateBuildInfo)
-    dependsOn(generateLicenseResources)
+    dependsOn("generateBuildInfo")
+    dependsOn("generateLicenseResources")
 }
 
 tasks.matching { it.name.contains("ProcessResources", ignoreCase = true) }.configureEach {
-    dependsOn(generateLicenseResources)
+    dependsOn("generateLicenseResources")
     dependsOn(prepareReleaseAnnouncementResources)
-    dependsOn(compileWhisperNative)
+    dependsOn("compileWhisperNative")
     if (isMacHost) {
-        dependsOn(compileAppleSpeechNative)
-        dependsOn(compileMacMirrorNative)
+        dependsOn("compileAppleSpeechNative")
+        dependsOn("compileMacMirrorNative")
     }
-    if (isLinuxHost) dependsOn(compileLinuxMirrorNative)
+    if (isLinuxHost) dependsOn("compileLinuxMirrorNative")
     if (isWindowsHost) {
-        dependsOn(compileWindowsMirrorNative)
-        dependsOn(compileWindowsCaptureJob)
+        dependsOn("compileWindowsMirrorNative")
+        dependsOn("compileWindowsCaptureJob")
     }
 }
 
@@ -1019,7 +468,7 @@ tasks.matching { it.name.contains("ProcessResources", ignoreCase = true) }.confi
 // ancestor of every packaging task (packageDmg/packageMsi/packageDeb/
 // packageDistributionForCurrentOS), so gating there catches all of them in one place.
 tasks.matching { it.name == "createRuntimeImage" }.configureEach {
-    dependsOn(validateMediaRuntimeArtifacts)
+    dependsOn("validateMediaRuntimeArtifacts")
     doFirst {
         if (distributionLicenseKind == "eula") {
             val lock = groovy.json.JsonSlurper().parse(file("licenses/application/application-source-lock.json")) as Map<*, *>
@@ -1060,8 +509,8 @@ fun removeIntelSkiko(appDirectory: File) {
 }
 
 tasks.matching { it.name == "createDistributable" }.configureEach {
-    dependsOn(validateMediaRuntimeArtifacts)
-    finalizedBy(validatePackagedMediaResources)
+    dependsOn("validateMediaRuntimeArtifacts")
+    finalizedBy("validatePackagedMediaResources")
     doLast {
         val destination = mediaPackageRoot.get().asFile.resolve("legal")
         destination.deleteRecursively()
@@ -1120,64 +569,9 @@ if (isLinuxHost) {
 
 tasks.matching { it.name == "check" }.configureEach {
     if (isMacHost) dependsOn("testMacMirrorNative")
-    dependsOn(testMediaSourceGenerator)
-    dependsOn(testDistributionLicensing)
-    dependsOn(testDebMetadataPatch)
-}
-
-// Linux portable packages.  Both scripts deliberately run outside Gradle's configuration phase:
-// they download/build only when their task is explicitly requested, and they keep generated
-// staging trees under build/ so a clean checkout contains only auditable source metadata.
-tasks.register<Exec>("packageAppImage") {
-    group = "distribution"
-    description = "Packages the Linux Compose distributable as an AppImage (x86_64 or aarch64)."
-    dependsOn("createDistributable")
-    onlyIf("AppImage can only be built on Linux") { isLinuxHost }
-    inputs.dir(composeAppDirectory)
-    inputs.files(
-        "scripts/package-appimage.sh",
-        "packaging/linux/com.indagium.Indagium.desktop",
-        "packaging/linux/indagium-mimeinfo.xml",
-        "icons/indagium.png",
-    )
-    outputs.file(appImageOutput)
-    workingDir(projectDir)
-    commandLine(
-        "bash",
-        file("scripts/package-appimage.sh").absolutePath,
-        "--input", composeAppDirectory.get().asFile.absolutePath,
-        "--output", appImageOutput.get().asFile.absolutePath,
-        "--version", appVersion,
-        "--arch", linuxBundleArchitecture,
-    )
-}
-
-tasks.register<Exec>("packageFlatpak") {
-    group = "distribution"
-    description = "Packages the Linux Compose distributable as a Flatpak bundle (x86_64 or aarch64)."
-    dependsOn("createDistributable")
-    onlyIf("Flatpak can only be built on Linux") { isLinuxHost }
-    inputs.dir(composeAppDirectory)
-    inputs.files(
-        "scripts/package-flatpak.sh",
-        "packaging/linux/com.indagium.Indagium.yml",
-        "packaging/linux/com.indagium.Indagium.desktop",
-        "packaging/linux/com.indagium.Indagium.metainfo.xml",
-        "packaging/linux/com.indagium.Indagium.png",
-        "packaging/linux/flatpak-launcher.sh",
-        "packaging/linux/indagium-mimeinfo.xml",
-        "packaging/linux/validate-flatpak-icon.py",
-    )
-    outputs.file(flatpakOutput)
-    workingDir(projectDir)
-    commandLine(
-        "bash",
-        file("scripts/package-flatpak.sh").absolutePath,
-        "--input", composeAppDirectory.get().asFile.absolutePath,
-        "--output", flatpakOutput.get().asFile.absolutePath,
-        "--version", appVersion,
-        "--arch", linuxBundleArchitecture,
-    )
+    dependsOn("testMediaSourceGenerator")
+    dependsOn("testDistributionLicensing")
+    dependsOn("testDebMetadataPatch")
 }
 
 // Same heap headroom for dev runs (./gradlew desktopRun) as for the packaged app. Also forwards
@@ -1421,9 +815,9 @@ ktlint {
 tasks.matching {
     it.name == "runKtlintCheckOverDesktopMainSourceSet" || it.name == "runKtlintFormatOverDesktopMainSourceSet"
 }.configureEach {
-    dependsOn(generateBuildInfo)
+    dependsOn("generateBuildInfo")
 }
 
 tasks.matching { it.name == "desktopProcessResources" || it.name == "desktopTest" }.configureEach {
-    dependsOn(validateScrcpyServerAsset)
+    dependsOn("validateScrcpyServerAsset")
 }
