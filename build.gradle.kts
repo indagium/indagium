@@ -313,6 +313,15 @@ kotlin {
     }
 }
 
+// LanguageTool 6.8 brings older versions of these with published vulnerabilities; the app does not use them itself.
+dependencies {
+    constraints {
+        "desktopMainImplementation"("org.apache.opennlp:opennlp-tools:1.9.5")
+        "desktopMainImplementation"("org.json:json:20260719")
+        "desktopMainImplementation"("com.google.guava:guava:33.7.2-jre")
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "MainKt"

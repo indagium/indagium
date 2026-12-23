@@ -21,16 +21,16 @@ Paths in the application table are relative to `licenses/` in the repository and
 | ZXing | 3.5.3 | QR code for the wireless-debugging pairing dialog | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | XZ for Java | 1.10 | XZ/7z decompression | `0BSD` | `application/texts/xz-java-0bsd.txt` |
 | R8 | 9.4.17 | Retrace API for deobfuscating stack traces | `BSD-3-Clause AND Apache-2.0 AND MIT` | `application/texts/r8-license.txt` |
-| Guava, gRPC, OpenTelemetry and annotation libraries | Guava 33.5.0, gRPC 1.75.0, OpenTelemetry 1.42.1 | Transitive dependencies of LanguageTool and the MCP SDK | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
+| Guava, gRPC, OpenTelemetry and annotation libraries | Guava 33.7.2, gRPC 1.75.0, OpenTelemetry 1.42.1 | Transitive dependencies of LanguageTool and the MCP SDK | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | LanguageTool | 6.8 (english-pos-dict 0.6) | Offline English proofreading | `LGPL-2.1-or-later` | `languagetool-LGPL-2.1.txt` |
-| LanguageTool Apache-licensed dependencies | OpenNLP 1.9.4, Jackson 2.21.10 and others | Transitive dependencies of LanguageTool | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
+| LanguageTool Apache-licensed dependencies | OpenNLP 1.9.5, Jackson 2.21.10 and others | Transitive dependencies of LanguageTool | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | Morfologik | 2.1.9 | Spelling dictionaries for LanguageTool | `BSD-3-Clause` | `application/texts/morfologik-license.txt` |
 | Units of Measurement (unit-api, Indriya, uom-lib) | unit-api 1.0, Indriya 1.3, uom-lib-common 1.1 | Transitive dependency of LanguageTool | `BSD-3-Clause` | `application/texts/unit-api-license.txt`, `application/texts/indriya-license.txt`, `application/texts/uom-lib-license.txt` |
 | Segment | 2.0.3 | Sentence segmentation for LanguageTool | `MIT` | `application/texts/segment-license.txt` |
 | OpenRegex | 1.1.1 | Token regular expressions for LanguageTool | `LGPL-3.0-only` | `application/texts/openregex-lgpl-3.0.txt`, `third-party/texts/gpl-3.0.txt` |
 | Jakarta XML Binding and Activation | JAXB runtime 4.0.5, jaxb-impl 2.3.3, istack 4.1.2, Activation 2.1.3 | Transitive dependency of LanguageTool | `BSD-3-Clause` | `application/texts/eclipse-distribution-license-1.0.txt` |
 | Legacy Java EE APIs (JAXB API, jaxb-core, Annotation, Activation) | jaxb-api 2.3.1, jaxb-core 2.3.0.1, annotation-api 1.3.2, activation-api 1.2.0 | Transitive dependency of LanguageTool | `CDDL-1.1 OR GPL-2.0-only WITH Classpath-exception-2.0` | `application/texts/cddl-1.1-gpl-2.0-cpe.txt` |
-| JSON-java, HdrHistogram and LatencyUtils | JSON-java 20240303, HdrHistogram 2.1.12, LatencyUtils 2.0.3 | Transitive dependencies of LanguageTool | `LicenseRef-Public-Domain AND CC0-1.0` | `application/texts/json-java-license.txt`, `application/texts/hdrhistogram-license.txt`, `application/texts/latencyutils-cc0-notice.txt` |
+| JSON-java, HdrHistogram and LatencyUtils | JSON-java 20260719, HdrHistogram 2.1.12, LatencyUtils 2.0.3 | Transitive dependencies of LanguageTool | `LicenseRef-Public-Domain AND CC0-1.0` | `application/texts/json-java-license.txt`, `application/texts/hdrhistogram-license.txt`, `application/texts/latencyutils-cc0-notice.txt` |
 | Animal Sniffer annotations | 1.24 | Annotation-only transitive dependency | `MIT` | `application/texts/animal-sniffer-license.txt` |
 | scrcpy server | 4.1 | Embedded device mirror (pushed to the Android device) | `Apache-2.0` | `third-party/texts/apache-2.0.txt` |
 | AppImage type 2 runtime | As embedded by the pinned appimagetool | Linux AppImage packages only | `MIT` | `application/texts/appimage-type2-runtime-license.txt` |

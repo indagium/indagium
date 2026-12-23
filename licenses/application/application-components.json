@@ -127,7 +127,7 @@
     {
       "id": "google-libraries",
       "name": "Guava, gRPC, OpenTelemetry and annotation libraries",
-      "version": "Guava 33.5.0, gRPC 1.75.0, OpenTelemetry 1.42.1",
+      "version": "Guava 33.7.2, gRPC 1.75.0, OpenTelemetry 1.42.1",
       "scope": "Transitive dependencies of LanguageTool and the MCP SDK",
       "license": "Apache License 2.0",
       "licenseExpression": "Apache-2.0",
@@ -149,7 +149,7 @@
     {
       "id": "languagetool-apache-deps",
       "name": "LanguageTool Apache-licensed dependencies",
-      "version": "OpenNLP 1.9.4, Jackson 2.21.10 and others",
+      "version": "OpenNLP 1.9.5, Jackson 2.21.10 and others",
       "scope": "Transitive dependencies of LanguageTool",
       "license": "Apache License 2.0",
       "licenseExpression": "Apache-2.0",
@@ -226,7 +226,7 @@
     {
       "id": "public-domain",
       "name": "JSON-java, HdrHistogram and LatencyUtils",
-      "version": "JSON-java 20240303, HdrHistogram 2.1.12, LatencyUtils 2.0.3",
+      "version": "JSON-java 20260719, HdrHistogram 2.1.12, LatencyUtils 2.0.3",
       "scope": "Transitive dependencies of LanguageTool",
       "license": "Public domain / CC0 1.0 (HdrHistogram alternatively BSD-2-Clause)",
       "licenseExpression": "LicenseRef-Public-Domain AND CC0-1.0",
