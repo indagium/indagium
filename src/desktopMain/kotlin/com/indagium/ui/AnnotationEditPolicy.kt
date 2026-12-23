@@ -3,23 +3,23 @@ package com.indagium.ui
 import androidx.compose.ui.text.input.TextFieldValue
 
 /** Result of reconciling a rich-editor draft with a newer Notes value from another writer. */
-internal data class MarkdownDraftSync(
-    val baseline: String,
-    val draft: String,
-    val latest: String,
+internal data class MarkdownDraftSync<T>(
+    val baseline: T,
+    val draft: T,
+    val latest: T,
     val conflict: Boolean,
 )
 
 /**
- * Keeps the upstream baseline separate from a user's draft. A pristine draft follows an upstream
- * update; a dirty draft remains untouched and is marked as a conflict until the user chooses
- * Reload latest or explicitly overwrites the latest value.
+ * Keeps the upstream baseline separate from a user's draft. A dirty draft is never replaced: it conflicts with a
+ * changed upstream value until the user chooses Reload latest or explicitly overwrites the latest value, and the
+ * conflict ends when the upstream value is the baseline again. A pristine draft follows [latest].
  */
-internal fun reconcileMarkdownDraft(baseline: String, draft: String, latest: String): MarkdownDraftSync =
-    when {
-        latest == baseline -> MarkdownDraftSync(baseline, draft, latest, conflict = false)
-        draft == baseline -> MarkdownDraftSync(latest, latest, latest, conflict = false)
-        else -> MarkdownDraftSync(baseline, draft, latest, conflict = true)
+internal fun <T> reconcileMarkdownDraft(baseline: T, draft: T, latest: T): MarkdownDraftSync<T> =
+    if (draft != baseline) {
+        MarkdownDraftSync(baseline, draft, latest, conflict = latest != baseline)
+    } else {
+        MarkdownDraftSync(latest, latest, latest, conflict = false)
     }
 
 /**

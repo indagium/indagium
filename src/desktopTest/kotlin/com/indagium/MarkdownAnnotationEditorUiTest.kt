@@ -1,5 +1,6 @@
 package com.indagium
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -47,5 +48,31 @@ class MarkdownAnnotationEditorUiTest {
         }
 
         editor.assertTextEquals("before")
+    }
+
+    @Test
+    fun aDraftSurvivesTheNoteChangingElsewhereAndChangingBack() {
+        val noteText = mutableStateOf("before")
+        rule.setContent {
+            AnnotationMarkdownEditorDialog(
+                title = "Edit note",
+                initialText = noteText.value,
+                confirmLabel = "Save note",
+                windowSize = IntSize(800, 800),
+                sessionKey = "changed-back",
+                onConfirm = {},
+                onDismiss = {},
+            )
+        }
+        val editor = rule.onNodeWithTag("annotation-markdown-editor")
+        editor.performClick()
+        editor.performTextInput(" after")
+
+        rule.runOnIdle { noteText.value = "from elsewhere" }
+        rule.waitForIdle()
+        rule.runOnIdle { noteText.value = "before" }
+        rule.waitForIdle()
+
+        editor.assertTextEquals("before after")
     }
 }

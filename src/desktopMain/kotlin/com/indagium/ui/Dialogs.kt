@@ -408,7 +408,7 @@ private val EDITOR_BOX_SHAPE = RoundedCornerShape(6.dp)
  * Shared large Markdown editor for a new log annotation and an existing annotation edit
  * ("Note editor redesign" 1a). Layout, top to bottom: header (title, file chip, ✕) → a
  * collapsed-by-default evidence summary (only when [rows] is non-empty) → Write/Preview
- * [UnderlineTabs] (the same tab visuals as FilterPanel's Tags/Regex switcher) above a separate
+ * [UnderlineTabs] above a separate
  * bordered editor box (borderless hover toolbar, text field or rendered preview, a footer strip
  * with the Markdown hint / word count / unsaved-changes / the save-shortcut hint) → an action bar
  * with an optional Delete, Cancel and a solid-accent Save.
@@ -483,19 +483,25 @@ internal fun AnnotationMarkdownEditorDialog(
     // sync; preserve a dirty draft and make the user resolve it explicitly.
     LaunchedEffect(initialText, initialPresentation?.options) {
         val latestOptions = initialPresentation?.options ?: AnnBlock.LogRefPresentationOptions()
-        val latestChanged = initialText != baselineText || latestOptions != baselinePresentationOptions
-        val locallyDirty = editorValue.text != baselineText || presentationOptions != baselinePresentationOptions
-        if (latestChanged && locallyDirty) {
+        val sync = reconcileMarkdownDraft(
+            baseline = baselineText to baselinePresentationOptions,
+            draft = editorValue.text to presentationOptions,
+            latest = initialText to latestOptions,
+        )
+        if (sync.conflict) {
             conflictLatest = initialText
             conflictLatestPresentationOptions = latestOptions
         } else {
-            baselineText = initialText
-            baselinePresentationOptions = latestOptions
-            editorValue = TextFieldValue(initialText, TextRange(initialText.length))
-            presentationOptions = latestOptions
             conflictLatest = null
             conflictLatestPresentationOptions = null
-            editorHistory.clear()
+            // A draft that differs from the latest value here is dirty while the note is back at its baseline: keep it.
+            if (sync.draft == sync.latest) {
+                baselineText = initialText
+                baselinePresentationOptions = latestOptions
+                editorValue = TextFieldValue(initialText, TextRange(initialText.length))
+                presentationOptions = latestOptions
+                editorHistory.clear()
+            }
         }
     }
     val hasUnsavedChanges = editorValue.text != baselineText || presentationOptions != baselinePresentationOptions
