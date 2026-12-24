@@ -8,39 +8,40 @@ This guide follows the current source. For the published 1.10.1 installer, see t
 [1.10.1 User Guide](https://github.com/indagium/indagium/blob/v1.10.1/docs/USER_GUIDE.md).
 For the architecture, see [SAAD.md](SAAD.md).
 
+<!-- github-only -->
+**Easier to read on the website:** [indagium.com/guide](https://indagium.com/guide/) has this guide with a side panel and a
+search. On GitHub, the list icon at the top right of this file opens an outline.
+
+<!-- /github-only -->
+The pictures show the real app with invented logs and an invented shop app called TideCart.
+
 ---
 
 ## Contents
 
-**Getting started** — [1. Install](#1-install) · [2. Quick start](#2-quick-start) ·
-[3. The window](#3-the-window)
+**New here?** [Install](#1-install) · [Quick start](#2-quick-start) · [The window](#3-the-window)
 
-**Working with logs** — [4. Opening logs](#4-opening-logs) · [5. Reading the log](#5-reading-the-log) ·
-[6. Filtering](#6-filtering) · [7. Highlighters](#7-highlighters) · [8. Sequences](#8-sequences) ·
-[9. Collapsing ranges by hand](#9-collapsing-ranges-by-hand) · [10. Finding text](#10-finding-text) ·
-[11. Minimap and thread map](#11-minimap-and-thread-map) ·
-[12. Crashes, ANRs and custom issues](#12-crashes-anrs-and-custom-issues) ·
-[13. Saved filters](#13-saved-filters) · [14. Comparing two logs](#14-comparing-two-logs)
+**Have a job to do?** The [recipes](#28-recipes) go through it step by step: [find a cause](#find-the-cause) ·
+[record a problem](#record-it) · [write it up](#write-it-up) ·
+[set it up for you or your team](#set-it-up-for-you-or-your-team) · [use AI](#use-ai) · [test with AI](#test-with-ai)
 
-**Producing output** — [15. Notes, diagrams and analysis export](#15-notes-and-analysis-export) ·
-[16. Show in code](#16-show-in-code) · [17. Live tailing](#17-live-tailing) ·
-[18. Merging and splitting](#18-merging-and-splitting) ·
-[19. Exporting the filtered log](#19-exporting-the-filtered-log)
+**Looking for a feature?**
 
-**Extras** — [20. Video sync](#20-video-sync) · [21. Voice dictation](#21-voice-dictation) ·
-[22. AI assistant](#22-ai-assistant) · [23. External MCP clients](#23-external-mcp-clients) ·
-[30. AI test suites](#30-ai-test-suites)
+| Topic | Sections |
+|---|---|
+| **Read and filter** | [4. Opening logs](#4-opening-logs) · [5. Reading the log](#5-reading-the-log) · [6. Filtering](#6-filtering) · [7. Highlighters](#7-highlighters) · [8. Sequences](#8-sequences) · [9. Collapsing by hand](#9-collapsing-ranges-by-hand) · [10. Finding text](#10-finding-text) · [11. Minimap and thread map](#11-minimap-and-thread-map) · [12. Crashes and ANRs](#12-crashes-anrs-and-custom-issues) · [13. Saved filters](#13-saved-filters) · [14. Comparing](#14-comparing-two-logs) |
+| **Write and share** | [15. Notes](#15-notes-and-analysis-export) · [Shared notes](#shared-notes) · [Past analyses](#past-analyses-the-case-library) · [Sequence diagrams](#sequence-diagram-workspaces) · [16. Show in code](#16-show-in-code) · [18. Merging and splitting](#18-merging-and-splitting) · [19. Exporting](#19-exporting-the-filtered-log) |
+| **Record** | [29. Device capture](#29-device-capture) · [DLT and scripts](#dlt-and-script-captures) · [17. Live tailing](#17-live-tailing) · [20. Video sync](#20-video-sync) |
+| **AI** | [22. AI assistant](#22-ai-assistant) · [21. Voice dictation](#21-voice-dictation) · [23. External MCP clients](#23-external-mcp-clients) · [30. AI test suites](#30-ai-test-suites) |
+| **Reference** | [24. Settings](#24-settings) · [25. Keyboard shortcuts](#25-keyboard-shortcuts) · [26. Where your data lives](#26-where-your-data-lives) · [27. Troubleshooting](#27-troubleshooting) |
 
-**Reference** — [24. Settings](#24-settings) · [25. Keyboard shortcuts](#25-keyboard-shortcuts) ·
-[26. Where your data lives](#26-where-your-data-lives) ·
-[27. Troubleshooting](#27-troubleshooting) · [28. Recipes](#28-recipes) ·
-[29. Device capture](#29-device-capture)
+Lines with a small triangle hold details. Click one to open it.
 
 ---
 
 ## 1. Install
 
-Download the build for your platform from the [Releases](../../../releases) page.
+Download the build for your platform from the [Releases](https://github.com/indagium/indagium/releases) page.
 
 | Platform | File |
 |---|---|
@@ -78,6 +79,9 @@ flatpak install --user ./Indagium-x.y.z-x86_64.flatpak
 flatpak run com.indagium.Indagium
 ```
 
+<details>
+<summary><b>Older Linux systems and Flatpak limits</b></summary>
+
 The AppImage and `.deb` use bundled FFmpeg native libraries that require glibc 2.35 or newer
 (Ubuntu 22.04+) for the in-app mirror, video recording, playback and export. On an older system
 (e.g. Ubuntu 20.04, glibc 2.31) Indagium detects this at startup and adapts automatically: it still
@@ -92,6 +96,11 @@ current summary ("summary exceeded maximum size of 10485760 bytes"), so
 `org.freedesktop.Platform//24.08` cannot be installed there without first adding a newer flatpak,
 e.g. from `ppa:alexlarsson/flatpak`.
 
+</details>
+
+<details>
+<summary><b>Open log files with Indagium by default</b></summary>
+
 Choose the format that fits your system: `.deb` is best for Debian-family systems, AppImage runs
 without installing system files, and Flatpak installs into your user account. All three packages
 register Indagium as a *candidate* handler for `.log`, `.txt`, `.logcat`, `.trace`, and `.out` —
@@ -104,6 +113,8 @@ xdg-mime default indagium-Indagium.desktop text/plain text/x-log
 # AppImage or Flatpak
 xdg-mime default com.indagium.Indagium.desktop text/plain text/x-log
 ```
+
+</details>
 
 The Flatpak sandbox permits access to your home directory for logs and source folders, but it
 cannot use host-installed **Codex account** or **Claude Code account** CLI profiles. Use an
@@ -126,51 +137,66 @@ DISPLAY=:1.0 flatpak run com.indagium.Indagium
 Five minutes, start to finished ticket.
 
 1. **Open a log.** Drag a `.log` file onto the window, or click **Open** in the toolbar.
-2. **Cut it down.** In the left filter panel, click the tag you care about. The row count in the log
+2. **Look for a crash.** The **Issues** panel already lists crashes and ANRs. Click one to jump to it.
+3. **Cut it down.** In the filter panels, click the tag you care about. The row count in the log
    toolbar tells you how much survived.
-3. **Fold the noise.** Right-click a repeating line → **Hide messages like this**. Repeat twice. Most
+4. **Hide the noise.** Right-click a repeating line → **Hide messages like this**. Repeat twice. Most
    logs collapse by an order of magnitude with three rules.
-4. **Mark what matters.** Select the interesting rows, right-click → **Add annotation**. Write one
+5. **Mark what matters.** Select the interesting rows, right-click → **Add annotation**. Write one
    sentence about what they show.
-5. **Export.** In the Notes panel, click **Copy** for Markdown on the clipboard, or **Save** to write
-   a `_analysis.md` file next to your log.
+6. **Export.** In the Notes panel, click **Copy** for the clipboard, or **Save** to keep the note as a file.
 
-<!-- GIF-01 · Quick start · 20s · open a log by drag-drop → click a tag in the filter panel →
-     right-click a noisy line and hide it → select rows → Add annotation → Copy -->
-![Quick start: from raw log to exported note](images/gif-01-quick-start.gif)
+![A crash found in 212,480 lines: the Issues panel, the stack trace, then a filter that leaves the 13 lines of one cart](images/start.webp)
 
 ---
 
 ## 3. The window
 
-<!-- SHOT-02 · Annotated window · static screenshot · full window with one log open,
-     filter panel + notes panel visible, a sequence collapsed, minimap on the right -->
-![The Indagium window with its main regions labelled](images/shot-02-window-overview.png)
+![The Indagium window with its parts named: tabs, toolbar, Layout menu, filter panels, log, minimap and notes](images/window.webp)
 
-**Toolbar** (top, left to right):
+**Toolbar**, in its default order. Hover over a button to see its name:
 
 | Button | Does |
 |---|---|
-| **Filter** | Show/hide the left filter panel (`⌘⇧F` / `Ctrl+Shift+F`) |
-| **Notes** | Show/hide the notes panel in the right sidebar (`⌘⇧A` / `Ctrl+Shift+A`) |
-| **AI** | Show/hide the AI panel in the right sidebar |
-| **Video** | Show/hide the video panel — appears only when the active tab has a video attached |
+| **+** | New tab: open a log, start a capture, run tests, or make a diagram |
+| **Filter** | Show/hide the filter panels (`⌘⇧F` / `Ctrl+Shift+F`) |
+| **Notes** | Show/hide the notes (`⌘⇧A` / `Ctrl+Shift+A`) |
+| **AI** | Show/hide the AI assistant |
+| **Video** | Show/hide the video. Appears only when the active tab has a video attached |
 | **Compare** | Two tabs side by side (`⌘⇧D` / `Ctrl+Shift+D`) |
-| **Open** | Open a log file |
-| **▾** | Recent files |
+| **Search past analyses** | Find an earlier investigation ([§15](#past-analyses-the-case-library)) |
+| **Open** and **▾** | Open a log file, or pick a recent one |
+| **Layout** | Choose, change, lock and save the arrangement of the panels |
 | **⚙** | Settings |
 
-**Tab strip** sits beside the toolbar. Tabs can be dragged to reorder; when there are more than fit,
-the rest move into a **▾ N** overflow menu. Right-click a tab for close/split/merge/tail actions.
+### Moving panels
 
-**Left — filter panel.** Everything that decides which rows are visible.
+Every part of the window is a tile: each filter section, the log, the notes, the diagram library, the AI
+assistant and the video.
 
-**Centre — log view.** The rows, plus its own small toolbar (row count, search, export, unfiltered
-split toggle). The **minimap** replaces the scrollbar on the right edge.
+- **Move** a tile by the dotted grip in its header. A highlight shows where it will land.
+- **Resize** by dragging the gap between two tiles.
+- **Collapse**, **maximize** or **hide** a tile with the buttons in its header. Bring a hidden one back from
+  the **Layout** menu.
 
-**Right — sidebar.** Holds up to three stacked panels: **Video**, **Notes**, and **AI**. Turn on one
-and it fills the sidebar; turn on two or three and they split at draggable dividers. Drag the divider
-between the log and the sidebar to resize.
+![Choosing the Analysis layout, then dragging the notes under the log](images/layout.webp)
+
+The **Layout** menu has five presets: **Classic**, **Log focus**, **Filter bar**, **Filtering** and
+**Analysis**. **Save current…** keeps your own arrangement under a name; you can rename, update, export and
+import saved layouts. A small dot on the button means that the current layout differs from the saved one.
+**Lock tiles** prevents accidental moves, and **Revert** or **Reset** puts things back.
+
+The tabs and the toolbar can move too. Drag either one by its grip to another edge of the window, and lock
+them there. Themes, corners and tab shapes are in [Settings](#24-settings) › Appearance.
+
+### Tabs and tab groups
+
+Drag a tab to reorder it. When there are more tabs than fit, the rest move into a **▾ N** menu. Right-click a
+tab to close, split, merge or watch it.
+
+Logs that belong together can form a **tab group**: right-click a tab → **Add to group** and choose **New
+group…**. A group has a name, a colour and an optional icon, and you can collapse it or drag it as one. A
+log's open diagrams follow it into the group. Groups are restored on the next launch.
 
 ---
 
@@ -187,9 +213,10 @@ between the log and the sidebar to resize.
 Opening a file while Indagium is already running reuses the running instance rather than starting a
 second one (except on macOS, where the system handles it).
 
-The **New** tab is a home screen for opening files and returning to work. Its **Recent files** section
-can be filtered and switched between a grid and list layout; quick filters help narrow the list. The
-layout preference is saved. The toolbar's **▾** menu remains a compact list of the last 30 files.
+The **New** tab is a home screen for opening files and returning to work. It has four tiles, **Open a
+log**, **Capture**, **Run tests** and **Diagrams**, which you can move and resize like any other. Its **Recent
+files** section can be filtered and switched between a grid and list layout; quick filters help narrow the
+list. The layout preference is saved. The toolbar's **▾** menu remains a compact list of the last 30 files.
 
 ### Log formats
 
@@ -198,6 +225,14 @@ json-file and systemd journal exports), syslog (RFC 5424 and RFC 3164), logfmt /
 container logs, Apache/Nginx access logs, `dmesg`, CSV/TSV and plain text. The format is detected from the content.
 Text that matches none of them opens as before, one row per line.
 
+<details>
+<summary><b>Details of Logcat, DLT and JSON with metadata</b></summary>
+
+- **Logcat** is read as `threadtime`, `time`, `brief` or `bare`. A line that fits none of them is still shown, with
+  the tag `RAW`.
+- **DLT** opens `.dlt` captures, raw DLT streams, and the text and CSV exports of DLT Viewer. Non-verbose payloads are
+  shown as text and hex, without FIBEX or ARXML definitions. A large capture is split between frames, so every part
+  is a valid file. DLT protocol v2 is not supported.
 - **JSON with metadata** opens arrays of records and documents containing nested groups of record arrays.
   Rows use metadata timestamps, source and identity fields together with decoded summary fields.
   A combined document offers a **Sections** tile for switching logs; separate JSON files open as individual logs.
@@ -211,6 +246,9 @@ Text that matches none of them opens as before, one row per line.
   Tags remain available for filtering and in record details. Other formats keep their column defaults.
   This format imports JSON only. Status codes do not create a Log level filter, and sectioned documents
   cannot be tailed or split.
+
+</details>
+
 - **Message details** is a tile on the right of logs with expandable records. Click a message to inspect its fields, initially expanded,
   and collapse individual objects or arrays as needed. Selecting another message replaces the inspector contents.
   Double-click a message row to expand or collapse its inline details. Both inline messages and folded log groups use
@@ -219,6 +257,9 @@ Text that matches none of them opens as before, one row per line.
   this file (for example, a log with no process ids has no thread map). Pick another format there and
   **Reparse as new tab**; your original tab, its notes and folds stay as they are.
 - If a file matches several formats, a strip above the log asks which one to use.
+<details>
+<summary><b>JSON Lines and records of several lines</b></summary>
+
 - The **JSON Lines** profile also reads pretty-printed JSON objects, arrays of events, and streams of
   complete JSON objects. A multiline object is one log record; a top-level array gives one record per
   element. Nested objects and arrays within an event stay inside that event.
@@ -226,8 +267,14 @@ Text that matches none of them opens as before, one row per line.
   compact summary; expand it to inspect nested fields, array elements, or the message's original
   lines. A multiline JSON string can be expanded into its decoded lines too. These child rows keep
   the parent log record's identity; they do not become separate search results or note references.
+
+</details>
+
+<details>
+<summary><b>Make or change a format</b></summary>
+
 - **Settings › Reading logs › Log formats** is where you make your own. Choose **New profile** or select a built-in
-  format and choose **Duplicate to edit**. For delimited text, choose **Set up CSV / TSV**. Select **Current tab**
+  format and choose **Duplicate to edit**. For delimited text, start with **New profile** and choose **Set up CSV / TSV**. Select **Current tab**
   to read the original file, or **Paste source** to enter its original text. Pick the delimiter and indicate whether
   the first row contains field names. Choose **Read columns**, assign roles and extra fields, and use **Preview mapping**
   to check the parsed rows and any records kept as raw text. Use the original file text when copying a sample.
@@ -239,7 +286,10 @@ Text that matches none of them opens as before, one row per line.
   saved custom profile. Turn on **Always open these extensions with this format** to associate a file extension.
   **Import…**, **Export current…** and **Export bundle…** are in the menu next to **New profile**.
 
-**How a format reads in the log view.**
+</details>
+
+<details>
+<summary><b>How columns, times and levels are shown</b></summary>
 
 - Each column sits under its header. A field the format adds (an access log's status and bytes, a CSV's
   duration) shows its value alone under its name; when you copy, export or add rows to a note, where there
@@ -269,6 +319,8 @@ rows. Turn this off per format with **Lines that do not match** in Settings › 
 lines carry their own headers and stay separate records; quoted CSV cells, CRI partial fragments and
 binary DLT frames keep the boundaries their formats define.
 
+</details>
+
 Some features depend on what the format contains: level filtering needs a level, time deltas and merging need
 comparable timestamps, crash and ANR detection is for Android logs. A feature that cannot work for a file is hidden
 or shown disabled with the reason. Format details lists the Android crash checks only for formats they apply
@@ -282,9 +334,7 @@ traces — and offers a picker. You can open several at once, each in its own ta
 contains a screen recording, you can attach it to the tab in the same step (see
 [§20](#20-video-sync)).
 
-<!-- GIF-03 · Bug report archive · 6.1s · drop a .zip → candidate picker appears →
-     select the logcat entry and a video → both open, video attached -->
-![Opening an Android bug report archive](images/gif-03-bugreport-zip.gif)
+![Choosing the logs and the screen recording inside a bug report ZIP, then the log opens with its video](images/zip.webp)
 
 ### Very large files
 
@@ -294,6 +344,12 @@ Above a size threshold Indagium offers to **split** the file into parts before o
 and stays responsive while you filter.
 
 ### Memory
+
+All open tabs share half of your computer's RAM. A computer with 16 GB holds about 15 million rows. When it gets
+tight, a banner tells you, and closing tabs helps. A running recording is never affected.
+
+<details>
+<summary><b>How much memory a log needs</b></summary>
 
 Indagium keeps every parsed row of every open tab in memory, about 550 bytes per row in practice
 (the row itself plus the indexes built on top of it). The app's memory cap is half of your computer's
@@ -308,6 +364,11 @@ RAM, and all open tabs share it. Roughly, at that rate:
 These are estimates; real figures vary with line length and with how many filters, notes and
 sequences you have. A live device capture adds roughly 2.4 million rows an hour, so a long recording on
 a small machine can reach the cap.
+
+</details>
+
+<details>
+<summary><b>What the memory warnings mean</b></summary>
 
 When the memory in use (measured after the JVM has cleaned up unused objects) gets close to the cap,
 a banner appears under the tab bar:
@@ -325,6 +386,8 @@ view catches up with everything recorded meanwhile.
 If you press **Stop** while the view is paused, the recording is finalized normally and the saved
 capture and **Save ZIP** contain the **full** log. The tab itself keeps showing only the first N rows,
 and the strip says so. Reopen the saved capture to see every row.
+
+</details>
 
 When you open a file that probably will not fit in the memory that is currently free, the split
 prompt ([§18](#18-merging-and-splitting)) adds a line such as "Needs about 3.1 GB of memory; about
@@ -350,15 +413,15 @@ right-click options popup.
 | **Wrapping** | Long messages wrap above a configurable character count; automatic wrapping can be turned off in Settings → Log view |
 | **Original / Filtered split** | The **Unfiltered** toolbar button splits the view vertically so you can see the same log with and without your filter |
 
-**Copy masking.** Settings → Copy & export lets you define replacement rules applied when
-copying rows — useful for stripping customer identifiers before pasting into a ticket.
+**Copy masking.** Indagium can replace customer names and IDs when you copy a note. See
+[Hide customer data in a note](#hide-customer-data-in-a-note).
 
 ---
 
 ## 6. Filtering
 
-Filtering is where most of the work happens. Everything below lives in the left panel, and everything
-in the panel also has a right-click shortcut on a log row.
+Filtering is where most of the work happens. Everything below lives in the filter
+panels, and most of it also has a right-click shortcut on a log row.
 
 ### Log levels
 
@@ -393,8 +456,7 @@ The panel has two modes:
 - **Tags mode** — the tag lists, message rules, and everything else are active.
 - **Regex mode** — a single keyword/regex box filters the whole log.
 
-There is also an *in-tag* keyword box that matches against tag names rather than messages, and a
-**PID/TID** box for narrowing to one process or thread.
+To narrow the log to one process or thread, type only its number into **Message rules**. That makes a PID/TID rule.
 
 ### Message rules
 
@@ -405,10 +467,7 @@ The fastest way to build them is from the log itself: right-click a row → **Hi
 (or **Show messages like this**), and pick the variant you want from the submenu. Each click adds a
 rule you can then edit in the panel.
 
-<!-- GIF-04 · Filtering · 15s · start with a full log → toggle off V and D →
-     click a tag → right-click a noisy row → Hide messages like this →
-     row count drops from ~200k to ~300 -->
-![Reducing a noisy log with levels, tags and message rules](images/gif-04-filtering.gif)
+![48,210 lines cut down by a tag and by hiding or keeping messages like one line](images/filter.webp)
 
 ### Log composition
 
@@ -428,6 +487,8 @@ carefully-built filter by mis-clicking.
 A highlighter colours matching rows **without** removing anything else. Use them for the lines you
 need to spot while still seeing their surroundings.
 
+![Typing a tag and a cart number, then highlighting the whole line for one and only the match for the other](images/highlight.webp)
+
 Add one from the filter panel, or right-click a row → **Highlight**. Each highlighter has a pattern
 (substring or regex), a colour, and an on/off toggle.
 
@@ -439,6 +500,9 @@ Tab on a tag suggestion, or type `tag:Name text`, to limit the highlighter to th
 **Match / Line** chip flips an existing highlighter, and clicking its pattern opens an editor for the
 pattern, case, where to match (tag, message or anywhere), tag limit and text style. Right-click a row →
 **Highlight lines with this tag** tints every line of that tag.
+
+<details>
+<summary><b>Styles, colours and your own palette</b></summary>
 
 The Highlighters section lets you choose background and text colours independently, including
 text without a coloured background. You can also override the log font for a rule and set bold or
@@ -466,11 +530,21 @@ Saved filters, their JSON export/import and the restored session retain each rul
 text styles. The JSON filter library also carries your saved custom palette; importing it merges
 those colours with your existing palette.
 
+</details>
+
+<details>
+<summary><b>The red rows for errors</b></summary>
+
 The **Error level** row is a built-in whole-row highlight for entries parsed as level **E**. It is
 enabled by default with a red background. Edit its background, text colour, font, bold and italic
 style in the Highlighters section. Settings → Log view sets the global style; each tab follows
 that style until you edit its Error row, then **Use global** clears the tab override. Compare tabs
 keep their own Error style while you change which filter the other side displays.
+
+</details>
+
+<details>
+<summary><b>Import highlighters from klogg</b></summary>
 
 Highlighters from **klogg** can be imported: drop the klogg `.conf` on the filter panel, or use
 **Import** in Saved filters. Each klogg highlighter set arrives as a saved filter that keeps klogg's
@@ -481,6 +555,8 @@ The review dialog has a switch at the top. **Save as saved filters** adds the se
 **Add to current filter (tab name)** instead appends the ticked sets' highlighters to the filter of the
 tab you are looking at, leaving its tags, levels and rules alone and skipping highlighters it already
 has. A klogg import opens in the second mode when a log tab is open; the two modes keep separate ticks.
+
+</details>
 
 Keyword-search matches can also be highlighted in their own colour — a separate toggle in the panel.
 
@@ -507,9 +583,7 @@ sequence start** and **Complete sequence end** on two different rows to define b
 
 Click a header to expand or collapse it. **Expand all** / **Collapse all** are in the log toolbar.
 
-<!-- GIF-05 · Sequences · 15s · right-click a repeating line → Add as sequence →
-     the log folds into colored group headers → click one to expand it -->
-![Folding a repeating region into a collapsible sequence](images/gif-05-sequences.gif)
+![Forty uploads folded into one row each, and the failed one opened](images/sequences.webp)
 
 ---
 
@@ -517,8 +591,8 @@ Click a header to expand or collapse it. **Expand all** / **Collapse all** are i
 
 When there is no pattern to match, fold by position instead. Right-click a row:
 
-- **Collapse to start** — everything from the top of the log to this row.
-- **Collapse to end** — this row to the bottom.
+- **Collapse: To start** — everything from the top of the log to this row.
+- **Collapse: To End** — this row to the bottom.
 - **Collapse selected** — the currently selected range.
 
 Manual blocks appear in the filter panel's *Collapsed ranges* section, where each has a colour and an
@@ -540,6 +614,8 @@ dropdown offers **Filtered**, **Unfiltered**, and **Two searches**:
   result count, current match, focus, and Next/Previous navigation. For example, Filtered can search
   `timeout` while Original searches `socket closed`; neither field replaces the other's draft.
 
+![Two searches at once: timeout in the whole log, cancelled in the filtered one](images/find.webp)
+
 Use `Enter` and `⇧Enter` in a field to move to its next or previous match; pressed while a new query
 is still being searched, the move is applied as soon as the results arrive. `Escape` closes only that
 field; closing Find does not hide Original. The `Aa` button toggles case sensitivity, and queries can
@@ -549,6 +625,9 @@ are ready.
 When a Filtered search finds nothing, a **Search all lines** button appears next to the `0/0`
 counter. It copies the query into the Unfiltered field and switches to Unfiltered, opening Original.
 
+<details>
+<summary><b>Choose what ⌘F / Ctrl+F searches</b></summary>
+
 The Search scope behavior setting has five choices. **Filtered**, **Unfiltered**, and **Two searches**
 always use that mode for a normal Find open. Two searches opens both independent fields and reveals
 Original. **Last search mode** restores the last mode you chose manually,
@@ -557,9 +636,14 @@ Original visibility: Unfiltered when Original is open, Filtered when it is hidde
 show or hide Original. A changed setting applies the next time Find opens. The Find dropdown tooltip
 summarizes the active policy and the remembered manual mode.
 
+</details>
+
 `⌘⌥F` / `Ctrl+Alt+F` always opens or focuses Unfiltered. In Two searches it opens that field without
 closing Filtered. Compare mode searches each displayed log with its Filtered field only; entering
 Compare does not hide or show any Original panel.
+
+<details>
+<summary><b>Move both panels together, and other options</b></summary>
 
 **Link split selection and Find** is On by default. The saved preference applies in every
 Filtered/Original split view, including single-field modes and Two searches. On mirrors a
@@ -573,6 +657,8 @@ Settings → Search & filters groups the Ctrl+F settings in one card. **Ctrl+F o
 Original** reveals the Original panel whenever `⌘F` opens; it does not pick the Find field, so with
 Auto-switch Find then opens Unfiltered.
 
+</details>
+
 ---
 
 ## 11. Minimap and thread map
@@ -581,10 +667,12 @@ Auto-switch Find then opens Unfiltered.
 levels, highlighted rows, and issue sites so you can see where the interesting parts are before
 scrolling to them. Right-click the minimap (or the log toolbar) to hide it.
 
-**Thread map.** Right-click a row → **Threads: Show map**. Indagium colours every thread inside that
+**Thread map.** Right-click a row → **Process › Show map**. Indagium colours every thread inside that
 row's process and draws a branch gutter beside the log, so interleaved thread activity becomes
 readable. Colours are assigned once from the tab's full data, so they do not shift as you filter.
 Hide it from the same menu.
+
+![The thread map: one coloured branch per thread beside the log lines](images/thread-map.webp)
 
 ---
 
@@ -602,6 +690,15 @@ It also detects:
 
 These are grouped into categories (All / Crashes / ANRs / Fatal exceptions / Exceptions / Others) you
 can jump between.
+
+![A stack trace unfolded, then the Retrace button turns the obfuscated names of a release build into real ones](images/crash.webp)
+
+**Retrace a release build.** A minified app logs names such as `c4.a.b`. In the **Issues** panel, click
+**Choose…** beside **Mapping** and pick the `mapping.txt` of that build. A crash then has a **Retrace** button
+that shows the stack trace with the original class and method names, ready to copy.
+
+**ANRs.** For the traces file of an "app not responding" report, see the recipe
+[Find what blocked the app in an ANR](#find-what-blocked-the-app-in-an-anr).
 
 **Custom issue rules.** Settings → Issue categories lets you add your own named regex rules. Each one becomes
 its own navigable category — useful for a project-specific error marker that is not an exception.
@@ -632,9 +729,16 @@ recoverable.
 
 Two different features share the word "compare":
 
-**Compare view** (`⌘⇧D` / `Ctrl+Shift+D`) puts **two tabs side by side**, each with its own filter
-panel and its own scroll position. A toggle mirrors the left tab's filter onto the right one, which
-is what you want when comparing a working run against a failing one — same filter, two logs.
+**Compare view** (`⌘⇧D` / `Ctrl+Shift+D`) puts **two tabs side by side**, called A and B. A strip above them
+has the controls:
+
+- **Filters apply to A | B | Both.** With **Both**, one filter shows the same thing in both logs. That is what
+  you want when you compare a working run with a failing one.
+- **B:** the tab to compare with. Click another name to switch.
+- **Link scroll** keeps both logs at the same time of day while you scroll.
+
+Each log can also show its unfiltered original, so there are up to four tiles. The **Layout** menu has two
+presets for them, **Compare grid** and **Compare rows**.
 
 Note this is a side-by-side view, not a textual diff: Indagium does not compute line-level
 differences.
@@ -643,9 +747,7 @@ differences.
 vertically, showing the same log filtered on one side and complete on the other. Use it to check
 what your filter is hiding.
 
-<!-- GIF-06 · Compare view · 12.4s · open two logs → Compare → mirror the filter to the right →
-     scroll both, showing the same filter applied to a good run and a bad run -->
-![Comparing a working run against a failing one](images/gif-06-compare.gif)
+![A failing and a working checkout compared: the same cart filter shows 0 items on the left and 3 items on the right](images/compare.webp)
 
 ---
 
@@ -669,6 +771,8 @@ Blocks can be reordered with `Alt+↑` / `Alt+↓`, edited in place, and deleted
 When one investigation spans several logs (a phone's logcat and a watch's JSON log, say), keep one note for
 all of them.
 
+![One note collects lines from the phone log and from the server log](images/shared.webp)
+
 - **New ▾ › New shared note…** starts an empty note and asks which open tabs write into it; **Share this
   note…** turns the current tab's note into a shared one. Lines you add from any member tab go into that
   one note.
@@ -678,6 +782,9 @@ all of them.
 - A log reference from another tab names its file (and section) in a badge. Its **log ↗** chip takes you
   to those rows in their tab and section. For a closed standalone log file, the note offers **Reopen** and uses
   the saved format profile. This also works for a cited Compare tab outside the note's membership.
+<details>
+<summary><b>Fields, source lines and closed tabs</b></summary>
+
 - In a structured log, right-click a field in the record tree or Message details for **Add field to
   notes**, **Copy value** and **Copy path**. Click, Shift-click, Cmd/Ctrl-click or drag across field lines to
   select several, then **Add selected fields to notes**: the note keeps those fields as a small tree under
@@ -693,6 +800,8 @@ all of them.
 - Closing a member tab keeps the note; reopening the file brings the tab back into it. Shared notes are
   saved with the session and auto-exported like any note, each to its own file.
 
+</details>
+
 ### Document structure
 
 Beyond blocks, a note has:
@@ -702,6 +811,11 @@ Beyond blocks, a note has:
 - **Prefix** and **suffix** — text before and after the blocks, for a summary and a conclusion.
 
 ### Spelling and personal vocabulary
+
+Indagium can check English spelling and grammar in notes. Everything stays on your computer.
+
+<details>
+<summary><b>How spelling and the vocabulary work</b></summary>
 
 Notes editors can show local English spelling and grammar suggestions. Put the caret on a marked
 word and press **Alt+Enter** (Option+Return on macOS) to open its choices. **Add to vocabulary**
@@ -713,20 +827,27 @@ as UTF-8 text. Larger vocabularies are split into numbered files in a folder bes
 Import each file to restore the complete vocabulary. **Ignore** dismisses a suggestion for the current
 app session only.
 
+</details>
+
 ### Getting it out
 
 | Action | Result |
 |---|---|
 | **Copy** (`⌘C` / `Ctrl+C`) | Copies using the selected default format; its menu offers a one-time format choice |
 | **Copy rich preview** | HTML with inline images — paste into a rich-text ticket field |
-| **Save** (`⌘S` / `Ctrl+S`) | Writes `<logname>_analysis.md` plus a `.ann` sidecar |
+| **Save** (`⌘S` / `Ctrl+S`) | Asks where, then writes `<logname>_analysis.md` plus a `.ann` sidecar. The usual place is the analysis folder in Settings › Storage & files |
 | **Open Note** (`⌘O` / `Ctrl+O`) | Reopens a saved note, restoring every block exactly |
 | **Preview** | Rendered Markdown in the panel |
 
 The `.ann` sidecar is what makes a saved note fully reversible — it preserves block structure, image
 bytes, and log references that plain Markdown cannot carry. Keep the two files together.
 
-**Copy formats and masking.** **Copy** uses the selected default format; its menu offers Microsoft
+![A finished note in the preview, copied in the format for Jira](images/notes.webp)
+
+<details>
+<summary><b>Copy formats, masking and formatting options</b></summary>
+
+**Copy** uses the selected default format; its menu offers Microsoft
 Teams, Jira Cloud, Jira wiki, Markdown, or HTML. Teams copy preserves formatted notes and log code
 blocks, with a plain-text fallback. Images and diagrams are represented by captions and export
 filenames; use **Export frames** to attach those files separately. Choosing a format for one copy
@@ -740,152 +861,94 @@ block-numbering setting is reflected in the rendered note and its copied/exporte
 `Ctrl+Enter` adds a text block below the selected block, `Alt+↑` / `Alt+↓` reorders blocks, and
 `⌘C` / `Ctrl+C` copies the annotation in its chosen format.
 
+**Formatting options** (Settings → Notes & writing, Copy & export and Storage & files): Markdown indented style or **Jira**
+style (log blocks wrapped in `{code:java}`, images as `!frame-01.jpg!` wiki anchors), automatic block
+numbering, a custom prefix label, and auto-export on every edit.
+
 **New** starts a fresh notes document and restores **From** using the current log source and your
 configured prefix label. It clears the previous analysis content and selects a fresh save filename;
 the previously saved document remains available through Open Note.
 
+</details>
+
+### Past analyses: the case library
+
+Every saved note can help with the next bug. **Search past analyses** in the toolbar opens the **Case Library**,
+a search over the saved notes in your analysis folder (Settings › Storage & files). The first time, click **Index my notes**.
+
+Type what you see, for example `empty cart sync`. A result shows the title, the issue and how well it fits;
+notes that share tags with your open log rank higher. Click one to read it. From there you can copy or export
+it, **Open notes only**, or **Reopen investigation** to get the log and its filter back. If the log has moved,
+use **Locate log…** first.
+
+![Searching earlier analyses for an empty cart and opening the note with its fix](images/cases.webp)
+
 ### Sequence-diagram workspaces
 
-The [sequence-diagram walkthrough page](https://indagium.com/sequence-diagrams/) presents the
-workflow with a 20-second video adapted from the guide animation below.
+A sequence diagram shows who called whom, in order. Select the rows of the event, right-click → **Sequence
+diagram…**, and Indagium drafts one from them. You can also draw one [without a log](#draw-a-sequence-diagram-without-a-log), by hand or as text.
 
-A sequence diagram is a dedicated, closable tab rather than a modal dialog. Create one from a
-non-empty row selection to use that inclusive range, or start from the current filtered view. Its
-header shows the source log, scope and save state; **Back to source log** returns to the originating
-tab. You can keep several diagram tabs open at once. If the source log is closed, an existing
-diagram remains viewable from its cached model, but must be relinked before it can be edited or
-rebuilt from source.
+![Five selected rows become a diagram; the missing targets are set one by one and the result is copied](images/diagram.webp)
 
-The left inspector is collapsible and resizable. Every diagram is an editable interaction document;
-new diagrams are seeded asynchronously from the best available source evidence, which gives you a
-starting point rather than an automatic final result. The inspector groups the controls as **Scope**,
-**Lifelines**, **Message queue**, **Advanced structure**, **Presentation**, and
-**Draft library**.
-The canvas supports pan, pointer-centred zoom, fit/reset, visible scrollbars, warnings, and coverage
-counts.
+A diagram opens in its own tab with four tiles that you can move and hide: **Messages**, **Lifelines**,
+**Artifacts** (fragments, notes and delays) and **Diagram preview**. The preview can be panned, zoomed and
+fitted. The website has a [walkthrough page](https://indagium.com/sequence-diagrams/).
+
+The draft is a starting point. Indagium takes a target only from evidence in the log: neighbouring lines on
+the same thread within 250 ms, or lines that share a request or trace ID. It does not guess the others.
 
 #### Choose and organise lifelines
 
-The Lifelines section presents tags in three useful tiers:
-
-- Tags on the selected rows are enabled initially.
-- Tags elsewhere in the current filtered view are available but disabled initially.
-- Tags outside that view are available only through search, with their analysis counts.
-
-Every enabled tag becomes a lifeline. Rename a lifeline for a useful diagram label, merge two or more
-raw tags into one lifeline, inspect its tag membership, or unmerge it again. Actors can also be added
-when the diagram needs a person, service, or hardware endpoint.
-
-The advanced **Group unmapped in-range tags as Other** switch is the only `Other` behaviour. It
-groups *all* otherwise-unmapped tags in the chosen scope into one `Other` lifeline. With it off
-(the default), unmapped tags are hidden. It never silently changes the status of tags that were not
-explicitly selected.
+Each lifeline is one tag, or several tags merged into one. In the **Lifelines** tile you can add, rename,
+merge, hide, remove and reorder them. **+ lifeline** adds one that has no tag, for a person, a server or a
+device. A lifeline that still has messages can be removed only after its messages have another one.
 
 #### Edit interactions
 
-The workspace is a durable editor for first-class messages. Each message owns its `From → To : label`
-definition and one or more evidence occurrences. Message order follows evidence and cannot be
-drag-reordered; only lifeline-column presentation order is reorderable. Each compact row shows a
-readable template, occurrence count, source and destination (From → To), state, and source-entry
-evidence. Plain click selects one message, Shift selects a visible range, and Cmd/Ctrl toggles
-additional messages. Endpoint controls are available directly on the row; details are secondary
-fields. Repeated normalized messages remain separate durable occurrences behind one ×n row.
+**Two views of the messages.** The **Messages** tile switches between:
 
-An interaction with no destination is shown as **needs target**, counted and filterable. Its source
-evidence remains intact and the canvas renders an evidence-backed dashed stub with an unresolved
-marker, never a fabricated lifeline or self-call. **Fix these** opens a workspace-local guided pass
-with nearby log context, numbered declared lifelines, a conservative suggestion that requires
-confirmation, self-call, new-lifeline, skip, progress, and keyboard hints. Suggestions are never
-silently applied.
+- **Templates**: one row per kind of message, however often it occurs. Edit the text, From, To and arrow type
+  here, and every occurrence changes.
+- **Sequence**: one row per arrow, in the order of the picture.
 
-Interactions created from selected log rows are grouped by source method/site when available,
-otherwise by source, destination, line type, and message text with volatile parameter values
-removed. A group shows its occurrence count (for example, ×12) and can be edited as one entity.
-Expanding it shows the individual log rows; evidence remains available for explicit navigation.
-Groups are logical editing groups, not permission to rewrite event order: each message carries its
-own repeat policy (collapse adjacent runs above the default threshold of three, every occurrence, or
-first and last). An interleaved event always remains visible at its original evidence position, and
-one message's repeat setting cannot change another message. The queue and canvas use the same
-`{parameter}` capture template when values vary. Source, destination, line type, visibility,
-operation, result, label, and parameters are available. Only same-timestamp neighbors may receive a
-validated tie pin; non-tied messages cannot be manually reordered.
+**Change the order.** Drag a row in the **Sequence** view, or drag the arrow in the preview. The arrow's
+right-click menu has **Move**, and `Alt+↑` / `Alt+↓` move the selected arrow. **Reset** goes back to the order
+of the log. Moving an arrow never changes the timestamps of the log lines behind it.
 
-Selecting multiple messages exposes only explicit safe actions: **Set from**, **Set target**, **Merge**,
-**Group as fragment**, **Hide/Show**, and **Add note**. Fragment grouping supports the UML-style
-**alt**, **opt**, **loop**, **par**, and custom frame kinds. Bulk delete, bulk reorder, and bulk
-pattern editing are not offered. Merge is reversible because every occurrence and its evidence are
-retained. A merge is rejected unless all selected occurrences have compatible endpoints, message
-kind, editable label shape, and source provenance; failed bulk actions report their reason in the
-queue instead of silently doing nothing. Group-row edits are explicitly group-wide and are only
-available after that compatibility check.
+**Fill in missing targets.** A message without a target is marked **needs target** and drawn as a dashed stub.
+**Fix these** goes through them one by one: it shows the surrounding log lines, and you pick a lifeline, make it a
+self-call, mark it as lost, or skip it.
 
-Use **Regenerate…** in the queue footer to open source-trace options and the regeneration review.
-The review shows new, changed-auto, removed-auto, and edited-kept rows. Each row can be accepted or
-rejected, with **Accept all** and **Reject all** shortcuts. Applying the review updates only safe auto
-interactions, preserves edited/manual messages and compatible structure, and keeps a one-step session
-undo; canceling or a failed build preserves the existing document. New inferred diagrams default to
-readable evidence flow: a transient **Caller** opens the first represented lifeline when no explicit
-entry actor is configured, same non-zero PID/TID rows within 250 ms can form safe handoff arrows, and
-adjacent rows can form token-backed arrows only for shared high-confidence request/trace IDs. The
-Caller exists only in the preview and is not saved into the diagram's durable participants or manual
-document.
+**Group and annotate.** Select several messages to change their From or To together, merge them, hide them, or
+group them as a fragment such as **alt**, **opt**, **loop** or **par**. You can also add notes, delays and
+activation bars, and right-click a line of the diagram for most of these actions.
 
-Aliases remain display-only; the raw tag identity is retained for source navigation. Presentation
-settings affect the authored interactions and shared canvas only; no separate inferred interaction
-mode is exposed.
+**Edit as text.** Click **Edit** in the diagram's toolbar to open the source beside the picture, as PlantUML or
+Mermaid. The **Editor + diagram** layout puts both side by side. The editor completes names, lists problems with
+their line, and has find and replace (`⌘F` / `Ctrl+F`) and commenting (`⌘/` / `Ctrl+/`). The picture follows while
+you type, and the diagram keeps each valid change. With **Live preview** turned off, **Apply** does that when you
+are ready. If an edit would remove lines that are linked to the log, Indagium asks first.
 
-Each interaction remains linked to its selected log rows when evidence is available. Source
-enrichment is deliberately conservative: it follows only high-confidence direct calls one hop,
-shows declared return types, and surfaces ambiguous matches instead of guessing. Runtime return
-values appear only when the log or a rule supplied them. Activation bars appear only for correlated
-call/return evidence, never from an unrelated tag change. A **partial source trace** means verified
-source structure is shown where it could be proven; other selected rows remain ordinary log events.
-The inspector and MCP diagnostics expose that mode and identify stale, ambiguous, low-confidence, or
-branch-incompatible rows. Labels default to the resolved source method plus the original message,
-falling back to the message alone when source metadata is unavailable.
+**Regenerate** builds a new draft for a scope you choose: the selection, the visible rows or a time range. A
+review lists what would change, and you accept or reject each row. Messages you have edited stay as they are.
+With an indexed [source folder](#16-show-in-code), the source code can supply more targets.
 
-Expanded queue rows preserve immutable evidence snapshots (log row id, timestamp, and level). When
-the originating source tab or range is no longer available, the retained row is labelled
-**source row unavailable** and is not clickable; it is never silently redirected to another row.
-Source-traced messages also show their owner, operation/site identity, and verified trace mode. The
-**Open source location** action is enabled only while the source index can resolve the matching log
-row. In guided target resolution, the proposed target is only the next mapped tag on the same PID/TID;
-earlier evidence is context, never the default target.
-
-Arrows remain linked in both directions: hovering a queue row highlights its canvas arrow, and
-selecting an arrow reveals the matching queue row, including targetless stubs. Drag an arrow endpoint
-to a declared lifeline column to edit its source or target; dragging elsewhere still pans the canvas.
-A second click on a label/arrow focuses and expands the inline row details editor. If a matching row
-is filtered out, the queue reveals it before selecting it; clicking the canvas does not silently
-navigate away. The row's explicit evidence action navigates to the log line that supplied it.
-Press **⌘Z** on macOS or **Ctrl+Z** elsewhere from the diagram surface to undo the last applied,
-reviewed regeneration; text fields retain their normal local undo behaviour. Warnings and coverage
-identify hidden, grouped, truncated, or ambiguous evidence so the diagram does not look more certain
-than its source.
+**Back to the evidence.** Every message keeps the log rows it came from. Expand it to see them, and click one to
+jump to that line. If the log is closed, the diagram still opens and can still be edited.
 
 #### Drafts, notes, and export
 
-Save a workspace as a draft and reopen it from the Draft library. Closing a changed diagram asks
-whether to save the draft, discard the changes, or cancel the close. Attach a diagram to a note as a
-snapshot (self-contained) or as a linked draft. Diagram cards in Notes stay collapsed until you
-expand them; their summary still shows title, scope, counts, revision, and actions.
+Diagrams are kept in the diagram library. Open them again from **New tab › Diagrams** or from the **Diagram
+library** panel beside the log. You can search them and show all, only those of a log (**Ticket**), or only those
+without one (**No ticket**).
+
+**Attach** puts a diagram into the notes, either as a **Snapshot** that stays as it is, or as a **Live link** that
+follows your later edits. **Copy ▾** offers the PNG image, the PlantUML source and the Mermaid source.
 
 Image is the default attachment/export representation, so a saved Markdown or Jira analysis contains
 the diagram PNG (for example, `!diagram-01.png!`) as well as the image file. Choose source export
 when Mermaid or PlantUML text is the useful review artifact. Changing a title, caption, or export
 format updates metadata only; it does not rebuild the diagram.
-
-**Formatting options** (Settings → Notes & writing, Copy & export and Storage & files): Markdown indented style or **Jira**
-style (log blocks wrapped in `{code:java}`, images as `!frame-01.jpg!` wiki anchors), automatic block
-numbering, a custom prefix label, and auto-export on every edit.
-
-<!-- GIF-11 · Sequence-diagram workspace · 20s · open a diagram from selected rows → inspect the
-     message queue and canvas → select the linked queue/canvas interaction → open export choices -->
-![Exploring a sequence-diagram workspace](images/gif-11-sequence-diagram-workspace.gif)
-
-<!-- GIF-07 · Notes · 15s · select rows → Add annotation → write a sentence →
-     paste a screenshot → reorder blocks with Alt+arrow → Preview → Copy -->
-![Building an analysis note and exporting it as Markdown](images/gif-07-notes.gif)
 
 ---
 
@@ -911,9 +974,7 @@ When a message is too generic to identify uniquely (a bare `"done"`), Indagium s
 guessing — matches below a specificity threshold are suppressed when any specific match exists, and
 capped in confidence when none does.
 
-<!-- GIF-08 · Show in code · 5.9s · right-click a log line → Show code →
-     popup with the exact method highlighted → Open in editor -->
-![Jumping from a log line to the code that printed it](images/gif-08-show-in-code.gif)
+![Right-clicking an error line and opening the method that logged it](images/code.webp)
 
 ---
 
@@ -968,26 +1029,24 @@ it from a bug-report archive when opening one. The **Video** toolbar button appe
 an attachment.
 
 **Anchor.** Play to the moment you care about, then right-click the log row that corresponds to it →
-**Video: Link to \<time\>**. That single anchor defines the offset between video time and log time
-for the whole recording. A version-5 device capture can contain separate clock segments after
+**Video › Link to \<time\>**. That single anchor defines the offset between video time and log time
+for the whole recording. A device capture can contain separate clock segments after
 reconnection, reboot, or a clock change. Linking a row in such a capture corrects its segment
 without shifting other segments. Rows with missing or unreliable timestamps remain visible but
 have no automatic video position.
 
 **Then:**
 
-- Right-click any row → **Video: Show** to jump the video to that moment.
-- Turn on **Follow log** and the video tracks your scroll position through the log.
+- Right-click any row → **Video › Show** to do the same from the menu.
+- Double-click a row, and the video jumps to it.
+- Turn on **Follow**, and the log moves along while the video plays. **Logs** jumps once to the line of the current picture.
 - Grab the current frame straight into your notes as a video-frame block, complete with a provenance
   line naming the source and timestamp.
 
 The player has play/pause, seek, a rate stepper, volume and mute, rotation (for recordings captured
 sideways), and a detach-to-window option.
 
-<!-- GIF-09 · Video sync · 15s · attach a recording → play to the failure moment →
-     right-click the matching log row → Link to time → enable Follow log →
-     scroll the log and watch the video track it → grab a frame into notes -->
-![Anchoring a screen recording to the log and following along](images/gif-09-video-sync.gif)
+![Clicking log lines moves the screen recording to the same moment](images/video-sync.webp)
 
 ---
 
@@ -997,9 +1056,17 @@ The microphone button beside **Send** in the AI composer records your default mi
 locally, and appends the text to the composer for you to edit. Nothing is sent anywhere and no
 request starts until you press **Send** yourself.
 
-**First use** asks before downloading a Whisper model: Base (~142 MiB, faster) or Small (~465 MiB,
-better for short non-English dictation). After that one download, dictation works offline on macOS,
-Windows, and Linux.
+**First use** asks before downloading a Whisper model. After that one download, dictation works offline on
+macOS, Windows, and Linux.
+
+| Model | Download | Good for |
+|---|---|---|
+| **Base** | about 142 MiB | Speed |
+| **Small** | about 465 MiB | Short dictation in other languages |
+| **Large v3** | about 2.9 GiB | Best accuracy; needs more memory and time |
+| **Large v3 Turbo** | about 1.5 GiB | Accuracy with faster decoding; no translation |
+
+![Dictating a question to the AI assistant](images/dictate.webp)
 
 The **EN** control beside the microphone toggles local English translation.
 
@@ -1007,7 +1074,8 @@ The **EN** control beside the microphone toggles local English translation.
 macOS, or an installed offline Windows Speech language pack on Windows. Neither ever falls back to a
 cloud service. They transcribe in the spoken language; only Whisper offers translation.
 
-Recordings and transcripts are never written to disk.
+Whisper runs on your computer through whisper.cpp, on macOS with Metal. Recordings and transcripts are never
+written to disk.
 
 ---
 
@@ -1025,7 +1093,7 @@ Settings → AI → Providers. Five kinds:
 | **LM Studio / OpenAI-compatible** | API key (often none for local) | Default profile points at `http://127.0.0.1:1234/v1` |
 | **OpenAI API** | API key | |
 | **Anthropic API** | API key | Supports extended thinking on capable models |
-| **Codex account** | Your signed-in Codex CLI | No API key — Indagium drives the CLI |
+| **Codex account** | Your signed-in Codex CLI | No API key — Indagium drives the CLI. On macOS, the `codex` inside ChatGPT works too |
 | **Claude Code account** | Your signed-in Claude Code CLI | No API key |
 
 API keys are held **in memory for the current launch only**. They are never written to the autosave,
@@ -1037,9 +1105,9 @@ endpoint without saving anything.
 
 ### Asking
 
-Type a question, or use a quick action: **Log line**, **Check error**, **Find root cause**, **Build
-timeline**, **Investigate issue**. Right-click any log row → **Ask AI** to send it with that row as
-context. Type `/` in the composer for the same actions as slash commands.
+Right-click a log row → **Ask AI** to attach it to your question. Then type the question, or open **Commands** and choose
+**Log line**, **Check error**, **Find root cause**, **Build timeline**, **Sequence diagram** or **Investigate issue**. Type `/` in
+the message box for the same commands.
 
 **Custom commands.** Settings → AI → Commands lets you save your own prompts as named `/commands` —
 your team's standard triage questions, one keystroke away.
@@ -1068,12 +1136,9 @@ Account-based agents (Codex, Claude Code) get a fresh empty temporary workspace 
 short-lived tool endpoint that is revoked when the run ends. They receive no source-folder or
 application-workspace access — all evidence reaches them through Indagium's tools.
 
-<!-- GIF-10 · AI assistant · 19s · right-click a crash line → Ask AI → Find root cause →
-     Investigation section streams tool calls while the analysis runs -->
-![Asking the AI assistant to find a root cause](images/gif-10-ai-assistant.gif)
+![Asking why the payment crashed: the assistant searches the log, filters it and answers with the cause](images/ai.webp)
 
-<!-- GIF-10 result · 12.8s · show the completed analysis in Markdown Preview and copy it -->
-![Reviewing and copying the AI assistant's completed analysis](images/gif-10-ai-assistant-result.gif)
+*The answer in this clip is scripted. A real one depends on the model you connect.*
 
 ---
 
@@ -1122,6 +1187,9 @@ PID and TID copying) sit indented under it and dim while it is off.
 | | **Integrations** | MCP control server on/off, port, allow browser clients, regenerate token, connection info, diagnostic logging |
 | | **About** | Version, author, update check, edition, the GitHub repository, support and the license |
 
+<details>
+<summary><b>Fonts, corners and special themes</b></summary>
+
 **Interface font** and **Log font** are separate searchable dropdowns in Appearance. Opening a
 dropdown shows available installed families with the current choice marked; use its search field
 to narrow the list. The Log font dropdown starts with **Monospace (default)** and **Proportional
@@ -1144,6 +1212,11 @@ and **Violet dusk**, under the **Grand Trace** filter; the Free edition has the 
 looks, the sunset coast and Violet dusk, can also pulse a siren glow on the window edges; it stays off until you switch it on
 under the theme's effects. Use **My tab style** in a pack's tab settings to keep your usual tabs while its other effects are active.
 
+</details>
+
+<details>
+<summary><b>Search, workspace profiles and the setup assistant</b></summary>
+
 Use the Settings search field to find a setting by name or task; results are grouped by page and show
 "Group › Page", and activating one jumps to its page and control. `⌘F` / `Ctrl+F` focuses the Settings
 search while Settings is open and `Esc` clears the query first. Workspace
@@ -1156,12 +1229,19 @@ Users who completed the earlier wizard are shown the new Search step once, with 
 profile kept. Finish, Skip, Escape, or closing the window acknowledges the current wizard revision; use
 **Setup assistant…** in the Settings footer to start from Workspace.
 
+</details>
+
+<details>
+<summary><b>Folders, temporary data and reset</b></summary>
+
 On **Storage & files** the save folders are independent: the default parent folder, analysis artifacts, retained capture sessions,
 live snapshots, and portable ZIP exports. Changing the capture-session folder affects new sessions;
 existing session data stays in its original location.
 
 Also on that page: **clear temporary data** (archive cache and similar) and **reset all app data**, which
 returns Indagium to a first-run state.
+
+</details>
 
 ---
 
@@ -1272,10 +1352,15 @@ Older versions kept the suites and issues in a `testing/` folder here; the first
 restart), voice recordings and transcripts. The one secret Indagium does keep is the issue tracker's access
 token, and only in your operating system's keychain (see [30. AI test suites](#30-ai-test-suites)).
 
-**Upgrading from openLog?** The first launch after upgrading copies your session, notes, custom AI
+<details>
+<summary><b>Upgrading from openLog</b></summary>
+
+The first launch after upgrading copies your session, notes, custom AI
 commands, filter backups, and source/case indexes across from the old `openLog2`-named directory
 into the new `Indagium` one, once. Your old directory is left untouched — nothing is deleted or
 moved — so it is always safe to remove by hand later if you no longer need it.
+
+</details>
 
 Your session is saved automatically, a fraction of a second after each change, and restored on next
 launch. Restoring shows the window immediately and streams the log bodies in behind it, so a session
@@ -1322,65 +1407,482 @@ interrupt you. Check the app-data directory is writable and has space.
 
 ## 28. Recipes
 
-The workflows Indagium was built for.
+Whole jobs from start to finish. Button names are in **bold**.
 
-### Triage a crash from a bug report in under a minute
+- **Find the cause:** [a crash from a bug report](#triage-a-crash-from-a-bug-report-in-under-a-minute) ·
+  [a crash in a release build](#read-a-crash-from-a-release-build) ·
+  [an ANR](#find-what-blocked-the-app-in-an-anr) ·
+  [a slow app](#find-out-why-the-app-is-slow) ·
+  [the one run that failed](#find-the-one-run-that-failed) ·
+  [a rare message](#find-a-rare-message-in-a-noisy-log) ·
+  [a working and a failing run](#compare-a-working-run-against-a-failing-one) ·
+  [a bug across two devices](#follow-one-bug-across-two-devices) ·
+  [several logs on one timeline](#put-several-logs-on-one-timeline) ·
+  [have you solved it before?](#check-whether-you-solved-this-before)
+- **Record it:** [a phone bug in one file](#record-a-bug-on-a-phone-and-send-one-file) ·
+  [without a cable](#capture-over-wi-fi) ·
+  [a bug that happens once a day](#catch-a-bug-that-happens-once-a-day) ·
+  [a log that is still being written](#watch-a-live-repro-while-it-happens) ·
+  [a video made separately](#scrub-a-log-by-video-position) ·
+  [a car or your own script](#record-a-dlt-target-or-your-own-script)
+- **Write it up:** [a ticket timeline](#turn-a-noisy-2-gb-log-into-a-40-line-ticket-timeline) ·
+  [a sequence diagram from a log](#draw-a-sequence-diagram-for-a-ticket) ·
+  [a diagram from scratch](#draw-a-sequence-diagram-without-a-log) ·
+  [the code behind a line](#jump-from-a-log-line-to-the-code-that-printed-it) ·
+  [hide customer data](#hide-customer-data-in-a-note)
+- **Set it up for you or your team:** [server and car logs](#read-a-server-or-car-log) ·
+  [your own log format](#teach-indagium-your-own-log-format) ·
+  [the same filters for everyone](#give-your-team-the-same-filters-and-setup)
+- **Use AI:** [ask the assistant](#hand-the-investigation-to-the-ai-and-keep-the-receipts) ·
+  [connect your own AI client](#let-your-own-ai-client-work-in-indagium)
+- **Test with AI:** [a repeatable test](#turn-a-recording-into-a-repeatable-ai-test) ·
+  [several phones at once](#run-one-test-on-several-phones) ·
+  [an issue from a failed test](#turn-a-failed-test-into-an-issue)
 
-1. Drop the `.zip` on the window; pick the logcat entry from the candidate list.
-2. Crash detection has already run — jump to the **Crashes** category.
-3. Select the fatal exception and its stack; right-click → **Add annotation**.
-4. Right-click the throwing line → **Show code** to see the method that raised it.
-5. Notes → **Copy**. Paste into the ticket.
+### Find the cause
 
-### Turn a noisy 2 GB log into a 40-line ticket timeline
+#### Triage a crash from a bug report in under a minute
 
-1. Open the file (accept the split prompt if offered).
-2. Turn off **V** and **D**.
-3. Include only the two or three tags that matter.
-4. Right-click the three noisiest survivors → **Hide messages like this**.
-5. Turn on **Δt** and look for the gaps — stalls show up as large deltas.
-6. Select each interesting cluster → **Add annotation**, one sentence each.
-7. Set the note **prefix** to a summary and **Save**.
+▶ **Watch:** [opening the ZIP](#bug-report-archives), then [finding the crash](#2-quick-start).
 
-### Watch a live repro while it happens
+1. Drop the `.zip` or `.7z` on the window. In the list, tick the logcat. If the archive also has a screen recording,
+   choose it under **Attach a video**. Click **Open selected**.
+2. Open the **Issues** panel. Indagium has already looked for crashes. Click the crash, and the log jumps to it.
+3. Click the arrow of the red line to unfold the stack trace. Read the message of the exception, then find the first
+   line that belongs to your app. If there are `Caused by` lines, the last one is usually the real cause.
+4. Read what the app did just before. To see only this app, type one of its tags in the **Tags** search, point at
+   the tag, click **pid** and choose **Add pid filter**. That shows every line of the app, whatever its tag.
+5. Select the lines that explain the crash, right-click → **Add annotation**, and write one sentence.
+6. Click **Copy** in the notes and paste into the ticket. The small arrow beside it has formats for Jira and Teams.
 
-1. Open the log file your device or emulator is writing to.
+**No crash in the list?** It may be in another log of the archive, or Android had already overwritten that part of the
+log. Open the other logcat entries, and look for an ANR too.
+
+#### Read a crash from a release build
+
+▶ **Watch:** [a release crash gets its real names back](#12-crashes-anrs-and-custom-issues).
+
+A release build often has short names such as `c4.a.b` in its stack traces.
+
+1. Get the `mapping.txt` of **exactly that build**. Gradle writes it to `app/build/outputs/mapping/<variant>/`.
+2. Open the log and the **Issues** panel. Beside **Mapping**, click **Choose…** and pick the file.
+3. Click **Retrace** beside the crash. The stack trace opens with the real class and method names.
+4. Click **Copy** and paste it into a text note.
+
+**Names are still short or make no sense?** The mapping is from another build. Click **Replace…** and pick the right one.
+
+#### Find what blocked the app in an ANR
+
+1. Drop the bug report ZIP on the window. Tick the logcat **and** the file from `data/anr`, then **Open selected**.
+2. In the logcat, open the **Issues** panel and choose **ANRs**. Click the entry. The line names the reason, for example
+   that input was not handled within 5 seconds.
+3. Read the lines just before it. Android often logs `Long monitor contention` there, with the thread that held
+   the lock and the method it was in.
+4. In the traces file, press `⌘F` / `Ctrl+F` and find the thread `"main"`. If its state is `Blocked`, the next lines say
+   which lock it waits for and which thread holds it (`held by thread 14`).
+5. Find that thread (`tid=14`). Its stack shows what it was doing while the app stood still.
+6. Select these lines in both logs and choose **Add annotation**. To keep them in one note, make it a
+   [shared note](#shared-notes) first.
+
+![An ANR in logcat: the line before it names the sync thread that held the cart lock for five seconds](../site/assets/media/posters/anr.webp)
+
+**The main thread is not blocked?** Then it was busy. Its own stack in the traces file shows the work that took too long.
+The website has a longer guide: [How to read an ANR](https://indagium.com/guides/read-android-anr/).
+
+#### Find out why the app is slow
+
+![Showing only the app's process, turning on Δt, finding a gap of 2.4 seconds and measuring from the line before it](images/slow.webp)
+
+1. Show only your app: type one of its tags in the **Tags** search, point at the tag, click **pid**, then **Add pid filter**.
+2. Turn on **Δt** in the log toolbar. Each row now shows the time since the row above it. Look for a large number;
+   a second or more is orange.
+3. Click the last line before the gap. **Δt** now counts from that line, so you can read how long each later step took.
+4. Click **Unfiltered** to see the whole log as well as the filtered one. What did the system do during the gap? Typical
+   signs are `Skipped … frames`, `Long monitor contention` and garbage collection.
+5. Right-click a row → **Process › Show map** to see which threads worked during the gap and which one waited.
+6. Select the lines around the gap and choose **Add annotation**. In the note, turn on **Δt** beside **Show**, so the
+   times stay visible.
+
+#### Find the one run that failed
+
+▶ **Watch:** [forty uploads folded, and the failed one opened](#8-sequences).
+
+For uploads, syncs or retries that repeat many times in one log.
+
+1. Right-click the line that starts a run and choose **Sequence: Start**.
+2. Right-click the line that ends it and choose **End**. Every run folds into one row.
+3. Compare the rows. The failed run usually has more or fewer lines than the others, or takes longer.
+4. Click its row to unfold it and read what is different.
+
+**Do runs overlap?** Choose **Async start** in step 1. Indagium then follows each run on its own thread.
+
+#### Find a rare message in a noisy log
+
+▶ **Watch:** [hiding and keeping messages like one line](#message-rules).
+
+1. Open **Log composition** in the filter panels. It groups messages that differ only in numbers and IDs, and counts
+   them. On a large log the scan takes a moment.
+2. Click **Hide** on the messages at the top that you do not need. Each click adds a rule under **Message rules**.
+3. Type a word in the search field of the list, or go to its last pages, where the rare messages are.
+4. Click **First** to jump to a message in the log, or **Show only** to see nothing else.
+5. Hid too much? Delete the rule under **Message rules**, or click **Unfiltered** to see the whole log as well.
+
+#### Compare a working run against a failing one
+
+▶ **Watch:** [the same cart in both runs](#14-comparing-two-logs).
+
+1. Record or collect both logs with the same steps, and open them as tabs.
+2. Show the failing one, then click **Compare** (`⌘⇧D` / `Ctrl+Shift+D`). In the strip above the logs, choose the working
+   one beside **B:**.
+3. Set **Filters apply to** to **Both**, then filter by something that both runs contain, such as a tag. IDs usually
+   differ between two runs.
+4. **Link scroll** matches the time of day. For runs from different times, turn it off and scroll both logs to the
+   same first step.
+5. Read down until the runs differ. A line that is missing on one side, or comes in another order, is your lead.
+6. Add the lines from both sides to a [shared note](#shared-notes).
+
+#### Follow one bug across two devices
+
+▶ **Watch:** [one note for the phone and the server](#shared-notes).
+
+For a phone and a watch, or an app and its server.
+
+1. Open both logs. If you want, put their tabs into one [tab group](#tabs-and-tab-groups).
+2. In the notes, choose **New ▾ › New shared note…**, tick both tabs and click **Create shared note**.
+3. Filter each log by something that both contain, such as an order or cart number.
+4. Add the important lines from each log. They all go into the same note, each with the name of its file.
+5. Compare the times. If the clocks of the two devices differ, find one event that both logged and write the
+   difference into the note.
+6. Read the note from top to bottom: it now tells the story across both devices. **Copy** it into the ticket.
+
+#### Put several logs on one timeline
+
+For the main log and the system log of one phone, or for logs of several services.
+
+![Merging an app log and a system log: the Wi-Fi was lost just before the payment failed](images/merge.webp)
+
+1. Open the logs as tabs.
+2. Right-click one of the tabs → **Merge…**, tick the others, give the new tab a name and click **Merge**.
+3. A new tab opens with all lines in order of time. Each line shows the file it came from. The original tabs stay.
+4. Filter and annotate as usual.
+
+Merging Android logs uses the time of day only. Logs from different days, or that pass midnight, can come out in the
+wrong order. All files need the same kind of time, and DLT logs merge only with DLT logs.
+
+#### Check whether you solved this before
+
+▶ **Watch:** [searching earlier notes](#past-analyses-the-case-library).
+
+1. Click **Search past analyses** in the toolbar. The first time, click **Index my notes**.
+2. Type the symptom in your own words, or a tag and part of the message.
+3. Click the best match and read its cause and fix. **Copy** takes the text with you.
+4. **Reopen investigation** brings back the old log and its filter, so you can put it beside the new one. If the log has
+   moved, click **Locate log…** first.
+5. **Save** the notes of the new case too, with a clear **Issue description**. The search uses it, but it is never exported.
+
+### Record it
+
+#### Record a bug on a phone and send one file
+
+▶ **Watch:** [a capture from start to snapshot](#start-and-investigate-live).
+
+For testers and support: the person who gets the file sees what you saw.
+
+1. On the phone, turn on **Developer options › USB debugging**. Connect the cable and allow debugging when the phone asks.
+2. In Indagium, open a new tab (**+**). Choose the phone in the **Capture** tile. If `adb` is missing, **Install
+   guidance** says how to get it.
+3. The line above the button shows what will be recorded. **Change…** has video quality, sound and microphone.
+4. Click **Start capture**. The log opens as a tab, with the phone's screen beside it.
+5. Make the bug happen. Press **Mark issue** at the moment it goes wrong. **Screenshot** adds a picture.
+6. Press **Stop**. In the notes, write what you did, what you expected and what happened.
+7. Click **Save ZIP**. The file holds the log, the screen recording and your notes. **Open folder** shows the recording's files.
+8. Send the ZIP. The receiver drops it on Indagium and clicks through log and video together. Without Indagium, they can
+   unpack it and open the video and the log.
+
+The log and the video can contain personal data. Look through them before you send them outside your team.
+
+#### Capture over Wi-Fi
+
+Needs Android 11 or later, and the phone and the computer in the same network.
+
+1. On the phone, turn on **Developer options › Wireless debugging**.
+2. In Indagium, open a new tab (**+**) and click **Pair over Wi-Fi…** in the **Capture** tile.
+3. On the phone, open **Wireless debugging**, choose **Pair device with QR code** and scan the code on your computer.
+4. The phone appears in the list. Choose it and click **Start capture**.
+
+**The phone does not appear?** Guest and office networks often block this. Use **Use a code** with the address and the pairing code
+that the phone shows, or connect the cable.
+
+#### Catch a bug that happens once a day
+
+1. Decide how long you can record. A recording stops at 10 GiB, which is about 8 hours of video in the **Balanced** quality.
+   Raise **Session limit** under **Settings › Limits & snapshots**, or choose the **Compact** quality,
+   which lasts about three times as long.
+2. Connect the phone to power, keep the computer awake, and click **Start capture**.
+3. When the bug happens, press **Mark issue**. Then choose **Save snapshot ▾ › Last N minutes** and **Save ZIP**. You have
+   the evidence, and the recording goes on.
+4. If the phone restarts or the connection drops, leave the capture alone. It waits and continues.
+5. In the morning, use the markers in the notes to go to each moment.
+
+**The computer or Indagium stopped in the night?** Open a new tab (**+**). The recording is in the **Capture** tile under
+**Unfinished sessions**, where you can **Open** it or **Save ZIP**.
+
+#### Watch a live repro while it happens
+
+For a log file that another program is still writing. To record a phone directly, use
+[Record a bug on a phone](#record-a-bug-on-a-phone-and-send-one-file).
+
+1. Open the log file.
 2. Right-click the tab → **Start Live Watching**.
-3. Build your filter *before* you reproduce — new lines arrive already filtered.
+3. Build your filter *before* you reproduce. New lines arrive already filtered.
 4. Reproduce the bug and annotate as it appears.
-5. Stop watching when you have what you need.
+5. Right-click the tab → **Stop Live Watching** when you have what you need.
 
-### Compare a working run against a failing one
+This works for files on your disk, not for a log inside a ZIP or a merged tab.
 
-1. Open both logs as tabs.
-2. **Compare** (`⌘⇧D`).
-3. Turn on filter mirroring so both sides show the same tags and rules.
-4. Scroll to the divergence point. What is present on one side and missing on the other is your lead.
+#### Scrub a log by video position
 
-### Jump from a log line to the code that printed it
+▶ **Watch:** [the log moves the video](#20-video-sync).
 
-1. Settings → Source code → add your project root. Wait for indexing.
-2. Right-click any log row → **Show code**.
-3. If your project uses a logging wrapper, add a wrapper rule in the same settings section and
-   reindex.
+For a log and a screen recording that were made separately.
 
-### Hand the investigation to the AI and keep the receipts
+1. Drop the log and the video on the window together. If the log is already open, drop only the video.
+2. In the **Video** tile, play to a moment that you can also find in the log, such as a tap that opens a screen. Pause.
+3. Right-click the log row of that moment → **Video › Link to \<time\>**. Log and video now belong together.
+4. Double-click any row, and the video jumps to it.
+5. For the other direction, click **Logs** to jump to the line of the current picture. Or turn on **Follow** and press
+   play: the log moves along with the video.
+6. Click **Add frame to notes** to keep a picture.
 
-1. Turn on **AI** and select a provider.
-2. Right-click the failing line → **Ask AI** → **Find root cause**.
-3. Watch the **Investigation** section: each tool call is shown, and anything that touches files
-   pauses for your approval.
-4. Click the evidence cards to verify each claim against the actual log lines.
-5. Ask it to write the findings into your notes — notes writes do not consume the tool budget — then
-   **Save**.
+**Slightly off?** Pause the video exactly at the event and link the row again.
 
-### Scrub a log by video position
+#### Record a DLT target or your own script
 
-1. Drop the screen recording onto the tab (or pick it from the same bug-report archive).
-2. Play to the visible moment of failure.
-3. Right-click the log row that corresponds to it → **Video: Link to \<time\>**.
-4. Turn on **Follow log**. Now scrolling the log moves the video, and you can grab any frame straight
-   into your notes.
+1. Open a new tab (**+**). In the **Capture** tile, open the **Capture source** list.
+2. For a car, choose **DLT**, enter **Host** and **TCP port**, and click **Start capture**. **Save connection** keeps the address.
+3. For anything else, choose **Add configuration…**. Give it a name, pick your script and the log profile that fits its output,
+   and click **Save configuration**. The **Capture scripts guide** has examples to copy.
+4. If you want a video too, add a video script under **Video capture**.
+5. Press **Mark issue** when something happens, **Stop** at the end, then **Save ZIP**.
+
+Details are in [DLT and script captures](#dlt-and-script-captures).
+
+### Write it up
+
+#### Turn a noisy 2 GB log into a 40-line ticket timeline
+
+▶ **Watch:** [cutting the log down](#message-rules), then [the finished note](#getting-it-out).
+
+1. Open the file. If Indagium offers to split it, accept, unless you need the whole file at once.
+2. Under **Log level**, turn off **V** and **D**.
+3. In the **Tags** search, add the two or three tags that matter.
+4. Right-click the noisiest line that is left → **Hide messages like this**. Repeat until you can read the log.
+5. Turn on **Δt** and look for gaps. A stall shows up as a large number.
+6. Select each group of lines that matters → **Add annotation**, with one sentence each.
+7. Put the conclusion into **Prefix**, at the top of the note, and what happens next into **Next steps**.
+8. Click **Preview** to read it as your team will, then **Copy** for the ticket and **Save** for later.
+9. Will you need this filter again? Click **Save current filter…** under **Saved filters**.
+
+#### Draw a sequence diagram for a ticket
+
+▶ **Watch:** [from five rows to a diagram](#sequence-diagram-workspaces).
+
+1. Filter until only the lines of the event are left. Five to twenty lines make a readable diagram.
+2. Select them, right-click → **Sequence diagram…**. The diagram opens in its own tab.
+3. If some messages have no target, click **Fix these**. For each one, choose the lifeline that received it and
+   **Set target & next**, or choose **Make it a self-call**, **Mark as lost** or **Skip**.
+4. In **Lifelines**, rename the tags to names that your readers know, and merge tags that belong to one part.
+5. Hide the messages that do not help the story. Drag a message if the order is wrong.
+6. Click **Attach snapshot** to put the diagram into the notes, or **Copy ▾ › PNG image** for a chat.
+
+You find the diagram again in the **Diagrams** tile of a new tab. More is in
+[Sequence-diagram workspaces](#sequence-diagram-workspaces).
+
+#### Draw a sequence diagram without a log
+
+For a design, a protocol or documentation. Open a new tab (**+**) and click **+ New diagram** in the **Diagrams** tile. An empty
+diagram opens. Draw it by hand, write it as text, or switch between the two at any time: both change the same diagram.
+
+![Typing a diagram as text while the picture follows, then dragging a participant in the picture, which changes the text too](images/diagram-draw.webp)
+
+**By hand:**
+
+1. In the **Lifelines** tile, click **+ lifeline** for each part, such as *User*, *App* and *Server*. Drag them into order.
+2. In the **Messages** tile, click **+ message**, then **Custom message…**. Choose **From**, **To** and the **Kind**, for
+   example **call**, **return** or **async**. Type the text and click **Add message**.
+3. Drag messages to change their order, in the list or in the picture.
+4. For a loop or an alternative, select several messages, right-click → **Group as** and choose its kind, such as **loop** or
+   **alt**. The right-click menu also adds notes, delays and activation bars.
+
+**As text:**
+
+1. Click **Edit** in the diagram's toolbar. In the **Layout** menu, **Editor + diagram** gives the text and the picture the whole window.
+2. Choose **PlantUML** or **Mermaid**, then type, or paste a diagram that you already have. For example, in PlantUML:
+
+   ```text
+   @startuml
+   actor User
+   participant App
+   participant Server
+   User -> App: tap Pay
+   App -> Server: POST /pay
+   alt card accepted
+     Server --> App: 200 OK
+   else card declined
+     Server --> App: 402
+   end
+   @enduml
+   ```
+
+3. New to the syntax? **+ Participant**, **+ Actor**, **+ Message ▾**, **+ Note**, **+ Block ▾** and **+ Activation ▾** write the
+   lines for you.
+4. The picture follows while you type. If it stops changing, a line has a mistake: the editor names the line and the problem.
+5. There is nothing to save: the diagram keeps every valid change. Only when **Live preview** is off, in the editor's
+   **Settings ▾** menu, do you click **Apply** yourself.
+
+**To use the result:** click the pencil beside the title to give it a name. Then choose **Copy ▾** for a PNG image, the PlantUML source or the
+Mermaid source, or **Download PNG** for a file. The diagram stays in the **Diagrams** tile under **No ticket**.
+
+**Attach snapshot** needs a log, so it is off here. For a hand-drawn diagram that belongs in a log's notes, open that log and choose
+**+ diagram › Empty diagram** in its **Diagram library** panel.
+
+#### Jump from a log line to the code that printed it
+
+▶ **Watch:** [from an error to its method](#16-show-in-code).
+
+1. Open **Settings › Source code**, click **Register source code** and choose your project's folder. Wait until it is indexed.
+2. Right-click a log row → **Show code** to read the method, or **Open file** to go there in your editor.
+3. **No match?** If your project logs through a class of its own, click **Add configuration**, describe that method under
+   **Wrapper rules**, assign it to the folder and click **Reindex**.
+
+Use the code of the version that wrote the log. Otherwise the lines can be shifted.
+
+#### Hide customer data in a note
+
+1. Open **Settings › Copy & export** and turn on **Mask words when copying a note**.
+2. Click **Add pair**. Enter the word to hide and its replacement, for example a host name and `HOST-1`. It matches whole
+   words, with the same capital letters.
+3. **Copy** the note and read the pasted text before you send it.
+
+This changes copied notes only. Files from **Save**, **Export** and **Save ZIP** keep the original log lines.
+
+### Set it up for you or your team
+
+#### Read a server or car log
+
+1. Drop the file on the window. Indagium recognises JSON Lines, syslog, Kubernetes, web server logs, DLT and
+   [more](#log-formats). If a file fits several formats, a strip above the log asks which one to use.
+2. Check the columns. If they are wrong, right-click the tab → **Format details**, choose another profile and click
+   **Reparse as new tab**.
+3. Filter by one request, order or session ID. That works in every format.
+4. Click a row to read its fields in **Message details**. Right-click a field to add it to the notes.
+5. For a car log, filter by the ECU, application or context.
+
+| One order in a JSON Lines log | Missed heartbeats in a DLT log |
+|---|---|
+| ![A JSON Lines log filtered to one order](../site/assets/media/posters/json.webp) | ![A DLT log filtered to three missed heartbeats](../site/assets/media/posters/dlt.webp) |
+
+#### Teach Indagium your own log format
+
+![A CSV file shown as plain text gets a profile and opens again with real columns](images/format-csv.webp)
+
+1. Open the file. If Indagium does not know the format, each line shows as plain text.
+2. Open **Settings › Log formats** and click **New profile**.
+   - **A table (CSV or TSV):** click **Set up CSV / TSV** and scroll down to the part with that name. Choose **Current tab**,
+     then **Read columns**. **Use suggested mappings** fits when the columns have names such as `time`, `level` and `message`;
+     otherwise say what each column is. Check it with **Preview mapping**.
+   - **Text lines:** paste one typical line. Mark its parts as time, level, tag and message,
+     and click **Use these columns**. Check it with **Preview current tab**.
+3. Give it a name and click **Save profile**.
+4. Go back to the log, right-click its tab → **Format details**, choose your profile and click **Reparse as new tab**.
+5. To use it for every such file, enter the extension and turn on **Always open these extensions with this format**.
+6. To share it, open the **⋯** menu beside **New profile** and choose **Export current…**.
+
+#### Give your team the same filters and setup
+
+1. **Filters.** Under **Saved filters**, click **Save current filter…**. Then click **Export**, tick the filters and save the `.json` file.
+2. Your colleague drops the file on the filter panels. A window shows each filter before it is imported.
+3. **Layout and look.** In **Settings › General**, open the **⋯** menu of the workspace profile, choose **Save current setup as profile…**,
+   then **Export current setup…**. Your colleague uses **Import profile…** in the same menu.
+4. **Only the arrangement of the panels.** Use **Layout › Saved layouts**, which has its own **Export…** and **Import…**.
+
+### Use AI
+
+#### Hand the investigation to the AI and keep the receipts
+
+▶ **Watch:** [a question and its answer](#staying-in-control).
+
+1. The first time, open **Settings › Providers** and click **Add profile**. Choose a local model, an API provider, or your Codex or
+   Claude Code account. Click **Test connection** (or **Check local CLI**), then **Save profile**.
+2. Write what went wrong into the **Issue description** at the top of the notes.
+3. Right-click the failing line → **Ask AI**. The assistant opens with that line attached.
+4. Open **Commands** and choose **Find root cause**, or type your own question and click **Send**.
+5. Watch the **Investigation** section. If the assistant wants to open, save or export something, it asks you to
+   **Allow** or **Deny**.
+6. Click the evidence cards and check that the log lines really say what the answer claims.
+7. Ask it to write the findings into your notes, correct them, then **Save**.
+
+A provider outside your computer receives log text. Indagium blocks it until you confirm that in its profile.
+
+#### Let your own AI client work in Indagium
+
+For Claude Code, Codex, LM Studio and other clients that support MCP.
+
+1. Open **Settings › Integrations** and turn on **MCP control server**.
+2. Click **Copy config for Claude Code** or **Copy config for Codex**. For other clients, use **Connection info…**.
+3. Paste it into the client as that window describes, and restart the client if it asks.
+4. Open a log in Indagium, then ask your client: "Find out why the payment crashed in the open log."
+5. Turn the server off when you no longer need it. **Regenerate token** in **Connection info…** locks out all earlier clients.
+
+More is in the [MCP guide](mcp/README.md).
+
+### Test with AI
+
+#### Turn a recording into a repeatable AI test
+
+▶ **Watch:** [recording the steps](#readable-steps-from-a-recording), then [the agent at work](#running).
+
+You need an AI provider (step 1 of [the assistant recipe](#hand-the-investigation-to-the-ai-and-keep-the-receipts)) and a
+connected phone or emulator.
+
+1. Open a new tab (**+**) and click **Open Tests →**. Create a suite, enter your app's package under **Target package**, and add
+   a case. In **Goal**, write what the case should prove.
+2. Click **Record from device…**, choose the phone and click **Start recording**.
+3. Do the steps on the phone, without hurry. Click **Stop & review**.
+4. **Remove** what does not belong to the test. Under **Rewrite with AI**, click **Rewrite** to turn taps into readable steps.
+5. Read every step. Its expected result must be true on every run, so "the cart shows 1 item" is good, and "the first
+   product is Tide mug" is not.
+6. Click **Apply to original case**, then **▶ Run case**.
+7. Under **Where**, choose the AI profile and the phone. Under **Judge**, choose **Every step**. Click **Start**.
+8. Read the report. A failed step shows the screenshot, the log lines and the judge's reason.
+9. Run the case again after the fix, and before each release.
+
+#### Run one test on several phones
+
+1. Connect the phones. All of them must appear in the **Capture** tile of a new tab.
+2. Open the suite and click **▶ Run suite**.
+3. Under **Where**, click **+ Add lane** for each phone, and choose what drives it and which phone it uses. Up to four phones run at
+   the same time.
+4. Under **Judge**, choose **Every step**, then click **Start**.
+5. In the report, each phone has its own column. The **Disagreements** filter shows the steps where the results differ.
+6. Later, **Compare with…** in the report's **⋯** menu shows what changed since an earlier run.
+
+The same works for two AI models on one phone. They then run one after the other.
+
+#### Turn a failed test into an issue
+
+![A failed step of a test report becomes an issue: the text and the evidence are already filled in](images/test-issue.webp)
+
+*The phone is a drawn stand-in; the agent and the judge are scripted.*
+
+1. Open the run and select the failed step.
+2. First check who is wrong. If the judge says that the step is badly worded, use **Apply fix…**. If the agent made a mistake, use
+   **Mark as agent error…**.
+3. If the app is wrong, click **Create issue…**. The title, the steps, the expected and the actual result are already filled in.
+4. Correct the text and tick the evidence to send. The capture archive holds the whole log and video.
+5. Choose where it goes under **Send to**: **Local** (it stays in Indagium), **Notes**, **Markdown** (the clipboard), or
+   [your tracker](#filing-issues-in-your-tracker).
+6. Tick **Link to case and re-check on next run**. The next run marks the issue as still failing or passing now.
 
 ---
 
@@ -1396,10 +1898,14 @@ use [manual video sync](#20-video-sync). For the website walkthrough, see
 Install Android **platform-tools** so `adb` is available on the computer. Indagium does not bundle
 host adb. Connect the phone by USB and accept Android's debugging authorization prompt. For wireless
 logcat capture, turn on **Wireless debugging** in Developer options (Android 11 or later), then use
-Indagium's **Pair device** flow: scan its QR code or enter the pairing code/address shown by Android.
+**Pair over Wi-Fi…** in the **Capture** tile: scan its QR code or enter the pairing code and address shown by Android
+([step by step](#capture-over-wi-fi)).
 The phone and computer must be able to reach one another on the local network; some guest Wi-Fi or
 access-point isolation settings block discovery. If the device was paired but does not connect, use
 the displayed address or connect it over USB.
+
+<details>
+<summary><b>When the in-app mirror is not available</b></summary>
 
 The default embedded mirror and recorder use Indagium's bundled device-side scrcpy server over adb.
 Installing the host `scrcpy` app is only necessary for its separate external mirror window. On older
@@ -1408,10 +1914,16 @@ recording and the in-app mirror are unavailable. If the in-app mirror was select
 external host `scrcpy` window when it is installed; otherwise the capture continues without a device
 display. Log capture remains available, and the Capture screen reports active capabilities.
 
+</details>
+
 ### Start and investigate live
 
-1. Choose **Capture** in the toolbar and select an authorized device. If there is no active capture,
-   Indagium opens the **New capture** launcher with connection status and setup guidance.
+![Starting a capture, watching the phone beside its live log, and saving a snapshot](images/capture.webp)
+
+*The phone here is a drawn stand-in.*
+
+1. Open a new tab (**+**) and choose your device in the **Capture** tile. It shows the connection status and
+   helps with the setup.
 2. Start capture. A normal log tab opens and new logcat rows stream into the viewer while the device
    screen appears in the capture card when embedded mirroring is enabled.
 3. Use the same filters, Find, highlighters, folding, selection, Notes and AI investigation tools as
@@ -1425,7 +1937,19 @@ display. Log capture remains available, and the Capture screen reports active ca
    attaches its video using the saved timing anchor. The log and screen video are ready to investigate
    together.
 
+**Defaults.** Video uses the **Balanced** preset: 1280 pixels on the longer side, 30 frames per second and 3 Mbps. Sound from the phone (Android 11 or later)
+and from your microphone is off until you turn it on. Recording stops at 10 GiB, or when only 1 GiB of disk space is
+left. Only one capture of your own can run at a time. All of this is in Settings › Capture & video.
+
+**Flatpak.** The Flatpak version runs the `adb` of your computer through `flatpak-spawn --host`.
+
 ### Reboots and temporary disconnects
+
+If the phone restarts or the connection drops, leave the capture running. It shows **Waiting for device** and goes on by
+itself when the same phone is back. **Device events** in the capture bar lists each interruption.
+
+<details>
+<summary><b>How recovery works</b></summary>
 
 Capture remains active when the original device becomes unavailable. The capture strip shows
 **Waiting for device**, and Indagium retries logcat and screen recording until the device returns or
@@ -1446,6 +1970,11 @@ You can seek into an unavailable period before saving a snapshot. The playhead s
 selected time and the card remains visible until playback reaches reconnection. Static periods
 between recorded video frames retain the preceding image instead of jumping ahead.
 
+</details>
+
+<details>
+<summary><b>Find a restart in the log</b></summary>
+
 After a disconnect, **Device events** in the capture bar shows the recorded events. Open it to see
 each interval's elapsed time, downtime, and reboot evidence, or select its matching log transition.
 **Issues → Device events** in the existing category dropdown provides the same evidence when
@@ -1457,6 +1986,11 @@ event explains how to find it. To search manually, use
 the tag **IndagiumCapture** and the message **reboot=true** for confirmed reboots; **Device
 unavailable** and **Device reconnected** locate the other transitions. If log markers were disabled,
 the event list still retains timing and reboot evidence, but a marker-row jump is unavailable.
+
+</details>
+
+<details>
+<summary><b>Logging settings after a restart, and AI tests</b></summary>
 
 Reconnection continues the same capture with the recording options chosen when it started.
 At Start, Indagium reads the device's actual logging buffer sizes, global log level, and per-tag
@@ -1480,7 +2014,15 @@ a responsive shell, and completed Android boot. Its default allowance is two min
 of ten minutes, but the current step's timeout and cancellation still apply. Configure reboot steps
 with enough time for the device to restart. The lane's capture continues recovering while it waits.
 
+</details>
+
 ### Cut snapshots after Stop or reopening
+
+You can still cut out a part later. On a stopped capture, use **Save snapshot ▾**. In a reopened ZIP or `.ind`, choose
+**Export ▾ › Export capture range…** above the log. The original file never changes.
+
+<details>
+<summary><b>Ranges, saving in the background and Since last save</b></summary>
 
 Use **Save snapshot** on a stopped capture to export the same range types as during recording.
 A reopened capture directory, ZIP, or Compact `.ind` (or a legacy `.ind.zip` from an earlier build) opens for analysis without recording controls; to cut a new
@@ -1504,6 +2046,8 @@ boundaries are tracked separately. To cut an earlier part again, choose **Around
 rewritten. Cancelled or failed exports do not advance the boundary, and exporting an earlier
 interval never moves it backward.
 
+</details>
+
 ### Extract an opened archive
 
 To get the contents of a `.zip` or `.ind` out as plain files, choose **Export → Export capture range…** and pick an option under
@@ -1516,6 +2060,12 @@ may not in QuickTime.
 
 ### What is saved
 
+**Save ZIP** writes one file with the log, the video, your notes, markers and screenshots, and everything needed to play log
+and video together. Other tools can open it too. **Save Compact** writes a smaller `.ind` file that only Indagium opens.
+
+<details>
+<summary><b>What is inside the ZIP</b></summary>
+
 The portable capture ZIP uses archive version 5: `capture.indagium.json`,
 `logcat.log`, optional `screen.mp4` (or `screen.mkv` when needed to preserve audio), and optional
 marker/note data and screenshots, plus a small `captured_with_indagium.txt` file. The descriptor
@@ -1525,11 +2075,16 @@ anchor determine its position; the archive does not store a JSON timing record f
 `mapping/blocks.jsonl` provides small checkpoints for locating ranges in the log. New retained
 sessions use the same small timing/index files alongside their raw log, video, and session metadata.
 
+</details>
+
 Recordings saved by Indagium 1.8.12 or earlier (archive versions 1–4) can no longer be opened as captures. To convert one,
 open it in Indagium 1.10.1 and save it again. Indagium tells you this when you open such a file, then opens it as an
 ordinary ZIP so you can still read the log; a tab you already had keeps its log and notes. Recording sessions those
 releases left in the capture folder are no longer listed, and Indagium never changes or deletes their files.
 This format applies to both ZIP and Compact exports.
+
+<details>
+<summary><b>When the times in a log are not reliable</b></summary>
 
 When reliable timing is unavailable, the log remains available for analysis and explicit row
 selection. A time-range export includes overlapping capture-time blocks and reports that boundary
@@ -1537,7 +2092,12 @@ logs may extend beyond the requested range. The requested video interval stays u
 uncertain rows do not receive a guessed video position. **Since last save** tracks saved byte/row
 boundaries so uncertain timing does not cause rows to repeat or disappear.
 
-**Indagium Compact (`.ind`, experimental).** In the snapshot popup, choose **Indagium Compact
+</details>
+
+<details>
+<summary><b>Indagium Compact (.ind) in detail, experimental</b></summary>
+
+In the snapshot popup, choose **Indagium Compact
 (.ind) · zstd log + AV1** instead of the default **ZIP**. Stopped captures and retained sessions
 also offer **Save Compact** beside **Save ZIP**. Compact uses the same version-5 ZIP structure but
 is an Indagium format, so the file is named `<name>.ind` (a `.zip` name would suggest that ordinary
@@ -1570,8 +2130,13 @@ as 7-Zip-zstd. Issue trackers such as GitHub do not accept `.ind` attachments: u
 zip the `.ind` file first. Cutting a new archive from an imported Compact capture that has
 audio can start up to about ten seconds before the requested start. Indagium uses bundled software
 AV1 encoding and decoding; a GPU with AV1 hardware support is not required. Conversion speed depends
-on the CPU and recording content. The feature targets macOS validation; Windows and Linux
-playback/encoding compatibility have not been established. No installer file association is added.
+on the CPU and recording content. It was checked on macOS; Windows and Linux
+have not been checked.
+
+</details>
+
+<details>
+<summary><b>Earlier logs, sound and microphone</b></summary>
 
 By default video recording is on and the log stream begins at capture start, so earlier Android
 ring-buffer messages are excluded. **Include earlier device logs** opts into those buffered messages.
@@ -1582,6 +2147,8 @@ requests speaker playback as well and requires Android 13+; if a device cannot h
 reports that limitation. Audio is exported in MKV. Playing captured audio through the embedded mirror
 on the computer is separate and starts muted; it can be enabled from the live mirror's speaker
 control. The microphone records the computer's selected input, not device audio.
+
+</details>
 
 **Video quality** picks a preset for the screen recording; new captures use **Balanced**. The size
 limit applies to the longest side of the screen, so 1280 px on a portrait phone is roughly 590 x 1280.
@@ -1597,6 +2164,9 @@ These are estimates: the real size depends on screen activity (a static screen r
 scrolling or video-heavy one approaches the bitrate ceiling of twice the typical figure), and audio
 adds about 1 MB/min. Settings shows **Custom** when the Max size, Max FPS and Bitrate fields under
 Settings → Capture & video → Limits and snapshots match no preset; a value saved before presets existed stays as it was.
+
+<details>
+<summary><b>H.265 and AV1 recording (experimental)</b></summary>
 
 **Recording codec (experimental).** H.264 remains the default. H.265 and AV1 request encoding on
 the Android device while recording, so a supported device can produce compact video before export.
@@ -1615,12 +2185,17 @@ device-unavailable cards may still require conversion. The embedded preview uses
 decoding for these advanced codecs, which may increase computer CPU use. Validation is currently
 limited to macOS and an Android emulator; physical hardware encoders need device-specific testing.
 
+</details>
+
+<details>
+<summary><b>Stop, snapshots, limits and crashed sessions</b></summary>
+
 A snapshot does not stop or restart the capture. **Stop** ends the current recording and finalizes the
 retained session. **Save ZIP** exports a portable archive from a stopped or recovered session. A
 snapshot or archive can cover less video than log time when recording began late, stalled, or has not
 yet flushed a readable keyframe. The saved metadata describes actual coverage, and the viewer may
 show that recording begins later than the log. Capture starts with an estimated log/video offset. After reopening the archive, play the video to a
-known moment, then right-click the corresponding log row and choose **Video: Link to \<time\>** to set
+known moment, then right-click the corresponding log row and choose **Video › Link to \<time\>** to set
 or correct the synchronization anchor (see [§20](#20-video-sync)).
 
 Settings changed under Capture & video configure the next recording: video, buffers, device audio, microphone,
@@ -1633,6 +2208,8 @@ Capture sessions, live snapshots, and Save ZIP exports can each use their own fo
 Storage & files. Live capture itself is not resumed after restart. If Indagium closes unexpectedly,
 the New capture launcher lists the interrupted session so you can recover or export its files. A
 stopped capture tab remains a normal tab and can be restored from its descriptor.
+
+</details>
 
 ### DLT and script captures
 
@@ -1661,6 +2238,9 @@ configuration you added.
   syslog, logfmt and so on) the rows appear while the script runs. With a **DLT** or **JSON metadata** profile the rows load when the
   capture ends. A **Target reset script (optional)** adds a **Reset target…** button to the launcher and to the running capture; for
   DLT, **Configure reset…** does the same and its script receives `--host` and `--port`.
+<details>
+<summary><b>Add a video script</b></summary>
+
 - **A video script (optional).** Under **Video capture**, choose **Add video configuration…** to record a screen or camera beside the
   log. Indagium starts the script with `--output=<file>` (the recording path; do not name your own parameter `output`) and the
   file is saved next to the log. Choose the **Video format** (MKV or MP4). On Stop Indagium writes the **Stop input** line (default `q`,
@@ -1677,12 +2257,22 @@ configuration you added.
   If the preview stops while recording continues, the last frame stays visible. You and the AI can no longer tap or swipe on it.
   The AI can still use screenshots if your control script provides them.
 
+</details>
+
+<details>
+<summary><b>Where the recordings are kept</b></summary>
+
 The recordings are kept in the **Capture folder** (Settings → Storage & files), in `dlt` and `scripts` folders, together with a small
 `.capture.json` file that describes the recording and, for text output, a `.line-timing` file with the arrival time of each line. The
 **Recording limits** (Settings → Capture & video → Limits and snapshots) stop a capture that reaches the session size limit or the free-space reserve.
 Nothing in these files, or in the archives saved from them, contains your script's path, its interpreter, its parameters or its environment.
 
-**While it records.** The strip above the log looks like the Logcat capture strip. On the left it shows the source (**DLT** with its
+</details>
+
+<details>
+<summary><b>While it records</b></summary>
+
+The strip above the log looks like the Logcat capture strip. On the left it shows the source (**DLT** with its
 `host:port`, or your configuration's name with **Script**), a timer while it records, the size of the recording and its video against the session
 limit, a **Video REC** / **Video failed** / **Video saved** label when a video script is used, and the **↓ Filtered** / **↓ Unfiltered** follow
 badges. A line under it appears only when the capture has something to tell you (an error, a limit, a reset). The buttons are:
@@ -1697,7 +2287,12 @@ badges. A line under it appears only when the capture has something to tell you 
   The archive reopens as a normal log tab with its log format profile, video and notes.
 - **Stop** ends the capture and keeps the recording.
 
-**After Stop, and after a restart.** The strip shows **Save snapshot ▾**, **Save ZIP**, **Save Compact** and **Open folder** (it shows the recording in
+</details>
+
+<details>
+<summary><b>After Stop, a restart or a crash</b></summary>
+
+The strip shows **Save snapshot ▾**, **Save ZIP**, **Save Compact** and **Open folder** (it shows the recording in
 its folder). **Save ZIP** and **Save Compact** save the whole recording. This also works after you restart Indagium, because the
 `.capture.json` file stays beside the recording. A recording that was still running when Indagium quit or crashed can be saved as it stands.
 A result line appears under the strip, like Logcat: where the file went, **Already saved**, or why it failed.
@@ -1709,7 +2304,10 @@ activated instead), **Save ZIP**, **Save Compact** (the whole recording, no tab 
 recording, its `.capture.json`, its line timing and its video; it asks first and refuses while a tab shows the recording ("Close its tab
 first"). **Delete selected** works on these rows too.
 
-**How this differs from a Logcat capture.**
+</details>
+
+<details>
+<summary><b>How this differs from a Logcat capture</b></summary>
 
 - **No screenshot.** Mark issue and Save snapshot never include one.
 - **Video in a live snapshot.** An MKV video that is still being recorded is cut into the snapshot. An MP4 cannot be cut until it is
@@ -1726,6 +2324,8 @@ first"). **Delete selected** works on these rows too.
   are still written in a form older versions open.
 - One save runs at a time, shared with Logcat saves. **Cancel export** stops it and leaves no partial file.
 
+</details>
+
 The assistant and other MCP clients can do the same through `export_capture_snapshot`, `mark_device_issue` and `stop_device_capture` (see
 [MCP methods](mcp/AVAILABLE_METHODS.md)); they use the tab of the DLT or script capture.
 
@@ -1738,11 +2338,17 @@ real devices** — tapping, typing, reading the screen and the logcat — while 
 from the evidence alone, whether each step did what you expected. Anything that fails can become an
 issue, kept locally or filed in your issue tracker.
 
-Open the **Tests** tab from the toolbar. The workspace links **Suites**, **Shared steps**, **Examples for agents**,
+Open a new tab (**+**) and choose **Open Tests →** in the **Run tests** tile. The workspace links **Suites**, **Shared steps**, **Examples for agents**,
 **Agent profiles**, **Scripts**, **Runs** and **Issues**. Examples for agents is an index of examples already
 attached to steps and shared sequences; selecting one opens its owner. Agent profiles opens provider settings.
 
 ### Feature map
+
+You can write steps yourself, let AI draft them, or record them on a phone. Runs work on several devices at once, and
+each result keeps its evidence.
+
+<details>
+<summary><b>Everything AI tests can do, and where it is described</b></summary>
 
 | Area | What it covers | Guide |
 |---|---|---|
@@ -1755,9 +2361,9 @@ attached to steps and shared sequences; selecting one opens its owner. Agent pro
 | Issues and automation | Local, Notes, Markdown, and configured tracker destinations; MCP authoring, runs, reports, and evidence | [Issues](#issues) · [Tracker delivery](#filing-issues-in-your-tracker) · [MCP client](#from-an-mcp-client) |
 | Storage and limits | Separate library, run, and issue folders; Free-edition entry limits | [Editions and limits](#editions-and-limits) |
 
-See the [AI tests walkthrough page](https://indagium.com/ai-tests/) and its [record-and-rewrite video](../site/assets/media/web/ai-tests-recording.mp4),
-[run video](../site/assets/media/web/ai-tests-running.mp4), [results screenshot](../site/assets/media/posters/ai-tests-results.webp),
-and [step-authoring screenshot](../site/assets/media/posters/ai-tests-authoring.webp).
+</details>
+
+See also the [AI tests page](https://indagium.com/ai-tests/) on the website.
 
 ### Quick start
 
@@ -1775,7 +2381,10 @@ use a *Screen judge* or *Ask the judge* check.
 5. Follow the live lane view, then inspect the saved result matrix and evidence. Compare or rerun work, export a report,
    or create an issue for follow-up.
 
-**Where the test data is kept.** Three folders in *Settings → Test runs*, each with *Browse* (and *Reset* once you chose
+<details>
+<summary><b>Where the test data is kept</b></summary>
+
+Three folders in *Settings → Test runs*, each with *Browse* (and *Reset* once you chose
 your own), by default subfolders of your *Default save folder* (for example `…/Documents/Indagium/test-suites  (default)`):
 
 | Setting | Default | Holds |
@@ -1790,6 +2399,8 @@ While a test run is going the three buttons (and the *Default save folder* butto
 disabled; change them after the run has finished. Data an earlier build kept in the `testing/` folder of the app data
 directory is moved into these folders the first time the new version starts, without overwriting anything that is already
 there; anything that cannot be moved stays where it was and Indagium tells you once.
+
+</details>
 
 ### Suites, cases and steps
 
@@ -1871,6 +2482,9 @@ No AI agent is started for these steps.
   its checks** (whichever comes first). A manual step an automation script can do instead has an optional
   **Automation script**. If nobody answers in time the step fails as *not confirmed* and the report blames the step or
   the run, never the app. A manual step is not retried.
+<details>
+<summary><b>The list of checked properties and how replay works</b></summary>
+
 - **Replay recorded input.** The run injects the step's recorded taps, timed gesture paths, keys and system-panel actions
   in order, then runs its checks and the configured judge. A gesture keeps its hold before release, so a swipe-and-hold
   remains distinct from a quick swipe. Coordinates scale to the current screenshot; a different screen shape is refused
@@ -1888,6 +2502,11 @@ No AI agent is started for these steps.
   turns). The Bluetooth and audio readings are best effort and depend on the Android version. Indagium asks the device
   with one short `adb` command per reading. An unknown property fails the check and the message lists the supported ones.
 
+</details>
+
+<details>
+<summary><b>Mixed cases, waiting and reordering</b></summary>
+
 In a case that mixes kinds the lane's AI agent does its own steps; when the next step is a manual, script or replay step the
 run does it, and the agent is started again at the following AI step with a summary of what happened. In the
 **Run suite** dialog a suite with manual steps shows *Manual steps*: **use the script when there is one, otherwise wait
@@ -1902,6 +2521,8 @@ visible; dimmed while reordering is off, for example in a read-only library or w
 tree), with `Alt+↑` / `Alt+↓`, or with the up/down buttons. In the left tree you can drag a suite to reorder suites and a
 case to reorder the cases of its suite; `Alt+↑` / `Alt+↓` on a focused case moves the case, not its suite. Duplicate, export and import work on whole suites
 (**Duplicate**, **Export…**, **Import…** on the suite page).
+
+</details>
 
 ### Checks and examples
 
@@ -1925,6 +2546,9 @@ Indagium, at most 10 MB) or a **Reference log**. The agent receives the current 
 them with lane-scoped example tools; screenshots are decoded and bounded before delivery, and log references are
 returned as fenced text.
 
+<details>
+<summary><b>Drafting with AI and recording from a device, in detail</b></summary>
+
 The case editor has four authoring helpers. **Draft with AI** remembers its own provider, model and reasoning effort
 (initially the selected profile) and returns a validated, editable preview; it does not edit the library or operate a
 device until you choose **Apply**. The preview shows the latest attempt's tool/token usage and the authoring-session
@@ -1940,6 +2564,11 @@ become steps as well. The mirror is optional: if it cannot connect, the recordin
 video timeline, and a warning says so. If the device does not let adb read its input events, a warning says that only the
 mirror's input is recorded; recording is refused only when neither source works. Everything is converted into a
 reviewable ordered draft; the recorder never injects input. Unsupported gestures are called out.
+
+</details>
+
+<details>
+<summary><b>What the recorder notices: typing, USB, Wi-Fi, Bluetooth</b></summary>
 
 Typing on the **on-screen keyboard** is never recorded as taps. While the keyboard is up, touches on it are folded into one
 **Enter text** step, written after you stop typing, hide the keyboard or do something else: Indagium reads the text of the
@@ -1974,18 +2603,38 @@ position with fresh IDs, so later edits are independent; missing referenced imag
 parses tag/message pairs into literal, regex-escaped log checks with the default wait duration. Edit the checks and
 choose the insertion position before adding them to the selected step.
 
+</details>
+
 #### Readable steps from a recording
+
+Indagium writes down each tap, swipe and key with a screenshot. AI can then turn them into steps that a person can read,
+such as "Open YouTube" or "Search for 'lofi'".
+
+1. **Record from device…**, do the test, then **Stop & review**.
+2. **Remove** inputs that do not belong to the test. You can also reorder steps and add your own.
+3. Under **Rewrite with AI**, say what the test was about, if you like, and click **Rewrite**. The provider receives the
+   recorded inputs, the screen text and screenshots. Recognised passwords are hidden.
+4. Read each action and expected result. Steps that need your eyes are marked. **Undo rewrite** brings the recorded inputs back.
+5. **Apply to original case** adds them to the case. To repeat your exact taps without AI, turn on **Replay all eligible steps** first.
+
+![Performing a test on the phone while Indagium writes down each input, then rewriting it into readable steps](images/ai-tests-recording.webp)
+
+*The phone is a drawn stand-in and the rewritten steps are scripted.*
+
+<details>
+<summary><b>How screenshots and times are recorded</b></summary>
 
 While you record, Indagium captures a screenshot before slower app and UI reads. It keeps the screenshot's acquisition
 interval separate from the full UI/activity probe: a fast image can still be useful if the later screen read overlaps an
 input, but it will not be labeled with that later app or activity. The app/activity before and after an input are reported
-separately and may be unavailable. A slow swipe keeps its duration. To get steps a person can read:
+separately and may be unavailable. A slow swipe keeps its duration.
 
-![Recording an Android workflow in Indagium before reviewing its captured inputs](images/gif-12-ai-test-recording.gif)
+</details>
 
-*The recording view follows device input as the workflow is performed. Edited to 1.5× speed.*
+<details>
+<summary><b>The recording review in detail</b></summary>
 
-1. **Record from device**, perform the test on the device, the emulator window or the mirror, then **Stop and review**. Wait for the bounded screen snapshots
+1. **Record from device**, perform the test on the device, the emulator window or the mirror, then **Stop & review**. Wait for the bounded screen snapshots
    to finish before removing inputs. Use **Remove** to exclude an unnecessary raw row or rewritten step; removing a
    rewritten step excludes every input it represents. The source history and evidence stay in the session, and **Restore
    removed inputs** returns to the full raw review. If all rows are removed, restore inputs or keep a row before rewriting
@@ -2045,19 +2694,22 @@ separately and may be unavailable. A slow swipe keeps its duration. To get steps
    has a video, the AI looks at
    the video frames just before each input and the settled screen after it, so a loading screen right after a tap is
    not taken for the result. Nothing is
-   added to the case until you press **Apply recorded steps**. It stays disabled until every required step has an expected
+   added to the case until you press **Apply to original case**. It stays disabled until every required step has an expected
    result and every optional step has a condition.
 
-![Reviewing rewritten Android test steps and applying them to a case](images/gif-13-ai-test-review.gif)
+</details>
 
-*Review the rewritten actions and expected results before applying. Edited excerpts at 1.5× speed.*
+![The steps of a test case with their actions and expected results](../site/assets/media/posters/ai-tests-authoring.webp)
+
+<details>
+<summary><b>What an applied step contains</b></summary>
 
 Rewritten actions name the supported goal, such as "Open YouTube". Recorded coordinates belong in the reference hint;
 they do not replace that action. A model-generated coordinate-only action requires review, even when it includes an expected result.
 Applied steps carry a reference note, "Recorded input (hint; prefer what is on screen)", and structured input with
 gesture timing. The agent uses the recorded screens and coordinates to distinguish controls such as a Wi-Fi toggle icon
 from its label or tile, then checks the current layout before acting. Rewritten actions preserve that distinction and
-describe a swipe-and-hold separately from a quick swipe when the evidence supports it. **Apply as replay steps** converts
+describe a swipe-and-hold separately from a quick swipe when the evidence supports it. **Replay all eligible steps** converts
 eligible rows to replay steps; the review explains how many can be converted. An MCP client does the same with
 `rewrite_test_recording` and `restore_test_recording_raw`, and can reorder rows with `update_test_recording` (send every
 row id in the new order) or add one with `insert_test_recording_row`. `get_test_recording` shows each step's `stateChanges`
@@ -2075,7 +2727,15 @@ Recorded target hints distinguish the specific element under the touch from its 
 coordinates, path, duration, screen orientation and target geometry. They are device observations; the agent must match the
 specific control against the current screen because a later layout can move it.
 
+</details>
+
 ### Improving the steps of a saved case
+
+To improve the wording, click **Improve steps with AI…** in the case, or **Improve these steps with AI…** in a report. You see each
+step before and after, tick the changes you want, and click **Apply … selected steps**. Nothing changes before that.
+
+<details>
+<summary><b>What is sent, and what the AI may change</b></summary>
 
 When retained recording evidence exists, reopen that recording to repair its input-to-step structure; see **Keeping a recording's
 evidence** below. For wording-only changes to a saved case, press **Improve steps with AI** (next to *Draft steps with AI*);
@@ -2086,9 +2746,11 @@ will be sent, for example "Latest run 2026-10-10 18:20 · 4 screenshots · 2 jud
 text, the golden screenshots, and from the run each step's screenshots and the judge's reasoning and suggested fixes (never what
 the agent itself claimed). **Generate preview** changes nothing. The review shows each step as it is now and as it would
 become, the reason, and a warning when an expected result may depend on content that changes between runs. Tick the steps to
-apply (the changed ones start ticked), edit the new text if you want, and press **Apply selected**. Steps are never added,
+apply (the changed ones start ticked), edit the new text if you want, and press **Apply … selected steps**. Steps are never added,
 removed or reordered, and a manual or script step only gets new wording. If you edit the case meanwhile, the preview is refused
 and you generate a new one. An MCP client does the same with `improve_test_case` and `apply_test_case_improvement`.
+
+</details>
 
 ### Scripts: your own tools for the agent
 
@@ -2121,9 +2783,18 @@ script-result check or allowed-tool reference.
 
 ### Running
 
-Choose **▶ Run suite** on a suite (or **▶ Run case** on a case). The dialog groups its options as **What**
-(the cases), **Where** (the lanes), **Judge**, **Record** and **More** (retries, repeat count and manual steps).
-The cases, recording and *More* rows show a one-line summary; **Change ▸** opens the full options in place:
+Click **▶ Run suite** on a suite, or **▶ Run case** on a case. The window has five parts, and **Change ▸** opens more options:
+
+| Part | What you choose |
+|---|---|
+| **What** | The cases to run |
+| **Where** | The lanes. A lane is one device driven by one AI profile. Up to four devices run at the same time |
+| **Judge** | **No judge**, **Failed steps only** or **Every step**. The judge sees the evidence, never what the agent claimed |
+| **Record** | Video, sound and log settings for this run only |
+| **More** | How often to repeat and retry, and what to do with manual steps |
+
+<details>
+<summary><b>Every option of a run</b></summary>
 
 - **Cases** — tick the cases to run.
 - **Lanes** — a lane is one device driven by one agent. Choose what drives it (a Claude Code, Codex or API
@@ -2167,9 +2838,18 @@ The cases, recording and *More* rows show a one-line summary; **Change ▸** ope
   to keep**: screenshots and the agent transcript (the log and the screen recording are part of the lane's
   recording above).
 
-![An AI agent performing an Android test while Indagium shows live run evidence](images/gif-14-ai-test-run.gif)
+</details>
 
-*The live run view follows the agent and judge alongside device evidence. Edited to 1.5× speed.*
+![An agent working through a test case beside the live screen and log](images/ai-tests-running.webp)
+
+*The agent and the judge are scripted here.*
+
+Click **Start** and watch the **Live** view: the latest screenshot, the log, the current step and the judge. **Pause all** waits at the
+next step, **Stop** ends the run. If a card appears, the run needs you: a script asks for permission, or a manual step is
+waiting.
+
+<details>
+<summary><b>Budgets, screenshots, waiting and cards in detail</b></summary>
 
 Press **Start**. The **Runs** screen opens on the new run with a **Live** view: each lane's latest screenshot,
 bounded recent logcat, current step and progress, persisted tool activity, the judge feed, **Pause all** (lanes stop
@@ -2195,11 +2875,18 @@ A script that needs permission appears as a card — **Allow once** or **Deny** 
 denied after the confirmation timeout (5 minutes by default, *Settings → Test runs*). A step set to *Pause for
 me* shows **Retry**, **Continue** and **Stop**. Cancelling still runs teardown scripts.
 
+</details>
+
+<details>
+<summary><b>Automatic retries and flaky results</b></summary>
+
 Automatic case retries repeat only a failed case, after its teardown and with its setup and steps run again; suite setup
 stays once per run. They skip cases that need a tester to complete a manual step, user rejection, tool-budget exhaustion,
 permanent setup/configuration failures, or a result blocked only because the judge was unavailable. Earlier failures remain
 in attempt history. A recovered pass is marked **flaky**; it remains a pass, with the prior failure visible in the report.
 A deferred judge result is provisional while pending and cannot make a case pass until it settles.
+
+</details>
 
 #### DLT and script targets
 
@@ -2225,7 +2912,8 @@ What the agent can do depends on what the target has:
 Android-only features (device-state checks, replay steps, and scripts that run through adb shell in steps, hooks or checks) cannot run on
 these targets. The run is refused before it starts, with one line per use naming the case and step.
 
-How such lanes run:
+<details>
+<summary><b>How such lanes run</b></summary>
 
 - **One DLT or script lane at a time.** Several of them in one run wait for each other; Android lanes still run in
   parallel beside them.
@@ -2244,12 +2932,23 @@ How such lanes run:
 - A saved run keeps the target's id and name, never script paths or parameters. On **Re-run**, a target or a video or
   control script that you have deleted since is not replaced; the dialog says which one is gone and asks you to choose.
 
+</details>
+
 An MCP client can do the same: `list_test_targets` lists the devices, the DLT endpoint and the script captures with
 their video and control scripts. Each video entry has a `liveScreen` flag that is true for MKV and false for MP4.
 `run_test_suite` takes `target` instead of `deviceSerial`
 for such a lane.
 
 ### Reading the report
+
+**Runs** lists every saved run. Open one to see a table: one row per step, one column per lane, and the judge's opinion. Select a
+step to see what was expected, the screenshot, the log and the judge's reason. A case that passed only after a retry is
+marked **flaky**.
+
+![A test report with the result of each step](../site/assets/media/posters/ai-tests-results.webp)
+
+<details>
+<summary><b>The list of runs, deleting, and all numbers in the report</b></summary>
 
 **Runs** lists every saved run by day, each with a pass bar and its "passed/total" steps; the header says how many runs
 there are and how much disk they use ("14 runs · 1.2 GB"). Hover a run for its **⋯ → Delete run…**, open the report's **⋯ →
@@ -2269,9 +2968,7 @@ start/playback evidence paths; the Markdown report lists those paths, while capt
 Deferred results show execution and verification separately, including queue wait and judge duration. Recovered runs, cases
 and steps are marked **flaky**, while their earlier attempt details remain available.
 
-![Completed five-step Android test results with agent and judge verdicts](images/gif-15-ai-test-results.gif)
-
-*A completed run report with all five case steps passed. This excerpt plays at real-time speed.*
+</details>
 
 Useful actions on a step:
 
@@ -2283,6 +2980,9 @@ Useful actions on a step:
   over the original lanes, repeat, judge and evidence settings. It runs the current library after validation. A run you
   cancelled is not a failed run: a step that was running when you stopped it shows **Cancelled** (not an error), and the button
   reads **Re-run interrupted (N)** for the cases the cancel stopped, or **Re-run failed and interrupted (N)** when both exist.
+<details>
+<summary><b>Retried, timed-out and disagreeing steps</b></summary>
+
 - **Attempt switcher** — a case that was retried automatically shows **Attempt 2 of 2 ▾** on its row; pick another attempt to see
   that attempt's steps, judge chips and details (the report opens on the latest attempt). A cancelled run's headline says where it
   stopped and what the earlier attempts got wrong.
@@ -2292,12 +2992,18 @@ Useful actions on a step:
 - **≠ and Disagreements** — when the agent said a step failed but the judge found it met (or the reverse), the step's note says so,
   its row shows **≠** and the **Disagreements** filter counts it. With the judge set to run after the case or in the background,
   the header says so ("judge: every step, after the case").
+
+</details>
+
 - **Compare runs** — defaults to the preceding terminal run of the same suite; choose another saved run to compare
   stable case/step identities, outcome transitions, changed definitions, and added or removed content.
 - **Export report…** — writes JSON or Markdown, or a ZIP of selected saved evidence. Export runs off the UI thread,
   shows progress, can be cancelled, and only accepts safe paths inside the run's artifact folder.
 - **Create issue…** / **Open issue…** — see below.
 - **Open transcript** — the agent's tool calls and replies, with any secret removed.
+
+<details>
+<summary><b>Files, judge times and capture tabs</b></summary>
 
 Everything is kept under `<Test runs folder>/<run>/` (by default `<save folder>/test-runs/<run>/`): `run.json`, each lane's capture session
 (`lanes/<lane>/capture/…`, with its `logcat.log` and video), `screens/`, `transcript.jsonl`, `judge.jsonl` and lane tool
@@ -2312,13 +3018,15 @@ conversation and sees only its own step's evidence. The lane's `transcript.jsonl
 step that splits the wait into taking the screenshot, the automatic checks and the judge.
 
 **Lane capture tabs and your own captures.** A lane tab is not "your" live capture: it never stops you from starting
-a capture of your own, and the toolbar's Capture button and the device AI tools ignore it. What cannot happen is two
+a capture of your own, and the **Capture** tile and the device AI tools ignore it. What cannot happen is two
 recordings of the same phone: a lane refuses a device you are capturing, and Start capture refuses a device a lane
 is recording (with a message saying so). Stopping or closing a lane's tab during a run ends only that lane, with an
 error that says why; the other lanes carry on. When a step **fails, times out, is blocked or errors**, the lane puts
 an **AI marker** into its capture, exactly like pressing *Mark issue* yourself: a note with the action, the expected
 result, the failed checks and the judge's verdict, the step's screenshot and the log around it. Live views keep a bounded recent window; saved
 activity and evidence remain available to reports and export.
+
+</details>
 
 ### Issues
 
@@ -2341,6 +3049,9 @@ evidence you want, then **Send to**:
 | **Markdown** | The issue is copied to the clipboard as Markdown |
 | **Tracker** | An AI agent files it in your issue tracker (below) |
 
+<details>
+<summary><b>Delete issues, cut a clip, or collect a bug report</b></summary>
+
 **Tests → Issues** has a **Delete…** button next to **Edit…**, a **⋯ → Delete…** on every row, and a header **⋯ → Delete N shown
 issues…** that deletes everything the search box shows (it asks first and states the count).
 
@@ -2351,6 +3062,8 @@ each side, clamped to actual video coverage. Review or adjust the exported bound
 available. **Collect Android bugreport** is a separate, explicit action for the source device. It shows progress,
 can be cancelled, and stops after five minutes. A successful archive is added to the attachment checklist without
 being sent automatically. The configured tracker name and endpoint are shown before delivery.
+
+</details>
 
 ### Filing issues in your tracker
 
@@ -2379,6 +3092,9 @@ By default a recording's screenshots, screen readings and video are temporary: a
 **Settings → Test runs → Keep recording evidence with recorded cases** and applying a recording also saves that evidence in
 the **Test suites folder** (under `assets/<suite>/recordings/`), so the full **Rewrite with AI** can be run again later.
 
+<details>
+<summary><b>Reopening, privacy, size and copies</b></summary>
+
 - **Reopen:** on a case with saved evidence, press **Rewrite with AI from saved recording** (several saved recordings are
   numbered). It opens the normal review, with no device needed: rewrite, edit, reorder and apply work as for a new recording.
   **Discard** leaves the saved files untouched.
@@ -2390,6 +3106,8 @@ the **Test suites folder** (under `assets/<suite>/recordings/`), so the full **R
 - **Copies and exports:** duplicating a case or suite, and exporting or importing a suite, never carry the evidence; deleting a
   case or suite deletes its saved recordings. Settings → Test runs shows the disk the saved recordings use and **Delete stored recording
   evidence** (after a confirmation) removes them all.
+
+</details>
 
 ### Editions and limits
 

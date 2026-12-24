@@ -20,20 +20,21 @@ macOS blocks the app on first launch because it isn't notarized: [how to open it
 ![Version](https://img.shields.io/badge/version-1.10.1-blue)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)
 
-<!-- PLACEHOLDER: replace this GIF with the new log + video sync recording (recording rules: docs/images/README.md). -->
-![A screen recording playing in sync with the log](docs/images/gif-09-video-sync.gif)
+![Clicking log lines moves the screen recording to the same moment](docs/images/video-sync.webp)
+
+*The real app. The log, the shop app and its recording are invented for the demo, here and in the pictures below.*
 
 Bugs go to [Issues](https://github.com/indagium/indagium/issues), questions to
 [Discussions](https://github.com/indagium/indagium/discussions). Report security problems
 [privately](SECURITY.md).
 
-[User guide](docs/USER_GUIDE.md) · [Installation help](#installation) · [All releases](https://github.com/indagium/indagium/releases) · [License](#license)
+[User guide](https://indagium.com/guide/) · [Installation help](#installation) · [All releases](https://github.com/indagium/indagium/releases) · [License](#license)
 
 ## Features
 
 **Filtering and folding**
 
-![Folding a repeating region into a collapsible sequence](docs/images/gif-05-sequences.gif)
+![48,210 log lines cut down by a tag and by hiding or keeping messages like one line](docs/images/filter.webp)
 
 - **Multi-tab** — open multiple log files side by side
 - **Log level filtering** — toggle V / D / I / W / E / A individually
@@ -47,31 +48,36 @@ Bugs go to [Issues](https://github.com/indagium/indagium/issues), questions to
 
 **Reading**
 
-- **Crash, ANR and native-crash detection** — stack traces fold automatically; custom issue rules add your own categories
+- **Crash, ANR and native-crash detection** — stack traces fold automatically; retrace release builds with their `mapping.txt`; custom issue rules add your own categories
 - **Minimap** — compressed overview of the whole log in place of the scrollbar
 - **Thread map** — color every thread in a process and see interleaved activity as a branch gutter
 - **Time deltas** — per-row gaps, or offsets from a selected anchor row, to find stalls
-- **Compare view** — two tabs side by side, each with its own filter or mirroring the other's
+- **[Compare view](docs/USER_GUIDE.md#14-comparing-two-logs)** — two logs side by side with one filter for both, and linked scrolling
 - **Live tailing** — watch a file as it's written, with your filter already applied
 - **Device capture** — stream Android logcat and record screen video over USB or Android 11+ wireless debugging, then reopen them synchronized from one ZIP
 - **Large-file support** — multi-gigabyte logs, with an optional split-on-open for the biggest
+- **Past analyses** — [search your earlier notes](docs/USER_GUIDE.md#past-analyses-the-case-library) for the same problem and its fix
 - **Bug reports** — open `.zip` and `.7z` Android bug reports directly and pick what to load
+
+![Five selected log lines become a sequence diagram](docs/images/diagram.webp)
 
 **Producing output**
 
 - **Annotations** — annotate log selections with notes, images, and video frames; copy for Microsoft Teams, Jira, Markdown, or HTML
-- **[Sequence-diagram workspaces](https://indagium.com/sequence-diagrams/)** — turn a selected log range into an interactive, themed component-flow diagram; merge raw tags into named components, add mirrored actors, inspect evidence, save drafts, and attach an image or editable source to a note. The walkthrough reuses the user guide's 20-second animation as a video.
+- **[Shared notes](docs/USER_GUIDE.md#shared-notes)** — one note for several logs, such as a phone and its server
+- **[Sequence diagrams](https://indagium.com/sequence-diagrams/)** — turn selected lines into an editable diagram, or draw your own; edit it as PlantUML or Mermaid, and attach the picture to a note
 - **Export filtered log** — write the current filtered set to TXT or CSV
 - **Merge and split** — interleave several logs by timestamp, or split one huge file into parts
 - **Show in code** — register your project's source folder(s) in Settings → Source code, then right-click a log line to view the exact method that emitted it (Kotlin/Java, `Log.*` + Timber, plus custom wrappers); also exposed to AI assistants via the `resolve_log_source` MCP tool
 
 **Extras**
 
-- **In-app AI assistant** — use LM Studio, OpenAI, Anthropic, Codex, Claude Code, or another compatible provider to investigate the active log tab with the same log, filter, source, and notes tools exposed through MCP; on-device voice dictation inserts editable text into the composer
-- **AI test suites** — describe Android tests as suites, cases and steps with checks and examples; AI agents drive real devices through them (several in parallel, one per device) while a blind judge compares expected with actual, with your own shell scripts as agent tools; failed steps become issues, filed in your tracker through its MCP server; every part is also authored and run over MCP
+- **[AI assistant](#in-app-ai-assistant)** — ask about the open log with a local model or your own provider; dictate the question if you like
+- **[AI test suites](https://indagium.com/ai-tests/)** — describe Android tests in plain language; agents run them on real devices, a separate judge checks the evidence, and failed steps become issues
 - **Video sync** — attach a screen recording, anchor it to a log line, and scrub either from the other
 - **MCP control server** — drive Indagium from any MCP client over a local URL (off by default)
-- **Themes** — 20 built-in themes (light, dark, and paper variants)
+- **Your layout** — [move, resize and hide every panel](docs/USER_GUIDE.md#moving-panels), save layouts, and group tabs
+- **Themes** — 20 built-in themes (light, dark, and paper variants), plus your own colours, corners and tab shapes
 - **Autosave** — session is fully restored on next launch
 - **Update checker** — optional in-app check against GitHub Releases
 
@@ -80,104 +86,36 @@ Bugs go to [Issues](https://github.com/indagium/indagium/issues), questions to
 [Log format profiles](docs/USER_GUIDE.md#log-formats) cover structured and text logs, including guided
 CSV/TSV setup, and [shared notes](docs/USER_GUIDE.md#shared-notes) can cite rows and individual fields across tabs.
 
-Indagium also opens Diagnostic Log and Trace (DLT) captures (`.dlt`), raw DLT streams, and
-DLT Viewer text/CSV exports. Binary captures are decoded as framed records; non-verbose payloads
-are retained as safe text/hex and are not interpreted through FIBEX/ARXML definitions. An oversized
-DLT capture can be split like any other log — binary captures are split frame-aware (every part is
-a valid standalone DLT stream), and DLT Viewer CSV parts repeat the header row. DLT protocol v2
-streams are not supported and cannot be split. DLT tabs do not support live UTF-8 tailing.
-
-`threadtime`, `time`, `brief`, `bare` — unrecognised lines are shown with tag `RAW`.
+Indagium also opens Diagnostic Log and Trace (DLT) captures (`.dlt`), raw DLT streams, and DLT Viewer
+text/CSV exports. Logcat can be in `threadtime`, `time`, `brief` or `bare` format; unrecognised lines are
+shown with the tag `RAW`.
 
 ### Live capture
 
-Capture is part of the normal tab workflow. Click **Capture** in the toolbar to focus the current
-live capture, or to open a session-only **New capture** launcher when no capture is active. The
-launcher checks installed `adb` and optional host `scrcpy`, lists devices with their connection and
-authorization state, offers Android 11+ wireless pairing by QR or code, and shows retained
-interrupted sessions. Indagium does not bundle host `adb`; install Android platform-tools through
-the normal Android SDK setup. Log streaming, video recording, and the default in-app embedded mirror
-use `adb` with a bundled, checksum-pinned scrcpy *server* asset. A host `scrcpy` installation is
-only needed if you choose the separate external mirror window. Only one live capture can run at a
-time.
+![Starting a capture, watching the phone beside its live log, and saving a snapshot](docs/images/capture.webp)
 
-Starting a device opens a normal streaming log tab. Its log can use the same filters, selection,
-folding, search, and Notes workflow as any other tab while `adb logcat` appends new rows. A 46dp
-capture strip shows the device, REC/elapsed time, storage usage, video state, and actions for Stop,
-Mark issue, Screenshot, Save snapshot, Capture Settings, and diagnostics. The right-sidebar capture
-card embeds the live device screen and its display controls when the embedded mirror is enabled; the
-optional host-scrcpy window is a separate display route.
+Record logcat and the phone's screen together, over USB or Android 11+ wireless debugging. Open a new tab
+and choose the device in the **Capture** tile. You need Android platform-tools (`adb`); the recorder for the
+screen is included.
 
-On Linux Flatpak, host-installed tools will be invoked through
-`flatpak-spawn --host --watch-bus`; the package therefore needs the narrowly scoped
-`org.freedesktop.Flatpak` D-Bus talk permission. Diagnostics will show actionable setup and device
-errors inside Indagium rather than asking the user to operate a terminal.
+- Filter, search and take notes while the log is still running.
+- **Mark issue** and **Screenshot** keep the important moments.
+- If the phone restarts or the connection drops, the capture waits and carries on.
+- **Save snapshot** exports a part without stopping. **Save ZIP** keeps the log, video and notes in one file that
+  opens again with everything in sync.
+- DLT devices and your own scripts can be [recorded too](docs/USER_GUIDE.md#dlt-and-script-captures).
 
-By default, logcat streaming starts at capture time; earlier device ring-buffer contents are
-excluded unless **Include earlier device logs** is enabled. Screen video recording is on by default
-(1080p/30 fps/8 Mbps); device audio capture (Android 11+) and host microphone capture are opt-in.
-Live recording is MKV.
-Capture Settings cover tool paths, adb buffers, mirror mode, audio, video limits, filename and label
-templates, and separate session, snapshot, and saved-ZIP folders. Updated recording and buffer
-options are used when a capture starts; live mirror/display controls can be adjusted during capture.
-The default storage guard stops at 10 GiB and preserves a 1 GiB reserve.
+Recordings saved by Indagium 1.8.12 or earlier can no longer be opened as captures: open them in Indagium
+1.10.1 and save them again to convert them.
 
-The strip's **Save snapshot** action exports a ZIP with matching logs, optional video, and notes.
-The same range editor is available while recording, after Stop, and through **Export → Export
-capture range…** after reopening a capture. Opened archives show analysis controls rather than a
-recording's Save snapshot button. Closing the editor leaves an export running; **Cancel export**
-stops it, and **Save + open** still opens the completed ZIP if the editor was dismissed.
-For an opened archive, the same editor can also **extract** its contents without Indagium: the whole
-archive as a folder, only the log as plain text, or only the video.
-Choose all history, the last N minutes, rows since the previous successful save, the current
-selection, a window around the video playhead, or explicit start/end times. The destination and
-generated filename are shown before export. Cancellation or failure leaves a live capture running
-and does not advance its save boundary. Exporting an earlier interval does not move that boundary
-backward.
-
-Archive v5 retains the log/video/notes assets and stores compact synchronization anchors per clock
-segment with a small log-block index. New retained sessions use the same small metadata files.
-Recordings saved by Indagium 1.8.12 or earlier can no longer be opened as captures: open them in Indagium 1.10.1 and save them again to convert them.
-Opening ZIP/Compact (`.ind`, or a legacy `.ind.zip` from an earlier build) verifies its assets and links reliably timestamped rows to the available video.
-Rows with uncertain timing stay visible; time-range exports may include extra boundary logs and
-report this without expanding the requested video interval.
-
-A reboot, power-off, or temporary connection loss leaves capture waiting for the original device.
-Logs and video reconnect automatically when it returns. Availability transitions are recorded in
-logs, and unavailable intervals appear as cards in playback and exported video; both presentation
-options can be disabled in Capture Settings. Android cannot always distinguish a power-off from a
-disconnected cable: a reboot is confirmed only when the device's boot identity changes.
-**Device events** in the capture bar and **Issues → Device events** list recorded disconnects and
-confirmed reboots with times and downtime, including in reopened archives, and link to matching
-transition rows when available. Event selection preserves filters and Unfiltered-panel visibility. The marker
-tag is `IndagiumCapture`; confirmed reconnect markers include `reboot=true`.
-Capture remembers the device's actual logging buffer sizes and global/per-tag levels and restores
-them after a verified reboot or emulator restart when permitted. Restore failures appear in
-diagnostics while capture continues. Buffered-log recovery avoids replaying already saved rows;
-a new boot retains its own early messages.
-Recovery follows the selected ADB serial. If a wireless device returns under a different serial or
-address, capture keeps waiting; restore the original connection or start a new capture for that
-address.
-
-**Screenshot** runs `adb screencap`, stores the image in the session, and adds it to the active tab's
-Notes with capture/video provenance when a video timestamp is available. **Stop** ends capture,
-drains the log stream, and finalizes the descriptor in the retained session folder. Use **Save ZIP**
-to export that stopped session as a portable archive; its video is also playable and seekable against
-log rows in the current tab.
-
-Live capture and the empty launcher are session-only and are not restored as active capture state.
-Capture directories are retained under app data. If the application exits before Stop, the next
-launcher marks the recording interrupted and lists it under **Retained sessions** so its folder can
-be recovered. A stopped/finalized capture tab remains an ordinary durable tab and can be restored
-through its capture descriptor.
-
-Live capture timing begins from a synchronization estimate and can be corrected by linking a log row to its video position. A saved snapshot may cover less video than log time when the recorder has not produced frames for the entire selected interval; the ZIP records actual coverage so the viewer does not imply a match outside it. Video export starts at a preceding readable keyframe when available. For the capture workflow and recovery details, see the [device capture guide](https://indagium.com/android-logcat-capture/) and [User Guide §29](docs/USER_GUIDE.md#29-device-capture).
+More: [Device capture in the user guide](docs/USER_GUIDE.md#29-device-capture) ·
+[capture on the website](https://indagium.com/android-logcat-capture/).
 
 ## Documentation
 
 | Document | What it covers |
 |---|---|
-| [User guide](docs/USER_GUIDE.md) | How to use every feature, keyboard shortcuts, and worked recipes |
+| [User guide](docs/USER_GUIDE.md) | How to use every feature, keyboard shortcuts, and worked recipes. [On the website](https://indagium.com/guide/) it has a side panel and a search |
 | [Architecture (SAAD)](docs/SAAD.md) | System design, module boundaries, data flow, threading, persistence, security |
 | [MCP guide](docs/mcp/README.md) | Connecting an external MCP client |
 | [MCP methods](docs/mcp/AVAILABLE_METHODS.md) | The automation tool reference |
@@ -291,123 +229,23 @@ distributions. A launch-time `-Dsun.awt.disableGtkFileDialogs=...` property over
 
 ## In-app AI assistant
 
-**Notes** and **AI** are independent toggles on the main toolbar (next to **Filter**), each showing
-or hiding its own panel in the same resizable sidebar slot. With only one on, it fills the slot;
-with both on, it splits into Notes above AI at a draggable divider. The AI assistant is optional
-and runs only when you send a request. Its first provider is an OpenAI-compatible Chat Completions
-endpoint, so the default profile works with a local LM Studio server:
+![Asking why the payment crashed and getting an answer from the log](docs/images/ai.webp)
 
-1. In LM Studio, load a tool-capable model and start its local API server.
-2. Open a log tab in Indagium, turn on **AI** in the toolbar, and choose the loaded model from the
-   dropdown (click it to browse discovered models, or type an id manually at the bottom of the
-   list). If discovery is unavailable, manual entry still works.
-3. Ask a question or use a quick action such as **Check error**, **Find root cause**, **Build
-   timeline**, or **Investigate issue**. You can also right-click a log line and choose **Ask AI**.
+*The answer in this clip is scripted. A real one depends on the model you connect.*
 
-Each reply shows when the request was sent, how long the first response and the full answer took,
-and the reported token usage if the provider includes it. Tool-call activity for a request appears
-in a collapsible, independently scrollable **Investigation** section between your message and the
-final answer — expanded while it's running, collapsed once it finishes (click to reopen). Chat text
-is selectable/copyable, and **Reset** clears the current tab's conversation to start over.
+The assistant is optional and runs only when you send a request. It works on the open log with the same tools
+as you: filters, search, source code and notes.
 
-The built-in `LM Studio (local)` profile uses `http://127.0.0.1:1234/v1`. **Settings → AI →
-Providers** also offers explicit **OpenAI API** and **Anthropic API** profiles, alongside the
-existing generic OpenAI-compatible option. API keys are memory-only for the current app launch;
-they are not written to autosave, settings, notes, or exports and must be entered again after
-restart.
+- **Choose a model.** LM Studio or another OpenAI-compatible server, OpenAI, Anthropic, or your signed-in Codex or
+  Claude Code account. API keys are kept only until you close the app.
+- **Nothing leaves your computer by accident.** A provider outside your computer stays blocked until you confirm
+  that it may receive log text.
+- **You approve actions.** Opening, closing, exporting and saving files wait for **Allow** or **Deny**.
+- **Check the answer.** Evidence cards link to the log lines that the assistant really read.
+- **Dictate.** Speech is turned into text on your computer, after one model download.
 
-**Codex account** and **Claude Code account** profiles use a locally installed CLI executable and
-its existing signed-in account instead of an API key. Settings can detect a common installation
-or let you browse to the executable. On macOS, Codex can use the `codex` binary bundled inside
-ChatGPT; a desktop app bundle itself is not enough. Claude requires the Claude Code CLI. Each request gets a fresh empty temporary
-workspace plus a private, short-lived managed MCP endpoint. That endpoint exposes the same
-Indagium tools and confirmation rules as the LM Studio panel path, pins requests to the active log
-tab, and is revoked when the run ends. The account agents do not receive source-folder or app
-workspace access; log and source evidence is available only through Indagium tools.
-
-### Local voice dictation
-
-The microphone button beside **Send** records the default microphone in memory, transcribes it
-with a local Whisper model, and appends the result to the editable composer. The default language
-choices are **Automatic**, **Ukrainian**, and **English**; Settings can add other Whisper languages.
-The `EN` control beside the microphone switches local English translation on or off. Nothing is
-sent and a request is never started until you edit or accept the text and press **Send** yourself.
-
-On first use, Indagium asks before downloading the selected multilingual Whisper model. Choose
-Base (~142 MiB, fastest), Small (~465 MiB, stronger on short non-English dictation), Large v3
-(~2.9 GiB, highest accuracy), or Large v3 Turbo (~1.5 GiB, faster Large-class transcription).
-Downloads are explicit and verified; the model list never triggers a background download. Base,
-Small, and Large v3 support local English translation. Large v3 Turbo is transcription-only; the
-saved translation preference stays intact and takes effect again when you choose a capable model.
-
-After the one-time model download, recording and transcription work offline and independently of
-the selected chat provider on macOS, Windows, and Linux. The app builds its own JNI bridge against
-pinned whisper.cpp 1.9.5; audio stays on the device and there is no remote speech-recognition
-provider. macOS uses embedded Metal with CPU fallback, while Windows and Linux use portable CPU
-kernels. Inference is serialized to limit simultaneous model memory use, and model-file checks run
-in the background so opening the microphone does not hash a multi-gigabyte file. **Settings → AI → Voice
-input** also offers an opt-in native engine where available: strictly on-device Apple Speech on
-macOS or an installed offline Windows Speech language pack on Windows. The downloaded Whisper
-model lives in the app-data `voice-models` folder; audio recordings and transcripts are never
-written there or kept after the dictation attempt.
-
-In note editors, **Rewrite with AI…** opens a preview workflow for the selected text or the whole
-draft. It sends only that captured note text and optional instructions to the chosen text profile;
-the rewrite does not include logs, source files, images, or audio. Apply inserts the reviewed text
-as one undoable editor change and leaves saving to the normal note action. Diagrams expose rewriting
-for their captions only.
-
-### Data and action safety
-
-Loopback endpoints (`127.0.0.1`, `localhost`, and equivalent local addresses) are treated as
-local. A non-local provider (HTTP or HTTPS — some local-network LM Studio setups only ever serve
-HTTP) is blocked until you acknowledge in Settings that the request can disclose log text,
-selected context, source-code paths and snippets, and tool results to that provider. Use **Test
-connection** in Settings → AI → Providers to check whether an endpoint is reachable before or after
-saving; it only probes the endpoint and never saves or otherwise affects the profile.
-
-The assistant can automatically read log/source context and apply filter, selection, folding, and
-annotation changes. Actions that affect files or tab lifecycle always pause for an **Allow** or
-**Deny** card: opening, splitting, closing, or merging tabs; starting/stopping tailing; exports;
-and saving/loading annotation files. The tool trace shows what it requested and returned.
-Clickable evidence cards are created only from actual tool results, never from line numbers or
-paths invented in the model's prose.
-
-Each conversation is scoped to one log tab and exists only for the current launch. Switching tabs
-shows that tab's separate session; relaunching Indagium clears all AI sessions. Use **Stop** (or
-Escape while a run is active) to cancel the active request. **Retry** resends the last request in
-that tab after a provider error or cancellation.
-
-A single request is capped at a configurable number of MCP analysis/operational calls (Settings → AI →
-Providers → **Max MCP tool calls per request**, default 100) so an investigation can't run
-forever. The budget is shared by every provider, including managed Codex and Claude Code sessions.
-Notes and annotation reads/writes are unlimited and do not consume it, so an agent can always
-inspect, revise, and save durable Notes output. The trace shows analysis/operational usage, Notes
-writes as unlimited, returned character count, and result truncation count; the model receives
-automatic budget guidance and a footer only when 5, 3, or 1 analysis/operational calls remain.
-
-### Troubleshooting
-
-- **"Choose or enter a model"** — select a model returned by **Find** or type the exact model id
-  exposed by your provider.
-- **Connection or stream error** — confirm the endpoint is reachable, that LM Studio's server is
-  running, and that the endpoint includes its required API version path (the default ends in
-  `/v1`). Use **Test connection** in Settings → AI → Providers to check reachability directly.
-- **No models returned** — model discovery is optional; enter the model id manually.
-- **Codex or Claude Code cannot start** — use **Detect** or **Browse** in the account profile to
-  select its CLI executable, then sign in to that CLI. The account profile does not accept or
-  store API keys.
-- **Remote provider blocked** — save the profile after acknowledging the remote data disclosure
-  in Settings (HTTP and HTTPS are both allowed once acknowledged).
-- **"MCP ... budget exhausted"** — the analysis/operational allowance is spent. Notes and
-  annotation operations remain available; raise **Max MCP tool calls per request** in Settings → AI →
-  Providers if more log/source investigation is needed.
-- **An investigation waits** — inspect the tool trace and choose **Allow** or **Deny** on its
-  confirmation card. Use **Stop** if the action is no longer wanted.
-
-The AI integration is separate from the built-in MCP server. MCP remains useful for external
-clients such as LM Studio, Codex, and Claude Code; see [the MCP guide](docs/mcp/README.md) and
-the [available methods and prompt guide](docs/mcp/AVAILABLE_METHODS.md).
+More: [AI assistant](docs/USER_GUIDE.md#22-ai-assistant) · [voice dictation](docs/USER_GUIDE.md#21-voice-dictation) ·
+[troubleshooting](docs/USER_GUIDE.md#27-troubleshooting) · [connecting your own AI client through MCP](docs/mcp/README.md).
 
 ## Building from source
 
