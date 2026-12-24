@@ -17,3 +17,8 @@ dlt S/dlt -Dp.theme=SAGE_PAPER
 json S/json -Dp.theme=SAGE_PAPER
 anr S/anr -Dp.theme=SAGE_PAPER
 zip S/zip -Dp.theme=SAGE_PAPER
+# The stand-in phone (section 6 of recording.md). Run ./phones.sh right before these, so its clock matches the log.
+labcap T/cap -Dp.max=110000 -Dp.d=2 -Dp.w=1180 -Dp.h=738 -Dp.theme=SAGE_PAPER
+labrec T/rec -Dp.max=115000 -Dp.d=2 -Dp.w=980 -Dp.h=760 -Dp.theme=SAGE_PAPER
+labrun T/run -Dp.max=115000 -Dp.d=2 -Dp.w=980 -Dp.h=760 -Dp.theme=SAGE_PAPER
+diagwalk T/diag -Dp.theme=SAGE_PAPER

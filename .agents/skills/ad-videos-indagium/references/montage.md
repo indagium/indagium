@@ -91,6 +91,7 @@ The website keeps its green and cream look, so its material uses the themes Sage
 
 - Record in a work folder of its own, because the names match the ad recordings: `node genweb.mjs`, then `JOBS=jobs-web.txt ./recall.sh`.
 - Clips are the `web-*` entries in `specs.js` (`wv()`): scenes with `map` (seconds to recording frames), `cam` and `box`. `cont: 1` continues without a cross-fade. The first scene fades over the last, so the loop has no jump. End on the result.
+- Longer walkthroughs that people start themselves (`web-device`, `web-tests-record`, `web-tests-run`, `web-diagram-walk`, 17 to 22 s) end in `{once:1}`, which leaves out the loop's opening blend. Take their poster from the most telling moment, not always the last frame.
 - `./web.sh web-hero` writes a silent 30 fps `out/web-hero.mp4` and its last frame as `.webp` for the poster (needs `cwebp`). Aim for 9 to 14 s and about 1 MB.
 - Pictures are in `shots.js`: `base` is the window, each `lens` an enlarged part `[recording, frame, dp width, x, y, w, h, zoom, left, top]`. Cut lenses on row edges, so no line is half shown. `./shots.sh crash` writes `shots/crash.png`, 1600×1000.
 - `share.html` is the 1200×630 link preview.

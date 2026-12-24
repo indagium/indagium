@@ -1,0 +1,133 @@
+#!/usr/bin/python3
+# A stand-in for adb that plays an invented phone with the invented shop app TideCart. The real Indagium talks to it.
+# State: $LAB/state (desk s0 s1 cart empty), $LAB/log (logcat rows), $LAB/ev (getevent rows). $LAB/ok: refreshing keeps the cart.
+import os,sys,time
+H=os.path.dirname(os.path.realpath(__file__));P=lambda n:os.path.join(H,'live',n)
+os.makedirs(H+'/live',exist_ok=True)
+a=sys.argv[1:]
+if a[:1]==['-s']:a=a[2:]
+def rd(n,d=''):
+    try:return open(P(n)).read()
+    except OSError:return d
+def say(l,tag,m,pid=4312):
+    t=time.time();open(P('log'),'a').write(time.strftime('%m-%d %H:%M:%S',time.localtime(t))+'.%03d %5d %5d %s %s: %s\n'%(t%1*1000,pid,pid+7,l,tag,m))
+st=lambda:rd('state','desk')
+def go(s):open(P('state'),'w').write(s)
+def act(kind,x,y):
+    if kind=='tap' and 'demo-tap' not in sys.argv:open(P('touch'),'w').write('tap %d %d %d'%(x,y,time.time()*1000));time.sleep(.2)
+    s=st()
+    if s=='desk' and kind=='tap' and 150<x<390 and 1680<y<1990:go('s0');say('I','ActivityTaskManager','Displayed app.tidecart/.ShopActivity: +312ms',1489);say('I','Catalog','6 products shown')
+    elif s=='s0' and kind=='tap' and x<540 and 320<y<900:go('s1');say('I','Cart','item added, Tide mug, cart=7F3A');say('I','Cart','changed: 0 items to 1, cart=7F3A')
+    elif s=='s1' and kind=='tap' and x>740 and y<290:go('cart');say('I','Cart','opened, 1 item, total 18, cart=7F3A')
+    elif s=='cart' and kind=='swipe':
+        say('I','SyncWorker','sync started, cart=7F3A')
+        if os.path.exists(P('ok')):say('I','SyncWorker','server returned 1 item, cart=7F3A')
+        else:say('W','SyncWorker','server returned 0 items, cart=7F3A');say('W','SyncWorker','overwriting local cart, cart=7F3A');say('W','Cart','changed: 1 item to 0, cart=7F3A');go('empty')
+def tail(n,beat):
+    out=sys.stdout.buffer;pos=len(rd(n)) if n=='ev' else 0;k=0;last=time.time()
+    N=[('D','HttpClient','GET /v2/catalog/12 200'),('V','ImageLoader','decoded thumb_2841'),('D','Telemetry','ping ok'),('D','WifiService','rssi=-52'),('V','ImageLoader','decoded thumb_3107')]
+    while True:
+        try:d=open(P(n),'rb').read()[pos:]
+        except OSError:d=b''
+        if d:pos+=len(d);out.write(d);out.flush()
+        if beat and time.time()-last>.7:last=time.time();say(*N[k%5]);k+=1
+        if os.getppid()==1:return
+        time.sleep(.04)
+def node(t,b,cl=False,rid='',k='TextView'):return '<node text="%s" resource-id="%s" class="android.widget.%s" package="%s" content-desc="" clickable="%s" enabled="true" bounds="[%d,%d][%d,%d]" />'%(t,rid and 'app.tidecart:id/'+rid,k,'com.demo.launcher' if st()=='desk' else 'app.tidecart',str(cl).lower(),*b)
+def ui():
+    s=st();L=[node('',(0,0,1080,2400),k='FrameLayout')]
+    if s=='desk':L+=[node('TideCart',(120,1690,420,1980),True)]
+    elif s in('s0','s1'):
+        L+=[node('TideCart',(52,130,420,230)),node('Cart '+s[1],(830,130,1028,230),True,'cart_button','Button')]
+        for i,(n,p) in enumerate([('Tide mug','$18'),('Rope lamp','$42'),('Sea towel','$24'),('Drift bowl','$31'),('Shell clip','$9'),('Sun hat','$27')]):
+            x=52+i%2*504;y=320+i//2*624;L+=[node('Add '+n,(x,y,x+472,y+580),True,'add_'+n.split()[1],'Button'),node(p,(x+36,y+500,x+120,y+550))]
+    else:L+=[node('Your cart',(52,130,420,230)),*([node('Tide mug',(256,400,520,470)),node('$18',(930,400,1010,470))] if s=='cart' else [node('Your cart is empty',(240,650,840,760))]),node('Checkout',(52,2080,1028,2252),s=='cart','checkout','Button')]
+    return '<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">'+''.join(L)+'</hierarchy>\nUI hierchary dumped to: /dev/tty\n'
+def out(t):sys.stdout.write(t);sys.stdout.flush();sys.exit(0)
+j=' '.join(a)
+if a[:1]==['demo-tap'] or a[:1]==['demo-swipe']:   # a finger on the phone: reported by getevent, then the app reacts
+    kind=a[0][5:];x,y=int(a[1]),int(a[2]);open(P('touch'),'w').write('%s %d %d %d'%(kind,x,y,time.time()*1000));t0=time.time();ev=open(P('ev'),'a');D='/dev/input/event2'
+    def e(ty,c,v):ev.write('[%14.6f] %s: %-12s %-20s %s\n'%(time.time(),D,ty,c,v))
+    def pt(x,y):e('EV_ABS','ABS_MT_POSITION_X','%08x'%x);e('EV_ABS','ABS_MT_POSITION_Y','%08x'%y)
+    e('EV_ABS','ABS_MT_TRACKING_ID','00000001');e('EV_KEY','BTN_TOUCH','DOWN');pt(x,y);e('EV_SYN','SYN_REPORT','00000000');ev.flush()
+    if kind=='swipe':
+        for i in range(1,13):time.sleep(.025);pt(x,y+(int(a[3])-y)*i//12);e('EV_SYN','SYN_REPORT','00000000');ev.flush()
+    else:time.sleep(.07)
+    e('EV_ABS','ABS_MT_TRACKING_ID','ffffffff');e('EV_KEY','BTN_TOUCH','UP');e('EV_SYN','SYN_REPORT','00000000');ev.flush();time.sleep(.12);act(kind,x,y);sys.exit(0)
+if j=='version':out('Android Debug Bridge version 1.0.41\nVersion 35.0.2-demo\n')
+if a[:1]==['devices']:out('List of devices attached\ndemo-phone             device product:demo model:Demo_phone device:demo transport_id:1\n')
+if j=='mdns check':out('mdns daemon version [Openscreen discovery 0.0.0]\n')
+if j=='mdns services':out('List of discovered mdns services\n')
+if j=='get-state':out('device\n')
+if a[:1]==['logcat']:
+    if '-g' in a:out('main: ring buffer is 1 MiB\n')
+    if '-c' in a or '-G' in a:sys.exit(0)
+    tail('log',True);sys.exit(0)
+if 'screencap' in a:sys.stdout.buffer.write(open(H+'/'+st()+'.png','rb').read());sys.exit(0)
+if 'uiautomator' in a:out(ui())
+if a[:2]==['exec-out','echo']:out(a[2]+'\n')
+if a[:1]==['push'] and os.path.exists(P('novideo')):sys.stderr.write('demo phone: no video\n');sys.exit(1)
+if a[:1]==['push']:import hashlib;open(P('sha'),'w').write(hashlib.sha256(open(a[1],'rb').read()).hexdigest());sys.exit(0)
+if a[:2]==['forward','--remove']:sys.exit(0)
+if a[:1]==['forward']:   # the phone's screen: the protocol of the scrcpy server that Indagium brings along
+    import socket,subprocess,struct,threading
+    srv=socket.socket();srv.bind(('127.0.0.1',0));srv.listen(8);print(srv.getsockname()[1],flush=True)
+    if os.fork():os._exit(0)
+    os.setsid();n=os.open(os.devnull,os.O_RDWR);[os.dup2(n,i) for i in (0,1,2)]
+    W,Hh=576,1280;K={}
+    for s in ('desk','s0','s1','cart','empty'):
+        d=subprocess.run(['ffmpeg','-v','error','-loop','1','-i',H+'/'+s+'.png','-frames:v','2','-vf','scale=%d:%d'%(W,Hh),'-pix_fmt','yuv420p','-c:v','libx264','-g','1','-preset','medium','-crf','24','-bsf:v','filter_units=remove_types=6|9','-f','h264','-'],stdout=subprocess.PIPE,env=dict(os.environ,PATH=os.environ.get('PATH','')+':/opt/homebrew/bin:/usr/local/bin')).stdout
+        N=[u for u in d.replace(b'\0\0\0\1',b'\0\0\1').split(b'\0\0\1') if u];j=lambda t:b''.join(b'\0\0\0\1'+u for u in N if u[0]&31 in t)
+        I=[u for u in N if u[0]&31==5];h=len(I)//2;K[s]=(j((7,8)),[b''.join(b'\0\0\0\1'+u for u in q) for q in (I[:h],I[h:])])
+    def video(c):
+        try:
+            c.sendall(b'h264'+struct.pack('>III',1<<31,W,Hh));cfg=K['desk'][0];c.sendall(struct.pack('>QI',1<<62,len(cfg))+cfg);t0=time.time();i=0
+            while True:
+                q=K[st()][1][i%2];c.sendall(struct.pack('>QI',1<<61|int((time.time()-t0)*1e6),len(q))+q);i+=1;time.sleep(max(0,t0+i/15-time.time()))
+        except OSError:os._exit(0)
+    def control(c):   # a click on the mirror inside Indagium is a finger on the phone
+        b=b'';L={0:14,2:32,3:21,4:2,10:2};dn=None
+        while True:
+            d=c.recv(4096)
+            if not d:return
+            b+=d
+            while b:
+                n=L.get(b[0],1)
+                if len(b)<n:break
+                if b[0]==2:
+                    ac,x,y,w,h=b[1],*struct.unpack('>iiHH',b[10:22]);x,y=x*1080//max(w,1),y*2400//max(h,1);open(P('ctl'),'a').write('%d %d %d\n'%(ac,x,y))
+                    if ac==0:dn=(x,y)
+                    elif ac==1 and dn:
+                        k='swipe' if abs(y-dn[1])>150 else 'tap';act(k,*dn);dn=None
+                b=b[n:]
+    srv.settimeout(30);i=0
+    try:
+        while True:c,_=srv.accept();c.settimeout(None);threading.Thread(target=video if i==0 else control,args=(c,),daemon=True).start();i+=1;srv.settimeout(3600)
+    except OSError:os._exit(0)
+if a[:1]==['shell']:
+    b=a[1:];s=' '.join(b)
+    if 'getevent -lp' in s:out('add device 1: /dev/input/event2\n  name:     "demo_touch"\n  events:\n    KEY (0001): BTN_TOUCH\n    ABS (0003): ABS_MT_SLOT           : value 0, min 0, max 9, fuzz 0, flat 0, resolution 0\n                ABS_MT_POSITION_X     : value 0, min 0, max 1079, fuzz 0, flat 0, resolution 0\n                ABS_MT_POSITION_Y     : value 0, min 0, max 2399, fuzz 0, flat 0, resolution 0\n                ABS_MT_TRACKING_ID    : value 0, min 0, max 65535, fuzz 0, flat 0, resolution 0\n  input props:\n    INPUT_PROP_DIRECT\n')
+    if 'getevent' in s:tail('ev',False);sys.exit(0)
+    if s=='wm size':out('Physical size: 1080x2400\n')
+    if s.startswith('dumpsys activity'):out('  topResumedActivity=ActivityRecord{8f1 u0 %s t12}\n'%('com.demo.launcher/.Home' if st()=='desk' else 'app.tidecart/.ShopActivity'))
+    if s=='dumpsys input_method':out('  mInputShown=false\n')
+    if s.startswith('dumpsys window displays'):out('  mCurrentRotation=ROTATION_0\n  rotation=0 mDisplayRotation=ROTATION_0\n')
+    if s=='getprop sys.boot_completed':out('1\n')
+    if s=='getprop ro.build.version.sdk':out('34\n')
+    if 'boot_id' in s:out('demo-boot-1\n')
+    if s=='cat /proc/uptime':out('86400.00 0.00\n')
+    if b[:1]==['date']:out(time.strftime('%m-%dT%H:%M:%S\n',time.gmtime()))
+    if b[:1]==['echo']:out(' '.join(b[1:])+'\n')
+    if s.startswith('settings get'):out('0\n')
+    if s.startswith('monkey'):
+        if st()=='desk':act('tap',270,1800)
+        out('Events injected: 1\n')
+    if b[:2]==['input','tap']:act('tap',int(float(b[2])),int(float(b[3])));sys.exit(0)
+    if b[:2]==['input','swipe']:open(P('touch'),'w').write('swipe %d %d %d'%(float(b[2]),float(b[3]),time.time()*1000));time.sleep(.45);act('swipe',int(float(b[2])),int(float(b[3])));sys.exit(0)
+    if b[:1]==['sha256sum']:out(rd('sha')+'  '+b[1]+'\n')
+    if 'list_encoders' in s:out('List of video encoders:\n    --video-codec=h264 --video-encoder=demo (hw)\n')
+    if 'app_process' in s:
+        while os.getppid()!=1:time.sleep(.2)
+        sys.exit(0)
+    if s=='id -u':out('2000\n')
+sys.exit(0)

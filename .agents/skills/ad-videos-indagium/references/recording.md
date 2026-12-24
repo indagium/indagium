@@ -76,3 +76,22 @@ A scene has 60 s of real time before the watchdog stops it. A 5 s recording take
 - **`!! no 'text'`**: the element is folded away, scrolled out or renamed. `r.dump()` shows what is there.
 - **The capture scene is real time.** It runs alone, first, at 2 px per dp; when the computer is busy its marks shift by a few frames. `open` needs the files it saves.
 - **ffmpeg inside a loop eats the loop's input.** Use `-nostdin`.
+
+## 6. A phone that the app can talk to
+
+`lab/adb` is a stand-in for adb. It plays an invented phone with the TideCart shop app, and the real app does the rest: capture, screen mirror, taps on the mirror, test recording and test runs. No device or emulator is needed. `promo/Lab.kt` has the scenes:
+
+- `labcap` – a new tab, Start capture, using the phone inside the app, Mark issue, Save ZIP. `-Dp.open=1` uses Save + open instead.
+- `labrec` – records four actions as a test, rewrites them with AI and applies them. The phone is drawn beside the app.
+- `labrun` – an agent runs that test, the refresh empties the cart, and a judge agrees.
+
+Things to know:
+
+- Run `./phones.sh` right before recording: it draws the phone's screens with the current time, like the log rows.
+- The agent, the rewriter and the judge are `LabStub`, a local model with scripted answers. Say so on the page.
+- Every scene gets its own copy of the phone (`data/<scene>-phone`), so scenes can run at the same time. `live/ok` there makes the refresh keep the cart; `live/novideo` makes the phone refuse its screen.
+- Real-time scenes: the marks move by a few frames on every recording. Read `log/T-*.txt` and correct the `map` in `specs.js`.
+- The save box shows the temporary folder; `labcap` shortens it to its last part.
+- `-Dp.max=<ms>` raises the 60 s limit. `Rec.stage` draws around the app window; the cursor follows.
+- Below about 1000 dp the Tests workspace stacks its tiles; hide those the scene does not need (`lab.layout`).
+- Do not click a Copy entry: it writes to the user's clipboard.

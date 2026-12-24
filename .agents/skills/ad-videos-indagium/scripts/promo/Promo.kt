@@ -28,7 +28,12 @@ fun notes(state: AppState, id: String, after: () -> Unit = {}) {
     state.addNoteBlock(id, "Fix: keep the local cart while checkout is open."); after()
 }
 /** One recorded window. Frames are written only while [on] is true; coordinates are dp. */
+/** Draws the window onto a larger canvas (dp) before a frame is saved: used to show a phone beside the app. */
+class Stage(val w: Int, val h: Int, val x: Float, val y: Float, val draw: (org.jetbrains.skia.Canvas, org.jetbrains.skia.Image) -> Unit)
 class Rec(val state: AppState, val out: File, val w: Int, val h: Int) {
+    var stage: Stage? = null
+    fun jpg(img: org.jetbrains.skia.Image, q: Int): ByteArray { val g = stage ?: return img.encodeToData(EncodedImageFormat.JPEG, q)!!.bytes
+        val sf = org.jetbrains.skia.Surface.makeRasterN32Premul((g.w * D).toInt(), (g.h * D).toInt()); sf.canvas.scale(D, D); g.draw(sf.canvas, img); val o = sf.makeImageSnapshot(); return o.encodeToData(EncodedImageFormat.JPEG, q)!!.bytes.also { o.close(); sf.close() } }
     val scene = ui { ImageComposeScene((w * D).toInt(), (h * D).toInt(), Density(D), Edt) { App(state) } }
     var vt = 0L; var on = false; var n = 0
     var cx = w * .7f; var cy = h * .8f; var down = false
@@ -38,9 +43,9 @@ class Rec(val state: AppState, val out: File, val w: Int, val h: Int) {
     fun step(k: Int = 1, sleep: Long = 0) = repeat(k) {
         vt += 16_666_667L; val img = ui { scene.render(vt) }
         if (on) {
-            File(out, "%05d.jpg".format(n)).writeBytes(img.encodeToData(EncodedImageFormat.JPEG, 93)!!.bytes)
+            File(out, "%05d.jpg".format(n)).writeBytes(jpg(img, 93))
             wall.append(if (n == 0) "" else ",").append((System.nanoTime() - w0) / 1_000_000)
-            meta.append(if (n == 0) "" else ",").append("[$cx,$cy,${if (down) 1 else 0}]"); n++
+            meta.append(if (n == 0) "" else ",").append("[${cx + (stage?.x ?: 0f)},${cy + (stage?.y ?: 0f)},${if (down) 1 else 0}]"); n++
         }
         img.close(); if (sleep > 0) Thread.sleep(sleep)
     }
@@ -65,12 +70,12 @@ class Rec(val state: AppState, val out: File, val w: Int, val h: Int) {
     fun type(fld: () -> N?, text: String, per: Int = 4, base: String = "") { text.indices.forEach { i -> val f = fld(); if (f == null) { println("!! no field"); return }; ui { f.node.config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString(base + text.take(i + 1))) }; step(per, 4) } }
     fun wheel(k: Int, d: Float) = repeat(k) { ev(PointerEventType.Scroll, Offset(0f, d)); step() }
     var stills = 0
-    fun snap(l: String = "") { val img = ui { vt += 16_666_667L; scene.render(vt) }; File(out, "s%02d.jpg".format(stills++)).writeBytes(img.encodeToData(EncodedImageFormat.JPEG, 80)!!.bytes); img.close(); println("snap ${stills - 1} $l") }
+    fun snap(l: String = "") { val img = ui { vt += 16_666_667L; scene.render(vt) }; File(out, "s%02d.jpg".format(stills++)).writeBytes(jpg(img, 80)); img.close(); println("snap ${stills - 1} $l") }
     fun done() { File(out, "meta.json").writeText("{\"n\":$n,\"cursor\":[$meta],\"wall\":[$wall]}"); println("${out.name}: $n frames") }
 }
 
 fun main(a: Array<String>) {
-    Thread { Thread.sleep(60_000); println("!! WATCHDOG: over 60 s, split the scene"); Runtime.getRuntime().halt(3) }.apply { isDaemon = true }.start()
+    Thread { Thread.sleep(java.lang.Long.getLong("p.max", 60_000L)); println("!! WATCHDOG: over 60 s, split the scene"); Runtime.getRuntime().halt(3) }.apply { isDaemon = true }.start()
     val (dataDir, dataFiles, recDir, name) = a
     DesktopStorage.installDebugAppDataDirOverride(dataDir, true)
     check(DesktopStorage.appDataDir().canonicalPath.startsWith(File(dataDir).canonicalPath)) { "not isolated: ${DesktopStorage.appDataDir()}" }

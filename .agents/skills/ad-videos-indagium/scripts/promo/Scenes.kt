@@ -17,6 +17,7 @@ fun Rec.open(vararg f: File, rows: Int = 10): List<LogTab> { state.openPaths(f.t
 fun scene(name: String, data: File, state: AppState, r: Rec): Boolean {
     val shop = File(data, "shop.log")
     when (name) {
+        "labrec", "labrun", "labcap" -> labScene(name, data, r)
         "scroll" -> { r.open(shop, rows = 200000)
             state.applyLogViewPreset(LogViewLayoutPreset.LOG_FOCUS); state.updateAnnotationVisible(false); r.step(60, 5)
             r.cx = 300f; r.cy = 400f; r.ev(PointerEventType.Move); r.on = true
@@ -86,6 +87,15 @@ fun scene(name: String, data: File, state: AppState, r: Rec): Boolean {
             fun life(t: String) = doc().lifelines.first { t in it.tagIds }.id
             listOf("server returned" to null, "overwriting" to "Cart", "changed" to null, "reading" to "Cart", "nothing" to null).forEach { (k, to) -> val m = doc().messages.first { k in it.labelTemplate }; state.seq3Sessions.applyCommand(sid, if (to == null) com.indagium.diagram3.Seq3Command.GuidedSelfCall(m.id) else com.indagium.diagram3.Seq3Command.GuidedTarget(m.id, life(to))); r.mark(k); r.step(15, 4) }
             r.step(120); r.snap("b"); r.dump("overwriting") }
+        "diagwalk" -> { val id = r.open(shop, rows = 200000)[0].id; r.classic(230f, 280f); state.updateAnnotationVisible(false); state.setFilterMode(id, FilterMode.KEYWORD); state.setKw(id, "7F3A"); r.step(80, 10)
+            val rows = state.tab(id)!!.logData.filter { "7F3A" in it.msg && it.id > 171200 && it.tag != "AndroidRuntime" && it.tag != "Checkout" }; state.navigateToLogLine(id, rows[2].id); r.step(60, 10); r.roll(640f, 560f); r.step(20, 8); r.snap("log")
+            val f = r.nodes().last { "nothing to charge" in it.text }; r.move(f.x + 120, f.y + 9, 26); state.setSelectedRows(id, rows.map { it.id }); r.mark("selected", f); r.step(40, 8); r.snap("selected"); r.rclick(); r.step(24, 12); r.snap("menu"); r.dump("iagram")
+            r.tap("Sequence diagram…"); r.mark("open"); r.step(20, 25); val sid = state.seq3Sessions.sessions.last().id; state.seq3Sessions.updateTitle(sid, "Empty cart at checkout"); r.step(60, 12); r.snap("workspace")
+            r.tap("Fix these →"); r.mark("fix"); r.step(40, 10); r.snap("guided"); r.dump("")
+            repeat(4) { k -> val m = r.nodes(); val reading = m.any { "reading items" in it.text && it.y < 200 }
+                if (reading) { r.nodes().filter { it.text == "Cart" }.minByOrNull { it.y }?.let { r.move(it.cx, it.cy, 18); r.click(); r.step(12, 8) }; r.tap("Set target & next ⏎", frames = 18) } else r.tap("Make it a self-call", frames = 18)
+                r.mark("fixed ${k + 1} $reading"); r.step(26, 10); r.snap("fixed$k") }
+            r.step(40, 8); r.snap("done"); r.tap("Copy"); r.step(16, 8); r.find("Mermaid source")?.let { r.move(it.cx, it.cy, 22) }; r.mark("copy"); r.step(70, 8); r.snap("copy"); r.dump("source") }
         "fold" -> { val t = r.open(File(data, "upload.log"), rows = 400)[0]; r.classic(250f, 280f); state.toggleLogViewTileCollapsed(LogViewSectionId.SEQUENCES); r.step(60, 8); r.roll(560f, 300f); repeat(110) { r.wheel(1, 0.9f) }; repeat(20) { r.wheel(1, -30f) }; r.mark("seq")
             state.addSequence(t.id, "batch \\d+ start", true, androidx.compose.ui.graphics.Color(0xFF7C5CFF), "Upload", "batch \\d+ done", true, "Upload"); r.step(80, 8); r.mark("folded"); r.snap("folded"); println("  headers " + r.nodes().count { "#log-row" in it.text }); r.wheel(100, 0.6f); r.step(30); r.snap("scrolled"); r.dump("batch 27")
             val q = r.nodes().first { "batch 27 start" in it.text }; r.move(277f, q.cy, 34); r.step(6); r.mark("open", q); r.click(); r.step(30); r.wheel(24, 0.75f); r.step(100); r.snap("open"); r.dump("no space") }
