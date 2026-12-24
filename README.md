@@ -5,19 +5,19 @@
 Open Android logcat, adb bug reports, automotive DLT, JSON, CSV and other text logs. Filter and fold
 away the noise, find crashes and ANRs, and play a screen recording in sync with the log.
 
-[![Download for Windows](https://img.shields.io/badge/Windows-.msi-0078D4?style=for-the-badge)](https://github.com/indagium/indagium/releases/download/v1.10.1/Indagium-1.10.1.msi)
-[![Download for macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple_Silicon_.dmg-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/indagium/indagium/releases/download/v1.10.1/Indagium-1.10.1.dmg)
-[![Download for Linux (x86-64 .deb)](https://img.shields.io/badge/Linux-x86--64_.deb-E95420?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/indagium/indagium/releases/download/v1.10.1/indagium_1.10.1_amd64.deb)
+[![Download for Windows](https://img.shields.io/badge/Windows-.msi-0078D4?style=for-the-badge)](https://github.com/indagium/indagium/releases/download/v1.10.2/Indagium-1.10.2.msi)
+[![Download for macOS (Apple Silicon)](https://img.shields.io/badge/macOS-Apple_Silicon_.dmg-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/indagium/indagium/releases/download/v1.10.2/Indagium-1.10.2.dmg)
+[![Download for Linux (x86-64 .deb)](https://img.shields.io/badge/Linux-x86--64_.deb-E95420?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/indagium/indagium/releases/download/v1.10.2/indagium_1.10.2_amd64.deb)
 
-More for Linux: [AppImage x86-64](https://github.com/indagium/indagium/releases/download/v1.10.1/Indagium-1.10.1-x86_64.AppImage) ·
-[Flatpak x86-64](https://github.com/indagium/indagium/releases/download/v1.10.1/Indagium-1.10.1-x86_64.flatpak) ·
-[.deb arm64](https://github.com/indagium/indagium/releases/download/v1.10.1/indagium_1.10.1_arm64.deb) ·
-[AppImage arm64](https://github.com/indagium/indagium/releases/download/v1.10.1/Indagium-1.10.1-aarch64.AppImage) ·
-[Flatpak arm64](https://github.com/indagium/indagium/releases/download/v1.10.1/Indagium-1.10.1-aarch64.flatpak)
+More for Linux: [AppImage x86-64](https://github.com/indagium/indagium/releases/download/v1.10.2/Indagium-1.10.2-x86_64.AppImage) ·
+[Flatpak x86-64](https://github.com/indagium/indagium/releases/download/v1.10.2/Indagium-1.10.2-x86_64.flatpak) ·
+[.deb arm64](https://github.com/indagium/indagium/releases/download/v1.10.2/indagium_1.10.2_arm64.deb) ·
+[AppImage arm64](https://github.com/indagium/indagium/releases/download/v1.10.2/Indagium-1.10.2-aarch64.AppImage) ·
+[Flatpak arm64](https://github.com/indagium/indagium/releases/download/v1.10.2/Indagium-1.10.2-aarch64.flatpak)
 
 macOS blocks the app on first launch because it isn't notarized: [how to open it](#macos-could-not-verify-free-of-malware).
 
-![Version](https://img.shields.io/badge/version-1.10.1-blue)
+![Version](https://img.shields.io/badge/version-1.10.2-blue)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)
 
 ![Clicking log lines moves the screen recording to the same moment](docs/images/video-sync.webp)
@@ -120,6 +120,7 @@ More: [Device capture in the user guide](docs/USER_GUIDE.md#29-device-capture) �
 | [MCP guide](docs/mcp/README.md) | Connecting an external MCP client |
 | [MCP methods](docs/mcp/AVAILABLE_METHODS.md) | The automation tool reference |
 | [Analysis playbook](docs/mcp/ANALYSIS_PLAYBOOK.md) | Prompt patterns for log analysis |
+| [Release 1.10.2](docs/releases/1.10.2.md) | Shorter notes, saved DLT targets, Update note for diagrams, five Grand Trace themes, and reliability fixes |
 | [Release 1.10.1](docs/releases/1.10.1.md) | DLT and script captures with video and remote control, AI tests on those targets, and security fixes |
 | [Release 1.10.0](docs/releases/1.10.0.md) | Shared notes, more log formats, redesigned Settings, and new special themes |
 | [Release 1.9.2](docs/releases/1.9.2.md) | Standalone diagrams, source editor improvements, and lower memory use |
@@ -285,7 +286,7 @@ Push a version tag to trigger the GitHub Actions build, which produces Linux `.d
 Flatpak bundles for x86-64 and arm64, plus Windows and macOS packages, and creates a GitHub Release automatically:
 
 ```bash
-git tag v1.10.1 && git push --tags
+git tag v1.10.2 && git push --tags
 ```
 
 The macOS build is unsigned (no Apple Developer certificate in CI) — see the Installation section above for the Gatekeeper workaround.

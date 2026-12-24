@@ -39,6 +39,7 @@ import java.io.File
 import java.time.LocalDateTime
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -208,6 +209,16 @@ class ReleaseAnnouncementUiTest {
         assertNull(state.releaseAnnouncementManager.releaseAnnouncementStep)
     }
 
+    @Test fun aLongThemeListShowsAScrollbarAndScrollsToItsLastTheme() {
+        val themes = HOLIDAY_THEMES.keys.toList()
+        show(release.copy(themes = themes))
+        rule.onNodeWithText("Skip").performClick()
+        assertTrue(rule.onNodeWithTag("release-themes-scrollbar").isDisplayed())
+        val lastCard = rule.onNodeWithTag(seasonalPackModeTag(themes.last(), dark = false))
+        assertFalse(lastCard.isDisplayed())
+        assertTrue(lastCard.performScrollTo().isDisplayed())
+    }
+
     @Test fun previewShowsRealReleasePagesThenTheThemeSelectorWithoutAcknowledgingARelease() {
         val pages = loadReleaseAnnouncement().pages
         assertTrue(pages.isNotEmpty())
@@ -220,7 +231,6 @@ class ReleaseAnnouncementUiTest {
         }
         rule.onNodeWithText("Done").performClick()
         rule.onNodeWithTag(HOLIDAY_ANNOUNCEMENT_TAG).assertExists()
-        assertTrue(rule.onNodeWithTag("release-themes-scrollbar").isDisplayed())
         val lastTheme = releaseAnnouncementPreview().themes.last()
         val lastCard = rule.onNodeWithTag(seasonalPackModeTag(lastTheme, dark = false))
         assertTrue(lastCard.performScrollTo().isDisplayed())

@@ -435,7 +435,7 @@
     {
       "path": "licenses/third-party/SOURCE-BUNDLE.md",
       "upstreamRef": "Indagium matching-source and library replacement instructions",
-      "sha256": "5aee229e99daf4ea4114e57082f02f66ce38c3c4430628de561cae8c492ed572"
+      "sha256": "16a8e7f58018d3d486399125ab182fb63a4307225ac2553fcd7704a4777bebab"
     },
     {
       "path": "licenses/third-party/recipe-inputs/classifier-binary-evidence.json",

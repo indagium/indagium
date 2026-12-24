@@ -48,9 +48,12 @@ class ReleaseAnnouncementTest {
         assertTrue(release.themes.isEmpty(), "the Halloween packs belong to the next release")
         assertNull(initialReleaseStep(release, "", ""), "a fresh install does not show historical announcements")
         val next = loadReleaseAnnouncement()
-        assertEquals("1.10.1", next.version)
+        assertEquals("1.10.2", next.version)
         assertTrue(next.pages.isNotEmpty(), "the new release bundles its real notes")
-        assertTrue(next.themes.isEmpty(), "1.10.1 introduces no special themes")
+        val grandTrace = HolidayPack.entries.filter { it.name.startsWith("GRAND_TRACE") }
+        assertEquals(5, grandTrace.size)
+        assertEquals(grandTrace.toSet(), next.themes.toSet(), "1.10.2 introduces the Grand Trace themes")
+        assertTrue(loadReleaseAnnouncement("1.10.1").themes.isEmpty(), "1.10.1 introduced no special themes")
         assertEquals(11, loadReleaseAnnouncement("1.10.0").themes.size, "the special themes belong to 1.10.0, which introduced them")
         val current = loadReleaseAnnouncement("1.9.1", { name ->
             when (name) {
