@@ -46,13 +46,12 @@ GitHub may take up to 24 hours to verify the domain and issue the HTTPS
 certificate. Once it does, `www.indagium.com` will redirect to
 `indagium.com`.
 
-The page links its download buttons to the repository's latest GitHub Release,
-so each new release is available immediately. Publish the multi-format website
-copy after the desktop release that includes log format profiles and shared
-notes is available. Before publishing the site, set the homepage's
-`SoftwareApplication.softwareVersion` to that release's version. A push that
-changes `site/` on `master` deploys automatically, so land the website changes
-after the release is published.
+The homepage's download buttons link to the installers of one release, so the
+page needs an update after every release: the version in the text and in
+`SoftwareApplication.softwareVersion`, and the links and sizes in the Download
+section. A push that changes `site/` on `master` deploys automatically, so land
+this only after the release is published; before that, the buttons return 404.
+The release skill has the steps.
 
 ## Manual discovery handoff
 
