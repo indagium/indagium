@@ -16,11 +16,11 @@ plugins {
     // (io.modelcontextprotocol:kotlin-sdk-server), which is built with Kotlin 2.4.0 and whose
     // metadata isn't consumable ~3 minor versions back. Compose Multiplatform 1.11.1 is the
     // matching pairing for Kotlin 2.4.0.
-    kotlin("multiplatform") version "2.4.0"
+    kotlin("multiplatform") version "2.5.0"
     id("org.jetbrains.compose") version "1.11.1"
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.0"
-    id("io.gitlab.arturbosch.detekt") version "1.23.7"
-    id("org.jlleitschuh.gradle.ktlint") version "12.1.2"
+    id("io.gitlab.arturbosch.detekt") version "1.23.8"
+    id("org.jlleitschuh.gradle.ktlint") version "12.3.0"
     id("org.gradle.test-retry") version "1.6.6"
 }
 
@@ -219,10 +219,10 @@ kotlin {
                 // Backs commons-compress' ZIP method 93 (zstd) reader/writer (compact capture archives).
                 // 1.6.0-2 (libzstd 1.6.0) is newer than the 1.5.7-4 commons-compress 1.28.0 declares as optional; same API.
                 implementation("com.github.luben:zstd-jni:1.6.0-2:$zstdJniPlatform")
-                implementation("org.tukaani:xz:1.10")
+                implementation("org.tukaani:xz:1.13")
                 // capture/WirelessAdb.kt: the Wi-Fi pairing dialog draws a QR code (ui/WirelessPairingDialogs.kt).
                 // Only the encoder in `core` is used; there is no camera or image-IO dependency.
-                implementation("com.google.zxing:core:3.5.3")
+                implementation("com.google.zxing:core:3.6.0")
                 // Official R8 Retrace API. Keep this pinned: mapping metadata and the in-process
                 // retrace contract are versioned together, so a moving dependency can silently
                 // change deobfuscation behavior between desktop releases.
@@ -242,7 +242,7 @@ kotlin {
                 // transport explicit avoids depending on the server engine transitively.
                 implementation("io.ktor:ktor-client-cio:$ktorVersion")
                 // Streams nested JSON sections one packet at a time. LanguageTool brings an older Jackson; this version raises it for both.
-                implementation("com.fasterxml.jackson.core:jackson-core:2.21.10")
+                implementation("com.fasterxml.jackson.core:jackson-core:2.23.1")
                 // Whisper and GGML are statically linked into an app-owned native bridge at build
                 // time; the multilingual model is downloaded only after an explicit user action.
                 // Embedded offline note proofreading: English resources only, no server or remote rules.
@@ -260,14 +260,14 @@ kotlin {
                 }
                 // Streaming AI answers are Markdown. This Compose Multiplatform renderer supports
                 // the app's Material 3 stack without adding a web view or a second UI toolkit.
-                implementation("com.mikepenz:multiplatform-markdown-renderer:0.41.0")
-                implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.41.0")
+                implementation("com.mikepenz:multiplatform-markdown-renderer:0.46.0")
+                implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.46.0")
                 // The MCP SDK and Ktor both log through SLF4J internally; without a binding on the
                 // classpath, every launch prints "No SLF4J providers were found" to the console.
                 // The app itself never calls SLF4J directly and has no logging config to maintain,
                 // so a no-op binding (silently discard) is the right fit here, not a real backend
                 // like logback. Version pinned to match the resolved slf4j-api transitive version.
-                runtimeOnly("org.slf4j:slf4j-nop:2.0.17")
+                runtimeOnly("org.slf4j:slf4j-nop:2.0.20")
                 // video/VideoPlayerController.kt — see the bytedeco version block above for why
                 // this trio (javacpp + ffmpeg's platform-neutral jar + ffmpeg's native classifier
                 // jar) rather than javacv-platform/ffmpeg-platform, which would bundle every OS's
@@ -308,7 +308,7 @@ kotlin {
             implementation("io.ktor:ktor-client-mock:$ktorVersion")
             // Parser/render-backed validation for exported PlantUML sequence sources. Keeping this
             // on desktopTest avoids bundling the sizeable PlantUML runtime into the application.
-            implementation("net.sourceforge.plantuml:plantuml:1.2025.3")
+            implementation("net.sourceforge.plantuml:plantuml:1.2026.10")
         }
     }
 }
@@ -318,7 +318,7 @@ dependencies {
     constraints {
         "desktopMainImplementation"("org.apache.opennlp:opennlp-tools:1.9.5")
         "desktopMainImplementation"("org.json:json:20260719")
-        "desktopMainImplementation"("com.google.guava:guava:33.7.2-jre")
+        "desktopMainImplementation"("com.google.guava:guava:33.8.0-jre")
     }
 }
 
