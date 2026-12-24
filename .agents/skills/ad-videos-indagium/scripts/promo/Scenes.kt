@@ -204,7 +204,7 @@ end""".trimIndent()
         "anr" -> { val id = r.open(File(data, "anr.log"), rows = 3000)[0].id; r.classic(300f, 300f); state.toggleLogViewTileCollapsed(LogViewSectionId.ISSUES); r.step(80, 8); val l = state.tab(id)!!.logData; val hit = l.first { "ANR in app" in it.msg }; val key = l.filter { "cart lock" in it.msg || "Long monitor" in it.msg }
             state.addLogRefBlock(id, key.map { it.id }, "The sync held the cart lock"); state.addNoteBlock(id, "Fix: upload a copy, outside the lock."); state.addHl(id, "cart lock", false, androidx.compose.ui.graphics.Color(0xFFFFC24B), false); state.navigateToLogLine(id, hit.id); r.step(60, 8); r.cx = 9999f; r.on = true; r.mark("anr"); r.step(1); r.on = false; r.dump("ANR")
             state.setFilterMode(id, FilterMode.KEYWORD); state.setKw(id, "cart lock|Long monitor|ANR in|Reason|Skipped"); state.upFlt(id) { it.copy(kwRegex = true) }; state.navigateToLogLine(id, hit.id); r.step(60, 8); r.on = true; r.mark("anr filtered"); r.step(1); r.on = false }
-        else -> return false
+        else -> return moreScene(name, data, state, r)
     }
     return true
 }

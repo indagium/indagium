@@ -55,6 +55,8 @@ if a[:1]==['demo-tap'] or a[:1]==['demo-swipe']:   # a finger on the phone: repo
     else:time.sleep(.07)
     e('EV_ABS','ABS_MT_TRACKING_ID','ffffffff');e('EV_KEY','BTN_TOUCH','UP');e('EV_SYN','SYN_REPORT','00000000');ev.flush();time.sleep(.12);act(kind,x,y);sys.exit(0)
 if j=='version':out('Android Debug Bridge version 1.0.41\nVersion 35.0.2-demo\n')
+if a[:1]==['devices'] and os.path.exists(P('nophone')):out('List of devices attached\n\n')
+if a[:1]==['devices'] and 'wifi-phone' in H:out('List of devices attached\n192.168.1.24:41873     device product:demo model:Demo_phone device:demo transport_id:1\n')
 if a[:1]==['devices']:out('List of devices attached\ndemo-phone             device product:demo model:Demo_phone device:demo transport_id:1\n')
 if j=='mdns check':out('mdns daemon version [Openscreen discovery 0.0.0]\n')
 if j=='mdns services':out('List of discovered mdns services\n')

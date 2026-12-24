@@ -7,7 +7,7 @@ description: Make Indagium promo and demo videos from start to finish - scenario
 
 The finished product is a small set of mp4 files the user can upload as they are. Everything on screen is the real app, drawn off screen by a recorder, so nothing opens on the user's desktop and none of their data can appear.
 
-The scripts already contain sixteen finished videos (`scripts/specs.js`) and the recordings they need (`scripts/jobs.txt`; `scripts/jobs-stories.txt` for the six about AI tests, comparing, slow screens, text diagrams, release crashes and merged logs). Reuse and adapt them: a new Short is usually one or two new scenes plus a new cut, not a new pipeline.
+The scripts already contain twenty-two finished videos (`scripts/specs.js`) and the recordings they need (`scripts/jobs.txt`; `scripts/jobs-more.txt` for the six about freezes, rare bugs, other formats, saved set-up, old cases and small features; `scripts/jobs-stories.txt` for the six about AI tests, comparing, slow screens, text diagrams, release crashes and merged logs). Reuse and adapt them: a new Short is usually one or two new scenes plus a new cut, not a new pipeline.
 
 | Read | When |
 |---|---|
@@ -63,7 +63,7 @@ Edit `promo/Scenes.kt`, `specs.js` and `jobs.txt` in the work folder. Copy what 
 ./recall.sh "F/(tag|like)"   # only the matching lines
 ```
 
-Record only what the video needs. Every `FAIL` or `!!` line is a problem: open the log it names. `log/<name>.txt` has the frame number and position of each marked event, which the cut list uses. Look at the stills (`rec/<name>/s00.jpg` and on) before you cut: right layout, right theme, the feature visible, no half-loaded state.
+Record only what the video needs. Every `FAIL` or `!!` line is a problem: open the log it names. `log/<name>.txt` has the frame number and position of each marked event, which the cut list uses. `./sheet.sh out.jpg 2 960 600 rec/B/anr/s*.jpg` puts them side by side. Look at the stills (`rec/<name>/s00.jpg` and on) before you cut: right layout, right theme, the feature visible, no half-loaded state.
 
 ## 4. Cut and score
 

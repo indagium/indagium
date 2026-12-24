@@ -103,3 +103,12 @@ Things to know:
 - `-Dp.max=<ms>` raises the 60 s limit. `Rec.stage` draws around the app window; the cursor follows.
 - Below about 1000 dp the Tests workspace stacks its tiles; hide those the scene does not need (`lab.layout`).
 - Do not click a Copy entry: it writes to the user's clipboard.
+
+## Scenes in `promo/More.kt`
+
+Freezes, minimap, Wi-Fi pairing, five formats, saved filters, own issue rules, MCP calls and small features. They need the logs of `node genweb.mjs && node gendoc.mjs && node genmore.mjs`; then `JOBS=jobs-more.txt ./recall.sh` (run `./phones.sh` first for `labcap`).
+
+- `rpc(state, tool, args)` calls a real MCP tool. A script sends it, so say that in the video.
+- The Wi-Fi scene uses a copy of the stand-in `adb`. It lists the phone only after the code was shown. The pairing itself is simulated.
+- The minimap scrolls with the log, so take the position of an error mark from a still, not from the line number.
+- The split dialog shows the path of the work folder. Keep the camera above it.

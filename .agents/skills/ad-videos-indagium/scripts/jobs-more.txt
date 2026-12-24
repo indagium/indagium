@@ -1,0 +1,26 @@
+anrwalk B/anr
+mini B/mini
+wifi B/wifi -Dp.theme=LIGHT
+jsonwalk B/json
+dltwalk B/dlt
+five B/five
+savef B/savef -Dp.theme=LIGHT
+importf B/importf -Dp.theme=LIGHT
+issuerule B/rule -Dp.theme=LIGHT -Dp.max=120000
+hl B/hl -Dp.theme=LIGHT
+cases B/cases -Dp.openCase=1
+mcpcase B/mcp
+ranges B/ranges -Dp.theme=LIGHT
+levels B/levels
+group B/group -Dp.theme=LIGHT
+tail B/tail
+split B/split -Dp.theme=LIGHT
+mask B/mask
+export B/export -Dp.theme=LIGHT
+orig B/orig
+threads B/threads -Dp.theme=LIGHT
+move B/move
+kiosk B/kiosk -Dp.max=170000
+code B/code
+slow B/slow -Dp.max=120000 -Dp.theme=LIGHT
+labcap B/cap -Dp.max=110000 -Dp.d=2.5 -Dp.w=1180 -Dp.h=738 -Dp.theme=LIGHT -Dp.last=1
