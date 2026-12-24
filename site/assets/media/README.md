@@ -6,35 +6,36 @@ local source material and are intentionally not published with the website.
 The `web/` folder contains the optimized `.mp4` versions used by the site. The
 deployment workflow includes those web-ready assets and excludes `.mov` files.
 
-The `posters/` folder contains compressed WebP fallback stills for the web
-videos. The existing demo posters use frames at 0.5 seconds from their cropped
-clips. `demo-device-capture.webp` is a representative frame at 11 seconds from
-the capture clip, and `demo-device-capture-launcher.webp` shows the New capture
-launcher at 0.5 seconds. Both capture images use the same crop as the web clip.
-Video pages and cards reference these stills as posters or setup illustrations.
+The `posters/` folder contains the stills: posters for the web videos, page
+pictures, and their `-full` versions for click to enlarge.
+
+## Homepage clips and page pictures
+
+The eight `web/home-*.mp4` clips, their posters and the page pictures
+(`posters/crash.webp`, `filter`, `fold`, `notes`, `diagram`, `diagram-review`,
+`ai`, `sync`, `anr`, `dlt`, `dlt-tags`, `dlt-split`, `json`, `bugreport`) are
+made with the `ad-videos-indagium` skill, section 8 of its `montage.md`. They
+show the real app in the themes Sage Paper and Gruvbox, which suit the page.
+The logs and the TideCart shop app are invented, the AI answer is scripted, and
+the phone is a drawn demo app.
+
+- Clips are H.264, silent, 30 fps, 1280x800 (`home-crash` is 1600x1000). They
+  loop without a jump, and each poster is the clip's last frame. `clips.js`
+  plays them while they are on screen and leaves them still with Reduce Motion.
+- Pictures are 1600x1000 with the important rows enlarged. The `-full` version
+  is the plain window at 2880x1800, used by `data-full`.
+- `posters/share.png` is the 1200x630 link preview.
+
+## Device capture walkthrough
+
+`demo-device-capture.webp` is a representative frame at 11 seconds from the
+capture clip on the Capture page, and `demo-device-capture-launcher.webp` shows
+the New capture launcher at 0.5 seconds. Both use the same crop as the web clip.
 
 The device-capture source frame includes a 3104x2024 desktop recording. Its web
 video removes the surrounding black desktop margins with a 2880x1800 crop at
 x=112, y=76, then scales to 1920x1200. The clip is H.264, silent, and 30 fps;
 the launcher and video-poster WebPs are 1600x1000.
-
-## Homepage workspace screenshot and workflow
-
-The homepage workspace screenshot and workflow recording were supplied as
-Desktop originals:
-
-- `Screenshot 2026-10-14 at 19.51.12.png`
-- `Screen Recording 2026-10-14 at 19.48.12.mov`
-
-The originals remain on the source machine and are not copied or published.
-The screenshot uses a 3840x2188 crop at x=112, y=76. The homepage preview is
-1920x1094 (`posters/homepage-workspace.webp`), and the full-resolution zoom
-image is 3840x2188 (`posters/homepage-workspace-full.webp`).
-
-The workflow recording is a 1920x1094 H.264 MP4, silent, 30 fps, with faststart
-enabled; its duration is 43.6 seconds (`web/homepage-workflow.mp4`). The
-1600x912 WebP poster (`posters/homepage-workflow.webp`) is from the 0.5-second
-frame.
 
 ## AI tests page videos and screenshots
 
@@ -65,8 +66,5 @@ The sequence diagram feature page reuses the public guide animation
 10 fps, 20-second GIF was converted to `web/sequence-diagram-workspace.mp4`
 using H.264, silent audio, and faststart; the poster
 `posters/sequence-diagram-workspace.webp` is a WebP still from 8 seconds. The
-page hero and social preview use `posters/sequence-diagram-complete.webp`, a
-WebP still from 14 seconds where the diagram has two lifelines, four message
-groups, and no unresolved targets; it has no export popover over the canvas. The
 guide GIF remains the source used by repository Markdown; no new screen
 recording was added.

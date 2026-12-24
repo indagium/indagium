@@ -9,13 +9,13 @@
     <meta property="og:title" content="Generate Editable Sequence Diagrams from Android Logs | Indagium" />
     <meta property="og:description" content="Create an editable sequence diagram from selected Android log rows or the current filtered view. Keep the canvas, message queue, and source evidence connected." />
     <meta property="og:url" content="https://indagium.com/sequence-diagrams/" />
-    <meta property="og:image" content="https://indagium.com/assets/media/posters/sequence-diagram-complete.webp" />
-    <meta property="og:image:alt" content="Completed Indagium sequence diagram with two lifelines, four message groups, and no unresolved targets." />
+    <meta property="og:image" content="https://indagium.com/assets/media/posters/diagram.webp" />
+    <meta property="og:image:alt" content="A sequence diagram made from five log lines in Indagium, showing the sync worker overwriting the cart." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Generate Editable Sequence Diagrams from Android Logs | Indagium" />
     <meta name="twitter:description" content="Create an editable sequence diagram from selected Android log rows or the current filtered view. Keep the canvas, message queue, and source evidence connected." />
-    <meta name="twitter:image" content="https://indagium.com/assets/media/posters/sequence-diagram-complete.webp" />
-    <meta name="twitter:image:alt" content="Completed Indagium sequence diagram with two lifelines, four message groups, and no unresolved targets." />
+    <meta name="twitter:image" content="https://indagium.com/assets/media/posters/diagram.webp" />
+    <meta name="twitter:image:alt" content="A sequence diagram made from five log lines in Indagium, showing the sync worker overwriting the cart." />
     <title>Generate Editable Sequence Diagrams from Android Logs | Indagium</title>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/zoom.js" defer></script>
@@ -85,7 +85,7 @@
           <p class="page-lede">Create an interaction diagram from selected Android log rows or the current filtered view. Indagium builds a starting point from the evidence, then lets you edit the lifelines, actors, messages, and presentation while keeping the diagram connected to its source log.</p>
           <div class="hero-actions"><a class="button" href="https://github.com/indagium/indagium/releases/latest">Download Indagium <span aria-hidden="true">↗</span></a><a class="text-link" href="#diagram-demo">Watch the workspace walkthrough <span aria-hidden="true">↓</span></a></div>
         </div>
-        <figure class="page-hero-figure"><img src="/assets/media/posters/sequence-diagram-complete.webp" width="1280" height="726" alt="Completed Indagium sequence diagram with two lifelines, four message groups, and no unresolved targets." /><figcaption>The completed diagram keeps four message groups beside their source evidence.</figcaption></figure>
+        <figure class="page-hero-figure"><img src="/assets/media/posters/diagram.webp" data-full="/assets/media/posters/diagram-full.webp" width="1600" height="1000" alt="A sequence diagram made from five log lines in Indagium, showing the sync worker overwriting the cart." /><figcaption>The finished diagram, with its five messages listed beside it.</figcaption></figure>
       </section>
 
       <section class="section sequence-diagram-demo" id="diagram-demo" aria-labelledby="diagram-demo-title">
@@ -132,7 +132,7 @@
           <p>Indagium starts from the selected evidence and uses conservative signals for inferred targets, such as validated adjacent thread handoffs and shared high-confidence request or trace identifiers. A message without a supported destination remains unresolved for you to inspect. Direct source calls are enriched only when the source index can verify them; ambiguous matches are surfaced instead of guessed.</p>
           <p>The diagram generator runs locally in the desktop app and does not require an external AI service. You can edit the starting diagram, retain its row evidence, and review the resulting PNG snapshot or text source with your analysis note.</p>
         </div>
-        <figure class="evidence-card image-card"><img src="/assets/media/posters/sequence-diagram-workspace.webp" width="1280" height="726" alt="Sequence diagram canvas with two declared lifelines and visible unresolved message stubs for events without supported targets." /><figcaption>Unresolved messages remain visible with their source evidence until you choose a target.</figcaption></figure>
+        <figure class="evidence-card image-card"><img src="/assets/media/posters/diagram-review.webp" data-full="/assets/media/posters/diagram-review-full.webp" width="1600" height="1000" alt="The sequence diagram workspace listing four messages that still need a target." /><figcaption>Unresolved messages remain visible with their source evidence until you choose a target.</figcaption></figure>
       </section>
 
       <section class="section" id="faq" aria-labelledby="sequence-faq-title">

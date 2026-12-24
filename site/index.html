@@ -10,16 +10,17 @@
     <meta property="og:title" content="Android Logcat Analyzer &amp; Multi-format Log Viewer | Indagium" />
     <meta property="og:description" content="Analyze Android logcat and bug reports, and open JSON, CSV, syslog, DLT, and custom log formats in one offline desktop app." />
     <meta property="og:url" content="https://indagium.com/" />
-    <meta property="og:image" content="https://indagium.com/assets/media/posters/homepage-workspace.webp" />
-    <meta property="og:image:alt" content="Indagium showing grouped USB device events, log filters, and evidence notes." />
+    <meta property="og:image" content="https://indagium.com/assets/media/posters/share.png" />
+    <meta property="og:image:alt" content="Find the crash in 212,480 log lines. Indagium, a free Android log viewer for Mac, Windows and Linux." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Android Logcat Analyzer &amp; Multi-format Log Viewer | Indagium" />
     <meta name="twitter:description" content="Analyze Android logcat and bug reports, and open JSON, CSV, syslog, DLT, and custom log formats in one offline desktop app." />
-    <meta name="twitter:image" content="https://indagium.com/assets/media/posters/homepage-workspace.webp" />
-    <meta name="twitter:image:alt" content="Indagium showing grouped USB device events, log filters, and evidence notes." />
+    <meta name="twitter:image" content="https://indagium.com/assets/media/posters/share.png" />
+    <meta name="twitter:image:alt" content="Find the crash in 212,480 log lines. Indagium, a free Android log viewer for Mac, Windows and Linux." />
     <title>Android Logcat Analyzer &amp; Multi-format Log Viewer | Indagium</title>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/zoom.js" defer></script>
+    <script src="/clips.js" defer></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -31,7 +32,7 @@
         "description": "Free, offline Android log viewer and logcat analyzer for desktop, with support for JSON, NDJSON, CSV, syslog, DLT, custom format profiles, and shared investigation notes.",
         "softwareVersion": "1.10.1",
         "downloadUrl": "https://github.com/indagium/indagium/releases/latest",
-        "screenshot": "https://indagium.com/assets/media/posters/homepage-workspace.webp",
+        "screenshot": "https://indagium.com/assets/media/posters/crash.webp",
         "isAccessibleForFree": true,
         "offers": {
           "@type": "Offer",
@@ -83,15 +84,15 @@
         <div class="hero-evidence">
           <p class="exhibit-label">EXHIBIT 01 <span>·</span> THE ACTIVE LOG</p>
           <figure>
-            <img src="/assets/media/posters/homepage-workspace.webp" data-full="/assets/media/posters/homepage-workspace-full.webp" width="1920" height="1094" alt="Indagium showing grouped USB device events, log filters, and evidence notes." />
-            <figcaption>A dedicated place to retain the context around the line that matters.</figcaption>
+            <img src="/assets/media/posters/crash.webp" data-full="/assets/media/posters/crash-full.webp" width="1600" height="1000" alt="Indagium showing a crash in an Android log, with the stack trace and the notes enlarged." />
+            <figcaption>The crash and the notes that explain it, in one window. Sample log from a demo shop app.</figcaption>
           </figure>
           <figure>
-            <video controls muted playsinline preload="none" poster="/assets/media/posters/homepage-workflow.webp" width="1920" height="1094" aria-label="Indagium filtering USB polling messages, expanding recurring attach and detach events, and adding evidence notes">
-              <source src="/assets/media/web/homepage-workflow.mp4" type="video/mp4" />
-              <a href="/assets/media/web/homepage-workflow.mp4">Download the Indagium workflow recording</a>
+            <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-crash.webp" width="1600" height="1000" aria-label="Indagium opening a crash in a log of 212,480 lines, then filtering by its cart ID until 13 lines are left">
+              <source src="/assets/media/web/home-crash.mp4" type="video/mp4" />
+              <a href="/assets/media/web/home-crash.mp4">Download the Indagium workflow recording</a>
             </video>
-            <figcaption>Filter USB polling, expand recurring attach/detach events, and keep the evidence. · 44 sec</figcaption>
+            <figcaption>Open the crash, search for its cart ID, and 212,480 lines become 13. · 14 sec</figcaption>
           </figure>
         </div>
       </section>
@@ -101,8 +102,8 @@
         <h2 id="capture-highlight-title">Record logcat and screen video together. <em>Continue after a reboot.</em></h2>
         <p class="section-lede">Connect an Android device by USB or wireless debugging, investigate the live log as you reproduce an issue, and save a ZIP snapshot by default or choose Indagium Compact (.ind) for a smaller archive opened in Indagium. If the device restarts or temporarily disconnects, the same capture waits for it and preserves the outage interval. For other targets, record live DLT or <a class="inline-link" href="/android-logcat-capture/#script-captures">the output of your own scripts</a>, with video and remote control.</p>
         <article class="exhibit">
-          <video controls muted playsinline preload="metadata" poster="/assets/media/posters/demo-device-capture.webp" aria-label="Indagium capturing Android logcat and screen video, marking an issue, and saving a snapshot"><source src="/assets/media/web/demo-device-capture.mp4" type="video/mp4" /></video>
-          <div><p class="exhibit-label">USB <span>/</span> WIRELESS <span>/</span> REBOOTS <span>/</span> SYNCHRONIZED ARCHIVE</p><h3>Start with the event, finish with evidence.</h3><p>Filter and annotate while capture runs. Save a snapshot without stopping, then reopen the archive to move between log rows and the recorded screen together. ZIP is the default; <a class="inline-link" href="/ind-format/">Indagium Compact (.ind)</a> is an optional smaller archive for opening in Indagium. During a reboot, Indagium waits for the original authorized device and marks the time it was unavailable.</p><a class="text-link" href="/android-logcat-capture/#capture-recovery">See how capture recovers through a reboot <span aria-hidden="true">→</span></a></div>
+          <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-capture.webp" width="1280" height="800" aria-label="Indagium recording a log and a phone screen together while a demo shop app crashes"><source src="/assets/media/web/home-capture.mp4" type="video/mp4" /></video>
+          <div><p class="exhibit-label">USB <span>/</span> WIRELESS <span>/</span> REBOOTS <span>/</span> SYNCHRONIZED ARCHIVE</p><h3>Start with the event, finish with evidence.</h3><p>Filter and annotate while capture runs. Save a snapshot without stopping, then reopen the archive to move between log rows and the recorded screen together. ZIP is the default; <a class="inline-link" href="/ind-format/">Indagium Compact (.ind)</a> is an optional smaller archive for opening in Indagium. During a reboot, Indagium waits for the original authorized device and marks the time it was unavailable. The clip uses a demo shop app and a drawn phone screen.</p><a class="text-link" href="/android-logcat-capture/#capture-recovery">See how capture recovers through a reboot <span aria-hidden="true">→</span></a></div>
         </article>
       </section>
 
@@ -153,19 +154,19 @@
         <h2 id="evidence-title">Find the moment your logcat <em>changed.</em></h2>
         <div class="exhibits">
           <article class="exhibit">
-            <video controls muted playsinline preload="metadata" poster="/assets/media/posters/demo-filtering.webp" aria-label="Indagium filtering an Android log"><source src="/assets/media/web/demo-filtering.mp4" type="video/mp4" /></video>
+            <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-filter.webp" width="1280" height="800" aria-label="Indagium filtering an Android log by tag, then by similar messages, from 48,210 lines to 3"><source src="/assets/media/web/home-filter.mp4" type="video/mp4" /></video>
             <div><p class="exhibit-label">EXHIBIT A <span>/</span> REMOVE THE NOISE</p><h3>Filter for the signal.</h3><p>Combine level, tag, package, message, PID, and TID rules without changing the original log.</p><a class="text-link" href="/logcat-analyzer/">See log analysis features <span aria-hidden="true">→</span></a></div>
           </article>
           <article class="exhibit reversed">
-            <video controls muted playsinline preload="metadata" poster="/assets/media/posters/hero-investigation.webp" aria-label="Indagium folding a repeating sequence"><source src="/assets/media/web/hero-investigation.mp4" type="video/mp4" /></video>
+            <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-fold.webp" width="1280" height="800" aria-label="Indagium folding 40 uploads into rows, then opening batch 27, which failed because there was no space left"><source src="/assets/media/web/home-fold.mp4" type="video/mp4" /></video>
             <div><p class="exhibit-label">EXHIBIT B <span>/</span> RECURRING PATTERN</p><h3>Fold repetition into meaning.</h3><p>Collapse recurring behavior, surface crashes, and see the structure inside a busy trace.</p><a class="text-link" href="/android-logcat-viewer/">Explore the viewer <span aria-hidden="true">→</span></a></div>
           </article>
           <article class="exhibit">
-            <video controls muted playsinline preload="metadata" poster="/assets/media/posters/demo-notes-export.webp" aria-label="Indagium annotating and exporting findings"><source src="/assets/media/web/demo-notes-export.mp4" type="video/mp4" /></video>
+            <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-notes.webp" width="1280" height="800" aria-label="Indagium collecting lines from two logs in one note, then copying the finished report"><source src="/assets/media/web/home-notes.mp4" type="video/mp4" /></video>
             <div><p class="exhibit-label">EXHIBIT C <span>/</span> THE RECORD</p><h3>Keep shared notes across logs.</h3><p>Add whole rows or selected fields from several tabs to one investigation note. Jump back to the original rows or export the evidence.</p><a class="text-link" href="https://github.com/indagium/indagium/blob/master/docs/USER_GUIDE.md#shared-notes">Read about shared notes <span aria-hidden="true">→</span></a></div>
           </article>
           <article class="exhibit reversed">
-            <video controls muted playsinline preload="metadata" poster="/assets/media/posters/sequence-diagram-workspace.webp" aria-label="Indagium turning selected log rows into an editable sequence diagram with linked queue and canvas"><source src="/assets/media/web/sequence-diagram-workspace.mp4" type="video/mp4" /></video>
+            <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-diagram.webp" width="1280" height="800" aria-label="Indagium turning five log lines into a sequence diagram and completing the open targets"><source src="/assets/media/web/home-diagram.mp4" type="video/mp4" /></video>
             <div><p class="exhibit-label">EXHIBIT D <span>/</span> INTERACTION DIAGRAM</p><h3>Turn rows into interactions.</h3><p>Build an editable sequence diagram from selected log rows or the filtered view, then review each message beside its source evidence. Unsupported targets stay visible for review.</p><a class="text-link" href="/sequence-diagrams/">Explore sequence diagram generation <span aria-hidden="true">→</span></a></div>
           </article>
         </div>
@@ -184,12 +185,12 @@
 
       <section class="deep-evidence section" aria-label="Advanced investigation tools">
         <article class="feature">
-          <div><p class="eyebrow">Exhibit D <span>/</span> Assisted investigation</p><h2>Ask better questions of <em>the evidence.</em></h2><p>Bring your preferred local or hosted AI provider into the active log, or connect any MCP client to Indagium’s own local MCP server. The assistant can investigate using Indagium’s tools, while every file-changing action stays under your control.</p><a class="text-link" href="/logcat-mcp-server/">Explore the AI assistant and MCP server <span aria-hidden="true">→</span></a></div>
-          <video controls muted playsinline preload="metadata" poster="/assets/media/posters/demo-ai-investigation.webp" aria-label="Indagium AI assistant investigating a log"><source src="/assets/media/web/demo-ai-investigation.mp4" type="video/mp4" /></video>
+          <div><p class="eyebrow">Exhibit D <span>/</span> Assisted investigation</p><h2>Ask better questions of <em>the evidence.</em></h2><p>Bring your preferred local or hosted AI provider into the active log, or connect any MCP client to Indagium’s own local MCP server. The assistant can investigate using Indagium’s tools, while every file-changing action stays under your control. The clip uses a demo model with a scripted answer.</p><a class="text-link" href="/logcat-mcp-server/">Explore the AI assistant and MCP server <span aria-hidden="true">→</span></a></div>
+          <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-ai.webp" width="1280" height="800" aria-label="The Indagium AI assistant answering why a payment crashed, with a demo model"><source src="/assets/media/web/home-ai.mp4" type="video/mp4" /></video>
         </article>
         <article class="feature reversed">
           <div><p class="eyebrow">Exhibit E <span>/</span> Corroborating evidence</p><h2>Connect what happened to <em>what you saw.</em></h2><p>Attach a screen recording to a log line and move through them together. When a visual symptom needs an exact timestamp, the evidence remains in one place.</p><a class="text-link" href="https://github.com/indagium/indagium#video-sync">Explore video sync <span aria-hidden="true">→</span></a></div>
-          <video controls muted playsinline preload="metadata" poster="/assets/media/posters/demo-video-sync.webp" aria-label="Indagium synchronizing video and log events"><source src="/assets/media/web/demo-video-sync.mp4" type="video/mp4" /></video>
+          <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-sync.webp" width="1280" height="800" aria-label="Clicking log lines in Indagium moves the screen recording to the same moment"><source src="/assets/media/web/home-sync.mp4" type="video/mp4" /></video>
         </article>
       </section>
 
