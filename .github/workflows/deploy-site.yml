@@ -30,7 +30,7 @@ jobs:
       artifact_name: github-pages-${{ github.run_attempt }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
       - name: Configure Pages
         uses: actions/configure-pages@v6
       - name: Prepare website artifact
