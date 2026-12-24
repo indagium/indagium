@@ -12,14 +12,14 @@ The scripts already contain ten finished videos (`scripts/specs.js`) and the 29 
 | Read | When |
 |---|---|
 | `references/recording.md` | before writing or changing a scene in `promo/Scenes.kt`, or when a recording fails |
-| `references/montage.md` | before writing or changing a video in `specs.js`, or its music |
+| `references/montage.md` | before writing or changing a video in `specs.js`, or its music; section 8 for website clips and pictures |
 
 ## Rules that came from the user
 
 These are corrections the user has already had to make once.
 
 - **Classic layout**: filters left, log in the middle, notes, AI or video on the right. Filters on top look bad. `classic()`, `deskVideo()` and `deskAi()` set it up.
-- **Standard themes for normal recordings**: Tokyo Night and Light. Special (holiday) themes appear only in a part about special themes. Retro is a special theme, so it never gets its own step among the standard ones.
+- **Standard themes for normal recordings**: Tokyo Night and Light. Special (holiday) themes appear only in a part about special themes. Retro is a special theme, so it never gets its own step among the standard ones. Website clips and pictures are the exception: they use Sage Paper and Gruvbox, because the site keeps its green and cream look.
 - **Show both light and dark** across a set, and mention themes and customisation somewhere.
 - **The rich text editor** is the separate "Edit note" window, not the note card. **The PID filter** is the `pid` button beside a tag in the filter panel. For any feature you have not seen before, find the real control in the source or ask, rather than setting the state and calling it the feature.
 - **No user data.** Only invented logs and the invented shop app (TideCart). Never open real logs, never launch the installed Indagium app, never point the recorder at the user's data folder.

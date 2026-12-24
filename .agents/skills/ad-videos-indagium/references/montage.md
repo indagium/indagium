@@ -84,3 +84,13 @@ Stay inside the recording, or its edge shows: `x ≤ 1280 − 1000/zoom` and `y 
 - Shorts, Reels, TikTok: 1080×1920. Keep words out of the top 200 px and the bottom 300 px, where the apps draw their buttons.
 - YouTube: 1920×1080.
 - `make.sh` writes H.264, 60 fps, AAC, about −14 LUFS, which is what YouTube normalises to.
+
+## 8. Website clips and pictures
+
+The website keeps its green and cream look, so its material uses the themes Sage Paper and Gruvbox (dark) in place of Tokyo Night and Light. Only the app is shown: no headline, logo, music or end card.
+
+- Record in a work folder of its own, because the names match the ad recordings: `node genweb.mjs`, then `JOBS=jobs-web.txt ./recall.sh`.
+- Clips are the `web-*` entries in `specs.js` (`wv()`): scenes with `map` (seconds to recording frames), `cam` and `box`. `cont: 1` continues without a cross-fade. The first scene fades over the last, so the loop has no jump. End on the result.
+- `./web.sh web-hero` writes a silent 30 fps `out/web-hero.mp4` and its last frame as `.webp` for the poster (needs `cwebp`). Aim for 9 to 14 s and about 1 MB.
+- Pictures are in `shots.js`: `base` is the window, each `lens` an enlarged part `[recording, frame, dp width, x, y, w, h, zoom, left, top]`. Cut lenses on row edges, so no line is half shown. `./shots.sh crash` writes `shots/crash.png`, 1600×1000.
+- `share.html` is the 1200×630 link preview.

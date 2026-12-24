@@ -8,19 +8,30 @@
 <div id="glow" class="abs"></div><div id="hookbg" class="abs"><img id="hookimg" class="abs"><div class="abs" id="veil" style="inset:0"></div></div>
 <div id="pos" class="abs" style="transform-origin:0 0"><div id="card" class="abs" style="left:0;top:0;width:1000px"><img id="shot" class="abs"><div id="over" class="abs" style="inset:0"></div>
 <svg id="cur" class="abs" width="60" height="72" viewBox="0 0 20 24"><path d="M2 1 L2 18.5 L6.6 14.4 L9.6 21.4 L12.7 20 L9.7 13.2 L16 13 Z" fill="#fff" stroke="#0a0c14" stroke-width="1.4"/></svg><div id="rip" class="abs" style="border-radius:50%;border:5px solid #18c8ab"></div></div></div>
+<div id="web" class="abs" style="inset:0;overflow:hidden;display:none"></div>
 <div id="txt" class="abs" style="inset:0"></div><div id="cnt" class="abs"></div><div id="cta" class="abs" style="inset:0;text-align:center"></div><div id="flash" class="abs" style="inset:0"></div>
 <script src="specs.js"></script><script>
 const $=i=>document.getElementById(i),cl=(x,a=0,b=1)=>Math.max(a,Math.min(b,x)),lp=(a,b,t)=>a+(b-a)*t,eo=t=>1-(1-cl(t))**4,eio=t=>{t=cl(t);return t<.5?8*t**4:1-(-2*t+2)**4/2},back=t=>{t=cl(t);const c=1.9;return 1+(c+1)*(t-1)**3+c*(t-1)**2};
 const V=VIDEOS[new URLSearchParams(location.search).get('v')],W=V.w,HH=V.h,LS=W>HH,META={};document.body.style.cssText+=`;width:${W}px;height:${HH}px`;
 const ST={dark:{bg:'#090B14',fg:'#fff',sub:'#aeb8d6',b:'#4b9bff',g:'#2ee6c5',r:'#ff5563',a:'#ffc24b',v:'#a78bff',edge:'#ffffff24',sh:'0 50px 120px #000b,0 0 90px #2584f633',ts:'0 6px 40px #000a',g1:'37,132,246',g2:'9,187,170',ga:.30,veil:'9,11,20'},
  light:{bg:'#F1F6FE',fg:'#0B1530',sub:'#4d5b7c',b:'#1767e6',g:'#008f7a',r:'#e22c48',a:'#c56a00',v:'#6a3df0',edge:'#0b15301f',sh:'0 40px 90px #1b3a7a3d,0 6px 24px #1b3a7a26',ts:'none',g1:'94,160,255',g2:'70,220,200',ga:.42,veil:'241,246,254'}};
+Object.assign(ST,{sage:{...ST.light,b:'#28734e',g:'#28734e',r:'#c93a3a',a:'#b8740a'},gruvbox:{...ST.dark,b:'#8fc7a6',g:'#8fc7a6',r:'#ff6b5e',a:'#ffc24b'}});const WEBBG={sage:'#f1f5ee',gruvbox:'#282624',light:'#f6f8fb',dark:'#1a1b26'};
 const kf=(k,t,ez)=>{let i=0;while(i<k.length-2&&t>k[i+1][0])i++;const p=ez((t-k[i][0])/(k[i+1][0]-k[i][0]||1));return k[i].slice(1).map((v,j)=>lp(v,k[i+1][j+1],p))};
 async function img(el,src){if(el.dataset.s===src)return;el.dataset.s=src;el.src=src;await el.decode()}
 const fr=(s,t)=>Math.round(cl(kf(s.map,t,cl)[0],0,META[s.rec].n-1)),path=(s,f)=>`rec/${s.rec}/${String(f).padStart(5,'0')}.jpg`;
 function heads(s,t,C){let o='';for(const h of s.heads){if(t<h.a||t>=h.b)continue;let k=0;const out=s.hfast?0:cl((t-(h.b-.16))/.16),d=s.hfast?.18:.34,g=s.hfast?.03:.07;const ln=h.l.map(l=>l.map(([x,c])=>x.split(/(?<= )/).map(w=>{const p=(t-h.a-g*k++)/d;return`<span class="w" style="color:${C[c||'fg']};opacity:${cl(p*2.5)};transform:translateY(${60*(1-back(p))}px)">${w}</span>`}).join('')).join(''));
   const top=LS&&s.layout==='top',css=top?`left:0;width:${W}px;top:44px;text-align:center;font-size:80px;letter-spacing:-2px`:LS?`left:80px;width:760px;top:300px;font-size:76px;letter-spacing:-2px`:`left:60px;width:980px;top:${230+(s.dy||0)}px;font-size:104px;letter-spacing:-2.5px`;
   o+=`<div class="abs h" style="${css};text-shadow:${C.ts};opacity:${1-out};transform:translateY(${-40*out}px)">`+(top?ln.join('<span class="w"> </span>'):ln.map(x=>`<div>${x}</div>`).join(''))+'</div>'}return o}
-async function render(t){t=Math.min(t,V.dur-1e-4);const s=V.scenes.find(x=>t>=x.a&&t<x.b),u=t-s.a,e=s.b-t;let C=ST[s.style],bg=C.bg,th=null;
+// Web clip: the recorded window fills the frame, no words. The first .3 s of every scene fades in over the end of the one before; the first scene fades over the last, so the loop has no jump.
+async function webLayer(el,s,t){const C=ST[s.style],[x,y,z]=kf(s.cam,t,eio),f=fr(s,t),m=META[s.rec],q=V.w/1000;el.style.background=WEBBG[s.style];let i=el.querySelector('img');if(!i){el.innerHTML='<img class="abs" style="left:0;top:0;transform-origin:0 0"><div class="abs" style="inset:0"></div>';i=el.querySelector('img')}
+ await img(i,path(s,f));i.style.width=s.dpw*3+'px';i.style.transform=`translate(${-x*z}px,${-y*z}px) scale(${z/3})`;let o='';
+ for(const b of s.box||[])if(t>b.t&&(!b.e||t<b.e)){const p=(t-b.t)/.25,g=24*(1-eo(p));o+=`<div class="abs" style="border:3px solid ${C[b.c]};border-radius:8px;left:${(b.x-x)*z-g}px;top:${(b.y-y)*z-g}px;width:${b.w*z+2*g}px;height:${b.h*z+2*g}px;opacity:${cl(p*3)}"></div>`}
+ if(s.cur){const c=m.cursor[f],k=c[2]?.85:1,X=(c[0]-x)*z,Y=(c[1]-y)*z,cf=m.clicks.filter(n=>n<=f).pop()??-1;if(cf>=0&&f<cf+28){const p=(f-cf)/28,r=(12+44*eo(p))*q;o+=`<div class="abs" style="border:4px solid ${C.b};border-radius:50%;left:${X-r}px;top:${Y-r}px;width:${2*r}px;height:${2*r}px;opacity:${1-p}"></div>`}
+  o+=`<svg class="abs" width="${36*q}" height="${43*q}" viewBox="0 0 20 24" style="left:${X-3.6*q}px;top:${Y-1.8*q}px;transform-origin:10% 5%;transform:scale(${k});filter:drop-shadow(0 2px 5px #0006)"><path d="M2 1 L2 18.5 L6.6 14.4 L9.6 21.4 L12.7 20 L9.7 13.2 L16 13 Z" fill="#fff" stroke="#0a0c14" stroke-width="1.4"/></svg>`}
+ el.lastChild.innerHTML=o}
+async function web(t){const n=V.scenes,i=n.findIndex(x=>t>=x.a&&t<x.b),s=n[i],pr=n[(i+n.length-1)%n.length],w=$('web'),u=t-s.a;if(!w.firstChild)w.innerHTML='<div class="abs" style="inset:0"></div><div class="abs" style="inset:0"></div>';w.style.display='block';const [A,B]=w.children,fade=s.cont?1:cl(u/.3);
+ A.style.display=fade<1?'block':'none';if(fade<1)await webLayer(A,pr,pr.b-1e-4);B.style.opacity=fade;await webLayer(B,s,t)}
+async function render(t){t=Math.min(t,V.dur-1e-4);if(V.web)return web(t);const s=V.scenes.find(x=>t>=x.a&&t<x.b),u=t-s.a,e=s.b-t;let C=ST[s.style],bg=C.bg,th=null;
  let nm=null;if(s.names){const f=fr(s,t);nm=s.names.filter(n=>f>=n[0]).pop();C=ST[nm[3]?'light':'dark'];bg=nm[2]}
  if(s.themes){th=TH[s.order[Math.min(19,Math.floor(u/.25+1e-6))]];C=ST[th[2]?'light':'dark'];bg=th[1]}
  const calm=s.tense&&t>=s.tense[0]&&t<s.tense[1],beat=s.type==='hook'||calm?0:Math.exp(-((t*2)%1)*5);document.body.style.background=bg;

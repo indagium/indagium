@@ -1,0 +1,5 @@
+<!DOCTYPE html><meta charset="utf-8"><style>*{box-sizing:border-box;margin:0}body{width:1600px;height:1000px;overflow:hidden;position:relative}
+.w,.l{position:absolute;overflow:hidden}.w{border-radius:12px;box-shadow:0 30px 70px #0f2a1e40,0 0 0 1px #0f2a1e22}.l{border-radius:14px;box-shadow:0 24px 60px #0f2a1e66,0 0 0 3px var(--e)}img{position:absolute}</style><body><script src="shots.js"></script><script>
+const s=SHOTS[location.hash.slice(1)],P=(r,f)=>`rec/${r}/${String(f).padStart(5,'0')}.jpg`;document.body.style.background=s.bg;document.body.style.setProperty('--e',s.bg==='#1d4433'?'#8fc7a6':'#28734e');
+const [r,f,d,l,t,z]=s.base;let h=`<div class="w" style="left:${l}px;top:${t}px;width:${d*z}px;height:${d*.625*z}px"><img src="${P(r,f)}" style="width:100%"></div>`;
+for(const[r,f,d,x,y,w,q,z,l,t]of s.lens)h+=`<div class="l" style="left:${l}px;top:${t}px;width:${w*z}px;height:${q*z}px"><img src="${P(r,f)}" style="width:${d*z}px;left:${-x*z}px;top:${-y*z}px"></div>`;document.body.insertAdjacentHTML('beforeend',h)</script>

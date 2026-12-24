@@ -1,0 +1,19 @@
+# Recordings for the website clips (web.sh) and pictures (shots.sh). Same names as in jobs.txt but other themes, so use a separate work folder.
+# Run genweb.mjs first, then: JOBS=jobs-web.txt ./recall.sh
+cap F/cap -Dp.d=2.5 -Dp.w=960 -Dp.h=600 -Dp.nofilter=1 -Dp.theme=GRUVBOX
+open F/open -Dp.w=960 -Dp.h=600 -Dp.nofilter=1 -Dp.theme=GRUVBOX
+ai F/ai -Dp.theme=GRUVBOX
+issue L/issue -Dp.theme=SAGE_PAPER
+stack L/stack -Dp.theme=SAGE_PAPER
+cart L/cart -Dp.theme=SAGE_PAPER
+fold L/fold -Dp.theme=SAGE_PAPER
+share F/share -Dp.theme=SAGE_PAPER
+copy F/copy -Dp.theme=SAGE_PAPER
+tag F/tag -Dp.theme=SAGE_PAPER
+like F/like -Dp.theme=SAGE_PAPER
+diagram F/diagram -Dp.theme=SAGE_PAPER
+looks S/looks -Dp.looks=SAGE_PAPER
+dlt S/dlt -Dp.theme=SAGE_PAPER
+json S/json -Dp.theme=SAGE_PAPER
+anr S/anr -Dp.theme=SAGE_PAPER
+zip S/zip -Dp.theme=SAGE_PAPER
