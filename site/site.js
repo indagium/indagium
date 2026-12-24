@@ -63,8 +63,18 @@
     note.append(' ', link);
   };
   if (mobile) {
-    button.textContent = 'Email yourself the download link';
-    button.href = `mailto:?subject=Indagium&body=${encodeURIComponent('https://indagium.com/#download')}`;
+    // The app runs on computers only, so a phone sends the link there: by its Share menu, or by email without one.
+    const url = 'https://indagium.com/#download';
+    button.textContent = 'Send the link to your computer';
+    button.href = `mailto:?subject=Indagium&body=${encodeURIComponent(url)}`;
+    button.addEventListener('click', (event) => {
+      if (!navigator.share) return;
+      event.preventDefault();
+      navigator.share({ title: 'Indagium', url }).catch((error) => {
+        // AbortError: the visitor closed the menu.
+        if (error.name !== 'AbortError') location.href = button.href;
+      });
+    });
   } else if (/Mac/.test(agent)) {
     button.textContent = 'Download for Mac';
     note.textContent = `Version ${version} for Apple Silicon.`;
