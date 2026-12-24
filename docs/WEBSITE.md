@@ -1,8 +1,30 @@
 # Website publishing
 
 The public Indagium landing page lives in [`site/`](../site) and is deployed by
-the **Deploy website** GitHub Actions workflow whenever that folder changes on
-`master`.
+the **Deploy website** GitHub Actions workflow whenever that folder or the user
+guide changes on `master`.
+
+## The user guide page
+
+`https://indagium.com/guide/` is built from [`USER_GUIDE.md`](USER_GUIDE.md) on
+every deploy, so the guide has one text. Edit only that file. The page is not in
+Git; `site/guide/` holds just its styles and script, and
+`scripts/user_guide_page.html` is the page around the text.
+
+- Pictures come from `docs/images/` and `site/assets/`. They must be WebP.
+- Put text that only makes sense on GitHub between `<!-- github-only -->` and
+  `<!-- /github-only -->`.
+- The build stops the deploy if the guide links to a heading or file that does
+  not exist, or if a website page links to a missing part of the guide.
+
+To see it locally, build a copy of the website and serve that:
+
+```bash
+rsync -a --delete --exclude='*.mov' site/ build/website/
+pip install -r scripts/user-guide-requirements.txt
+python3 scripts/build_user_guide_page.py build/website
+python3 -m http.server 8766 --bind 127.0.0.1 --directory build/website
+```
 
 ## First-time GitHub Pages configuration
 

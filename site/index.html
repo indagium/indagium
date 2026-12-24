@@ -59,7 +59,7 @@
         "license": "https://indagium.com/eula/",
         "softwareHelp": {
           "@type": "CreativeWork",
-          "url": "https://github.com/indagium/indagium/blob/master/docs/USER_GUIDE.md"
+          "url": "https://indagium.com/guide/"
         }
       }
     </script>
@@ -71,9 +71,9 @@
     <main id="main" class="home">
       <section class="home-hero" id="top" aria-labelledby="hero-title">
         <div class="home-hero-copy">
-          <div><p class="eyebrow">The Log Analysis Studio</p><h1 id="hero-title">Find the crash in <em>212,480</em> log lines</h1></div>
+          <div><h1 id="hero-title"><span class="eyebrow">Android logcat analysis</span> Find the crash in <em>212,480</em> log lines</h1></div>
           <div>
-            <p class="home-text">Indagium is a free, offline Android log viewer and logcat analyzer for Mac, Windows and Linux. It also opens JSON, CSV, syslog and automotive DLT logs.</p>
+            <p class="home-text">Indagium is a free, offline Android log viewer and logcat analyzer for Mac, Windows and Linux. It takes you from noise to evidence. Its multi-format log viewer also opens JSON, CSV, syslog, automotive DLT and custom log formats.</p>
             <div class="home-actions"><a class="button" id="get-app" href="#download">Download Indagium</a><a class="button button-plain" href="/guides/analyze-android-logcat/">Read the analysis guide</a></div>
             <p class="home-note" id="get-app-note">Version 1.10.1 for Mac, Windows and Linux.</p>
           </div>
@@ -86,7 +86,7 @@
 
       <div class="tour" id="features">
         <section class="tour-row" aria-labelledby="tour-1">
-          <div class="tour-copy"><p class="eyebrow">Filter</p><h2 id="tour-1">See only the lines <em>that matter</em></h2><p>Pick a tag, then keep the messages that look like the one you found. 48,210 lines become 3.</p><a class="more-link" href="/logcat-analyzer/">See all filters <span aria-hidden="true">→</span></a></div>
+          <div class="tour-copy"><p class="eyebrow">Filter</p><h2 id="tour-1">See only the lines <em>that matter</em></h2><p>Log analysis starts with less noise. Pick a tag, then keep the messages that look like the one you found. 48,210 lines become 3.</p><a class="more-link" href="/logcat-analyzer/">See all filters <span aria-hidden="true">→</span></a></div>
           <figure class="clip">
             <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-filter.webp" width="1280" height="800" aria-label="Indagium filtering an Android log by tag, then by similar messages, from 48,210 lines to 3"><source src="/assets/media/web/home-filter.mp4" type="video/mp4" /></video>
             <figcaption><span>Tag, then similar messages.</span><button class="clip-toggle" type="button" hidden></button></figcaption>
@@ -100,7 +100,7 @@
           </figure>
         </section>
         <section class="tour-row" aria-labelledby="tour-3">
-          <div class="tour-copy"><p class="eyebrow">Capture</p><h2 id="tour-3">Record the log <em>and the screen</em></h2><p>Record logcat and the phone’s screen together, over USB or Wi-Fi. If the phone restarts, the capture waits and carries on.</p><a class="more-link" href="/android-logcat-capture/">Record from a device <span aria-hidden="true">→</span></a></div>
+          <div class="tour-copy"><p class="eyebrow">Capture</p><h2 id="tour-3">Record the log <em>and the screen</em></h2><p>Record Android logcat and the phone’s screen together through adb, over USB or Wi-Fi. If the phone restarts, the capture waits and carries on.</p><a class="more-link" href="/android-logcat-capture/">Record from a device <span aria-hidden="true">→</span></a></div>
           <figure class="clip clip-crop clip-right">
             <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-capture.webp" width="1280" height="800" aria-label="Indagium recording a log and a phone screen together while a demo shop app crashes"><source src="/assets/media/web/home-capture.mp4" type="video/mp4" /></video>
             <figcaption><span>The app crashes while both record.</span><button class="clip-toggle" type="button" hidden></button></figcaption>
@@ -121,7 +121,7 @@
           </figure>
         </section>
         <section class="tour-row" aria-labelledby="tour-6">
-          <div class="tour-copy"><p class="eyebrow">Notes</p><h2 id="tour-6">Write it up <em>with the proof attached</em></h2><p>Notes keep the original lines, even from several logs. Copy the report for Jira or Teams, or as Markdown or HTML.</p><a class="more-link" href="https://github.com/indagium/indagium/blob/master/docs/USER_GUIDE.md#shared-notes">Read about shared notes <span aria-hidden="true">→</span></a></div>
+          <div class="tour-copy"><p class="eyebrow">Notes</p><h2 id="tour-6">Write it up <em>with the proof attached</em></h2><p>Notes keep the original lines, even from several logs. Copy the report for Jira or Teams, or as Markdown or HTML.</p><a class="more-link" href="/guide/#shared-notes">Read about shared notes <span aria-hidden="true">→</span></a></div>
           <figure class="clip">
             <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-notes.webp" width="1280" height="800" aria-label="Indagium collecting lines from two logs in one note, then copying the finished report"><source src="/assets/media/web/home-notes.mp4" type="video/mp4" /></video>
             <figcaption><span>Two logs, one report.</span><button class="clip-toggle" type="button" hidden></button></figcaption>
@@ -188,27 +188,27 @@
               <h3>Make it easy to read</h3><p>Set the font and size of the log, or scale the whole window.</p>
             </article>
           </div>
-          <a class="more-link" href="https://github.com/indagium/indagium/blob/master/docs/USER_GUIDE.md#24-settings">See all settings <span aria-hidden="true">→</span></a>
+          <a class="more-link" href="/guide/#24-settings">See all settings <span aria-hidden="true">→</span></a>
         </div>
       </section>
 
       <section class="home-band" id="log-formats" aria-labelledby="log-formats-title">
         <div class="home-band-inner">
           <p class="eyebrow">Log formats</p>
-          <h2 id="log-formats-title">Not only <em>Android</em></h2>
-          <p class="home-text">Open DLT, JSON Lines, CSV, syslog, Docker, Kubernetes, Nginx and Apache logs. Describe your own format once and reuse it.</p>
+          <h2 id="log-formats-title">Not only <em>Android logs</em></h2>
+          <p class="home-text">Indagium is a log viewer and log analyzer for JSON, CSV and syslog too. It opens Docker, Kubernetes, Linux, Nginx and Apache logs. Describe your own format once and reuse it.</p>
           <div class="home-cards">
           <article>
             <figure><img src="/assets/media/posters/dlt.webp" data-full="/assets/media/posters/dlt-full.webp" width="1600" height="1000" loading="lazy" alt="A DLT log with three missed heartbeats enlarged" /></figure>
-            <h3>Automotive DLT</h3><p>A car display stops answering. Three missed heartbeats show when.</p><a class="more-link" href="/dlt-viewer/">Open DLT logs <span aria-hidden="true">→</span></a>
+            <h3>Automotive DLT viewer</h3><p>A car display stops answering. Three missed heartbeats show when.</p><a class="more-link" href="/dlt-viewer/">Open DLT logs <span aria-hidden="true">→</span></a>
           </article>
           <article>
             <figure><img src="/assets/media/posters/json.webp" data-full="/assets/media/posters/json-full.webp" width="1600" height="1000" loading="lazy" alt="A JSON Lines log filtered to one order" /></figure>
-            <h3>JSON Lines</h3><p>One order followed through a checkout, from the timeout to the retry.</p><a class="more-link" href="/log-formats/">See all formats <span aria-hidden="true">→</span></a>
+            <h3>JSON log viewer</h3><p>It is a CSV log viewer and syslog viewer too. Here, one order followed through a checkout, from the timeout to the retry.</p><a class="more-link" href="/log-formats/">See all formats <span aria-hidden="true">→</span></a>
           </article>
           <article>
             <figure><img src="/assets/media/posters/bugreport.webp" data-full="/assets/media/posters/bugreport-full.webp" width="1600" height="1000" loading="lazy" alt="The list of logs and the screen recording found in a bug report ZIP" /></figure>
-            <h3>Bug report ZIP</h3><p>Indagium finds the logs and the screen recording inside.</p><a class="more-link" href="/android-bug-report-viewer/">Open a bug report <span aria-hidden="true">→</span></a>
+            <h3>Android bug report viewer</h3><p>Open an adb bug report. Indagium finds the logs and the screen recording inside.</p><a class="more-link" href="/android-bug-report-viewer/">Open a bug report <span aria-hidden="true">→</span></a>
           </article>
           </div>
         </div>
@@ -242,7 +242,7 @@
 
     <footer>
       <div><a class="wordmark" href="/" aria-label="Indagium home"><span>◆</span> indagium</a><p>The logs and the shop app in these clips are invented. The AI answers are scripted, and the phone is a drawn demo.</p></div>
-      <nav aria-label="Footer navigation"><a href="/log-formats/">Log formats</a><a href="/android-logcat-viewer/">Android logcat viewer</a><a href="/logcat-analyzer/">Logcat analyzer</a><a href="/android-bug-report-viewer/">Bugreport viewer</a><a href="/dlt-viewer/">DLT viewer</a><a href="/sequence-diagrams/">Sequence diagrams</a><a href="/logcat-mcp-server/">MCP server</a><a href="/guides/">Guides</a><a href="/log-analysis-workflow/">Comparison</a><a href="/android-logcat-capture/">Capture</a><a href="/ai-tests/">AI tests</a><a href="/eula/">Binary EULA</a><a href="/licenses/">Third-party licences</a><a href="https://github.com/indagium/indagium">GitHub</a><a href="#download">Download</a></nav>
+      <nav aria-label="Footer navigation"><a href="/log-formats/">Log formats</a><a href="/android-logcat-viewer/">Android logcat viewer</a><a href="/logcat-analyzer/">Logcat analyzer</a><a href="/android-bug-report-viewer/">Bugreport viewer</a><a href="/dlt-viewer/">DLT viewer</a><a href="/sequence-diagrams/">Sequence diagrams</a><a href="/logcat-mcp-server/">MCP server</a><a href="/guide/">User guide</a><a href="/guides/">Guides</a><a href="/log-analysis-workflow/">Comparison</a><a href="/android-logcat-capture/">Capture</a><a href="/ai-tests/">AI tests</a><a href="/eula/">Binary EULA</a><a href="/licenses/">Third-party licences</a><a href="https://github.com/indagium/indagium">GitHub</a><a href="#download">Download</a></nav>
     </footer>
   </body>
 </html>

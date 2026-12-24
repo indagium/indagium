@@ -6,6 +6,11 @@ on:
     paths:
       - site/**
       - EULA.md
+      - docs/USER_GUIDE.md
+      - docs/images/**
+      - scripts/build_user_guide_page.py
+      - scripts/user_guide_page.html
+      - scripts/user-guide-requirements.txt
       - scripts/distribution_legal.py
       - .github/workflows/deploy-site.yml
   workflow_dispatch:
@@ -33,6 +38,9 @@ jobs:
           python3 scripts/distribution_legal.py --check-site
           mkdir -p _site
           rsync -a --exclude='*.mov' site/ _site/
+          python3 -m venv "$RUNNER_TEMP/guide"
+          "$RUNNER_TEMP/guide/bin/pip" install --quiet --require-hashes --only-binary :all: -r scripts/user-guide-requirements.txt
+          "$RUNNER_TEMP/guide/bin/python" scripts/build_user_guide_page.py _site
       - name: Upload website
         uses: actions/upload-pages-artifact@v5
         with:

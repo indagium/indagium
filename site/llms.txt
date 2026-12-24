@@ -24,7 +24,7 @@
 ## Documentation
 
 - [README](https://github.com/indagium/indagium/blob/master/README.md): Features, installation, live capture, and limitations.
-- [User Guide](https://github.com/indagium/indagium/blob/master/docs/USER_GUIDE.md): Setup, log analysis, capture, shortcuts, storage, and troubleshooting for the current source.
+- [User Guide](https://indagium.com/guide/): Step-by-step recipes, log analysis, capture, AI tests, shortcuts, storage, and troubleshooting for the current source.
 - [Download](https://indagium.com/#download): Installers for macOS (Apple Silicon), Windows, and Linux.
 - [Latest published release](https://github.com/indagium/indagium/releases/latest): Installers and version information.
 - [Release 1.10.1](https://github.com/indagium/indagium/blob/master/docs/releases/1.10.1.md): DLT and script captures with video and remote control, AI tests on those targets, and security fixes.
