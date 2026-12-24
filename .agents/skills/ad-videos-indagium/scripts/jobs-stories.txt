@@ -1,0 +1,9 @@
+# Recordings for six Shorts: agent, compare, slow, diagram, retrace, merge. Run genweb.mjs and gendoc.mjs first, then: JOBS=jobs-stories.txt ./recall.sh "A/[^i]"
+cmp A/cmp -Dp.theme=LIGHT
+slow A/slow -Dp.max=120000
+drawdiag A/draw -Dp.max=120000 -Dp.theme=LIGHT -Dp.w=780 -Dp.h=780
+retrace A/retrace
+code A/code
+merge A/merge -Dp.theme=LIGHT
+# The stand-in phone, dark because no theme is given: ./phones.sh, then this one alone. Its frame numbers differ a little each time, so check the marks in log/A-issue.txt against the cut.
+labissue A/issue -Dp.max=170000 -Dp.d=3 -Dp.w=980 -Dp.h=760

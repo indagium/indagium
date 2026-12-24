@@ -7,7 +7,7 @@ description: Make Indagium promo and demo videos from start to finish - scenario
 
 The finished product is a small set of mp4 files the user can upload as they are. Everything on screen is the real app, drawn off screen by a recorder, so nothing opens on the user's desktop and none of their data can appear.
 
-The scripts already contain ten finished videos (`scripts/specs.js`) and the 29 recordings they need (`scripts/jobs.txt`). Reuse and adapt them: a new Short is usually one or two new scenes plus a new cut, not a new pipeline.
+The scripts already contain sixteen finished videos (`scripts/specs.js`) and the recordings they need (`scripts/jobs.txt`; `scripts/jobs-stories.txt` for the six about AI tests, comparing, slow screens, text diagrams, release crashes and merged logs). Reuse and adapt them: a new Short is usually one or two new scenes plus a new cut, not a new pipeline.
 
 | Read | When |
 |---|---|
