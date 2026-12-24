@@ -94,4 +94,5 @@ The website keeps its green and cream look, so its material uses the themes Sage
 - Longer walkthroughs that people start themselves (`web-device`, `web-tests-record`, `web-tests-run`, `web-diagram-walk`, 17 to 22 s) end in `{once:1}`, which leaves out the loop's opening blend. Take their poster from the most telling moment, not always the last frame.
 - `./web.sh web-hero` writes a silent 30 fps `out/web-hero.mp4` and its last frame as `.webp` for the poster (needs `cwebp`). Aim for 9 to 14 s and about 1 MB.
 - Pictures are in `shots.js`: `base` is the window, each `lens` an enlarged part `[recording, frame, dp width, x, y, w, h, zoom, left, top]`. Cut lenses on row edges, so no line is half shown. `./shots.sh crash` writes `shots/crash.png`, 1600×1000.
+- The homepage's theme switcher uses plain stills: `M/looks` has one frame per built-in theme, scaled to 1920×1080 as `theme-<name>.webp`; `M/my` has the pictures of the other settings (`look-*.webp`, cropped to 1950×1219 px).
 - `share.html` is the 1200×630 link preview.

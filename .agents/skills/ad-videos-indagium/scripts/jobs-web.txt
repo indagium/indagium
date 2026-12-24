@@ -13,6 +13,9 @@ tag F/tag -Dp.theme=SAGE_PAPER
 like F/like -Dp.theme=SAGE_PAPER
 diagram F/diagram -Dp.theme=SAGE_PAPER
 looks S/looks -Dp.looks=SAGE_PAPER
+# The homepage's theme switcher (one frame per theme, in the order of ThemePreset) and the pictures of the other settings.
+looks M/looks -Dp.h=720 -Dp.looks=LIGHT,LIGHT_PRO,LIGHT_CONTRAST,NORD_LIGHT,WARM_PAPER,SAGE_PAPER,ROSE_PAPER,INK_PAPER,CATPPUCCIN_LATTE,AQUARIUM_MIST,TIDEPOOL_LIGHT,WAVE_FOAM,TOKYO_NIGHT,GRUVBOX,DEEP_CURRENT,DARK_GITHUB,DRACULA,SOLARIZED_DARK,GRAPHITE_DIM,TERMINAL_DARK
+mylook M/my
 dlt S/dlt -Dp.theme=SAGE_PAPER
 json S/json -Dp.theme=SAGE_PAPER
 anr S/anr -Dp.theme=SAGE_PAPER
