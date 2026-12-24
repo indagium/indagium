@@ -5,7 +5,7 @@
 ## Pages
 
 - [Home](https://indagium.com/): Application overview, features, and downloads.
-- [Supported log formats](https://indagium.com/#log-formats): Built-in profiles for JSON Lines, metadata JSON, Pino, Docker json-file, Kubernetes CRI, systemd journal JSON, syslog, dmesg, Apache and Nginx access logs, logfmt, Go slog text, and plain text. Set up CSV/TSV or define your own profiles, and expand structured records to inspect their fields.
+- [Supported log formats](https://indagium.com/log-formats/): Built-in profiles for JSON Lines, metadata JSON, Pino, Docker json-file, Kubernetes CRI, systemd journal JSON, syslog, dmesg, Apache and Nginx access logs, logfmt, Go slog text, and plain text. Set up CSV/TSV or define your own profiles, and expand structured records to inspect their fields.
 - [Multi-format Log Viewer and Custom Profiles](https://indagium.com/log-formats/): Inspect JSON logs, check how a file was parsed, and create custom CSV, JSON Lines, or regex-based profiles.
 - [Android Logcat Viewer](https://indagium.com/android-logcat-viewer/): Open and read large logcat text files, use the minimap and thread map, and compare tabs.
 - [Android Logcat Analyzer](https://indagium.com/logcat-analyzer/): Filter, highlight, search, fold sequences, and export findings.
@@ -25,6 +25,7 @@
 
 - [README](https://github.com/indagium/indagium/blob/master/README.md): Features, installation, live capture, and limitations.
 - [User Guide](https://github.com/indagium/indagium/blob/master/docs/USER_GUIDE.md): Setup, log analysis, capture, shortcuts, storage, and troubleshooting for the current source.
+- [Download](https://indagium.com/#download): Installers for macOS (Apple Silicon), Windows, and Linux.
 - [Latest published release](https://github.com/indagium/indagium/releases/latest): Installers and version information.
 - [Release 1.10.1](https://github.com/indagium/indagium/blob/master/docs/releases/1.10.1.md): DLT and script captures with video and remote control, AI tests on those targets, and security fixes.
 - [Release 1.10.0](https://github.com/indagium/indagium/blob/master/docs/releases/1.10.0.md): Shared notes, more log formats, and redesigned Settings.

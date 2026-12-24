@@ -18,6 +18,7 @@ user-specified location instead when one is provided.
 The single source of truth for the app version is `app.version` in `gradle.properties`. Whenever that value changes, update in the same commit:
 - The version badge at the top of `README.md`.
 - The installer links at the top of `README.md` (`releases/download/vX.Y.Z/…`): both the tag and the version in each file name. They return 404 until that release is published.
+- The homepage, `site/index.html`: `softwareVersion`, the version in the text, and the version and sizes in the Download section's installer links. The site deploys when `site/**` reaches `master`, so these links also return 404 until the release is published.
 - The example `git tag vX.Y.Z` command in both `README.md` (Releasing section) and this file's Commands section — bump it to the next version.
 
 Skipping this leaves the README showing a stale version after a release ships, which is confusing to anyone landing on the repo page.

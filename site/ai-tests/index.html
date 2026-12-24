@@ -10,14 +10,18 @@
     <meta property="og:description" content="Turn a device walkthrough into an editable Android test case, then run it with an AI agent and review its evidence." />
     <meta property="og:url" content="https://indagium.com/ai-tests/" />
     <meta property="og:image" content="https://indagium.com/assets/media/posters/ai-tests-results.webp" />
-    <meta property="og:image:alt" content="Indagium results matrix showing a five-step Android case passed with per-step agent and judge verdicts." />
+    <meta property="og:image:alt" content="Indagium run report: an Android test fails at step 4 because refreshing emptied the cart, and the judge agrees." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Record and Run AI Tests on Android | Indagium" />
     <meta name="twitter:description" content="Turn a device walkthrough into an editable Android test case, then run it with an AI agent and review its evidence." />
     <meta name="twitter:image" content="https://indagium.com/assets/media/posters/ai-tests-results.webp" />
-    <meta name="twitter:image:alt" content="Indagium results matrix showing a five-step Android case passed with per-step agent and judge verdicts." />
+    <meta name="twitter:image:alt" content="Indagium run report: an Android test fails at step 4 because refreshing emptied the cart, and the judge agrees." />
     <title>Record and Run AI Tests on Android | Indagium</title>
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/site.js" defer></script>
     <script src="/zoom.js" defer></script>
     <script type="application/ld+json">
       {
@@ -34,10 +38,10 @@
         "@context": "https://schema.org",
         "@type": "VideoObject",
         "name": "Record and Rewrite an Android Test in Indagium",
-        "description": "A walkthrough of recording a manual Android workflow, reviewing the captured steps, and rewriting them into editable actions and expected results with a selected AI profile.",
+        "description": "A 22-second walkthrough of recording four actions on a demo phone, rewriting the captured taps into readable steps with expected results, and applying them to a test case.",
         "thumbnailUrl": ["https://indagium.com/assets/media/posters/ai-tests-recording.webp"],
-        "uploadDate": "2026-10-14",
-        "duration": "PT60.33S",
+        "uploadDate": "2026-12-24",
+        "duration": "PT22S",
         "contentUrl": "https://indagium.com/assets/media/web/ai-tests-recording.mp4",
         "encodingFormat": "video/mp4",
         "inLanguage": "en",
@@ -49,10 +53,10 @@
         "@context": "https://schema.org",
         "@type": "VideoObject",
         "name": "Run an Android Test Case with Live Evidence in Indagium",
-        "description": "A walkthrough of running a five-step Android test case on an emulator, showing live screenshots and logcat, per-step results, and a separate judge.",
+        "description": "A 21-second walkthrough of an agent running a four-step Android test case on a demo phone, finding that a refresh empties the cart, and a separate judge confirming the failed step.",
         "thumbnailUrl": ["https://indagium.com/assets/media/posters/ai-tests-running.webp"],
-        "uploadDate": "2026-10-14",
-        "duration": "PT101.63S",
+        "uploadDate": "2026-12-24",
+        "duration": "PT21S",
         "contentUrl": "https://indagium.com/assets/media/web/ai-tests-running.mp4",
         "encodingFormat": "video/mp4",
         "inLanguage": "en",
@@ -62,16 +66,16 @@
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <header class="site-header"><a class="wordmark" href="/" aria-label="Indagium home"><span>◆</span> indagium</a><nav aria-label="Primary navigation"><a href="/android-logcat-viewer/#features">Features</a><a href="/guides/">Guides</a><a href="/android-logcat-capture/">Capture</a><a href="/ai-tests/" aria-current="page">AI tests</a><a href="/log-analysis-workflow/">Comparison</a><a href="https://github.com/indagium/indagium">GitHub</a></nav><a class="header-download" href="https://github.com/indagium/indagium/releases/latest">Download <span aria-hidden="true">↗</span></a></header>
+    <header class="site-header"><a class="wordmark" href="/" aria-label="Indagium home"><span>◆</span> indagium</a><button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu">Menu</button><nav id="site-menu" aria-label="Primary navigation"><a href="/#features">Features</a><a href="/log-formats/">Log formats</a><a href="/android-logcat-capture/">Capture</a><a href="/ai-tests/" aria-current="page">AI tests</a><a href="/guides/">Guides</a><a href="https://github.com/indagium/indagium">GitHub</a></nav><a class="header-download" href="/#download">Download</a></header>
     <main id="main">
       <section class="page-hero ai-tests-hero" aria-labelledby="page-title">
         <div>
           <p class="eyebrow">AI test suites <span>/</span> Record and run Android workflows</p>
           <h1 id="page-title">Record Android tests. Let an AI agent run them.</h1>
           <p class="page-lede">Record a workflow on a connected Android phone or emulator, review the captured steps, and use a selected AI profile to rewrite them as editable actions and expected results. Then run a case or suite with an agent on an authorized device, review its live evidence, and add a separate judge if you want another check.</p>
-          <div class="hero-actions"><a class="button" href="https://github.com/indagium/indagium/releases/latest">Download Indagium <span aria-hidden="true">↗</span></a><a class="text-link" href="#record">Watch the recording walkthrough <span aria-hidden="true">↓</span></a></div>
+          <div class="hero-actions"><a class="button" href="/#download">Download Indagium</a><a class="text-link" href="#record">Watch the recording walkthrough <span aria-hidden="true">↓</span></a></div>
         </div>
-        <figure class="page-hero-figure ai-tests-hero-figure"><img src="/assets/media/posters/ai-tests-results.webp" data-full="/assets/media/posters/ai-tests-results-full.webp" width="1920" height="1096" alt="Indagium results matrix showing a five-step Android case passed with per-step agent and judge verdicts." /><figcaption>Completed run matrix: five passing steps, with agent and judge results for each.</figcaption></figure>
+        <figure class="page-hero-figure ai-tests-hero-figure"><img src="/assets/media/posters/ai-tests-results.webp" data-full="/assets/media/posters/ai-tests-results-full.webp" width="1600" height="1000" alt="Indagium run report: an Android test fails at step 4 because refreshing emptied the cart, and the judge agrees." /><figcaption>The run stops where the app breaks: refreshing empties the cart, the agent reports it, and a separate judge agrees. Demo shop app, scripted demo model.</figcaption></figure>
       </section>
 
       <section class="section ai-test-section" id="record" aria-labelledby="record-title">
@@ -80,11 +84,11 @@
         <p class="section-lede">Connect an authorized adb device or emulator and perform the workflow. Indagium records the inputs as a draft; you can inspect, edit, reorder, or remove steps before applying them to a case.</p>
         <div class="ai-test-grid">
           <figure class="ai-test-media">
-            <video controls muted playsinline preload="none" poster="/assets/media/posters/ai-tests-recording.webp" width="1920" height="1096" aria-label="Recording an Android workflow, reviewing its captured steps, and rewriting them with an AI profile" aria-describedby="recording-caption">
+            <video controls muted playsinline preload="none" poster="/assets/media/posters/ai-tests-recording.webp" width="1280" height="800" aria-label="Recording four actions on a phone, rewriting the captured taps into readable steps with AI, and applying them to a test case" aria-describedby="recording-caption">
               <source src="/assets/media/web/ai-tests-recording.mp4" type="video/mp4" />
               <a href="/assets/media/web/ai-tests-recording.mp4">Download the Android test recording walkthrough</a>
             </video>
-            <figcaption id="recording-caption">1-minute walkthrough: record a device workflow, review the draft, and rewrite it into readable actions and expected results. <a class="inline-link" href="/assets/media/web/ai-tests-recording.mp4">Download video</a>.</figcaption>
+            <figcaption id="recording-caption">22 seconds: use the app on the phone, stop, and let AI turn raw taps into readable steps with expected results. Demo shop app; the demo model’s answers are scripted. <a class="inline-link" href="/assets/media/web/ai-tests-recording.mp4">Download video</a>.</figcaption>
           </figure>
           <div class="ai-test-aside">
             <ol class="ai-test-steps">
@@ -92,8 +96,8 @@
               <li><span>02</span><div><h3>Review or rewrite</h3><p>Edit the captured rows yourself or ask a selected AI profile to turn them into human-readable actions and expected results. Check each suggestion against the evidence.</p></div></li>
               <li><span>03</span><div><h3>Apply the case steps</h3><p>Nothing is added to the case until you apply the reviewed steps. The actions and expected results remain editable in the case editor.</p></div></li>
             </ol>
-            <figure class="ai-tests-authoring image-card"><img src="/assets/media/posters/ai-tests-authoring.webp" data-full="/assets/media/posters/ai-tests-authoring-full.webp" width="1920" height="1096" alt="Reviewing recorded Android actions as editable test steps in Indagium." /><figcaption>Review the rewritten steps and expected results before applying them to a case.</figcaption></figure>
-            <p class="ai-test-note">The recording shows a Codex account for the rewrite. Use any AI profile configured in Indagium; the provider and model are selected in the app.</p>
+            <figure class="ai-tests-authoring image-card"><img src="/assets/media/posters/ai-tests-authoring.webp" data-full="/assets/media/posters/ai-tests-authoring-full.webp" width="1600" height="1000" alt="Four recorded actions rewritten as readable test steps, each with its expected result, beside the phone they were recorded on." /><figcaption>Review the rewritten steps and expected results before applying them to a case.</figcaption></figure>
+            <p class="ai-test-note">Use any AI profile configured in Indagium; the provider and model are selected in the app.</p>
           </div>
         </div>
       </section>
@@ -109,14 +113,14 @@
               <li><span>02</span><div><h3>Watch live progress</h3><p>See the current step, latest screenshot, recent logcat, and agent activity as the lane runs. Runs can also be paused or stopped.</p></div></li>
               <li><span>03</span><div><h3>Review results and evidence</h3><p>Inspect each step's outcome and the evidence retained for that run. Failed results can be turned into issues kept locally or filed through a configured tracker.</p></div></li>
             </ol>
-            <p class="ai-test-note">This recording uses a Codex agent and a separate judge. Configure agent and judge profiles independently; a judge is optional.</p>
+            <p class="ai-test-note">Configure agent and judge profiles independently; a judge is optional.</p>
           </div>
           <figure class="ai-test-media">
-            <video controls muted playsinline preload="none" poster="/assets/media/posters/ai-tests-running.webp" width="1920" height="1096" aria-label="Running a five-step Android test case with live screenshots, logcat, step results, and a separate judge" aria-describedby="running-caption">
+            <video controls muted playsinline preload="none" poster="/assets/media/posters/ai-tests-running.webp" width="1280" height="800" aria-label="An agent running a four-step Android test case on a phone, failing at the refresh step, with a separate judge agreeing" aria-describedby="running-caption">
               <source src="/assets/media/web/ai-tests-running.mp4" type="video/mp4" />
               <a href="/assets/media/web/ai-tests-running.mp4">Download the Android test run walkthrough</a>
             </video>
-            <figcaption id="running-caption">1-minute 42-second walkthrough: an agent runs a five-step emulator case while Indagium shows live evidence and judge results. <a class="inline-link" href="/assets/media/web/ai-tests-running.mp4">Download video</a>.</figcaption>
+            <figcaption id="running-caption">21 seconds: an agent runs the case, finds that a refresh empties the cart, and a separate judge confirms it. Demo shop app; the demo model’s answers are scripted. <a class="inline-link" href="/assets/media/web/ai-tests-running.mp4">Download video</a>.</figcaption>
           </figure>
         </div>
       </section>
@@ -158,6 +162,6 @@
         <div class="guide-links"><a href="/android-logcat-capture/"><span>Capture</span><b>Record logcat and screen video together →</b></a><a href="/guides/analyze-android-logcat/"><span>Investigate</span><b>Follow the Android logcat analysis workflow →</b></a><a href="/logcat-mcp-server/"><span>Automate</span><b>Explore the optional MCP control server →</b></a></div>
       </section>
     </main>
-    <footer><div><a class="wordmark" href="/" aria-label="Indagium home"><span>◆</span> indagium</a><p>The Log Analysis Studio for Android logcat.</p></div><nav aria-label="Footer navigation"><a href="/android-logcat-viewer/">Log viewer</a><a href="/logcat-analyzer/">Logcat analyzer</a><a href="/android-bug-report-viewer/">Bugreport viewer</a><a href="/dlt-viewer/">DLT viewer</a><a href="/logcat-mcp-server/">MCP server</a><a href="/guides/">Guides</a><a href="/log-analysis-workflow/">Comparison</a><a href="/android-logcat-capture/">Capture</a><a href="/ai-tests/" aria-current="page">AI tests</a><a href="/eula/">Binary EULA</a><a href="/licenses/">Third-party licences</a><a href="https://github.com/indagium/indagium">GitHub</a><a href="https://github.com/indagium/indagium/releases/latest">Download</a></nav></footer>
+    <footer><div><a class="wordmark" href="/" aria-label="Indagium home"><span>◆</span> indagium</a><p>The Log Analysis Studio for Android logcat.</p></div><nav aria-label="Footer navigation"><a href="/android-logcat-viewer/">Log viewer</a><a href="/logcat-analyzer/">Logcat analyzer</a><a href="/android-bug-report-viewer/">Bugreport viewer</a><a href="/dlt-viewer/">DLT viewer</a><a href="/logcat-mcp-server/">MCP server</a><a href="/guides/">Guides</a><a href="/log-analysis-workflow/">Comparison</a><a href="/android-logcat-capture/">Capture</a><a href="/ai-tests/" aria-current="page">AI tests</a><a href="/eula/">Binary EULA</a><a href="/licenses/">Third-party licences</a><a href="https://github.com/indagium/indagium">GitHub</a><a href="/#download">Download</a></nav></footer>
   </body>
 </html>

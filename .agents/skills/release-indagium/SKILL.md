@@ -18,7 +18,7 @@ Follow this workflow for a release. Treat pushes, tags, and release publication 
 ## 2. Version and validation
 
 - Update `app.version` in `gradle.properties`.
-- In the same commit, update the README version badge, the README installer links (tag and file names) and the `git tag vX.Y.Z` examples in both `README.md` and `CLAUDE.md`.
+- In the same commit, update the README version badge, the README installer links (tag and file names), the homepage `site/index.html` (`softwareVersion`, the version in the text, and the Download section's links and sizes) and the `git tag vX.Y.Z` examples in both `README.md` and `CLAUDE.md`.
 - Run `./gradlew build`; it is the release gate and includes desktop tests, Detekt, and KtLint. Use the IDEA build integration as an additional check when it responds.
 - Fix all local validation failures before committing. Do not tag a build that has not passed the full gate.
 
@@ -49,7 +49,7 @@ Every release gets hand-written notes on what changed. The GitHub workflow only 
 - The tag push triggers `.github/workflows/build.yml`; monitor the `Build Distributions` run with `gh run list` and `gh run view`.
 - Require successful `verify`, then all packaging matrix jobs: Linux x64 `.deb`, Linux arm64 `.deb`, Windows x64 `.msi`, and macOS arm64 `.dmg`; finally require successful `release`.
 - Confirm `gh release view vX.Y.Z` reports a non-draft release with those four assets.
-- Confirm every installer link at the top of `README.md` opens: each one names a release asset directly.
+- Confirm every installer link at the top of `README.md` and in the Download section of `site/index.html` opens: each one names a release asset directly.
 - **Publish the notes.** Put the release notes at the top of the GitHub release, above the workflow's download table and commit list:
   - Save the current body: `gh release view vX.Y.Z --json body -q .body > <scratch>/generated.md`.
   - Build `<scratch>/release-body.md` from `docs/releases/X.Y.Z.md` without its `# Indagium X.Y.Z` title line (the release already shows the version), then a blank line, then `generated.md`.
