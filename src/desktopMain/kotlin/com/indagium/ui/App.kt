@@ -747,7 +747,7 @@ fun App(
                         } else {
                             state.sourceIndexManager.resolveForLine(ctx.tabId, ctx.entryId)
                         }
-                        val menuEntries = buildList {
+                        val menuEntries = buildList<CtxMenuEntry> {
                             add(
                                 CtxMenuEntry.ActionHeader(
                                     if (annotationIds.size > 1) "Add annotation for ${annotationIds.size} lines" else "Add annotation",
@@ -1012,7 +1012,7 @@ fun App(
                                     }
                                 }
                             }
-                        }
+                        }.withoutTrailingDividers()
                         val selectableEntries = menuEntries.filter {
                             it is CtxMenuEntry.ActionHeader || it is CtxMenuEntry.Action ||
                                 it is CtxMenuEntry.TagActions || it is CtxMenuEntry.CollapseActions ||

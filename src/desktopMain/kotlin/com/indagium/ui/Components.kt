@@ -1797,6 +1797,9 @@ fun AppButton(
                             color = resolvedTextColor,
                             fontSize = 12.sp,
                             fontWeight = if (variant == ButtonVariant.Primary) FontWeight.Medium else FontWeight.Normal,
+                            // A fixed-height button leaves the label less height than a tall font (Noto Sans on Linux) or scaled text
+                            // needs, and a Text limited to it cuts off its descenders. Unlimited, it only spills into the padding.
+                            modifier = Modifier.wrapContentHeight(unbounded = true),
                             overflow = labelOverflow,
                         )
                     }
@@ -2450,7 +2453,8 @@ private fun CtxHighlightAction(
         AppButton(
             "Highlight", onClick = onHighlight, variant = ButtonVariant.Ghost,
             modifier = Modifier.fillMaxSize().padding(end = 24.dp),
-            horizontalPadding = 4.dp,
+            // The slot is barely wider than the word: any padding here makes scaled text drop its last letter.
+            horizontalPadding = 0.dp,
         )
         HoverBox(
             modifier = Modifier.align(Alignment.CenterEnd).size(24.dp).clip(RoundedCornerShape(6.dp))
@@ -2770,3 +2774,6 @@ internal sealed class CtxMenuEntry {
 
     object Preview : CtxMenuEntry()
 }
+
+/** Every menu block adds its own divider below itself; the last one would hint at an item that is not there. */
+internal fun List<CtxMenuEntry>.withoutTrailingDividers(): List<CtxMenuEntry> = dropLastWhile { it is CtxMenuEntry.Divider }
