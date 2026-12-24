@@ -9,7 +9,10 @@ import com.indagium.model.Annotations
 import com.indagium.model.AppSettings
 import com.indagium.model.TabContentState
 import com.indagium.ui.AppState
+import com.indagium.ui.archiveQualifiedLabel
+import com.indagium.ui.archiveSource
 import com.indagium.ui.mkTab
+import com.indagium.ui.plainFilePath
 import com.indagium.ui.settingsFromJson
 import com.indagium.ui.settingsJson
 import com.indagium.video.VideoPlayerController
@@ -600,6 +603,59 @@ class CaptureAppRoundTripTest {
             root.deleteRecursively()
         }
     }
+
+    // A capture ZIP that no longer opens as a capture falls back to its log as an ordinary archive entry. That tab has to stay one
+    // after every restart: as a plain file, its `capture.zip!log` path names nothing on disk.
+    @Test
+    fun aDamagedCapturesLogStaysAnArchiveEntryAfterRestarts() = runBlocking {
+        val root = createTempDirectory("capture-damaged-entry").toFile()
+        try {
+            val zip = exportFixture(root)
+            alterVideoAsset(zip, root)
+            val autosave = File(root, "autosave")
+            val app = newDamagedCaptureState(root, autosave, restore = false)
+            val opened = try {
+                app.openCaptureFile(zip)
+                withTimeout(WAIT_TIMEOUT_MS) { while (app.pendingZipPicker == null) delay(POLL_INTERVAL_MS) }
+                val logEntry = assertNotNull(app.pendingZipPicker).candidates.single { it.entryPath.endsWith("logcat.log") }
+                val id = app.openZipEntries(zip, listOf(logEntry)).single()
+                waitLoaded(app, id)
+                app.autosaveNow()
+                assertNotNull(app.tab(id))
+            } finally {
+                app.close()
+            }
+            assertNotNull(opened.archiveCandidate)
+
+            repeat(2) { restart ->
+                val restored = newDamagedCaptureState(root, autosave, restore = true)
+                try {
+                    restored.startPendingRestoredTabLoads()
+                    withTimeout(WAIT_TIMEOUT_MS) { while (restored.isLoadInFlight(opened.id)) delay(POLL_INTERVAL_MS) }
+                    val tab = assertNotNull(restored.tab(opened.id))
+                    assertEquals(TabContentState.LOADED, tab.contentState, tab.contentLoadError)
+                    assertEquals(FIXTURE_ROW_COUNT, tab.logData.size)
+                    assertEquals(opened.archiveCandidate, tab.archiveCandidate, "restart ${restart + 1}")
+                    assertEquals(zip.absoluteFile, tab.archiveSource()?.archive)
+                    assertNull(tab.plainFilePath(), "nothing may tail or read it as a plain file")
+                    assertEquals(opened.archiveQualifiedLabel(), tab.archiveQualifiedLabel())
+                    restored.autosaveNow()
+                } finally {
+                    restored.close()
+                }
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun newDamagedCaptureState(root: File, autosave: File, restore: Boolean) = AppState(
+        autosaveFile = autosave,
+        restoreOnCreate = restore,
+        autoExportNotes = false,
+        notesDir = File(root, "notes"),
+        archiveCacheDir = File(root, "cache"),
+    )
 
     // Regression test for Save ZIP silently dropping markers: CaptureStoppedStrip's "Save ZIP"
     // button (AppState.saveRetainedCapture) used to call CaptureService.exportRetainedSession with

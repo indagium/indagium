@@ -33,12 +33,12 @@ class AiInvestigationEvidenceTest {
 
     @Test
     fun docsDescribeTheMcpCallBudgetAndProjectContentCap() {
-        val readme = File("README.md").readText()
+        val userGuide = File("docs/USER_GUIDE.md").readText()
         val mcpGuide = File("docs/mcp/README.md").readText()
 
-        assertTrue(readme.contains("Max MCP tool calls per request"))
-        assertTrue(readme.contains("Notes and annotation reads/writes are unlimited"))
-        assertTrue(!readme.contains("95% is for"))
+        assertTrue(userGuide.contains("Max MCP tool calls per request"))
+        assertTrue(userGuide.contains("Notes and annotation reads/writes are unlimited"))
+        assertTrue(!userGuide.contains("95% is for"))
         assertTrue(mcpGuide.contains("maxContentChars"))
     }
 

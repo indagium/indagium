@@ -18338,7 +18338,7 @@ class AppState(
             if (opened.exceptionOrNull() !is com.indagium.capture.CaptureArchiveTooOldException) {
                 if (imported == null || imported.descriptor.log.path != source.entryPath) {
                     imported?.close()
-                    return loadVerifiedRestoreLog(source.archiveFile, source.entryPath, source.entryPath, profile)
+                    return loadVerifiedRestoreLog(source.archiveFile, source.entryPath, source.entryPath, profile, source.persistedCandidate)
                 }
                 return loadedImportedCapture(imported, profile)
             }
@@ -18368,12 +18368,16 @@ class AppState(
         )
     }
 
-    /** Restores a capture whose descriptor no longer opens from the archive's checksum-verified log alone. */
+    /**
+     * Restores a capture whose descriptor no longer opens from the archive's checksum-verified log alone. [archiveCandidate] is what a
+     * tab opened as an ordinary archive entry knows of its entry: it keeps it, or its `<archive>!<entry>` path would read as a plain file.
+     */
     private fun loadVerifiedRestoreLog(
         archiveFile: File,
         entryPath: String?,
         missingEntryPath: String,
         profile: LogFormatProfile? = null,
+        archiveCandidate: ZipLogCandidate? = null,
     ): RestoredTabLoadResult {
         val restoreCache = File(archiveCacheDir, "capture-log-restore")
         if (!archiveFile.isFile || !archiveFile.canRead()) {
@@ -18402,7 +18406,7 @@ class AppState(
         }
         return RestoredTabLoadResult.Loaded(
             logData = parsed.entries,
-            archiveCandidate = null,
+            archiveCandidate = archiveCandidate,
             largeFileMode = logBytes >= restoredArchiveLargeFileModeBytes,
             logFormat = parsed.format,
             profile = parsed.profile ?: profile,

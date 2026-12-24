@@ -565,8 +565,9 @@ class Seq3Session(
         } }
         existing?.let {
             if (it.sourceTabId == null && sourceId != null) relink(it.id, sourceId)
-            // The note the user opened is the one "Update note" rewrites. A live-linked one follows edits by itself.
-            if (parsed.attachment?.mode != Seq3AttachmentMode.LINKED) replace(it.id) { open -> open.copy(confirmedBlockId = blockId) }
+            // The session always points at the note the user opened last: a snapshot opened before a live link must not stay the
+            // target of "Update note" (which a live link, following edits by itself, never offers).
+            replace(it.id) { open -> open.copy(confirmedBlockId = blockId) }
             activate(it.id)
             return it.id
         }
@@ -1843,7 +1844,13 @@ class Seq3Session(
      * successful result with [Seq3SourceImportResult.Success.evidenceLoss] and repeat with
      * [confirmEvidenceLoss] only after the user explicitly agrees.
      */
-    fun importSource(id: String, source: String, dialect: Seq3Dialect, confirmEvidenceLoss: Boolean = false): Seq3SourceImportResult {
+    fun importSource(
+        id: String,
+        source: String,
+        dialect: Seq3Dialect,
+        confirmEvidenceLoss: Boolean = false,
+        linkedBlockId: String? = null,
+    ): Seq3SourceImportResult {
         val current = session(id) ?: return Seq3SourceImportResult.Failure(emptyList())
         val view = viewState(id)
         sourceImportRefusal(current, view, dialect)?.let { return it }
@@ -1867,7 +1874,7 @@ class Seq3Session(
                 return Seq3SourceImportResult.Failure(emptyList())
             }
         }
-        canonicalizeImportedLinkedNote(id, success)
+        canonicalizeImportedLinkedNote(id, success, linkedBlockId)
         // A same-document import is still an explicit reconciliation: canonicalize all matching
         // linked notes/library snapshots now, without manufacturing a no-op ReplaceDocument undo.
         syncLiveLinkedNote(id)
@@ -1897,13 +1904,13 @@ class Seq3Session(
         }
     }
 
-    private fun canonicalizeImportedLinkedNote(id: String, success: Seq3SourceImportResult.Success) {
+    private fun canonicalizeImportedLinkedNote(id: String, success: Seq3SourceImportResult.Success, linkedBlockId: String?) {
         // A linked fence is necessarily drifted at the point it is imported, and the ordinary
         // live-sync safeguard correctly refuses to overwrite drifted text.  This is the explicit
-        // user-requested import path, so rewrite THIS session's block canonically before the
-        // debounced sync runs; the hash now matches and subsequent ordinary syncs remain guarded.
+        // user-requested import path, so rewrite the imported block (else THIS session's) canonically before
+        // the debounced sync runs; the hash now matches and subsequent ordinary syncs remain guarded.
         val after = session(id)
-        val blockId = after?.confirmedBlockId
+        val blockId = linkedBlockId ?: after?.confirmedBlockId
         val tabId = after?.noteTargetTabId
         if (blockId != null && tabId != null) {
             val note = appState.noteTab(tabId)?.annotations?.blocks?.filterIsInstance<AnnBlock.Note>()?.firstOrNull { it.id == blockId }

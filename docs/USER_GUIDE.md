@@ -1387,8 +1387,9 @@ exposes.
 **"Remote provider blocked".** Acknowledge the remote data-disclosure notice in Settings, then save
 the profile. HTTP and HTTPS are both allowed once acknowledged.
 
-**"MCP … budget exhausted".** The analysis allowance for that request is spent. Notes operations
-still work. Raise **Max MCP tool calls per request** in Settings → AI → Providers.
+**"MCP … budget exhausted".** The analysis allowance for that request is spent.
+Notes and annotation reads/writes are unlimited and do not consume it, so the AI can still save what
+it found. Raise **Max MCP tool calls per request** (100 by default) in Settings → AI → Providers.
 
 **Codex or Claude Code will not start.** Use **Detect** or **Browse** in the account profile to
 select the CLI executable, then sign in to that CLI itself. Account profiles never accept API keys.

@@ -91,7 +91,7 @@ internal fun BoundAnnotationPanel(
                 )
                 Seq3SourceImportResult.Failure(emptyList())
             } else {
-                state.seq3Sessions.importSource(session.id, source, dialect, confirm)
+                state.seq3Sessions.importSource(session.id, source, dialect, confirm, linkedBlockId = blockId)
             }
         },
         width = width,
