@@ -53,9 +53,9 @@ internal class UninterruptedOneTimeLoad(private val threadName: String, private 
 // awaitFfmpegNatives() first, and this single thread initializes everything in a fixed order, so
 // no static initializer is ever running on another thread while a native library loads.
 //
-// wakeDecoder interrupts the decode thread on every play/seek/rate change, and with an empty
-// JavaCPP cache an interrupted load fails FFmpeg's class init for the rest of the process, so the
-// load must run on a thread that nothing interrupts.
+// Closing a video while it opens interrupts its decode thread, and with an empty JavaCPP cache an
+// interrupted load fails FFmpeg's class init for the rest of the process, so the load must run on a
+// thread that nothing interrupts.
 private val ffmpegNativeLoad = UninterruptedOneTimeLoad("indagium-ffmpeg-load", ::loadFfmpegNatives)
 
 /** Blocks until the process-wide JavaCPP/FFmpeg load has ended (starting it if nobody has yet).

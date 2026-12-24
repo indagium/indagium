@@ -1443,6 +1443,11 @@ private class FfmpegVideoPlayerController(
 
     private val decodeStarted = AtomicBoolean(false)
 
+    // Set by the decode thread once openGrabber has succeeded. Until then wakeDecoder must not interrupt: opening an MP4 stops on
+    // an interrupt (validateMovMetadata), and one sent before start() is kept until the thread runs. No command is lost by that:
+    // each stores its state before wakeDecoder reads this flag, and decodeStep reads that state only after the flag is set.
+    @Volatile private var grabberOpened = false
+
     private val decodeThread = Thread({ runLoop() }, "indagium-video-decode").apply {
         isDaemon = true
     }
@@ -1567,6 +1572,7 @@ private class FfmpegVideoPlayerController(
     private fun runLoop() {
         try {
             if (!openGrabber()) return
+            grabberOpened = true
             while (!closed) decodeStep()
         } finally {
             releaseAll()
@@ -2520,7 +2526,8 @@ private class FfmpegVideoPlayerController(
         runCatching { Thread.sleep(ms.coerceAtLeast(1)) }
     }
 
+    /** Ends the decode loop's idle or pacing sleep. Does nothing while the file is still being opened; see [grabberOpened]. */
     private fun wakeDecoder() {
-        decodeThread.interrupt()
+        if (grabberOpened) decodeThread.interrupt()
     }
 }
