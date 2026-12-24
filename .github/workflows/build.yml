@@ -14,11 +14,13 @@ on:
           - all
           - linux-portable
           - windows-only
+          - linux-test
 
 # `linux-portable` lets us prove the two Linux portable formats on both supported architectures
 # without reserving Windows or macOS runners. `windows-only` runs the Windows MSI row after the
-# same verification gate. Tag-triggered builds (and the default manual dispatch) keep the complete
-# release matrix below.
+# same verification gate. `linux-test` packages every Linux format for a hand check WITHOUT running the
+# tests or needing a macOS runner: use it only for a commit whose full `./gradlew build` passed
+# locally. Tag-triggered builds (and the default manual dispatch) keep the complete release matrix below.
 jobs:
   select-build-matrix:
     runs-on: ubuntu-latest
@@ -44,6 +46,12 @@ jobs:
                 {"os":"windows-latest","tasks":"packageMsi","artifact_path":"build/compose/binaries/main/msi","artifact_name":"Indagium-windows-x64","linux":false,"include_deb":false,"media_platform":"windows-x64"}
               ]}'
               ;;
+            linux-test)
+              matrix='{"include":[
+                {"os":"ubuntu-latest","tasks":"packageDeb packageAppImage packageFlatpak","artifact_path":"build/compose/binaries/main/deb/*.deb\nbuild/compose/binaries/main/appimage/*.AppImage\nbuild/compose/binaries/main/flatpak/*.flatpak","artifact_name":"Indagium-linux-x64","linux":true,"include_deb":true,"deb_arch":"amd64","portable_arch":"x86_64","media_platform":"linux-x64"},
+                {"os":"ubuntu-24.04-arm","tasks":"packageDeb packageAppImage packageFlatpak","artifact_path":"build/compose/binaries/main/deb/*.deb\nbuild/compose/binaries/main/appimage/*.AppImage\nbuild/compose/binaries/main/flatpak/*.flatpak","artifact_name":"Indagium-linux-arm64","linux":true,"include_deb":true,"deb_arch":"arm64","portable_arch":"aarch64","media_platform":"linux-arm64"}
+              ]}'
+              ;;
             all)
               matrix='{"include":[
                 {"os":"ubuntu-latest","tasks":"packageDeb packageAppImage packageFlatpak","artifact_path":"build/compose/binaries/main/deb/*.deb\nbuild/compose/binaries/main/appimage/*.AppImage\nbuild/compose/binaries/main/flatpak/*.flatpak","artifact_name":"Indagium-linux-x64","linux":true,"include_deb":true,"deb_arch":"amd64","portable_arch":"x86_64","media_platform":"linux-x64"},
@@ -64,8 +72,9 @@ jobs:
   # already the OS this repo's tests are developed and verified against locally — rather than
   # per-packaging-OS, since its job is to catch code/test regressions before spending time
   # packaging on all three platforms, not to re-verify packaging itself.
+  # `linux-test` runs only the source archive and dependency report here, on Linux.
   verify:
-    runs-on: macos-latest
+    runs-on: ${{ github.event.inputs.build_scope == 'linux-test' && 'ubuntu-latest' || 'macos-latest' }}
 
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -89,12 +98,15 @@ jobs:
       # smoke test's supported `flatpak info --show-location` invocation. It
       # prevents a CLI-option regression from reaching the packaging matrix.
       - name: Validate portable smoke-test compatibility
+        if: github.event.inputs.build_scope != 'linux-test'
         run: bash scripts/test-validate-flatpak-install.sh
 
       - name: Verify the source-build agreement before switching to EULA
+        if: github.event.inputs.build_scope != 'linux-test'
         run: ./gradlew -Pindagium.license=polyform desktopTest --tests 'com.indagium.LicenseAgreement*'
 
       - name: Build, test, and lint
+        if: github.event.inputs.build_scope != 'linux-test'
         run: ./gradlew -Pindagium.license=eula build
 
       # testLogging (build.gradle.kts) already prints the full assertion message and stack trace
