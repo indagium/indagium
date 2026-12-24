@@ -34,6 +34,8 @@ class PatchDebMetadataTest(unittest.TestCase):
         self.root = Path(self.folder.name)
         library = self.root / "opt/indagium/lib"
         library.mkdir(parents=True)
+        # The bundled Java runtime has a licence folder per module, and this module's name ends like a launcher entry.
+        (library / "runtime/legal/java.desktop").mkdir(parents=True)
         (self.root / "DEBIAN").mkdir()
         self.desktop = library / "indagium-Indagium.desktop"
         self.desktop.write_text(DESKTOP)

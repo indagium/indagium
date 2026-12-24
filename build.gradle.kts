@@ -555,8 +555,10 @@ if (isLinuxHost) {
         inputs.files(appIcon, metadataScript, "packaging/linux/indagium-mimeinfo.xml")
         doLast {
             fun run(vararg command: String) {
-                val process = ProcessBuilder(*command).inheritIO().start()
-                check(process.waitFor() == 0) { "Command failed: ${command.joinToString(" ")}" }
+                // Output goes into the failure message: what a child of the Gradle daemon prints itself never reaches the build log.
+                val process = ProcessBuilder(*command).redirectErrorStream(true).start()
+                val output = process.inputStream.bufferedReader().readText()
+                check(process.waitFor() == 0) { "Command failed: ${command.joinToString(" ")}\n$output" }
             }
             val deb = debDir.get().asFile.listFiles { candidate -> candidate.extension == "deb" }
                 ?.maxByOrNull { it.lastModified() }

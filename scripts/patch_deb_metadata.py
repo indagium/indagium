@@ -37,7 +37,8 @@ def patch_desktop_entry(text: str) -> str:
 
 
 def patch_package(root: Path) -> None:
-    desktop_files = sorted((root / "opt").rglob("*.desktop"))
+    # Files only: the bundled Java runtime has a folder named legal/java.desktop.
+    desktop_files = sorted(path for path in (root / "opt").rglob("*.desktop") if path.is_file())
     if len(desktop_files) != 1:
         raise SystemExit(f"expected one .desktop file under {root / 'opt'}, found {len(desktop_files)}")
     desktop_file = desktop_files[0]
