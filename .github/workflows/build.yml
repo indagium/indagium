@@ -84,12 +84,18 @@ jobs:
         with:
           python-version: '3.x'
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          # Adoptium's API encodes the fourth version component of 21.0.13.1+2 in the build metadata.
-          java-version: '21.0.13+100000002.0.LTS'
-          distribution: 'temurin'
+      # Straight from the vendor's GitHub release, checked against the SHA-256 in application-source-lock.json:
+      # setup-java asks api.adoptium.net where to download and does not compare the file with our pin.
+      - name: Install the pinned JDK 21
+        env:
+          JDK_PLATFORM: ${{ github.event.inputs.build_scope == 'linux-test' && 'linux-x64' || 'macos-arm64' }}
+        shell: bash
+        run: |
+          jdk_home="$(python scripts/prepare_application_sources.py --install-jdk --platform "$JDK_PLATFORM" \
+            --source-cache "$RUNNER_TEMP/jdk-archive" --output-dir "$RUNNER_TEMP/jdk" | tr -d '\r')"
+          echo "JAVA_HOME=$jdk_home" >> "$GITHUB_ENV"
+          echo "$jdk_home/bin" >> "$GITHUB_PATH"
+          "$jdk_home/bin/java" -version
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -191,11 +197,15 @@ jobs:
           name: Indagium-third-party-sources
           path: build
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          java-version: '21.0.13+100000002.0.LTS'
-          distribution: 'temurin'
+      - name: Install the pinned JDK 21
+        env:
+          JDK_PLATFORM: ${{ matrix.media_platform }}
+        run: |
+          jdk_home="$(python scripts/prepare_application_sources.py --install-jdk --platform "$JDK_PLATFORM" \
+            --source-cache "$RUNNER_TEMP/jdk-archive" --output-dir "$RUNNER_TEMP/jdk" | tr -d '\r')"
+          echo "JAVA_HOME=$jdk_home" >> "$GITHUB_ENV"
+          echo "$jdk_home/bin" >> "$GITHUB_PATH"
+          "$jdk_home/bin/java" -version
 
       # No Gradle cache: a cache saved on a tag can only be restored by that same tag, and nothing saves one on master.
       - name: Make gradlew executable
