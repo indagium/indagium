@@ -1,0 +1,27 @@
+# Recordings for the README and user guide clips (doc.sh). Run genweb.mjs and gendoc.mjs first, then: JOBS=jobs-doc.txt ./recall.sh
+issue L/issue -Dp.theme=SAGE_PAPER
+stack L/stack -Dp.theme=SAGE_PAPER
+cart L/cart -Dp.theme=SAGE_PAPER
+fold L/fold -Dp.theme=SAGE_PAPER
+share F/share -Dp.theme=SAGE_PAPER
+copy F/copy -Dp.theme=SAGE_PAPER
+tag F/tag -Dp.theme=SAGE_PAPER
+like F/like -Dp.theme=SAGE_PAPER
+find F/find -Dp.theme=SAGE_PAPER
+cases F/cases -Dp.theme=SAGE_PAPER -Dp.openCase=1
+zip F/zip -Dp.theme=SAGE_PAPER
+ai F/ai -Dp.theme=SAGE_PAPER
+hl U/hl -Dp.theme=SAGE_PAPER
+cmp U/cmp -Dp.theme=SAGE_PAPER
+code U/code -Dp.theme=SAGE_PAPER
+move U/move -Dp.theme=SAGE_PAPER
+retrace U/retrace -Dp.theme=SAGE_PAPER
+threads U/threads -Dp.theme=SAGE_PAPER
+notes L/notes -Dp.theme=SAGE_PAPER
+looks S/looks -Dp.looks=SAGE_PAPER
+drawdiag N/draw -Dp.max=120000 -Dp.theme=SAGE_PAPER
+merge N/merge -Dp.theme=SAGE_PAPER
+kiosk N/kiosk -Dp.max=170000 -Dp.theme=SAGE_PAPER
+slow N/slow -Dp.max=120000 -Dp.theme=SAGE_PAPER
+# The stand-in phone: run ./phones.sh right before this one.
+labissue N/issue -Dp.max=170000 -Dp.d=3 -Dp.w=980 -Dp.h=760 -Dp.theme=SAGE_PAPER

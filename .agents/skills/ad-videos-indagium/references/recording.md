@@ -26,6 +26,12 @@ The recorder (`scripts/promo/`) is compiled together with an export of the app a
 | `data/upload.log` | `genfold.mjs` | 481 lines, 40 upload batches; batch 27 fails because the disk is full |
 | `data/tidecart.log` | `gendata.mjs` | 48,210 lines with packages, tags and process IDs, for the filter scenes; timeouts from about line 41000 |
 | `data/server.jsonl` | `gendata.mjs` | the server's side of the cart story, for shared notes |
+| `data/shop-ok.log` | `gendoc.mjs` | the same checkout three hours earlier, working: the server returns 3 items and the payment goes through. For Compare |
+| `data/tidecart-app/` | `gendoc.mjs` | source files of the shop app; `PaymentService.charge` throws at line 88, like the stack trace says. For Show code |
+| `data/release.log`, `data/mapping.txt` | `gendoc.mjs` | the crash with obfuscated names, for Retrace |
+| `data/app.log`, `data/system.log` | `gendoc.mjs` | two logs of one phone: the Wi-Fi is lost 212 ms before the payment fails. For Merge |
+| `data/kiosk.csv` | `gendoc.mjs` | 2,400 rows of a table the app does not know. For log format profiles |
+| `data/slow.log` | `gendoc.mjs` | the cart takes 2.4 s to open, because a database clean-up holds a lock. For Δt and the pid filter |
 | `data/bugreport-tidecart.zip` | `setup.sh` | logs, an ANR file and a screen recording |
 | `data/cap/` | `setup.sh`, `cap/` | a live log script and the drawn demo phone (`phone.html`) for the capture scene |
 
@@ -75,6 +81,7 @@ A scene has 60 s of real time before the watchdog stops it. A 5 s recording take
 - **The right number of frames, but the feature is not visible**: background work had not finished. Wait for the data (`while (…) r.step(1, 10)`), not for a fixed time.
 - **`!! no 'text'`**: the element is folded away, scrolled out or renamed. `r.dump()` shows what is there.
 - **The capture scene is real time.** It runs alone, first, at 2 px per dp; when the computer is busy its marks shift by a few frames. `open` needs the files it saves.
+- **A saved analysis shows as unreadable letters in the Case Library**: a note is two files. `saveAnnotationsTo` writes the `.ann`; write the `.md` with `buildMd` (see `seedCases`).
 - **ffmpeg inside a loop eats the loop's input.** Use `-nostdin`.
 
 ## 6. A phone that the app can talk to
@@ -84,6 +91,7 @@ A scene has 60 s of real time before the watchdog stops it. A 5 s recording take
 - `labcap` – a new tab, Start capture, using the phone inside the app, Mark issue, Save ZIP. `-Dp.open=1` uses Save + open instead.
 - `labrec` – records four actions as a test, rewrites them with AI and applies them. The phone is drawn beside the app.
 - `labrun` – an agent runs that test, the refresh empties the cart, and a judge agrees.
+- `labissue` – the same run, then the failed step becomes an issue. The stand-in phone records no video, so keep the "Step video clip" lines of that window out of the cut.
 
 Things to know:
 

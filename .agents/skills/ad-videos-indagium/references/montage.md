@@ -10,6 +10,8 @@
 5. Helpers
 6. Music and sounds
 7. Sizes
+8. Website clips and pictures
+9. Pictures for the README and the user guide
 
 ## 1. A video
 
@@ -96,3 +98,15 @@ The website keeps its green and cream look, so its material uses the themes Sage
 - Pictures are in `shots.js`: `base` is the window, each `lens` an enlarged part `[recording, frame, dp width, x, y, w, h, zoom, left, top]`. Cut lenses on row edges, so no line is half shown. `./shots.sh crash` writes `shots/crash.png`, 1600×1000.
 - The homepage's theme switcher uses plain stills: `M/looks` has one frame per built-in theme, scaled to 1920×1080 as `theme-<name>.webp`; `M/my` has the pictures of the other settings (`look-*.webp`, cropped to 1950×1219 px).
 - `share.html` is the 1200×630 link preview.
+
+## 9. Pictures for the README and the user guide
+
+GitHub plays no video files from the repository, so `docs/images/` holds animated WebP. `docs/images/README.md` lists every file, its section and its source.
+
+- Use a work folder of its own: `node genweb.mjs && node gendoc.mjs`, then `JOBS=jobs-doc.txt ./recall.sh`. One theme, Sage Paper.
+- Clips are the `doc-*` entries in `specs.js`; `pick('web-hero',{},1)` takes single scenes of a website clip. `./doc.sh <outdir> doc-find` writes `find.webp`; `./doc.sh <outdir> <file.mp4>=<name>` converts a finished website clip instead of recording it again.
+- `anim.mjs` packs the frames and needs `cwebp` and `webpmux`. Don't use `img2webp`: it keeps pixels that changed only a little, so pale traces of the old picture stay after every fade. Quality 34 keeps log text sharp. For a finished video, tolerance 6 ignores the noise between its frames, which halves the size (`Q=` and `T=` change both). Keep each file under 5 MB.
+- A camera move over log text costs more than anything else, because every frame changes completely. Keep moves at 0.3 to 0.4 s, or cut. Render with `T=6`: together this took five clips from 8.1 to 5.3 MB.
+- Slow effects need real time as well as frames: the diagram editor redraws 0.4 s after the last letter, so pause at the end of each line (`r.step(9, 70)`), or the picture never follows.
+- `./doc-stills.sh <outdir>` makes the labelled window and the thread map.
+- The code popup and a few dialogs show the full path of the work folder. Move the camera so that it stays out of view.

@@ -1,6 +1,6 @@
 ---
 name: ad-videos-indagium
-description: Make Indagium promo and demo videos from start to finish - scenario, invented logs, recordings of the real app without the user's data, montage, original music, checks, covers and upload texts - as vertical Shorts/Reels/TikToks and 16:9 YouTube videos. Use it whenever the user asks for an ad, promo, teaser, trailer, feature or release video, a Short, a screen recording or GIF of Indagium for marketing, or wants to change, re-record or extend an existing Indagium video, even if they only say "make a clip about the new filter".
+description: Make Indagium promo and demo videos from start to finish - scenario, invented logs, recordings of the real app without the user's data, montage, original music, checks, covers and upload texts - as vertical Shorts/Reels/TikToks and 16:9 YouTube videos. Use it whenever the user asks for an ad, promo, teaser, trailer, feature or release video, a Short, a screen recording or GIF of Indagium for marketing, animated pictures for the README or user guide, or wants to change, re-record or extend an existing Indagium video, even if they only say "make a clip about the new filter".
 ---
 
 # Indagium ad videos
