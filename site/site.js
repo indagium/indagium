@@ -1,4 +1,4 @@
-// The menu on small screens, and the homepage's download button for the visitor's system.
+// The menu on small screens, the homepage's theme switcher, and its download button for the visitor's system.
 (() => {
   const header = document.querySelector('.site-header');
   const toggle = header?.querySelector('.menu-toggle');
@@ -16,6 +16,35 @@
         show(false);
         toggle.focus();
       }
+    });
+  }
+
+  // One picture per theme, fetched when it is asked for; the old one stays until the new one is ready.
+  const themes = document.querySelector('.theme-list');
+  if (themes) {
+    const picture = document.querySelector('.theme-view img');
+    const caption = document.querySelector('.theme-view figcaption span');
+    const alt = picture.alt;
+    let wanted = null;
+    themes.hidden = false;
+    // On a phone the themes are one row that scrolls sideways: start at the one that is shown.
+    const shown = themes.querySelector('[aria-pressed="true"]');
+    themes.scrollLeft = shown.offsetLeft - themes.offsetLeft - (themes.clientWidth - shown.offsetWidth) / 2;
+    themes.addEventListener('click', (e) => {
+      const chosen = e.target.closest('button');
+      if (!chosen) return;
+      wanted = chosen;
+      themes.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === chosen)));
+      const next = new Image();
+      next.onload = () => {
+        if (wanted !== chosen) return;
+        const name = chosen.textContent.trim();
+        picture.src = next.src;
+        picture.alt = alt.replace('Tokyo Night', name);
+        picture.setAttribute('aria-label', `${picture.alt} (open larger)`);
+        caption.textContent = name;
+      };
+      next.src = `/assets/media/posters/theme-${chosen.dataset.theme}.webp`;
     });
   }
 

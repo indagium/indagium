@@ -80,7 +80,7 @@
         </div>
         <figure class="clip clip-crop clip-hero">
             <video controls muted loop playsinline preload="none" poster="/assets/media/posters/home-crash.webp" width="1600" height="1000" aria-label="Indagium opening a crash in a log of 212,480 lines, then filtering by its cart ID until 13 lines are left"><source src="/assets/media/web/home-crash.mp4" type="video/mp4" /></video>
-            <figcaption><span>From one crash to its cause. 13 of 212,480 lines are left.</span><button class="clip-toggle" type="button" hidden></button></figcaption>
+            <figcaption><span>From one crash to its cause. 13 of 212,480 lines are left. <a class="inline-link" href="#themes">Prefer other colours?</a></span><button class="clip-toggle" type="button" hidden></button></figcaption>
           </figure>
       </section>
 
@@ -142,6 +142,55 @@
           </figure>
         </section>
       </div>
+
+      <section class="home-band" id="themes" aria-labelledby="themes-title">
+        <div class="home-band-inner">
+          <p class="eyebrow">Your look</p>
+          <h2 id="themes-title">Not your colours? <em>Pick others.</em></h2>
+          <p class="home-text">The clips on this page use Sage Paper and Gruvbox. Indagium has 20 built-in themes, light and dark. Choose one to see the same window in it.</p>
+          <div class="theme-list" role="group" aria-label="Themes" hidden>
+            <button type="button" data-theme="light" aria-pressed="false"><i style="background:linear-gradient(135deg,#f7f8fa 50%,#0969da 50%)"></i>Light</button>
+            <button type="button" data-theme="light-pro" aria-pressed="false"><i style="background:linear-gradient(135deg,#eff6ff 50%,#1d4ed7 50%)"></i>Light Pro</button>
+            <button type="button" data-theme="light-contrast" aria-pressed="false"><i style="background:linear-gradient(135deg,#ffffff 50%,#005fcd 50%)"></i>Light Contrast</button>
+            <button type="button" data-theme="nord-light" aria-pressed="false"><i style="background:linear-gradient(135deg,#eceff4 50%,#5e81ab 50%)"></i>Nord Light</button>
+            <button type="button" data-theme="warm-paper" aria-pressed="false"><i style="background:linear-gradient(135deg,#f9f8f3 50%,#0e766d 50%)"></i>Warm Paper</button>
+            <button type="button" data-theme="sage-paper" aria-pressed="false"><i style="background:linear-gradient(135deg,#f4f6f1 50%,#3f7d58 50%)"></i>Sage Paper</button>
+            <button type="button" data-theme="rose-paper" aria-pressed="false"><i style="background:linear-gradient(135deg,#fbf5f5 50%,#be5f73 50%)"></i>Rose Paper</button>
+            <button type="button" data-theme="ink-paper" aria-pressed="false"><i style="background:linear-gradient(135deg,#f8f1e7 50%,#324154 50%)"></i>Ink Paper</button>
+            <button type="button" data-theme="catppuccin-latte" aria-pressed="false"><i style="background:linear-gradient(135deg,#f0f1f5 50%,#1e66f6 50%)"></i>Catppuccin Latte</button>
+            <button type="button" data-theme="aquarium-mist" aria-pressed="false"><i style="background:linear-gradient(135deg,#edfbfb 50%,#0f8f9a 50%)"></i>Aquarium Mist</button>
+            <button type="button" data-theme="tidepool-light" aria-pressed="false"><i style="background:linear-gradient(135deg,#edf6f5 50%,#0e766d 50%)"></i>Tidepool Light</button>
+            <button type="button" data-theme="wave-foam" aria-pressed="false"><i style="background:linear-gradient(135deg,#f3fbfe 50%,#0384c6 50%)"></i>Wave Foam</button>
+            <button type="button" data-theme="tokyo-night" aria-pressed="true"><i style="background:linear-gradient(135deg,#1b1b27 50%,#7aa2f7 50%)"></i>Tokyo Night</button>
+            <button type="button" data-theme="gruvbox" aria-pressed="false"><i style="background:linear-gradient(135deg,#282828 50%,#83a597 50%)"></i>Gruvbox</button>
+            <button type="button" data-theme="deep-current" aria-pressed="false"><i style="background:linear-gradient(135deg,#061822 50%,#2dd4c0 50%)"></i>Deep Current</button>
+            <button type="button" data-theme="dark-github" aria-pressed="false"><i style="background:linear-gradient(135deg,#0d1017 50%,#378bfd 50%)"></i>Dark (GitHub)</button>
+            <button type="button" data-theme="dracula" aria-pressed="false"><i style="background:linear-gradient(135deg,#282a36 50%,#8ae9fd 50%)"></i>Dracula</button>
+            <button type="button" data-theme="solarized-dark" aria-pressed="false"><i style="background:linear-gradient(135deg,#002a36 50%,#268bd3 50%)"></i>Solarized Dark</button>
+            <button type="button" data-theme="graphite-dim" aria-pressed="false"><i style="background:linear-gradient(135deg,#20252b 50%,#38bdf8 50%)"></i>Graphite Dim</button>
+            <button type="button" data-theme="terminal-dark" aria-pressed="false"><i style="background:linear-gradient(135deg,#0f140e 50%,#23c55e 50%)"></i>Terminal Dark</button>
+          </div>
+          <figure class="clip clip-crop theme-view">
+            <img src="/assets/media/posters/theme-tokyo-night.webp" width="1920" height="1080" loading="lazy" alt="The Indagium window in the Tokyo Night theme: filters on the left, the crash in the middle, notes on the right." />
+            <figcaption><span aria-live="polite">Tokyo Night</span></figcaption>
+          </figure>
+          <div class="home-cards">
+            <article>
+              <figure><img src="/assets/media/posters/look-panels.webp" data-full="/assets/media/posters/look-panels-full.webp" width="1600" height="1000" loading="lazy" alt="Tabs down the left side of the window, beside the filters" /></figure>
+              <h3>Move things around</h3><p>Drag, resize, fold or hide the panels. Put the tabs on any side of the window.</p>
+            </article>
+            <article>
+              <figure><img src="/assets/media/posters/look-tabs.webp" data-full="/assets/media/posters/look-tabs-full.webp" width="1600" height="1000" loading="lazy" alt="Pill-shaped tabs and fully round panels in a dark theme" /></figure>
+              <h3>Change the shapes</h3><p>Choose from ten tab styles, and corners from square to fully round.</p>
+            </article>
+            <article>
+              <figure><img src="/assets/media/posters/look-text.webp" data-full="/assets/media/posters/look-text-full.webp" width="1600" height="1000" loading="lazy" alt="The log in a larger font size" /></figure>
+              <h3>Make it easy to read</h3><p>Set the font and size of the log, or scale the whole window.</p>
+            </article>
+          </div>
+          <a class="more-link" href="https://github.com/indagium/indagium/blob/master/docs/USER_GUIDE.md#24-settings">See all settings <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
 
       <section class="home-band" id="log-formats" aria-labelledby="log-formats-title">
         <div class="home-band-inner">

@@ -25,6 +25,12 @@ the phone is a drawn demo app.
   leaves them still with Reduce Motion.
 - Pictures are 1600x1000 with the important rows enlarged. The `-full` version
   is the plain window at 2880x1800, used by `data-full`.
+- `posters/theme-*.webp` (1920x1080) are the same window in each of the 20
+  built-in themes, for the theme switcher on the homepage. The log sits at the
+  same place in all of them, so nothing jumps. A new built-in theme needs its
+  picture and its button in `index.html`, and the number in the text.
+- `posters/look-panels`, `look-tabs` and `look-text` show other settings: tabs
+  on the left, pill tabs with round corners, a larger log font.
 - `posters/share.png` is the 1200x630 link preview.
 
 ## Capture, AI tests and Sequence diagrams walkthroughs
