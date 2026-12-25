@@ -27,7 +27,7 @@
 - [User Guide](https://indagium.com/guide/): Step-by-step recipes, log analysis, capture, AI tests, shortcuts, storage, and troubleshooting for the current source.
 - [Download](https://indagium.com/#download): Installers for macOS (Apple Silicon), Windows, and Linux.
 - [Latest published release](https://github.com/indagium/indagium/releases/latest): Installers and version information.
-- [Release 1.10.1](https://github.com/indagium/indagium/blob/master/docs/releases/1.10.1.md): DLT and script captures with video and remote control, AI tests on those targets, and security fixes.
+- [Release 1.10.2](https://github.com/indagium/indagium/blob/master/docs/releases/1.10.2.md): Shorter notes, saved DLT targets, Update note for diagrams, five Grand Trace themes, and reliability fixes.
 - [Release 1.10.0](https://github.com/indagium/indagium/blob/master/docs/releases/1.10.0.md): Shared notes, more log formats, and redesigned Settings.
 - [Release 1.8.10](https://github.com/indagium/indagium/blob/master/docs/releases/1.8.10.md): AI test suites, configurable Find behavior, setup migration, and walkthrough documentation.
 - [Release 1.8.7](https://github.com/indagium/indagium/blob/master/docs/releases/1.8.7.md): Concise summary of device capture and other user-facing changes.
