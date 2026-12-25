@@ -476,8 +476,11 @@ fun App(
             // flashes it. Input is blocked from the very start of loading by the transparent layer
             // below, so the grace period only defers the visuals.
             var showLoadingOverlay by remember { mutableStateOf(false) }
-            LaunchedEffect(state.isLoading) {
-                if (state.isLoading) {
+            // The effect decides on the value it is keyed on, never on a fresh read: a load that starts and ends between two
+            // frames would otherwise raise the cover with no key change left to take it down again.
+            val loading = state.isLoading
+            LaunchedEffect(loading) {
+                if (loading) {
                     kotlinx.coroutines.delay(LOADING_OVERLAY_DELAY_MS)
                     showLoadingOverlay = true
                 } else {
