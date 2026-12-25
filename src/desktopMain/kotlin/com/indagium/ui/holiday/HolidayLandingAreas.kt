@@ -25,6 +25,15 @@ internal class HolidayLandingAreas {
     fun remove(key: Any) { if (rectangles.remove(key) != null) version++ }
 
     fun bounds(): List<Rect> = rectangles.values.toList()
+
+    private val controls = LinkedHashMap<Any, Rect>()
+
+    /** Controls in the tab bar nothing lands on, but which an interactive theme's toys must leave alone. */
+    fun blocked(): List<Rect> = controls.values.toList()
+
+    fun block(key: Any, rect: Rect?) {
+        if (rect == null) controls.remove(key) else controls[key] = rect
+    }
 }
 
 internal val LocalHolidayLandingAreas = staticCompositionLocalOf<HolidayLandingAreas?> { null }
@@ -32,9 +41,20 @@ internal val LocalHolidayLandingAreas = staticCompositionLocalOf<HolidayLandingA
 @Composable
 internal fun Modifier.holidayLandingAnchor(): Modifier {
     val holder = LocalHolidayLandingAreas.current ?: return this
-    val active = LocalHoliday.current?.effects?.activeEffects?.any { it is HolidayLandingEffect } == true
+    val look = LocalHoliday.current
+    val active = look?.theme?.play != null || look?.effects?.activeEffects?.any { it is HolidayLandingEffect } == true
     if (!active) return this
     val key = remember { Any() }
     DisposableEffect(holder, key) { onDispose { holder.remove(key) } }
     return onGloballyPositioned { holder.set(key, it.boundsInRoot()) }
+}
+
+/** Keeps an interactive theme's toys from taking the presses meant for this control. */
+@Composable
+internal fun Modifier.playBlocked(): Modifier {
+    val holder = LocalHolidayLandingAreas.current ?: return this
+    if (LocalHoliday.current?.theme?.play == null) return this
+    val key = remember { Any() }
+    DisposableEffect(holder, key) { onDispose { holder.block(key, null) } }
+    return onGloballyPositioned { holder.block(key, it.boundsInRoot()) }
 }

@@ -303,7 +303,7 @@ private fun TestsWorkspacePresetThumb(preset: TestsWorkspacePreset, active: Bool
 
 // Below the button (above it when there is no room below), right edge aligned with it, kept inside the window. From a vertical
 // toolbar: beside the button instead, on the side with room (right of it, else left), top aligned.
-private class LayoutMenuPositionProvider(private val vertical: Boolean) : PopupPositionProvider {
+internal class LayoutMenuPositionProvider(private val vertical: Boolean) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
         val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
         val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)

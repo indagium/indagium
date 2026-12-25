@@ -66,11 +66,13 @@ internal class HolidayBackdropArt(
 internal fun Modifier.pageBackground(): Modifier {
     val look = LocalHoliday.current
     val hasBehindEffect = look?.effects?.activeEffects?.any { it is HolidayParticleEffect && it.behindContent } == true
-    return if (look != null && (holidayBackdropArts(look).isNotEmpty() || hasBehindEffect)) this else background(tc().bg)
+    return if (look != null && (holidayBackdropArts(look).isNotEmpty() || hasBehindEffect || look.theme.play != null)) this else background(tc().bg)
 }
 
 /** The arts [look]'s theme provides and the user has on: the picture (bottom-left), then the companion (bottom-right). */
 internal fun holidayBackdropArts(look: HolidayLook): List<HolidayBackdropArt> = buildList {
+    // An interactive theme draws its corners itself (ui/holiday/play).
+    if (look.theme.play != null) return@buildList
     val picture = look.theme.picture
     if (look.effects.filterPicture && picture != null) {
         add(
@@ -93,6 +95,18 @@ internal fun holidayBackdropArts(look: HolidayLook): List<HolidayBackdropArt> = 
 /** The window's content area in root pixels, reported by [ChromeScaffold]; null until it is laid out (or where there is no scaffold). */
 internal class HolidayArtFrame {
     var rootRect by mutableStateOf<Rect?>(null)
+
+    /** The tab bar in root pixels and the tab strip's span of it, while the bar shows the theme's scene; null otherwise. */
+    var tabBar by mutableStateOf<Rect?>(null)
+    var tabSpan: HolidaySceneSpan? = null
+
+    /** The part of the tab bar the theme's scene is drawn in, in root pixels. */
+    fun tabBand(): Rect? {
+        val bar = tabBar ?: return null
+        val span = tabSpan ?: return null
+        val right = minOf(span.right, bar.width)
+        return if (right > span.left && bar.height > 0f) Rect(bar.left + span.left, bar.top, bar.left + right, bar.bottom) else null
+    }
 }
 
 /** Provided by App.kt; null where there is no app (tests of a single view): the arts then have no place. */

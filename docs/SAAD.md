@@ -6828,13 +6828,50 @@ when nothing is on, the app is capturing or playing video, or the window has no 
 ### 27.5 Adding a theme
 
 1. Add the enum entry to `HolidayPack` (`model/Model.kt`).
-2. Create `ui/holiday/<name>/` with an `object <Name>Theme : HolidayTheme`: `pack`, `label`, `category` (Holidays, Playful, Painted or Grand Trace: the Settings card filter), `occasion`, `dates`, `palette(dark)`, `chrome(dark)`,
+2. Create `ui/holiday/<name>/` with an `object <Name>Theme : HolidayTheme`: `pack`, `label`, `category` (Holidays, Playful, Painted, Grand Trace or Interactive: the Settings card filter), `occasion`, `dates`, `palette(dark)`, `chrome(dark)`,
    and whichever optional parts it has (`tabShape`, `labelFontFamily`, `tabOrnament`, `icons`, `tabScene`, `picture`, `companion`, `effects`, `corners`, `keywords`).
 3. Put its art in the same package (the art kit in `HolidayArtKit.kt` has the path, gradient and ellipse helpers; `holidayIconMap` builds icons).
 4. Register it in `HOLIDAY_THEMES` (`HolidayRegistry.kt`).
 5. Nothing else: `HolidayThemeContractTest` and `HolidayThemeArtTest` iterate the registry and check palette contrast in dark and light, a complete icon set, unique effect
    ids, valid dates, a scene that stays inside its span at several sizes and positive design sizes. The Layout menu, Settings, search, codec,
    overlay, tab strip and toolbar need no edit.
+
+### 27.6 Interactive themes
+
+An interactive theme extends `PlayTheme` (`ui/holiday/play/`) and hands the framework a `PlayKit`: its art, colours and `PlayShow` (scene names,
+weather, visitors, match rules and a `PlayScript`). A theme object is data only: two `PlaySkin`s (dark and light), radii, ornament, `SportIcons` and
+the show. The 33 themes come in seven pages, one file each: `FootballTheme.kt` with `SportsThemes.kt`, then `AnimalThemes.kt`, `AdventureThemes.kt`,
+`WorldThemes.kt`, `HearthThemes.kt`, `MusicThemes.kt` and `StoryThemes.kt`. A page is a `HolidaySubject`, the second
+filter row of the Settings cards. The first theme of each page is in the Free edition, the others are `premium`.
+
+- **Art.** `resources/holiday/play/<name>.svg`, exported from the design canvas and read by the small parser in `PlaySvg.kt` (unknown elements or
+  attributes fail loudly). `PlayArt` compiles it once per theme instance into items with a zone; `data-toy` and `data-part` name what a script moves and
+  `data-when` the scenes a piece belongs to.
+- **Stage.** Everything is laid out on a 1600 x 900 stage. `PlayFrame` maps it to the window: the left and right corners keep their size, the middle
+  stretches, the bottom part is anchored to the bottom edge and the stage's title bar becomes the tab bar row.
+- **Engine.** `PlayEngine` has springs, throwing with aim assistance, walls, tiles as ledges, timers, signs and visitors. It runs on the UI thread and
+  only while `lively` or while something on screen is animated; a quiet, calm stage asks for no frames.
+- **Passes.** `PlayBehind` draws behind the content; `PlayFront` draws the faint wash while working and the whole stage while playing. The tab bar part is an
+  ordinary tab scene.
+- **Input.** `Modifier.playInput` on the app root looks at presses in the Initial pass. `PlayStage.toyAt` gives a press to a toy only in free space (not within 8 dp of
+  a tile, only when the content has tiles, never on a tab or the overflow button); while playing, anywhere a toy is. All other presses go
+  on to the app untouched. It is off while a file loads and under dialogs.
+- **Match.** A theme with `PlayShow.match` (`PlayMatchRules`: rounds, and the words for a round, a goal, a save) gets a `PlayMatch`: its script calls `count(SCORED/SAVED/LOST)`, the match ends by itself
+  and hands a `PlayRecord` to `AppState.addPlayRecord`, which keeps the best five per pack in `HolidaySettings.playRecords` (JSON only).
+  `PlayScorePopup` (`PlayMatch.showing`: the cup button in the toolbar, or a press on the board on the pitch) shows both and resets either. In `FootballGame` the pressed toy decides the side; leaving
+  play mode ends goalkeeping, and every planned shot carries the number of its side change or shot, so an old timer never decides a new ball.
+- **Sports.** `SportGame` has what all matches share: the side the player is on (`take`, `stop`), rounds that wait until the pointer is back
+  (`whenReady`), planned steps that lapse when the side changes (`later`) and the board (`PlayScoreboard`, toy `scores`). `DuelGame` is a ball, a guard and a
+  rival (`PlayRunner`) for basketball, ice hockey and American football; `BatGame` is baseball and cricket, `RallyGame` tennis and badminton; `BoxingGame`
+  and `BowlingGame` stand alone. How hard they are was tuned with simulated players, and `SportGamesTest` keeps it there with seeded engines.
+- **Other themes.** Each has one script class (`<Name>Play`) without a match; its count is on the plaque that `drawPlaque` draws. They share `PlayWalker` (somebody who walks
+  about by itself), `PlayPack` (cats and dogs that live on the ground, the shelves and the tiles), `PlayDial` (a knob or a wheel), and for music `PlayClock` (beats on the
+  engine's clock) and `MusicKit` (drums, applause). A toy that moves by itself is marked `wanders`, so it comes in front of the tiles only shortly after a press, and is
+  `locked` while it is away. Sounds follow clicks and drags; a pointer that merely passes makes none unless the user is playing. `StoryIcons` has their icons.
+- **State.** Playing and an unfinished match are never saved. Sound (`HolidaySettings.playSound`, JSON only) is off by default and synthesized by `PlaySynth`, which holds an audio line only
+  while something sounds.
+- **Tests.** `PlayThemeTest` runs every registered interactive theme (all scenes draw and differ, every toy answers and rests, what flies comes home); a
+  theme's own rules get their own test: `FootballGameTest`, `SportGamesTest`, and `StoryPlaysTest`, which reaches the goals of the other themes with a player's drags and clicks. `PLAY_SHEETS=<folder>` makes `PlayThemeTest` and `PlayAppUiTest` write their pictures.
 
 ## 28. Log format profiles
 

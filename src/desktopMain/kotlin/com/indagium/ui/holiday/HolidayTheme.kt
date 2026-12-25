@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontFamily
 import com.indagium.model.HolidayPack
 import com.indagium.model.TabStripPosition
 import com.indagium.ui.ThemeColors
+import com.indagium.ui.holiday.play.PlayKit
 import java.time.LocalDateTime
 
 // The contract every seasonal theme implements (see docs/SAAD.md "Seasonal themes"). The framework in this package (resolver, overlay,
@@ -138,11 +139,25 @@ internal enum class HolidayCategory(val label: String) {
 
     /** The Grand Trace Analyzer looks. */
     GRAND_TRACE("Grand Trace"),
+
+    /** Looks with toys to throw, click and pull ([HolidayTheme.play]). */
+    PLAY("Interactive"),
 }
 
-/** The themes of [themes] in [category] (all of them for null), in registry order. */
-internal fun holidayThemesIn(themes: Map<HolidayPack, HolidayTheme>, category: HolidayCategory?): List<HolidayTheme> =
-    themes.values.filter { category == null || it.category == category }
+/** What an interactive theme is about; [label] is its button in the second filter row, shown under Interactive. Each has one theme in the Free edition. */
+internal enum class HolidaySubject(val label: String) {
+    SPORTS("Sports"),
+    ANIMALS("Animals"),
+    ADVENTURE("Adventure"),
+    WORLDS("Worlds"),
+    HEARTH("Hearth"),
+    MUSIC("Music"),
+    STORIES("Stories"),
+}
+
+/** The themes of [themes] in [category] and about [subject] (null: any), in registry order. */
+internal fun holidayThemesIn(themes: Map<HolidayPack, HolidayTheme>, category: HolidayCategory?, subject: HolidaySubject? = null): List<HolidayTheme> =
+    themes.values.filter { (category == null || it.category == category) && (subject == null || it.subject == subject) }
 
 /** One seasonal theme. See the file comment; the optional parts default to "not provided". */
 internal interface HolidayTheme {
@@ -152,6 +167,9 @@ internal interface HolidayTheme {
 
     /** The filter group its card is shown under in Settings. Not persisted. */
     val category: HolidayCategory
+
+    /** What the theme is about, for a category with many themes; null when its cards need no second filter. */
+    val subject: HolidaySubject? get() = null
 
     /** Not available in the Free edition ([availableIn]); its card is shown there with a lock. */
     val premium: Boolean get() = false
@@ -244,4 +262,10 @@ internal interface HolidayTheme {
     val picture: HolidayPicturePainter? get() = null
     val companion: HolidayCompanionPainter? get() = null
     val effects: List<HolidayEffectSpec> get() = emptyList()
+
+    /**
+     * The toys, scenes and visitors of an interactive theme (ui/holiday/play). It then draws the two corners and the tab bar itself, so that what is
+     * played with is what is seen; [picture], [companion] and [tabScene] are the same art standing still, for the theme's card and the switches.
+     */
+    val play: PlayKit? get() = null
 }

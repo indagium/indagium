@@ -71,6 +71,7 @@ internal const val THEME_TABS_TAG = "theme-tabs"
 internal const val SEASONAL_TABS_TAG = "seasonal-tabs"
 internal const val SEASONAL_STATUS_TAG = "seasonal-status"
 internal const val SEASONAL_CATEGORY_TAG = "seasonal-category"
+internal const val SEASONAL_SUBJECT_TAG = "seasonal-subject"
 
 /** The settings anchors of the rows on the Special themes tab: a search or jump to one of them opens that tab first. */
 internal const val SEASONAL_ANCHOR_WHEN = "When it applies"
@@ -198,9 +199,11 @@ private fun SeasonalThemeRows(state: AppState, themes: Map<HolidayPack, HolidayT
         // While no special theme is on no card is chosen, but the one Always or its dates would turn on is outlined, so the row below never names a
         // pack the cards do not show.
         var category by remember { mutableStateOf<HolidayCategory?>(null) }
+        var subject by remember(category) { mutableStateOf<HolidaySubject?>(null) }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CategoryFilter(themes, category) { category = it }
-            PackCards(holidayThemesIn(themes, category), edition, holiday.pack.takeIf { on }, remembered = holiday.pack.takeIf { !on }) { pack ->
+            if (category != null) SubjectFilter(holidayThemesIn(themes, category), subject) { subject = it }
+            PackCards(holidayThemesIn(themes, category, subject), edition, holiday.pack.takeIf { on }, remembered = holiday.pack.takeIf { !on }) { pack ->
                 update { withPackOn(pack) }
             }
         }
@@ -305,6 +308,19 @@ private fun CategoryFilter(themes: Map<HolidayPack, HolidayTheme>, selected: Hol
         selectedIndices = setOfNotNull(filters.indexOf(selected).takeIf { it >= 0 }),
         onToggle = { onSelect(filters[it]) },
         modifier = Modifier.testTag(SEASONAL_CATEGORY_TAG),
+    )
+}
+
+// All | Sports | Animals | ...: what the chosen group's themes are about, when they are about several things. A view filter like the one above it.
+@Composable
+private fun SubjectFilter(themes: List<HolidayTheme>, selected: HolidaySubject?, onSelect: (HolidaySubject?) -> Unit) {
+    val filters = listOf(null) + themes.mapNotNull { it.subject }.distinct()
+    if (filters.size <= 2) return
+    SettingsSegmented(
+        options = filters.map { it?.label ?: "All" },
+        selectedIndices = setOf(filters.indexOf(selected)),
+        onToggle = { onSelect(filters[it]) },
+        modifier = Modifier.testTag(SEASONAL_SUBJECT_TAG),
     )
 }
 

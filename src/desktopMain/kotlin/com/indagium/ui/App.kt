@@ -47,6 +47,13 @@ import com.indagium.model.*
 import com.indagium.proofread.EnglishProofreadingService
 import com.indagium.source.SourceCodeView
 import com.indagium.ui.holiday.*
+import com.indagium.ui.holiday.play.LocalPlayStage
+import com.indagium.ui.holiday.play.PlayBehind
+import com.indagium.ui.holiday.play.PlayFront
+import com.indagium.ui.holiday.play.addPlayRecord
+import com.indagium.ui.holiday.play.handleKey
+import com.indagium.ui.holiday.play.playInput
+import com.indagium.ui.holiday.play.rememberPlayStage
 import com.indagium.utils.hasRecordDetails
 import com.indagium.utils.tidMapProcessLabel
 import com.indagium.voice.VoiceInputControllerFactory
@@ -258,6 +265,11 @@ fun App(
             fontScale = platformDensity.fontScale,
         )
     }
+    val playStage = rememberPlayStage(
+        holiday, holidayNow.hour, scaledDensity.density, state.settings.holiday.playSound, holidayPaused, holidayArtFrame, holidayLandingAreas,
+        records = holiday?.theme?.pack?.let(state.settings.holiday.playRecords::get).orEmpty(),
+        onRecord = { record -> holiday?.theme?.pack?.let { state.addPlayRecord(it, record) } },
+    )
     val rootFocusRequester = remember { FocusRequester() }
     val chromeAnchors = remember { ChromeAnchors() }
     var editingTabGroup by remember { mutableStateOf<TabGroupEditorRequest?>(null) }
@@ -293,6 +305,7 @@ fun App(
         LocalHolidayExclusions provides holidayExclusions,
         LocalHolidayLandingAreas provides holidayLandingAreas,
         LocalHolidayArtFrame provides holidayArtFrame,
+        LocalPlayStage provides playStage,
         LocalHolidayArtClock provides holidayArtClock,
         LocalLogViewMeasurementMemory provides logViewMeasurementMemory,
         LocalHolidayEffectClock provides holidayEffectsClock,
@@ -391,9 +404,10 @@ fun App(
                 // Bubble phase — see handleGlobalImagePaste's doc comment for why this one must
                 // NOT join the onPreviewKeyEvent chain below.
                 .onKeyEvent { ev -> handleGlobalImagePaste(ev, state) }
+                .playInput(playStage) { !state.isLoading && !appHasNativeMirrorOccludingOverlay(state) }
                 .onPreviewKeyEvent { ev ->
                     // Esc drops the fields picked in a record's tree (only when there are some, so every other Esc is untouched).
-                    state.handleRecordFieldEscape(ev) || handleGlobalKey(
+                    playStage.handleKey(ev) || state.handleRecordFieldEscape(ev) || handleGlobalKey(
                         ev = ev,
                         state = state,
                         onFocusPanel = { panel -> state.keyboardFocusVisible = true; pendingPanelFocus = panel },
@@ -470,6 +484,7 @@ fun App(
             // The seasonal pack's picture and companion in the content area's bottom corners, behind everything: they show wherever the window
             // background does. Input-transparent. The faint wash over everything is below, with the effects overlay.
             HolidayArtsBehind()
+            PlayBehind(playStage)
             HolidayEffectsOverlay(Modifier.fillMaxSize(), behindContent = true)
             // The visible "Loading file…" cover only appears once loading has been continuously true
             // for LOADING_OVERLAY_DELAY_MS, so a quick open (a small file from the New tab) never
@@ -579,6 +594,7 @@ fun App(
             // The seasonal pack's faint wash of its corner arts, then its bats, embers and lightning: over the content, under the loading blocker
             // and dialogs, and input-transparent. Deliberately not embedded-mirror occluders, so a native mirror surface stays above them.
             HolidayArtsWash()
+            PlayFront(playStage)
             HolidayEffectsOverlay(Modifier.fillMaxSize())
 
             // ── Loading input block ───────────────────────────────────

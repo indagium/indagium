@@ -274,11 +274,14 @@ class HolidayThemeContractTest {
         const val MIN_WARN_OK = 1.5
         const val MIN_TEXT = 4.5
 
+        val INTERACTIVE = HOLIDAY_THEMES.values.filter { it.play != null }.map { it.pack }
         val HAND_PICKED = listOf(
             HolidayPack.READY_PROMPT, HolidayPack.TULIPS, HolidayPack.COFFEE_BEAR, HolidayPack.RETRO, HolidayPack.GRAND_TRACE,
             HolidayPack.GRAND_TRACE_BAYSIDE, HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
-        )
-        val FULLY_DRESSED = HAND_PICKED + listOf(
+        ) + INTERACTIVE
+
+        // The interactive themes draw their corners at their own size (PlayThemeTest).
+        val FULLY_DRESSED = HAND_PICKED - INTERACTIVE.toSet() + listOf(
             HolidayPack.BEER_TIME_YELLOW, HolidayPack.BEER_TIME_GREEN, HolidayPack.DIA_DE_MUERTOS, HolidayPack.THANKSGIVING,
             HolidayPack.PROGRAMMERS_DAY, HolidayPack.CLASSIC_CHRISTMAS, HolidayPack.COZY_CHRISTMAS, HolidayPack.NEW_YEARS_EVE,
             HolidayPack.FIRST_SNOW,

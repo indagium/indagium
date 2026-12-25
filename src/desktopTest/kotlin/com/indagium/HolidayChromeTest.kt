@@ -125,7 +125,8 @@ class HolidayChromeTest {
     @Test
     fun theWideBandsMiddleStaysClear() {
         // Every scene keeps its pieces in the right half of a 1600 band (the candy bunting runs the whole width but leaves the middle).
-        HOLIDAY_THEMES.values.mapNotNull { theme -> theme.tabScene?.let { theme to it } }.forEach { (theme, painter) ->
+        // An interactive theme's crowd or skyline is a backdrop over the whole bar.
+        HOLIDAY_THEMES.values.filter { it.play == null }.mapNotNull { theme -> theme.tabScene?.let { theme to it } }.forEach { (theme, painter) ->
             val layout = painter.layout(band(1600f))
             // Cozy Christmas' title bar is only its string of lights and New Year's Eve's only a skyline stretched over the bar: backdrops,
             // not placed elements.

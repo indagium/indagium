@@ -33,6 +33,7 @@ internal fun holidayToggles(theme: HolidayTheme): List<HolidayToggle> = buildLis
     }
     if (theme.icons != null) add(HolidayToggle("icons", "Picture icons in the toolbar", { it.funIcons }, { it.copy(funIcons = !it.funIcons) }))
     theme.companion?.let { c -> add(HolidayToggle("companion", c.label, { it.notesCompanion }, { it.copy(notesCompanion = !it.notesCompanion) })) }
+    if (theme.play != null) add(HolidayToggle("playSound", "Sounds when you play", { it.playSound }, { it.copy(playSound = !it.playSound) }))
     add(HolidayToggle("ownTabs", "My tab style", { theme.pack in it.ownTabStylePacks }, { it.withOwnTabStyle(theme.pack, theme.pack !in it.ownTabStylePacks) }))
     add(HolidayToggle("pause", "Pause while capturing or playing video", { it.pauseWhileBusy }, { it.copy(pauseWhileBusy = !it.pauseWhileBusy) }))
 }

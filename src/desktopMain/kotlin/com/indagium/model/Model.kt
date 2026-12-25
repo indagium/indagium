@@ -2288,6 +2288,39 @@ enum class HolidayPack {
     GRAND_TRACE_KEYS,
     GRAND_TRACE_PARK,
     GRAND_TRACE_DUSK,
+    FOOTBALL,
+    BASKETBALL,
+    ICE_HOCKEY,
+    BASEBALL,
+    AMERICAN_FOOTBALL,
+    CRICKET,
+    TENNIS,
+    BADMINTON,
+    BOXING,
+    BOWLING,
+    ALLEY_CATS,
+    DOG_PARK,
+    NIGHT_RACCOONS,
+    LANTERN_WOOD,
+    DINO_GOLF,
+    SPELL_SCHOOL,
+    OLD_ROAD_LEGEND,
+    STARLIT_TIDES,
+    ATOMIC_TOMORROW,
+    FIRESIDE,
+    PIRATE_COVE,
+    SIX_STRINGS,
+    PIANO_CAT,
+    ORCHESTRA_PIT,
+    JAZZ_CELLAR,
+    PORCH_BLUES,
+    ROCK_STAGE,
+    CRITTER_CITY,
+    TOY_SHELF,
+    CORAL_COURT,
+    FROST_PALACE,
+    LAMP_BAZAAR,
+    SAVANNA_DRUMS,
 }
 
 /** Whether a pack renders its light or dark palette; FOLLOW_PRESET takes the family of the user's own theme preset. */
@@ -2316,7 +2349,14 @@ data class HolidaySettings(
     // Packs whose tabs use the user's own Tab style instead of the pack's tab silhouette. JSON-only (ui/holiday/HolidaySettingsJson.kt);
     // appended last.
     val ownTabStylePacks: Set<HolidayPack> = emptySet(),
+    // The toys of an interactive theme make sounds when they are clicked or thrown.
+    val playSound: Boolean = false,
+    // The best matches played with each interactive theme, best first.
+    val playRecords: Map<HolidayPack, List<PlayRecord>> = emptyMap(),
 )
+
+/** One finished match of an interactive theme: [won] rounds against [lost], how they were won, the longest run and the day (ISO date). */
+data class PlayRecord(val won: Int, val lost: Int, val scored: Int, val saved: Int, val streak: Int, val day: String)
 
 // ── Misc ───────────────────────────────────────────────────────────
 data class CtxMenuState(

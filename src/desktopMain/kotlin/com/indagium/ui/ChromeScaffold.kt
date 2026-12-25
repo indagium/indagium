@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.indagium.ui.holiday.*
+import com.indagium.ui.holiday.play.LocalPlayStage
 import kotlin.math.roundToInt
 
 // The window chrome: the tab strip and the main toolbar on whichever window edges Settings › Tabs & toolbar says (or the toolbar as a
@@ -160,10 +161,16 @@ internal fun ChromeScaffold(
     val barLook = if (arrangement.cards) Modifier.background(tc.p, cardShape) else Modifier.background(tabStripBackground(settings.tabStripStyle, tc))
     // Under a seasonal pack with its scene on, the tab bar (not the toolbar bar) is the night-sky picture.
     val tabScene = holiday?.takeIf { holidaySceneShown(it.effects.tabScene, arrangement.tabPosition) }
-    val scenePainter = tabScene?.theme?.tabScene
+    val playStage = LocalPlayStage.current
+    val scenePainter = tabScene?.let { playStage?.tabScene ?: it.theme.tabScene }
     val sceneRunning = holidayPicturesRunning(scenePainter?.animated == true && tabScene.effects.animatePicture)
     val sceneClock = rememberHolidayClock(sceneRunning)
     val artFrame = LocalHolidayArtFrame.current
+    val sceneShown = tabScene != null && scenePainter != null
+    SideEffect {
+        artFrame?.tabSpan = sceneSpan
+        if (!sceneShown) artFrame?.tabBar = null
+    }
     val tabBarLook = if (tabScene == null || scenePainter == null) {
         barLook
     } else {
@@ -185,7 +192,8 @@ internal fun ChromeScaffold(
             Layout(
                 content = {
                     // The same children in the same order whatever the arrangement; see the header comment.
-                    Box(Modifier.layoutId(ChromePart.TAB_BAR).testTag("tab-strip").then(tabBarLook))
+                    Box(Modifier.layoutId(ChromePart.TAB_BAR).testTag("tab-strip").then(tabBarLook)
+                        .then(if (sceneShown) Modifier.onGloballyPositioned { artFrame?.tabBar = it.boundsInRoot() } else Modifier))
                     Box(Modifier.layoutId(ChromePart.TOOLBAR_BAR).testTag("main-toolbar-bar").then(barLook))
                     Box(Modifier.layoutId(ChromePart.TABS)) {
                         TabStrip(state, arrangement.tabsOrientation, Modifier.fillMaxSize(), onReclaimFocus)

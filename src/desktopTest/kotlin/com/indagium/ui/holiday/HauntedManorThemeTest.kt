@@ -41,7 +41,7 @@ class HauntedManorThemeTest {
                 HolidayPack.NEW_YEARS_EVE, HolidayPack.FIRST_SNOW, HolidayPack.RETRO, HolidayPack.GRAND_TRACE, HolidayPack.GRAND_TRACE_BAYSIDE,
                 HolidayPack.GRAND_TRACE_KEYS, HolidayPack.GRAND_TRACE_PARK, HolidayPack.GRAND_TRACE_DUSK,
             ),
-            HOLIDAY_THEMES.keys.toList(),
+            HOLIDAY_THEMES.values.filter { it.play == null }.map { it.pack },
         )
 
         val auto = HolidaySettings(mode = HolidayMode.AUTOMATIC, pack = HolidayPack.HAUNTED_MANOR)

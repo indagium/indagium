@@ -180,7 +180,7 @@ class WinterThemesTest {
             assertEquals(emptyList(), snow.tileRuleKinds(dark), "First snow keeps the plain divider, as the design does")
         }
         val withBlocks = setOf(HolidayPack.DIA_DE_MUERTOS, HolidayPack.CLASSIC_CHRISTMAS, HolidayPack.COZY_CHRISTMAS)
-        assertTrue(HOLIDAY_THEMES.values.filter { it.pack !in withBlocks }.all { it.tileDividerBlocks(true) == null })
+        assertTrue(HOLIDAY_THEMES.values.filter { it.pack !in withBlocks && it.play == null }.all { it.tileDividerBlocks(true) == null })
     }
 
     @Test fun tabPiecesFollowTheDesign() {

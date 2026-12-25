@@ -6,6 +6,7 @@ import com.indagium.model.HolidayLightness
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
 import com.indagium.model.HolidaySettings
+import com.indagium.model.PlayRecord
 import com.indagium.ui.holiday.*
 import com.indagium.ui.settingsFromJson
 import com.indagium.ui.settingsFromToken
@@ -49,6 +50,8 @@ class HolidaySettingsCodecTest {
         animatePicture = false,
         notesCompanion = false,
         ownTabStylePacks = setOf(HolidayPack.PUMPKIN_PATCH),
+        playSound = true,
+        playRecords = mapOf(HolidayPack.FOOTBALL to listOf(PlayRecord(7, 3, 4, 3, 5, "2026-12-25"), PlayRecord(2, 8, 2, 0, 1, "2026-12-24"))),
     )
 
     @Test
@@ -56,6 +59,15 @@ class HolidaySettingsCodecTest {
         val back = decode(AppSettings(fontSize = 15).copy(holiday = custom).settingsJson())
         assertEquals(custom, back.holiday)
         assertEquals(15, back.fontSize)
+    }
+
+    @Test
+    fun aBrokenRecordIsDroppedAndTheOthersStay() {
+        val json = withHolidayObject(AppSettings()) {
+            it["playRecords"] = parse("""{"FOOTBALL":[{"won":"x","lost":1},7,{"won":6,"lost":4}],"NO_SUCH":[{"won":1,"lost":1}],"PUMPKIN_PATCH":3}""")
+        }
+        assertEquals(mapOf(HolidayPack.FOOTBALL to listOf(PlayRecord(6, 4, 0, 0, 0, ""))), decode(json).holiday.playRecords)
+        assertEquals(emptyMap(), decode(withHolidayObject(AppSettings()) { it["playRecords"] = parse("[1]") }).holiday.playRecords)
     }
 
     @Test

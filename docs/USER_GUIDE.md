@@ -1212,6 +1212,62 @@ and **Violet dusk**, under the **Grand Trace** filter; the Free edition has the 
 looks, the sunset coast and Violet dusk, can also pulse a siren glow on the window edges; it stays off until you switch it on
 under the theme's effects. Use **My tab style** in a pack's tab settings to keep your usual tabs while its other effects are active.
 
+**Interactive** themes are little toy boxes. There are 33 of them, under the **Interactive** filter, on seven subjects, which a second row of filter buttons
+picks: sports, animals, adventure, worlds, hearth, music and stories. The Free edition has the first theme of each subject. The scene in the two bottom corners and in the tab bar changes
+with the time of day, visitors walk in now and then, and the toys can be clicked, dragged and thrown. Work comes first: where a
+toy lies under a tile, it stays faint behind it and every click goes to the tile. To play, click the game controller in the
+toolbar or press `⌘⇧Y` / `Ctrl+Shift+Y`. That brings the toys to the front; the same button or `Esc` puts them back. Beside the
+toys, the app keeps working as usual even while you play. The last button of the group shows the next scene. **Sounds when
+you play** is off until you switch it on in the Layout menu, and nothing moves by itself when the theme's animations are off.
+
+In **Football** a match has ten balls, and what you press decides your side. Throw the ball at the goal to shoot; press the goal
+or its keeper to defend it: a striker runs up and shoots, the keeper steps and jumps to the pointer and stops the ball with any part
+of its body, a click makes a dive, and the shots wait whenever the pointer leaves the goal. Goals and saves are your points; a goal let in, a saved shot or a missed one is the rival's. Shots count only from
+further out than the edge of the right corner. From the third ball on, some of the rival's shots swerve.
+The other sports have matches of ten rounds too:
+
+| Theme | Play it | Or press this to change sides |
+|---|---|---|
+| Basketball | Throw the ball high, over the giraffe and into the hoop | The giraffe: jump at a lion's shots, some of which are feints |
+| Ice hockey | Flick the puck past the walrus | The walrus or the goal: stop a penguin's slap shots |
+| American football | Kick the ball between the posts, over the bulldog; the ribbons and the zebra tell the wind | The bulldog: block a bull's kicks |
+| Baseball, Cricket | Press the batter for a ball and press again to hit it; timing decides how far it goes | The bowler or pitcher: throw the ball at the marked box, fast and near its edge |
+| Tennis, Badminton | Press the ball to serve, then hold the racket at the ring where the ball arrives; a racket that moves fast smashes | |
+| Boxing | Pull the glove back and aim over or under the kangaroo's guard | The kangaroo: hold its guard where the next punch lands |
+| Bowling | Roll the ball level and at a good pace; two rolls a frame | |
+
+The board of a sport, above the right corner, shows the score, a lamp for every ball and your best match. Press it, or the cup button in the toolbar, for
+the table of the five best matches, **New match** and **Reset records…**, which asks before it deletes them.
+
+The other interactive themes have no matches. A small sign above the right corner counts what you did or gives a hint. The first theme of each
+subject is the one in the Free edition:
+
+| Theme | Things to try |
+|---|---|
+| *Animals:* **Alley cats** | Pet the cats, switch the laser pointer on, throw the yarn, hold a concert under the moon |
+| **Dog park** | Throw the ball for the dogs, blow the whistle, open the treat jar |
+| **Night raccoons** | Offer a cookie, point the torch at the thieves, look into the bins |
+| *Adventure:* **Lantern Wood** | Drag the lantern over the log: it finds eight glow marks. Read about them on the trail map |
+| **Dino mini golf** | Pull the golf ball back and let go; a flying dinosaur gives it a lift |
+| *Worlds:* **School of spells** | Hold the wand and draw a circle, a zigzag, a line up or a line down; pour bottles into the cauldron |
+| **Old road legend** | Shoot arrows at the target, pull the sword up, toss the dragon a coin |
+| **Starlit tides** | Launch comets into orbit, move the planets, click the seven stars to wake a whale |
+| **Atomic tomorrow** | Zap saucers, play the theremin, switch channels, take the robot's head off |
+| *Hearth:* **Fireside** | Roast a marshmallow until it is golden, feed and pump the fire, wipe the window |
+| **Pirate cove** | Pull the cannon back and fire at the ship, turn the wheel, open the chest |
+| *Music:* **Six strings** | Strum the guitar, pick a chord, open the songbook |
+| **Piano and the cat** | Play the keys, let the cat walk over them, choose a tune and its tempo |
+| **Orchestra pit** | Bring the players in one by one and lead them with the baton |
+| **Jazz cellar** | Bring the band in and move the golden horn for a solo |
+| **Porch blues** | Click the hound for twelve bars, slide along the string, play the harmonica |
+| **Rock stage** | Play the drums and the guitar, turn the amplifier up |
+| *Stories:* **Critter City** | Drag each parcel to the door that fits it, stop the traffic, knock at windows |
+| **The Toy Shelf** | The toys move only while the pointer is away from them. Open the dolls, turn the handle of the box, wind up the mouse |
+| **Coral Court** | Ring the jellyfish, bring pearls to the chest, play the harp and hear the otter answer |
+| **Frost Palace** | Draw on the mirror to make a snowflake, play the icicles, pull the sledge up the hill |
+| **Lamp Bazaar** | Rub the lamp for a wish, pour tea from high up, let the carpet follow the pointer |
+| **Savanna Drums** | Click the elephant and play its phrase back on the drums; drag the sun to change the hour |
+
 </details>
 
 <details>
@@ -1256,6 +1312,7 @@ Press `⌘/` / `Ctrl+/` in the app for this list. `⌘` on macOS, `Ctrl` elsewhe
 | `⌘⇧F` / `Ctrl+Shift+F` | Toggle filter panel |
 | `⌘⇧A` / `Ctrl+Shift+A` | Toggle notes panel |
 | `⌘⇧D` / `Ctrl+Shift+D` | Toggle compare mode |
+| `⌘⇧Y` / `Ctrl+Shift+Y` | Play with an interactive theme, or stop (`Esc` also stops) |
 | `⌘F` / `Ctrl+F` | Open Find using Search scope behavior (or focus Settings search when Settings is open) |
 | `⌘⌥F` / `Ctrl+Alt+F` | Open or focus Find in Unfiltered / Original |
 | `⌘1` / `⌘2` / `⌘3` | Focus Filters / Log / Notes |
@@ -3115,8 +3172,8 @@ the **Test suites folder** (under `assets/<suite>/recordings/`), so the full **R
 The **Free** edition allows **1 suite with 5 cases**. Everything past the limit (in the order you keep them) is
 **locked**: you can still read, export, delete and reorder it — reordering is how you choose which entries are
 active — but not edit, run or duplicate it, and nothing is ever deleted. Importing a suite with more than 5
-cases works; the extra cases arrive locked. Of the **Grand Trace Analyzer** special themes, Free has the first one;
-the other four are shown with a lock. Premium and Friends & Family have no limits, and so does a
+cases works; the extra cases arrive locked. Of the **Grand Trace Analyzer** special themes, Free has the first one,
+and of the **Interactive** ones **Football**; the others are shown with a lock. Premium and Friends & Family have no limits, and so does a
 default build. To try the Free limits on your own build, start it with `-Dindagium.edition=free` (or the
 environment variable `INDAGIUM_EDITION=free`); *Settings → About* can switch the edition at runtime in an
 unpackaged build or with `-Dindagium.dev=true`.

@@ -972,7 +972,7 @@ internal fun TabOverflowRow(state: AppState, modifier: Modifier, vertical: Boole
         }
         if (overflowRefs.isNotEmpty()) {
             val overflowFill = if (vertical) Modifier.fillMaxWidth().height(stripHeightDp.dp) else Modifier.fillMaxHeight()
-            Box(overflowFill) {
+            Box(overflowFill.playBlocked()) {
                 TooltipArea(tooltip = { ToolbarTooltip("More tabs — collapsed groups and tabs outside the visible area") }) {
                     ToolbarBtn(
                         "▾ ${overflowRefs.size}",

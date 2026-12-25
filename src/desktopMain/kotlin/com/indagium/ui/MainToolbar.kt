@@ -1,5 +1,6 @@
 package com.indagium.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,9 +19,11 @@ import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -36,6 +39,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.indagium.model.TabStripPosition
 import com.indagium.ui.holiday.*
+import com.indagium.ui.holiday.play.LocalPlayStage
+import com.indagium.ui.holiday.play.PlayScorePopup
+import com.indagium.ui.holiday.play.PlayStage
 
 // The main toolbar: New tab, the panel toggles (Filter, Notes, AI, Video, Compare, Cases), Open with its recent-files arrow, the Layout
 // menu and Settings. It comes in three shapes: the row the window always had (a horizontal bar), the same buttons stacked in a column
@@ -158,6 +164,7 @@ private const val CHUNK_TOOLS = 2
 private const val CHUNK_OPEN = 3
 private const val CHUNK_LAYOUT = 4
 private const val CHUNK_SETTINGS = 5
+private const val CHUNK_PLAY = 6
 
 @Composable
 private fun ToolbarButtons(
@@ -363,6 +370,10 @@ private fun ToolbarButtons(
         }
     }
     gap()
+    LocalPlayStage.current?.let { stage ->
+        group { chunk(CHUNK_PLAY) { PlayButtons(state, stage, mode, labels, fill, pad, popupsBeside, onReclaimFocus, ::shapeOf) } }
+        gap()
+    }
     // The log view's Layout menu (single log view and compare; draws nothing elsewhere), just before Settings.
     group {
         chunk(CHUNK_LAYOUT) { LayoutMenuButton(state, onReclaimFocus, vertical = vertical, wrap = flow, menuBeside = popupsBeside) }
@@ -389,6 +400,89 @@ private fun ToolbarButtons(
         }
     }
     gap()
+}
+
+// Under an interactive theme: bring its toys to the front of the tiles (and back), with the score; its scoreboard; and while playing the next of
+// its scenes.
+@Composable
+private fun PlayButtons(
+    state: AppState,
+    stage: PlayStage,
+    mode: ToolbarMode,
+    labels: Boolean,
+    fill: Modifier,
+    pad: PaddingValues,
+    popupsBeside: Boolean,
+    onReclaimFocus: () -> Unit,
+    flowShape: (id: Int, first: Boolean, last: Boolean) -> RoundedCornerShape,
+) {
+    val vertical = mode == ToolbarMode.COLUMN
+    val flow = mode == ToolbarMode.FLOW
+    val shapes = ToolbarShapes(vertical, toolbarCornerDp())
+    val playing = stage.playing
+    val (score, caption) = stage.engine.score
+    val cell: @Composable (String, @Composable () -> Unit) -> Unit = { key, content ->
+        if (flow) ToolbarCell(key, content) else content()
+    }
+    val pack = LocalHoliday.current?.theme?.pack
+    val match = stage.engine.match
+    val scores = pack != null && match != null
+    val counting = playing || (match != null && match.tally.played > 0)
+    cell("play") {
+        ToolbarBtn(
+            if (counting) score else "Play",
+            icon = Icons.Outlined.SportsEsports,
+            showLabel = labels || counting,
+            tooltip = if (playing) "Back to work (Esc) · $caption" else "Play: bring the toys in front of the tiles",
+            active = playing,
+            modifier = fill.testTag("play-button"),
+            shape = when {
+                flow -> flowShape(CHUNK_PLAY, true, !playing && !scores)
+                playing || scores -> shapes.lead
+                else -> shapes.solo
+            },
+            contentPadding = pad,
+            ellipsize = vertical,
+        ) { stage.play(!playing); onReclaimFocus() }
+    }
+    if (pack != null && match != null) {
+        cell("play-scores") {
+            Box {
+                ToolbarBtn(
+                    "Scores",
+                    icon = Icons.Outlined.EmojiEvents,
+                    showLabel = false,
+                    tooltip = "Match and records",
+                    active = match.showing,
+                    modifier = fill.testTag("play-scores-button"),
+                    shape = when {
+                        flow -> flowShape(CHUNK_PLAY, false, !playing)
+                        playing -> shapes.middle
+                        else -> shapes.tail
+                    },
+                    contentPadding = pad,
+                    ellipsize = vertical,
+                ) { match.showing = true }
+                if (match.showing) {
+                    PlayScorePopup(state, pack, match, beside = popupsBeside) {
+                        match.showing = false
+                        onReclaimFocus()
+                    }
+                }
+            }
+        }
+    }
+    if (!playing) return
+    cell("play-scene") {
+        ToolbarBtn(
+            stage.kit.sceneNames[stage.engine.scene],
+            tooltip = "Next scene",
+            modifier = fill.testTag("play-scene-button"),
+            shape = if (flow) flowShape(CHUNK_PLAY, false, true) else shapes.tail,
+            contentPadding = pad,
+            ellipsize = vertical,
+        ) { stage.nextScene(); onReclaimFocus() }
+    }
 }
 
 // Open and, once there are recent files, its arrow. [flowShape] (the wrapping row's chunk-aware shapes) is used only there.

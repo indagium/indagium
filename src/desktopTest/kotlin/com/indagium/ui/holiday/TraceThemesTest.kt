@@ -47,10 +47,10 @@ class TraceThemesTest {
     private fun count(theme: HolidayTheme, id: String, countScale: Float = 1f, speed: Float = 1f) =
         (theme.effect(id) as HolidayParticleEffect).spawn(7, countScale, speed).count
 
-    @Test fun areAppendedLastToTheEnumAndRegisteredLastInOrder() {
-        assertEquals(packs, HolidayPack.entries.takeLast(5))
-        assertEquals(packs, HOLIDAY_THEMES.keys.toList().takeLast(5), "registered after Retro, in the same order")
-        assertEquals(HolidayPack.RETRO, HOLIDAY_THEMES.keys.toList().dropLast(5).last())
+    @Test fun areAppendedAfterRetroToTheEnumAndRegisteredInOrder() {
+        assertEquals(packs, HolidayPack.entries.dropWhile { it != HolidayPack.GRAND_TRACE }.take(5))
+        assertEquals(packs, HOLIDAY_THEMES.keys.dropWhile { it != HolidayPack.GRAND_TRACE }.take(5), "registered after Retro, in the same order")
+        assertEquals(HolidayPack.RETRO, HOLIDAY_THEMES.keys.takeWhile { it != HolidayPack.GRAND_TRACE }.last())
         assertEquals(
             listOf("GRAND_TRACE", "GRAND_TRACE_BAYSIDE", "GRAND_TRACE_KEYS", "GRAND_TRACE_PARK", "GRAND_TRACE_DUSK"),
             packs.map { it.name },
@@ -88,8 +88,12 @@ class TraceThemesTest {
         assertTrue("gator" in dusk.keywords && "searchlights" in dusk.keywords)
     }
 
-    @Test fun theFreeEditionHasEveryThemeButTheLastFourOfThese() {
-        val locked = packs.drop(1)
+    @Test fun theFreeEditionHasTheFirstOfTheseAndOfEveryPlayPage() {
+        val firsts = setOf(
+            HolidayPack.FOOTBALL, HolidayPack.ALLEY_CATS, HolidayPack.LANTERN_WOOD, HolidayPack.SPELL_SCHOOL, HolidayPack.FIRESIDE, HolidayPack.SIX_STRINGS,
+            HolidayPack.CRITTER_CITY,
+        )
+        val locked = packs.drop(1) + HOLIDAY_THEMES.values.filter { it.play != null && it.pack !in firsts }.map { it.pack }
         assertEquals(HOLIDAY_THEMES.keys.toList() - locked.toSet(), holidayThemesFor(Edition.FREE).keys.toList())
         for (edition in Edition.entries - Edition.FREE) assertEquals(HOLIDAY_THEMES, holidayThemesFor(edition), "$edition")
     }
@@ -308,9 +312,9 @@ class TraceThemesTest {
     @Test fun theNewPacksAreAnnouncedWithTheFirstReleaseAfterTheCurrentOne() {
         val metadata = File("docs/releases/seasonal-themes.txt").readText()
         assertEquals(packs, releasedHolidayThemes("1.10.2", listOf("1.10.1"), metadata), "the first release after 1.10.1 announces them")
-        assertEquals(packs, releasedHolidayThemes("1.11.0", listOf("1.10.1"), metadata), "whichever number it gets")
+        assertEquals(packs, releasedHolidayThemes("1.11.0", listOf("1.10.1"), metadata).take(5), "whichever number it gets")
         assertTrue(releasedHolidayThemes("1.10.1", listOf("1.10.1"), metadata).isEmpty(), "1.10.1 itself does not")
-        assertTrue(releasedHolidayThemes("1.10.3", listOf("1.10.1", "1.10.2"), metadata).isEmpty(), "and the release after that does not")
+        assertTrue(releasedHolidayThemes("1.10.3", listOf("1.10.1", "1.10.2"), metadata).none { it in packs }, "and the release after that does not")
     }
 
     @Test fun everyTitleBarFigureIsPlacedWhereItIsDrawnAndStandsOnItsOwnWhenTheStripIsNarrow() {

@@ -13,6 +13,39 @@ import com.indagium.ui.holiday.devday.DevDayTheme
 import com.indagium.ui.holiday.manor.HauntedManorTheme
 import com.indagium.ui.holiday.muertos.MuertosTheme
 import com.indagium.ui.holiday.newyear.NewYearTheme
+import com.indagium.ui.holiday.play.AlleyCatsTheme
+import com.indagium.ui.holiday.play.AmericanFootballTheme
+import com.indagium.ui.holiday.play.AtomicTomorrowTheme
+import com.indagium.ui.holiday.play.BadmintonTheme
+import com.indagium.ui.holiday.play.BaseballTheme
+import com.indagium.ui.holiday.play.BasketballTheme
+import com.indagium.ui.holiday.play.BowlingTheme
+import com.indagium.ui.holiday.play.BoxingTheme
+import com.indagium.ui.holiday.play.CoralCourtTheme
+import com.indagium.ui.holiday.play.CricketTheme
+import com.indagium.ui.holiday.play.CritterCityTheme
+import com.indagium.ui.holiday.play.DinoGolfTheme
+import com.indagium.ui.holiday.play.DogParkTheme
+import com.indagium.ui.holiday.play.FiresideTheme
+import com.indagium.ui.holiday.play.FootballTheme
+import com.indagium.ui.holiday.play.FrostPalaceTheme
+import com.indagium.ui.holiday.play.IceHockeyTheme
+import com.indagium.ui.holiday.play.JazzCellarTheme
+import com.indagium.ui.holiday.play.LampBazaarTheme
+import com.indagium.ui.holiday.play.LanternWoodTheme
+import com.indagium.ui.holiday.play.NightRaccoonsTheme
+import com.indagium.ui.holiday.play.OldRoadLegendTheme
+import com.indagium.ui.holiday.play.OrchestraPitTheme
+import com.indagium.ui.holiday.play.PianoCatTheme
+import com.indagium.ui.holiday.play.PirateCoveTheme
+import com.indagium.ui.holiday.play.PorchBluesTheme
+import com.indagium.ui.holiday.play.RockStageTheme
+import com.indagium.ui.holiday.play.SavannaDrumsTheme
+import com.indagium.ui.holiday.play.SixStringsTheme
+import com.indagium.ui.holiday.play.SpellSchoolTheme
+import com.indagium.ui.holiday.play.StarlitTidesTheme
+import com.indagium.ui.holiday.play.TennisTheme
+import com.indagium.ui.holiday.play.ToyShelfTheme
 import com.indagium.ui.holiday.pumpkin.PumpkinPatchTheme
 import com.indagium.ui.holiday.ready.ReadyTheme
 import com.indagium.ui.holiday.retro.RetroTheme
@@ -31,6 +64,14 @@ internal val HOLIDAY_THEMES: Map<HolidayPack, HolidayTheme> = holidayThemeRegist
     PumpkinPatchTheme, HauntedManorTheme, TrickOrTreatTheme, BeerYellowTheme, BeerGreenTheme, ReadyTheme, TulipsTheme, CoffeeBearTheme, MuertosTheme,
     ThanksTheme, DevDayTheme, ClassicChristmasTheme, CozyTheme, NewYearTheme, FirstSnowTheme, RetroTheme,
     TraceCoastTheme, TraceBayTheme, TraceKeysTheme, TraceParkTheme, TraceDuskTheme,
+    FootballTheme, BasketballTheme, IceHockeyTheme, BaseballTheme, AmericanFootballTheme, CricketTheme, TennisTheme, BadmintonTheme, BoxingTheme,
+    BowlingTheme,
+    AlleyCatsTheme, DogParkTheme, NightRaccoonsTheme,
+    LanternWoodTheme, DinoGolfTheme,
+    SpellSchoolTheme, OldRoadLegendTheme, StarlitTidesTheme, AtomicTomorrowTheme,
+    FiresideTheme, PirateCoveTheme,
+    SixStringsTheme, PianoCatTheme, OrchestraPitTheme, JazzCellarTheme, PorchBluesTheme, RockStageTheme,
+    CritterCityTheme, ToyShelfTheme, CoralCourtTheme, FrostPalaceTheme, LampBazaarTheme, SavannaDrumsTheme,
 )
 
 /** [themes] keyed by pack, in the order given. */
@@ -47,12 +88,13 @@ internal fun holidayThemesFor(edition: Edition, themes: Map<HolidayPack, Holiday
 
 /**
  * What these settings amount to in [edition], for the Settings rows. When the stored pack is locked there, no special theme is on (the user's own
- * theme shows) and the pack the rows are about is the first usable one of its category. The stored settings stay, so the pack is back in an edition
- * that has it.
+ * theme shows) and the pack the rows are about is the first usable one of its subject, else of its category. The stored settings stay, so the
+ * pack is back in an edition that has it.
  */
 internal fun HolidaySettings.asUsedIn(edition: Edition, themes: Map<HolidayPack, HolidayTheme> = HOLIDAY_THEMES): HolidaySettings {
     val stored = themes[pack]?.takeUnless { it.availableIn(edition) } ?: return this
     val usable = holidayThemesFor(edition, themes).values
-    val instead = usable.firstOrNull { it.category == stored.category } ?: usable.firstOrNull() ?: return copy(mode = HolidayMode.OFF)
+    val alike = usable.filter { it.category == stored.category }
+    val instead = alike.firstOrNull { it.subject == stored.subject } ?: alike.firstOrNull() ?: usable.firstOrNull() ?: return copy(mode = HolidayMode.OFF)
     return copy(pack = instead.pack, mode = if (mode == HolidayMode.ALWAYS) HolidayMode.OFF else mode)
 }

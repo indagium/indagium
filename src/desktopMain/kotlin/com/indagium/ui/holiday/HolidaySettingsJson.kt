@@ -6,6 +6,7 @@ import com.indagium.model.HolidayLightness
 import com.indagium.model.HolidayMode
 import com.indagium.model.HolidayPack
 import com.indagium.model.HolidaySettings
+import com.indagium.model.PlayRecord
 import com.indagium.ui.*
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -15,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 // The seasonal-theme choices (AppSettings.holiday), JSON only: one nested "holiday" object. They live here, not in
@@ -40,6 +42,8 @@ internal fun JsonObjectBuilder.putHolidaySettings(settings: AppSettings) {
             put("animatePicture", h.animatePicture)
             put("notesCompanion", h.notesCompanion)
             put("ownTabStylePacks", JsonArray(h.ownTabStylePacks.map { it.name }.sorted().map(::JsonPrimitive)))
+            put("playSound", h.playSound)
+            put("playRecords", h.playRecords.toJson())
         },
     )
 }
@@ -65,6 +69,39 @@ private fun JsonArray?.holidayPacks(default: Set<HolidayPack>): Set<HolidayPack>
     return HolidayPack.entries.filterTo(mutableSetOf()) { it.name in names }
 }
 
+private fun Map<HolidayPack, List<PlayRecord>>.toJson(): JsonObject = buildJsonObject {
+    toSortedMap().forEach { (pack, records) ->
+        put(pack.name, JsonArray(records.map { r ->
+            buildJsonObject {
+                put("won", r.won)
+                put("lost", r.lost)
+                put("scored", r.scored)
+                put("saved", r.saved)
+                put("streak", r.streak)
+                put("day", r.day)
+            }
+        }))
+    }
+}
+
+// A record without a readable score is dropped; the others keep their order.
+private fun playRecordsFrom(o: JsonObject): Map<HolidayPack, List<PlayRecord>> = HolidayPack.entries.mapNotNull { pack ->
+    val records = (o[pack.name] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::playRecordFrom) }.orEmpty()
+    if (records.isEmpty()) null else pack to records
+}.toMap()
+
+private fun playRecordFrom(o: JsonObject): PlayRecord? {
+    fun number(key: String) = (o[key] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+    return PlayRecord(
+        won = number("won") ?: return null,
+        lost = number("lost") ?: return null,
+        scored = number("scored") ?: 0,
+        saved = number("saved") ?: 0,
+        streak = number("streak") ?: 0,
+        day = (o["day"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+    )
+}
+
 /**
  * [this] with the holiday settings read from [o] (the parsed settings object); an absent or malformed "holiday" object, or key
  * inside it, leaves this value's own (default) field. Called from AutosaveCodec.settingsFromJson.
@@ -86,6 +123,8 @@ internal fun AppSettings.withHolidaySettingsFrom(o: JsonObject): AppSettings {
             animatePicture = h["animatePicture"].holidayBoolOrDefault(d.animatePicture),
             notesCompanion = h["notesCompanion"].holidayBoolOrDefault(d.notesCompanion),
             ownTabStylePacks = (h["ownTabStylePacks"] as? JsonArray).holidayPacks(d.ownTabStylePacks),
+            playSound = h["playSound"].holidayBoolOrDefault(d.playSound),
+            playRecords = (h["playRecords"] as? JsonObject)?.let(::playRecordsFrom) ?: d.playRecords,
         ),
     )
 }

@@ -407,9 +407,34 @@ class SeasonalThemesSettingsUiTest {
     }
 
     @Test
+    fun interactiveThemesHaveASecondFilterBySubject() {
+        setup()
+        openSeasonalTab()
+        val button = { tag: String, label: String -> rule.onNode(hasText(label) and hasAnyAncestor(hasTestTag(tag))) }
+        val shown = { HOLIDAY_THEMES.keys.filter { rule.onAllNodesWithTag(seasonalPackTag(it)).fetchSemanticsNodes().isNotEmpty() } }
+        rule.onNodeWithTag(SEASONAL_SUBJECT_TAG).assertDoesNotExist()
+
+        button(SEASONAL_CATEGORY_TAG, HolidayCategory.PLAY.label).performClick()
+        rule.waitForIdle()
+        assertEquals(33, shown().size)
+        for (subject in HolidaySubject.entries) {
+            button(SEASONAL_SUBJECT_TAG, subject.label).performClick()
+            rule.waitForIdle()
+            val cards = holidayThemesIn(HOLIDAY_THEMES, HolidayCategory.PLAY, subject)
+            assertEquals(cards.map { it.pack }, shown(), subject.label)
+            assertEquals(cards.take(1), cards.filterNot { it.premium }, "the Free edition has the first theme of ${subject.label}")
+        }
+
+        button(SEASONAL_CATEGORY_TAG, HolidayCategory.PAINTING.label).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(SEASONAL_SUBJECT_TAG).assertDoesNotExist()
+        assertEquals(2, shown().size, "leaving the group forgets its subject")
+    }
+
+    @Test
     fun categoryFilterListsOnlyGroupsThatHaveThemes() {
         assertEquals(
-            listOf(null, HolidayCategory.HOLIDAY, HolidayCategory.FUN, HolidayCategory.PAINTING, HolidayCategory.GRAND_TRACE),
+            listOf(null, HolidayCategory.HOLIDAY, HolidayCategory.FUN, HolidayCategory.PAINTING, HolidayCategory.GRAND_TRACE, HolidayCategory.PLAY),
             holidayCategoryFilters(HOLIDAY_THEMES),
         )
         assertEquals(listOf(null, HolidayCategory.HOLIDAY), holidayCategoryFilters(FAKE_THEMES))
